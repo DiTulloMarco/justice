@@ -1,0 +1,56 @@
+name: Feature request
+description: Suggest a workflow, a device, a UI improvement or an architectural change.
+title: "[feature] "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before opening, check the roadmap and the ADRs. Large architectural changes need a design discussion first.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what gets in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior you would like. Mockups are welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Audio engine
+        - DSP / devices
+        - Timeline / arrangement
+        - Clip launcher
+        - Piano roll / MIDI
+        - Audio recording / editing
+        - Mixer / effects
+        - Project format
+        - UI / UX
+        - Plugins
+        - Packaging / distribution
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues and the roadmap.
+          required: true
+        - label: This is not a request for VST3 support without a licensing decision.
+          required: false

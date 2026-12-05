@@ -1,0 +1,160 @@
+# Roadmap
+
+Milestones are ordered by dependency, not by marketing. Each milestone has an exit criterion; a milestone is done only when the criterion is met on the reference machine and covered by tests where possible.
+
+Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
+
+## M0 — Foundations
+
+**Goal:** a repository that a new contributor (or agent) can build, test and reason about.
+
+- [x] Cargo workspace and crate boundaries
+- [x] Dual MIT/Apache-2.0 license
+- [x] Vision, architecture, real-time safety and project format documents
+- [x] ADR process and initial decisions
+- [x] CI: format, clippy, tests, release build
+- [x] `justice new`, `justice info`, `justice render` CLI skeleton
+- [x] Demo project and offline WAV render
+- [x] Project model validation and `.jstc` round-trip tests
+
+**Exit criterion:** `make ci` passes on a clean checkout; `justice new` followed by `justice render` produces a valid WAV.
+
+## M1 — Offline vertical slice
+
+**Goal:** a musically meaningful project rendered end-to-end without a device.
+
+- [x] Subtractive synth: polyBLEP oscillators, ADSR, TPT state-variable filter
+- [x] Polyphonic voice allocation and note scheduling
+- [x] Track gain/pan, master gain, soft limiter
+- [x] Deterministic offline renderer
+- [x] 24-bit WAV export
+- [x] Demo project with lead and bass tracks
+- [x] Unit and integration tests for DSP, scheduling and rendering
+- [ ] Drum machine (synthesized kick, snare, hat)
+- [ ] Sampler with basic pitch/velocity playback
+- [ ] Effects: EQ, compressor, delay, reverb
+- [ ] Project duration, loop range and tail handling in the CLI
+
+**Exit criterion:** a demo project with at least three instruments and three effects renders reproducibly, with no NaN, no clipping and a measured render speed above 10x real time.
+
+## M2 — GPUI shell
+
+**Goal:** the application opens, looks like a DAW and navigates a real project.
+
+- [x] `justice-ui` crate with a single-window layout
+- [x] Dark theme and design tokens
+- [x] Top transport bar (play/stop, tempo, position, CPU/meter placeholders)
+- [~] Track headers with mute/solo/volume/pan (currently display-only)
+- [~] Arrangement timeline: ruler and clips (grid and playhead pending)
+- [ ] Custom canvas painting and hit-testing
+- [ ] Selection, zoom and horizontal scroll
+- [ ] Keyboard shortcuts (space, undo/redo, save)
+- [x] Open a project folder from the CLI (`justice ui <project>`)
+
+**Exit criterion:** a user can open the demo project, see tracks and clips, scroll and zoom smoothly, and press play to animate the playhead (silent at this stage).
+
+## M3 — Live audio
+
+**Goal:** the engine plays through the system audio device with stable latency.
+
+- [ ] CPAL backend with ALSA/PipeWire/JACK device selection
+- [ ] Configurable sample rate and buffer size, persisted per device
+- [ ] Latency presets: recording, balanced, mixing
+- [ ] Fixed internal 64-frame block, device callback splitting
+- [ ] Lock-free UI → engine commands and engine → UI telemetry
+- [ ] Playhead and meters driven by engine telemetry
+- [ ] Xrun and CPU load reporting
+- [ ] Device hotplug and graceful fallback
+
+**Exit criterion:** 24-track demo plays for one hour at 48 kHz/128 without xruns; changing buffer size does not change rendered output.
+
+## M4 — MIDI editing and instruments
+
+**Goal:** compose in the app.
+
+- [ ] Piano roll: draw, move, resize, delete, velocity editing
+- [ ] Quantize, transpose, duplicate, legato
+- [ ] MIDI input and MIDI Learn
+- [ ] Computer keyboard as MIDI input
+- [ ] Synth parameter UI and presets
+- [ ] Drum machine step sequencer
+- [ ] Sampler mapping and slicing
+
+**Exit criterion:** a user can create a two-bar melody and a drum pattern entirely in the UI and hear it immediately.
+
+## M5 — Audio recording and editing
+
+**Goal:** record and edit audio.
+
+- [ ] Input device selection, mono/stereo
+- [ ] Monitoring and latency compensation
+- [ ] Punch-in/out and multiple takes
+- [ ] Waveform display with peak cache
+- [ ] Trim, split, fade, gain, normalize
+- [ ] Basic comping (select best take regions)
+- [ ] Import WAV/FLAC and copy assets into the project
+
+**Exit criterion:** record a 30-second vocal take, comp two takes, and export the result with correct timing.
+
+## M6 — Mixer, effects and automation
+
+**Goal:** finish a track inside Justice.
+
+- [ ] Mixer with channel strips, sends and master
+- [ ] Built-in effects: EQ, compressor, delay, reverb, filter, limiter, saturation, chorus
+- [ ] Effect chain editing and bypass
+- [ ] Automation lanes for any parameter
+- [ ] Sidechain routing
+- [ ] Metering (peak, RMS, LUFS)
+- [ ] PDC verification with latency-inducing devices
+
+**Exit criterion:** a full track mixed and exported without leaving the app.
+
+## M7 — Clip launcher and arrangement
+
+**Goal:** the hybrid workflow.
+
+- [ ] Clip grid, scenes and launch quantization
+- [ ] Follow actions and loop modes
+- [ ] Record from session into arrangement
+- [ ] Shared clip semantics between views
+- [ ] Global and per-track launch behavior
+
+**Exit criterion:** launch a scene, jam over it, record the performance into the arrangement, and export.
+
+## M8 — Plugins
+
+**Goal:** third-party sound.
+
+- [ ] CLAP host (scan, instantiate, parameters, state, latency)
+- [ ] Plugin editor windows
+- [ ] Crash isolation and rescanning
+- [ ] LV2 host
+- [ ] VST3 only after a licensing decision (see ADR-0006)
+
+**Exit criterion:** load a popular CLAP synth and a CLAP effect, automate them, save and restore state.
+
+## M9 — Packaging and release
+
+**Goal:** installable by normal users.
+
+- [ ] AUR package
+- [ ] AppImage
+- [ ] Desktop entry and icon
+- [ ] Signed releases and checksums
+- [ ] Crash reporting (opt-in, local-first)
+- [ ] Documentation and tutorial project
+- [ ] 1.0 release criteria and versioning policy
+
+**Exit criterion:** a user on a clean Arch install can install Justice from the AUR, open the tutorial, and export a track.
+
+## Cross-cutting work
+
+These continue across milestones:
+
+- Performance benchmarks and regression tracking
+- Fuzzing the project parser and edit commands
+- Accessibility and keyboard navigation
+- Theme and UI polish
+- Documentation and example projects
+- Packaging and CI hardening
