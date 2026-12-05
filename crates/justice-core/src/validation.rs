@@ -1,0 +1,731 @@
+//! Project validation.
+//!
+//! Validation is the boundary between untrusted data (files, UI input, future plugins) and the
+//! engine. The engine may assume that a project passed validation. Errors are precise so the UI
+//! can point at the offending track, clip or note.
+
+use crate::ids::{ClipId, NoteId, TrackId};
+use crate::model::{
+    AudioClip, Clip, EnvelopeSettings, FilterSettings, Instrument, MidiClip, OscillatorSettings,
+    Project, Track, TrackKind,
+};
+use crate::time::SampleRate;
+use std::collections::HashSet;
+use std::path::{Component, Path};
+use thiserror::Error;
+
+/// Errors produced when validating a project.
+#[derive(Clone, Debug, PartialEq, Error)]
+pub enum ValidationError {
+    /// The project name is empty or only whitespace.
+    #[error("project name must not be empty")]
+    EmptyProjectName,
+    /// The project name contains a path separator or control character.
+    #[error("project name contains an invalid character: {0:?}")]
+    InvalidProjectName(String),
+    /// The master volume is not finite or outside the supported range.
+    #[error("master volume {0} dB is outside the supported range -96..=24")]
+    MasterVolumeOutOfRange(f32),
+    /// The ID allocator would collide with existing IDs.
+    #[error("next_id {next_id} must be greater than the largest allocated id {max_id}")]
+    NextIdTooSmall {
+        /// Allocator value.
+        next_id: u64,
+        /// Largest ID found in the project.
+        max_id: u64,
+    },
+    /// The ID allocator is zero.
+    #[error("next_id must be at least 1")]
+    InvalidNextId,
+    /// A track ID appears more than once.
+    #[error("duplicate track id {0}")]
+    DuplicateTrackId(TrackId),
+    /// A clip ID appears more than once.
+    #[error("duplicate clip id {0}")]
+    DuplicateClipId(ClipId),
+    /// A note ID appears more than once.
+    #[error("duplicate note id {0}")]
+    DuplicateNoteId(NoteId),
+    /// A track name is empty.
+    #[error("track {0} has an empty name")]
+    EmptyTrackName(TrackId),
+    /// A track parameter is outside its range.
+    #[error("track {track}: {parameter} = {value} is out of range")]
+    InvalidTrackParameter {
+        /// Track containing the parameter.
+        track: TrackId,
+        /// Parameter name.
+        parameter: &'static str,
+        /// Invalid value.
+        value: f32,
+    },
+    /// An instrument track has no instrument.
+    #[error("instrument track {0} has no instrument")]
+    MissingInstrument(TrackId),
+    /// A non-instrument track has an instrument.
+    #[error("non-instrument track {0} must not have an instrument")]
+    UnexpectedInstrument(TrackId),
+    /// An instrument parameter is outside its range.
+    #[error("track {track}: instrument parameter {parameter} = {value} is out of range")]
+    InvalidInstrumentParameter {
+        /// Track containing the instrument.
+        track: TrackId,
+        /// Parameter name.
+        parameter: &'static str,
+        /// Invalid value.
+        value: f32,
+    },
+    /// A clip name is empty.
+    #[error("clip {0} has an empty name")]
+    EmptyClipName(ClipId),
+    /// A clip has zero length.
+    #[error("clip {0} has zero length")]
+    ZeroLengthClip(ClipId),
+    /// A note pitch is outside 0..=127.
+    #[error("note {note}: pitch {pitch} is outside 0..=127")]
+    NotePitchOutOfRange {
+        /// Note identifier.
+        note: NoteId,
+        /// Invalid pitch.
+        pitch: u8,
+    },
+    /// A note velocity is outside 1..=127.
+    #[error("note {note}: velocity {velocity} is outside 1..=127")]
+    NoteVelocityOutOfRange {
+        /// Note identifier.
+        note: NoteId,
+        /// Invalid velocity.
+        velocity: u8,
+    },
+    /// A note has zero duration.
+    #[error("note {0} has zero duration")]
+    ZeroLengthNote(NoteId),
+    /// A note extends beyond its clip.
+    #[error("note {note} extends beyond clip {clip}")]
+    NoteOutsideClip {
+        /// Note identifier.
+        note: NoteId,
+        /// Clip identifier.
+        clip: ClipId,
+    },
+    /// An audio clip has an empty source path.
+    #[error("audio clip {0} has an empty source path")]
+    EmptyAudioSource(ClipId),
+    /// An audio clip source is absolute or uses backslashes.
+    #[error("audio clip {0} source must be a relative path using '/' separators")]
+    AudioSourceNotRelative(ClipId),
+    /// An audio clip source escapes the project directory.
+    #[error("audio clip {0} source escapes the project directory")]
+    AudioSourceEscapesProject(ClipId),
+    /// An audio clip source is outside `samples/` or `renders/`.
+    #[error("audio clip {0} source must be inside samples/ or renders/")]
+    AudioSourceOutsideAssetFolders(ClipId),
+    /// An audio clip gain is outside the supported range.
+    #[error("audio clip {clip}: gain {gain_db} dB is outside -96..=24")]
+    AudioGainOutOfRange {
+        /// Clip identifier.
+        clip: ClipId,
+        /// Invalid gain.
+        gain_db: f32,
+    },
+    /// An audio clip fade is negative or not finite.
+    #[error("audio clip {clip}: fade {fade_ms} ms is invalid")]
+    AudioFadeOutOfRange {
+        /// Clip identifier.
+        clip: ClipId,
+        /// Invalid fade time.
+        fade_ms: f32,
+    },
+}
+
+impl Project {
+    /// Validates the project and returns the first error found.
+    ///
+    /// The order of checks is stable: project-level fields, then tracks, then clips and notes.
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        validate_project(self)
+    }
+}
+
+/// Validates a project.
+pub fn validate_project(project: &Project) -> Result<(), ValidationError> {
+    validate_project_name(&project.name)?;
+    validate_master(project)?;
+
+    if project.next_id == 0 {
+        return Err(ValidationError::InvalidNextId);
+    }
+
+    let mut track_ids = HashSet::new();
+    let mut clip_ids = HashSet::new();
+    let mut note_ids = HashSet::new();
+    let mut max_id = 0_u64;
+
+    for track in &project.tracks {
+        if !track_ids.insert(track.id) {
+            return Err(ValidationError::DuplicateTrackId(track.id));
+        }
+        max_id = max_id.max(track.id.get());
+        validate_track(track, project.sample_rate)?;
+
+        for clip in &track.clips {
+            if !clip_ids.insert(clip.id()) {
+                return Err(ValidationError::DuplicateClipId(clip.id()));
+            }
+            max_id = max_id.max(clip.id().get());
+
+            match clip {
+                Clip::Midi(clip) => {
+                    validate_midi_clip(clip, &mut note_ids, &mut max_id)?;
+                }
+                Clip::Audio(clip) => validate_audio_clip(clip)?,
+            }
+        }
+    }
+
+    if project.next_id <= max_id {
+        return Err(ValidationError::NextIdTooSmall {
+            next_id: project.next_id,
+            max_id,
+        });
+    }
+
+    Ok(())
+}
+
+fn validate_project_name(name: &str) -> Result<(), ValidationError> {
+    if name.trim().is_empty() {
+        return Err(ValidationError::EmptyProjectName);
+    }
+    if name == "." || name == ".." || name.starts_with('.') {
+        return Err(ValidationError::InvalidProjectName(name.to_owned()));
+    }
+    if name
+        .chars()
+        .any(|c| c == '/' || c == '\\' || c.is_control())
+    {
+        return Err(ValidationError::InvalidProjectName(name.to_owned()));
+    }
+    Ok(())
+}
+
+fn validate_master(project: &Project) -> Result<(), ValidationError> {
+    let volume = project.master.volume_db;
+    if !volume.is_finite() || !(-96.0..=24.0).contains(&volume) {
+        return Err(ValidationError::MasterVolumeOutOfRange(volume));
+    }
+    Ok(())
+}
+
+fn validate_track(track: &Track, sample_rate: SampleRate) -> Result<(), ValidationError> {
+    if track.name.trim().is_empty() {
+        return Err(ValidationError::EmptyTrackName(track.id));
+    }
+    if !track.volume_db.is_finite() || !(-96.0..=24.0).contains(&track.volume_db) {
+        return Err(ValidationError::InvalidTrackParameter {
+            track: track.id,
+            parameter: "volume_db",
+            value: track.volume_db,
+        });
+    }
+    if !track.pan.is_finite() || !(-1.0..=1.0).contains(&track.pan) {
+        return Err(ValidationError::InvalidTrackParameter {
+            track: track.id,
+            parameter: "pan",
+            value: track.pan,
+        });
+    }
+
+    match (track.kind, &track.instrument) {
+        (TrackKind::Instrument, None) => return Err(ValidationError::MissingInstrument(track.id)),
+        (TrackKind::Instrument, Some(instrument)) => {
+            validate_instrument(track.id, instrument, sample_rate)?;
+        }
+        (TrackKind::Audio | TrackKind::Bus, Some(_)) => {
+            return Err(ValidationError::UnexpectedInstrument(track.id));
+        }
+        (TrackKind::Audio | TrackKind::Bus, None) => {}
+    }
+
+    Ok(())
+}
+
+fn validate_instrument(
+    track: TrackId,
+    instrument: &Instrument,
+    sample_rate: SampleRate,
+) -> Result<(), ValidationError> {
+    match instrument {
+        Instrument::Subtractive(settings) => {
+            validate_oscillator(track, &settings.oscillator)?;
+            validate_filter(track, &settings.filter, sample_rate)?;
+            validate_envelope(track, "amp_envelope", &settings.amp_envelope)?;
+            validate_envelope(track, "filter_envelope", &settings.filter_envelope)?;
+            validate_instrument_value(track, "gain_db", f64::from(settings.gain_db), -60.0, 12.0)?;
+            if !(1..=64).contains(&settings.polyphony) {
+                return Err(ValidationError::InvalidInstrumentParameter {
+                    track,
+                    parameter: "polyphony",
+                    value: f32::from(settings.polyphony),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_oscillator(
+    track: TrackId,
+    oscillator: &OscillatorSettings,
+) -> Result<(), ValidationError> {
+    if !(-4..=4).contains(&oscillator.octave) {
+        return Err(ValidationError::InvalidInstrumentParameter {
+            track,
+            parameter: "oscillator.octave",
+            value: f32::from(oscillator.octave),
+        });
+    }
+    validate_instrument_value(
+        track,
+        "oscillator.detune_cents",
+        f64::from(oscillator.detune_cents),
+        -100.0,
+        100.0,
+    )?;
+    validate_instrument_value(
+        track,
+        "oscillator.pulse_width",
+        f64::from(oscillator.pulse_width),
+        0.05,
+        0.95,
+    )
+}
+
+fn validate_filter(
+    track: TrackId,
+    filter: &FilterSettings,
+    sample_rate: SampleRate,
+) -> Result<(), ValidationError> {
+    let max_cutoff = sample_rate.nyquist().min(20_000.0);
+    validate_instrument_value(
+        track,
+        "filter.cutoff_hz",
+        f64::from(filter.cutoff_hz),
+        20.0,
+        max_cutoff,
+    )?;
+    validate_instrument_value(
+        track,
+        "filter.resonance",
+        f64::from(filter.resonance),
+        0.1,
+        10.0,
+    )?;
+    validate_instrument_value(
+        track,
+        "filter.env_amount",
+        f64::from(filter.env_amount),
+        -1.0,
+        1.0,
+    )
+}
+
+fn validate_envelope(
+    track: TrackId,
+    name: &'static str,
+    envelope: &EnvelopeSettings,
+) -> Result<(), ValidationError> {
+    validate_instrument_value(
+        track,
+        match name {
+            "amp_envelope" => "amp_envelope.attack_ms",
+            _ => "filter_envelope.attack_ms",
+        },
+        f64::from(envelope.attack_ms),
+        0.0,
+        60_000.0,
+    )?;
+    validate_instrument_value(
+        track,
+        match name {
+            "amp_envelope" => "amp_envelope.decay_ms",
+            _ => "filter_envelope.decay_ms",
+        },
+        f64::from(envelope.decay_ms),
+        0.0,
+        60_000.0,
+    )?;
+    validate_instrument_value(
+        track,
+        match name {
+            "amp_envelope" => "amp_envelope.sustain",
+            _ => "filter_envelope.sustain",
+        },
+        f64::from(envelope.sustain),
+        0.0,
+        1.0,
+    )?;
+    validate_instrument_value(
+        track,
+        match name {
+            "amp_envelope" => "amp_envelope.release_ms",
+            _ => "filter_envelope.release_ms",
+        },
+        f64::from(envelope.release_ms),
+        0.0,
+        60_000.0,
+    )
+}
+
+fn validate_instrument_value(
+    track: TrackId,
+    parameter: &'static str,
+    value: f64,
+    min: f64,
+    max: f64,
+) -> Result<(), ValidationError> {
+    if !value.is_finite() || !(min..=max).contains(&value) {
+        return Err(ValidationError::InvalidInstrumentParameter {
+            track,
+            parameter,
+            value: value as f32,
+        });
+    }
+    Ok(())
+}
+
+fn validate_midi_clip(
+    clip: &MidiClip,
+    note_ids: &mut HashSet<NoteId>,
+    max_id: &mut u64,
+) -> Result<(), ValidationError> {
+    validate_clip_header(clip.id, &clip.name, clip.length_ticks)?;
+
+    for note in &clip.notes {
+        if !note_ids.insert(note.id) {
+            return Err(ValidationError::DuplicateNoteId(note.id));
+        }
+        *max_id = (*max_id).max(note.id.get());
+
+        if note.pitch > 127 {
+            return Err(ValidationError::NotePitchOutOfRange {
+                note: note.id,
+                pitch: note.pitch,
+            });
+        }
+        if note.velocity == 0 || note.velocity > 127 {
+            return Err(ValidationError::NoteVelocityOutOfRange {
+                note: note.id,
+                velocity: note.velocity,
+            });
+        }
+        if note.duration_ticks == 0 {
+            return Err(ValidationError::ZeroLengthNote(note.id));
+        }
+        if note.start_tick.saturating_add(note.duration_ticks) > clip.length_ticks {
+            return Err(ValidationError::NoteOutsideClip {
+                note: note.id,
+                clip: clip.id,
+            });
+        }
+    }
+
+    Ok(())
+}
+
+fn validate_audio_clip(clip: &AudioClip) -> Result<(), ValidationError> {
+    validate_clip_header(clip.id, &clip.name, clip.length_ticks)?;
+    validate_audio_source(clip)?;
+    if !clip.gain_db.is_finite() || !(-96.0..=24.0).contains(&clip.gain_db) {
+        return Err(ValidationError::AudioGainOutOfRange {
+            clip: clip.id,
+            gain_db: clip.gain_db,
+        });
+    }
+    for fade in [clip.fade_in_ms, clip.fade_out_ms] {
+        if !fade.is_finite() || fade < 0.0 {
+            return Err(ValidationError::AudioFadeOutOfRange {
+                clip: clip.id,
+                fade_ms: fade,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn validate_clip_header(id: ClipId, name: &str, length_ticks: u64) -> Result<(), ValidationError> {
+    if name.trim().is_empty() {
+        return Err(ValidationError::EmptyClipName(id));
+    }
+    if length_ticks == 0 {
+        return Err(ValidationError::ZeroLengthClip(id));
+    }
+    Ok(())
+}
+
+fn validate_audio_source(clip: &AudioClip) -> Result<(), ValidationError> {
+    if clip.source.trim().is_empty() {
+        return Err(ValidationError::EmptyAudioSource(clip.id));
+    }
+    if clip.source.contains('\\') || clip.source.contains('\0') {
+        return Err(ValidationError::AudioSourceNotRelative(clip.id));
+    }
+
+    let path = Path::new(&clip.source);
+    if path.is_absolute() {
+        return Err(ValidationError::AudioSourceNotRelative(clip.id));
+    }
+
+    let mut components = path.components();
+    let first = components.next();
+    let first_is_asset_folder = matches!(
+        first,
+        Some(Component::Normal(folder)) if folder == "samples" || folder == "renders"
+    );
+    if !first_is_asset_folder {
+        return Err(ValidationError::AudioSourceOutsideAssetFolders(clip.id));
+    }
+
+    for component in components {
+        if !matches!(component, Component::Normal(_)) {
+            return Err(ValidationError::AudioSourceEscapesProject(clip.id));
+        }
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ids::TrackId;
+    use crate::model::{
+        Clip, EnvelopeSettings, FilterKind, MidiClip, Note, OscillatorSettings,
+        SubtractiveSettings, Waveform,
+    };
+    use crate::time::Tempo;
+
+    fn base_project() -> Project {
+        Project::new(
+            "Validation",
+            SampleRate::new(48_000).expect("sample rate"),
+            Tempo::new(120.0).expect("tempo"),
+        )
+    }
+
+    fn valid_instrument_track() -> Track {
+        let mut track = Track::instrument(
+            TrackId::new(1),
+            "Lead",
+            Instrument::Subtractive(SubtractiveSettings::default()),
+        );
+        track
+            .clips
+            .push(Clip::Midi(MidiClip::new(ClipId::new(2), "Clip", 0, 3_840)));
+        track
+    }
+
+    #[test]
+    fn valid_project_passes() {
+        let mut project = base_project();
+        project.tracks.push(valid_instrument_track());
+        project.next_id = 3;
+        project.validate().expect("valid project");
+    }
+
+    #[test]
+    fn empty_name_is_rejected() {
+        let mut project = base_project();
+        project.name = "   ".into();
+        assert_eq!(project.validate(), Err(ValidationError::EmptyProjectName));
+    }
+
+    #[test]
+    fn path_separator_in_name_is_rejected() {
+        let mut project = base_project();
+        project.name = "a/b".into();
+        assert!(matches!(
+            project.validate(),
+            Err(ValidationError::InvalidProjectName(_))
+        ));
+    }
+
+    #[test]
+    fn duplicate_track_id_is_rejected() {
+        let mut project = base_project();
+        project.tracks.push(valid_instrument_track());
+        project.tracks.push(valid_instrument_track());
+        project.next_id = 3;
+        assert_eq!(
+            project.validate(),
+            Err(ValidationError::DuplicateTrackId(TrackId::new(1)))
+        );
+    }
+
+    #[test]
+    fn missing_instrument_is_rejected() {
+        let mut project = base_project();
+        let mut track = Track::new(TrackId::new(1), "Empty", TrackKind::Instrument);
+        track
+            .clips
+            .push(Clip::Midi(MidiClip::new(ClipId::new(2), "Clip", 0, 3_840)));
+        project.tracks.push(track);
+        project.next_id = 3;
+        assert_eq!(
+            project.validate(),
+            Err(ValidationError::MissingInstrument(TrackId::new(1)))
+        );
+    }
+
+    #[test]
+    fn note_outside_clip_is_rejected() {
+        let mut project = base_project();
+        let mut track = valid_instrument_track();
+        if let Some(Clip::Midi(clip)) = track.clips.first_mut() {
+            clip.notes
+                .push(Note::new(NoteId::new(3), 69, 100, 3_800, 100));
+        }
+        project.tracks.push(track);
+        project.next_id = 4;
+        assert_eq!(
+            project.validate(),
+            Err(ValidationError::NoteOutsideClip {
+                note: NoteId::new(3),
+                clip: ClipId::new(2),
+            })
+        );
+    }
+
+    #[test]
+    fn invalid_pitch_is_rejected() {
+        let mut project = base_project();
+        let mut track = valid_instrument_track();
+        if let Some(Clip::Midi(clip)) = track.clips.first_mut() {
+            clip.notes.push(Note::new(NoteId::new(3), 200, 100, 0, 100));
+        }
+        project.tracks.push(track);
+        project.next_id = 4;
+        assert_eq!(
+            project.validate(),
+            Err(ValidationError::NotePitchOutOfRange {
+                note: NoteId::new(3),
+                pitch: 200,
+            })
+        );
+    }
+
+    #[test]
+    fn next_id_must_cover_existing_ids() {
+        let mut project = base_project();
+        project.tracks.push(valid_instrument_track());
+        project.next_id = 2;
+        assert_eq!(
+            project.validate(),
+            Err(ValidationError::NextIdTooSmall {
+                next_id: 2,
+                max_id: 2,
+            })
+        );
+    }
+
+    #[test]
+    fn audio_source_traversal_is_rejected() {
+        let mut project = base_project();
+        let mut track = Track::new(TrackId::new(1), "Audio", TrackKind::Audio);
+        track.clips.push(Clip::Audio(AudioClip {
+            id: ClipId::new(2),
+            name: "Bad".into(),
+            start_tick: 0,
+            length_ticks: 3_840,
+            source: "samples/../../etc/passwd".into(),
+            offset_frames: 0,
+            gain_db: 0.0,
+            fade_in_ms: 0.0,
+            fade_out_ms: 0.0,
+        }));
+        project.tracks.push(track);
+        project.next_id = 3;
+        assert_eq!(
+            project.validate(),
+            Err(ValidationError::AudioSourceEscapesProject(ClipId::new(2)))
+        );
+    }
+
+    #[test]
+    fn audio_source_outside_asset_folders_is_rejected() {
+        let mut project = base_project();
+        let mut track = Track::new(TrackId::new(1), "Audio", TrackKind::Audio);
+        track.clips.push(Clip::Audio(AudioClip {
+            id: ClipId::new(2),
+            name: "Bad".into(),
+            start_tick: 0,
+            length_ticks: 3_840,
+            source: "other/file.wav".into(),
+            offset_frames: 0,
+            gain_db: 0.0,
+            fade_in_ms: 0.0,
+            fade_out_ms: 0.0,
+        }));
+        project.tracks.push(track);
+        project.next_id = 3;
+        assert_eq!(
+            project.validate(),
+            Err(ValidationError::AudioSourceOutsideAssetFolders(
+                ClipId::new(2)
+            ))
+        );
+    }
+
+    #[test]
+    fn envelope_and_filter_ranges_are_checked() {
+        let mut project = base_project();
+        let settings = SubtractiveSettings {
+            amp_envelope: EnvelopeSettings {
+                attack_ms: -1.0,
+                ..EnvelopeSettings::default()
+            },
+            ..SubtractiveSettings::default()
+        };
+        let mut track =
+            Track::instrument(TrackId::new(1), "Lead", Instrument::Subtractive(settings));
+        track
+            .clips
+            .push(Clip::Midi(MidiClip::new(ClipId::new(2), "Clip", 0, 3_840)));
+        project.tracks.push(track);
+        project.next_id = 3;
+        assert!(matches!(
+            project.validate(),
+            Err(ValidationError::InvalidInstrumentParameter { .. })
+        ));
+
+        let mut project = base_project();
+        let settings = SubtractiveSettings {
+            filter: FilterSettings {
+                kind: FilterKind::LowPass,
+                cutoff_hz: 30_000.0,
+                ..FilterSettings::default()
+            },
+            ..SubtractiveSettings::default()
+        };
+        let mut track =
+            Track::instrument(TrackId::new(1), "Lead", Instrument::Subtractive(settings));
+        track
+            .clips
+            .push(Clip::Midi(MidiClip::new(ClipId::new(2), "Clip", 0, 3_840)));
+        project.tracks.push(track);
+        project.next_id = 3;
+        assert!(matches!(
+            project.validate(),
+            Err(ValidationError::InvalidInstrumentParameter { .. })
+        ));
+    }
+
+    #[test]
+    fn oscillator_defaults_are_valid() {
+        let oscillator = OscillatorSettings {
+            waveform: Waveform::Sine,
+            ..OscillatorSettings::default()
+        };
+        assert!(validate_oscillator(TrackId::new(1), &oscillator).is_ok());
+    }
+}

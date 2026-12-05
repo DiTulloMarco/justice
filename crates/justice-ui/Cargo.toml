@@ -1,0 +1,17 @@
+[package]
+name = "justice-ui"
+description = "GPUI interface for Justice"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+justice-core.workspace = true
+justice-project.workspace = true
+gpui.workspace = true

@@ -1,0 +1,615 @@
+//! The serializable project model.
+//!
+//! The model is intentionally plain data: no audio state, no UI state, no file handles.
+//! It is validated by [`crate::validation`] before it reaches the engine or is written to disk.
+
+use crate::ids::{ClipId, DeviceId, EffectId, NoteId, TrackId};
+use crate::time::{SampleRate, TICKS_PER_QUARTER, Tempo, TimeSignature, ticks_to_frames};
+use serde::{Deserialize, Serialize};
+
+/// The kind of content a track carries.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackKind {
+    /// A track with a built-in or hosted instrument.
+    #[default]
+    Instrument,
+    /// A track that plays audio clips.
+    Audio,
+    /// A track that receives audio from other tracks.
+    Bus,
+}
+
+/// The waveform produced by an oscillator.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Waveform {
+    /// Sine wave.
+    Sine,
+    /// Sawtooth wave with polyBLEP anti-aliasing.
+    #[default]
+    Saw,
+    /// Square wave with polyBLEP anti-aliasing.
+    Square,
+    /// Triangle wave.
+    Triangle,
+}
+
+/// The response of a filter.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterKind {
+    /// Low-pass.
+    #[default]
+    LowPass,
+    /// Band-pass.
+    BandPass,
+    /// High-pass.
+    HighPass,
+}
+
+/// ADSR envelope settings in milliseconds and normalized sustain.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnvelopeSettings {
+    /// Attack time in milliseconds.
+    pub attack_ms: f32,
+    /// Decay time in milliseconds.
+    pub decay_ms: f32,
+    /// Sustain level, 0.0..=1.0.
+    pub sustain: f32,
+    /// Release time in milliseconds.
+    pub release_ms: f32,
+}
+
+impl Default for EnvelopeSettings {
+    fn default() -> Self {
+        Self {
+            attack_ms: 5.0,
+            decay_ms: 180.0,
+            sustain: 0.7,
+            release_ms: 250.0,
+        }
+    }
+}
+
+/// Oscillator settings for the built-in subtractive synth.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OscillatorSettings {
+    /// Waveform.
+    pub waveform: Waveform,
+    /// Octave transpose, -4..=4.
+    pub octave: i8,
+    /// Detune in cents, -100..=100.
+    pub detune_cents: f32,
+    /// Pulse width for the square wave, 0.05..=0.95.
+    pub pulse_width: f32,
+}
+
+impl Default for OscillatorSettings {
+    fn default() -> Self {
+        Self {
+            waveform: Waveform::Saw,
+            octave: 0,
+            detune_cents: 0.0,
+            pulse_width: 0.5,
+        }
+    }
+}
+
+/// Filter settings for the built-in subtractive synth.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FilterSettings {
+    /// Filter response.
+    pub kind: FilterKind,
+    /// Cutoff frequency in hertz.
+    pub cutoff_hz: f32,
+    /// Resonance, 0.1..=10.0.
+    pub resonance: f32,
+    /// Filter-envelope amount, -1.0..=1.0.
+    pub env_amount: f32,
+}
+
+impl Default for FilterSettings {
+    fn default() -> Self {
+        Self {
+            kind: FilterKind::LowPass,
+            cutoff_hz: 1_800.0,
+            resonance: 0.2,
+            env_amount: 0.35,
+        }
+    }
+}
+
+/// Parameters of the built-in subtractive synthesizer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubtractiveSettings {
+    /// Oscillator.
+    pub oscillator: OscillatorSettings,
+    /// Filter.
+    pub filter: FilterSettings,
+    /// Amplitude envelope.
+    pub amp_envelope: EnvelopeSettings,
+    /// Filter envelope.
+    pub filter_envelope: EnvelopeSettings,
+    /// Output gain in decibels.
+    pub gain_db: f32,
+    /// Maximum number of simultaneous voices, 1..=64.
+    pub polyphony: u8,
+}
+
+impl Default for SubtractiveSettings {
+    fn default() -> Self {
+        Self {
+            oscillator: OscillatorSettings::default(),
+            filter: FilterSettings::default(),
+            amp_envelope: EnvelopeSettings::default(),
+            filter_envelope: EnvelopeSettings {
+                attack_ms: 5.0,
+                decay_ms: 250.0,
+                sustain: 0.2,
+                release_ms: 300.0,
+            },
+            gain_db: -6.0,
+            polyphony: 16,
+        }
+    }
+}
+
+/// A built-in or hosted instrument.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Instrument {
+    /// The built-in subtractive synthesizer.
+    Subtractive(SubtractiveSettings),
+}
+
+impl Default for Instrument {
+    fn default() -> Self {
+        Self::Subtractive(SubtractiveSettings::default())
+    }
+}
+
+/// A MIDI note inside a clip. Times are relative to the clip start.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Note {
+    /// Unique note identifier.
+    pub id: NoteId,
+    /// MIDI pitch, 0..=127.
+    pub pitch: u8,
+    /// MIDI velocity, 1..=127.
+    pub velocity: u8,
+    /// Start in ticks, relative to the clip.
+    pub start_tick: u64,
+    /// Duration in ticks.
+    pub duration_ticks: u64,
+}
+
+impl Note {
+    /// Creates a note.
+    #[must_use]
+    pub const fn new(
+        id: NoteId,
+        pitch: u8,
+        velocity: u8,
+        start_tick: u64,
+        duration_ticks: u64,
+    ) -> Self {
+        Self {
+            id,
+            pitch,
+            velocity,
+            start_tick,
+            duration_ticks,
+        }
+    }
+}
+
+/// A MIDI clip in the arrangement.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MidiClip {
+    /// Unique clip identifier.
+    pub id: ClipId,
+    /// Display name.
+    pub name: String,
+    /// Start in the arrangement, in ticks.
+    pub start_tick: u64,
+    /// Length in ticks.
+    pub length_ticks: u64,
+    /// Notes, relative to the clip start.
+    pub notes: Vec<Note>,
+}
+
+impl MidiClip {
+    /// Creates an empty MIDI clip.
+    #[must_use]
+    pub fn new(id: ClipId, name: impl Into<String>, start_tick: u64, length_ticks: u64) -> Self {
+        Self {
+            id,
+            name: name.into(),
+            start_tick,
+            length_ticks,
+            notes: Vec::new(),
+        }
+    }
+}
+
+/// An audio clip in the arrangement.
+///
+/// Audio clips are reserved in the schema but not rendered in the first vertical slice.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AudioClip {
+    /// Unique clip identifier.
+    pub id: ClipId,
+    /// Display name.
+    pub name: String,
+    /// Start in the arrangement, in ticks.
+    pub start_tick: u64,
+    /// Length in ticks.
+    pub length_ticks: u64,
+    /// Relative path to the audio file, inside the project directory.
+    pub source: String,
+    /// Offset into the source file, in frames.
+    pub offset_frames: u64,
+    /// Clip gain in decibels.
+    pub gain_db: f32,
+    /// Fade-in time in milliseconds.
+    pub fade_in_ms: f32,
+    /// Fade-out time in milliseconds.
+    pub fade_out_ms: f32,
+}
+
+/// A clip in the arrangement.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Clip {
+    /// A MIDI clip.
+    Midi(MidiClip),
+    /// An audio clip.
+    Audio(AudioClip),
+}
+
+impl Clip {
+    /// Returns the clip identifier.
+    #[must_use]
+    pub const fn id(&self) -> ClipId {
+        match self {
+            Self::Midi(clip) => clip.id,
+            Self::Audio(clip) => clip.id,
+        }
+    }
+
+    /// Returns the display name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Midi(clip) => &clip.name,
+            Self::Audio(clip) => &clip.name,
+        }
+    }
+
+    /// Returns the start position in ticks.
+    #[must_use]
+    pub const fn start_tick(&self) -> u64 {
+        match self {
+            Self::Midi(clip) => clip.start_tick,
+            Self::Audio(clip) => clip.start_tick,
+        }
+    }
+
+    /// Returns the length in ticks.
+    #[must_use]
+    pub const fn length_ticks(&self) -> u64 {
+        match self {
+            Self::Midi(clip) => clip.length_ticks,
+            Self::Audio(clip) => clip.length_ticks,
+        }
+    }
+
+    /// Returns the end position in ticks.
+    #[must_use]
+    pub fn end_tick(&self) -> u64 {
+        self.start_tick().saturating_add(self.length_ticks())
+    }
+
+    /// Returns the notes if this is a MIDI clip.
+    #[must_use]
+    pub fn notes(&self) -> Option<&[Note]> {
+        match self {
+            Self::Midi(clip) => Some(&clip.notes),
+            Self::Audio(_) => None,
+        }
+    }
+}
+
+/// A track in the arrangement.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Track {
+    /// Unique track identifier.
+    pub id: TrackId,
+    /// Display name.
+    pub name: String,
+    /// Track kind.
+    pub kind: TrackKind,
+    /// Muted flag.
+    pub mute: bool,
+    /// Solo flag.
+    pub solo: bool,
+    /// Volume in decibels, -96..=24.
+    pub volume_db: f32,
+    /// Pan, -1.0 (left)..=1.0 (right).
+    pub pan: f32,
+    /// Instrument, present for instrument tracks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instrument: Option<Instrument>,
+    /// Clips in the arrangement.
+    #[serde(default)]
+    pub clips: Vec<Clip>,
+}
+
+impl Track {
+    /// Creates an empty track.
+    #[must_use]
+    pub fn new(id: TrackId, name: impl Into<String>, kind: TrackKind) -> Self {
+        Self {
+            id,
+            name: name.into(),
+            kind,
+            mute: false,
+            solo: false,
+            volume_db: 0.0,
+            pan: 0.0,
+            instrument: None,
+            clips: Vec::new(),
+        }
+    }
+
+    /// Creates an instrument track with the given instrument.
+    #[must_use]
+    pub fn instrument(id: TrackId, name: impl Into<String>, instrument: Instrument) -> Self {
+        let mut track = Self::new(id, name, TrackKind::Instrument);
+        track.instrument = Some(instrument);
+        track
+    }
+
+    /// Returns the track's MIDI clips.
+    pub fn midi_clips(&self) -> impl Iterator<Item = &MidiClip> + '_ {
+        self.clips.iter().filter_map(|clip| match clip {
+            Clip::Midi(clip) => Some(clip),
+            Clip::Audio(_) => None,
+        })
+    }
+}
+
+/// Master bus settings.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Master {
+    /// Master volume in decibels, -96..=24.
+    pub volume_db: f32,
+    /// Whether the master limiter is enabled.
+    pub limiter_enabled: bool,
+}
+
+impl Default for Master {
+    fn default() -> Self {
+        Self {
+            volume_db: -3.0,
+            limiter_enabled: true,
+        }
+    }
+}
+
+/// A Justice project.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Project {
+    /// Project name. Used for display and for the initial document file name.
+    pub name: String,
+    /// Project sample rate.
+    pub sample_rate: SampleRate,
+    /// Global tempo.
+    pub tempo: Tempo,
+    /// Global time signature.
+    #[serde(default)]
+    pub time_signature: TimeSignature,
+    /// Master bus.
+    #[serde(default)]
+    pub master: Master,
+    /// Next ID to allocate. IDs are unique within the project.
+    #[serde(default = "default_next_id")]
+    pub next_id: u64,
+    /// Tracks, in display order.
+    #[serde(default)]
+    pub tracks: Vec<Track>,
+}
+
+const fn default_next_id() -> u64 {
+    1
+}
+
+impl Project {
+    /// Creates an empty project.
+    #[must_use]
+    pub fn new(name: impl Into<String>, sample_rate: SampleRate, tempo: Tempo) -> Self {
+        Self {
+            name: name.into(),
+            sample_rate,
+            tempo,
+            time_signature: TimeSignature::default(),
+            master: Master::default(),
+            next_id: 1,
+            tracks: Vec::new(),
+        }
+    }
+
+    /// Allocates a new unique identifier.
+    pub fn alloc_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id = self.next_id.saturating_add(1);
+        id
+    }
+
+    /// Returns the total length of the arrangement in ticks.
+    #[must_use]
+    pub fn duration_ticks(&self) -> u64 {
+        self.tracks
+            .iter()
+            .flat_map(|track| track.clips.iter())
+            .map(Clip::end_tick)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Returns the total length of the arrangement in seconds.
+    #[must_use]
+    pub fn duration_seconds(&self) -> f64 {
+        let frames = ticks_to_frames(self.duration_ticks(), self.sample_rate, self.tempo);
+        frames as f64 / self.sample_rate.as_f64()
+    }
+
+    /// Returns the number of clips in the project.
+    #[must_use]
+    pub fn clip_count(&self) -> usize {
+        self.tracks.iter().map(|track| track.clips.len()).sum()
+    }
+
+    /// Returns the number of MIDI notes in the project.
+    #[must_use]
+    pub fn note_count(&self) -> usize {
+        self.tracks
+            .iter()
+            .flat_map(|track| track.clips.iter())
+            .filter_map(Clip::notes)
+            .map(<[Note]>::len)
+            .sum()
+    }
+
+    /// Returns a track by ID.
+    #[must_use]
+    pub fn track(&self, id: TrackId) -> Option<&Track> {
+        self.tracks.iter().find(|track| track.id == id)
+    }
+
+    /// Returns a mutable track by ID.
+    #[must_use]
+    pub fn track_mut(&mut self, id: TrackId) -> Option<&mut Track> {
+        self.tracks.iter_mut().find(|track| track.id == id)
+    }
+
+    /// Returns the number of ticks in one bar at the project time signature.
+    #[must_use]
+    pub fn ticks_per_bar(&self) -> u64 {
+        self.time_signature.ticks_per_bar()
+    }
+
+    /// Returns the number of ticks in one beat at the project time signature.
+    #[must_use]
+    pub fn ticks_per_beat(&self) -> u64 {
+        TICKS_PER_QUARTER * 4 / u64::from(self.time_signature.denominator())
+    }
+}
+
+/// A device slot in a track or bus. Reserved for the effect-chain milestone.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceSlot {
+    /// Device identifier.
+    pub id: DeviceId,
+    /// Display name.
+    pub name: String,
+    /// Effect identifier, if this slot hosts an effect.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect: Option<EffectId>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_project() -> Project {
+        let sr = SampleRate::new(48_000).expect("sample rate");
+        let tempo = Tempo::new(124.0).expect("tempo");
+        Project::new("Test", sr, tempo)
+    }
+
+    #[test]
+    fn new_project_defaults() {
+        let project = sample_project();
+        assert_eq!(project.name, "Test");
+        assert_eq!(project.sample_rate.get(), 48_000);
+        assert!((project.tempo.bpm() - 124.0).abs() < f64::EPSILON);
+        assert_eq!(project.time_signature, TimeSignature::default());
+        assert_eq!(project.next_id, 1);
+        assert!(project.tracks.is_empty());
+        assert_eq!(project.duration_ticks(), 0);
+        assert_eq!(project.note_count(), 0);
+    }
+
+    #[test]
+    fn ids_are_allocated_sequentially() {
+        let mut project = sample_project();
+        assert_eq!(project.alloc_id(), 1);
+        assert_eq!(project.alloc_id(), 2);
+        assert_eq!(project.next_id, 3);
+    }
+
+    #[test]
+    fn duration_and_counts() {
+        let mut project = sample_project();
+        let mut track = Track::instrument(
+            TrackId::new(1),
+            "Lead",
+            Instrument::Subtractive(SubtractiveSettings::default()),
+        );
+        let mut clip = MidiClip::new(ClipId::new(2), "Clip", 960, 3_840);
+        clip.notes.push(Note::new(NoteId::new(3), 69, 100, 0, 480));
+        clip.notes
+            .push(Note::new(NoteId::new(4), 72, 100, 480, 480));
+        track.clips.push(Clip::Midi(clip));
+        project.tracks.push(track);
+
+        assert_eq!(project.duration_ticks(), 4_800);
+        assert_eq!(project.clip_count(), 1);
+        assert_eq!(project.note_count(), 2);
+        assert!(project.duration_seconds() > 0.0);
+    }
+
+    #[test]
+    fn instrument_serde_shape() {
+        let instrument = Instrument::Subtractive(SubtractiveSettings::default());
+        let value = serde_json::to_value(&instrument).expect("serialize");
+        assert_eq!(value["type"], "subtractive");
+        assert!(value.get("oscillator").is_some());
+        assert!(value.get("filter").is_some());
+
+        let decoded: Instrument = serde_json::from_value(value).expect("deserialize");
+        assert_eq!(decoded, instrument);
+    }
+
+    #[test]
+    fn clip_serde_shape() {
+        let clip = Clip::Midi(MidiClip::new(ClipId::new(5), "Clip", 0, 3_840));
+        let value = serde_json::to_value(&clip).expect("serialize");
+        assert_eq!(value["type"], "midi");
+        assert_eq!(value["id"], 5);
+
+        let decoded: Clip = serde_json::from_value(value).expect("deserialize");
+        assert_eq!(decoded, clip);
+    }
+
+    #[test]
+    fn project_round_trip() {
+        let project = sample_project();
+        let json = serde_json::to_string_pretty(&project).expect("serialize");
+        let decoded: Project = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(decoded, project);
+    }
+}

@@ -1,0 +1,22 @@
+//! Core types for Justice: identifiers, musical time, the project model and validation.
+//!
+//! This crate is deliberately free of audio, UI and filesystem dependencies so it can be
+//! used by the engine, the project store and the interface without pulling in platform code.
+
+pub mod demo;
+pub mod ids;
+pub mod model;
+pub mod time;
+pub mod validation;
+
+pub use demo::demo_project;
+pub use ids::{ClipId, DeviceId, EffectId, NoteId, SceneId, TrackId};
+pub use model::{
+    AudioClip, Clip, DeviceSlot, EnvelopeSettings, FilterKind, FilterSettings, Instrument, Master,
+    MidiClip, Note, OscillatorSettings, Project, SubtractiveSettings, Track, TrackKind, Waveform,
+};
+pub use time::{
+    DEFAULT_SAMPLE_RATE, SampleRate, TICKS_PER_QUARTER, Tempo, TimeError, TimeSignature,
+    frames_to_seconds, frames_to_ticks, seconds_to_frames, ticks_to_frames,
+};
+pub use validation::ValidationError;
