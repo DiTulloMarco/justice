@@ -1,0 +1,83 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/justice-core",
+    "crates/justice-dsp",
+    "crates/justice-engine",
+    "crates/justice-project",
+    "crates/justice-audio",
+    "crates/justice-midi",
+    "crates/justice-ui",
+    "crates/justice-app",
+    "crates/justice-testkit",
+]
+exclude = ["vendor/xattr"]
+default-members = ["crates/justice-app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/DiTulloMarco/justice"
+homepage = "https://github.com/DiTulloMarco/justice"
+authors = ["Marco Di Tullo"]
+description = "A Linux-first, GPU-accelerated DAW built in Rust and GPUI."
+keywords = ["daw", "audio", "music", "gpui", "rust"]
+categories = ["multimedia::audio"]
+
+[workspace.dependencies]
+justice-core = { path = "crates/justice-core" }
+justice-dsp = { path = "crates/justice-dsp" }
+justice-engine = { path = "crates/justice-engine" }
+justice-project = { path = "crates/justice-project" }
+justice-audio = { path = "crates/justice-audio" }
+justice-midi = { path = "crates/justice-midi" }
+justice-ui = { path = "crates/justice-ui" }
+justice-testkit = { path = "crates/justice-testkit" }
+
+anyhow = "1.0.105"
+assert_cmd = "2.2.2"
+clap = { version = "4.6.10", features = ["derive"] }
+cpal = "0.18.2"
+gpui = "=0.2.2"
+hound = "3.5.1"
+midir = "0.11.2"
+predicates = "3.1.4"
+rtrb = "0.4.1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unused_lifetimes = "warn"
+
+[workspace.lints.clippy]
+all = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = 1
+
+[profile.bench]
+lto = "thin"
+
+# `zed-async-tar` (via GPUI's HTTP client) depends on xattr 0.2.3, which no longer builds against
+# libc >= 0.2.180. This shim exposes the xattr 1.x implementation under the 0.2 package version.
+[patch.crates-io]
+xattr = { path = "vendor/xattr" }

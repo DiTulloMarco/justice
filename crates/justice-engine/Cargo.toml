@@ -1,0 +1,22 @@
+[package]
+name = "justice-engine"
+description = "Real-time scheduling and rendering engine for Justice"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+justice-core.workspace = true
+justice-dsp.workspace = true
+hound.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+justice-testkit.workspace = true
+tempfile.workspace = true

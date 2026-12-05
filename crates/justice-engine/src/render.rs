@@ -1,0 +1,345 @@
+//! Graph rendering: tracks, pan, master gain and limiter.
+//!
+//! The renderer processes fixed 64-frame internal blocks. Events are applied at sample offsets
+//! inside a block, so timing is independent of the device buffer size. The same code path is
+//! used for offline export and, later, live playback.
+
+use crate::error::EngineError;
+use crate::event::{EventKind, ScheduledEvent, build_events};
+use crate::synth::Synth;
+use justice_core::{Instrument, Project, TrackKind};
+use justice_dsp::limiter::SoftLimiter;
+use justice_dsp::math::{db_to_linear, equal_power_pan};
+
+/// Internal processing block size. The device buffer is split into blocks of this size.
+pub const INTERNAL_BLOCK_FRAMES: usize = 64;
+
+/// Statistics collected during a render.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RenderStats {
+    /// Number of frames rendered.
+    pub frames: u64,
+    /// Sample rate in hertz.
+    pub sample_rate: u32,
+    /// Duration in seconds.
+    pub seconds: f64,
+    /// Maximum absolute sample value.
+    pub peak: f32,
+    /// Root-mean-square level across both channels.
+    pub rms: f32,
+    /// Number of non-finite samples replaced with silence.
+    pub nan_samples: u64,
+    /// Number of samples at or above full scale after the limiter.
+    pub clipped_samples: u64,
+}
+
+/// Interleaved stereo audio plus render statistics.
+#[derive(Clone, Debug)]
+pub struct RenderedAudio {
+    /// Interleaved stereo samples (left, right, left, right, ...).
+    pub samples: Vec<f32>,
+    /// Render statistics.
+    pub stats: RenderStats,
+}
+
+struct TrackRenderer {
+    synth: Synth,
+    gain: f32,
+    pan_left: f32,
+    pan_right: f32,
+}
+
+/// A compiled render graph for a project.
+pub struct Renderer {
+    sample_rate: u32,
+    total_frames: u64,
+    tracks: Vec<Option<TrackRenderer>>,
+    events: Vec<ScheduledEvent>,
+    next_event: usize,
+    master_gain: f32,
+    limiter: Option<SoftLimiter>,
+    track_buf: Vec<f32>,
+}
+
+impl Renderer {
+    /// Compiles a project into a renderer for `total_frames` frames.
+    pub fn new(project: &Project, total_frames: u64) -> Result<Self, EngineError> {
+        project.validate()?;
+
+        let any_solo = project.tracks.iter().any(|track| track.solo);
+        let mut tracks = Vec::with_capacity(project.tracks.len());
+
+        for track in &project.tracks {
+            let audible = if any_solo { track.solo } else { !track.mute };
+            let gain = if audible {
+                db_to_linear(track.volume_db)
+            } else {
+                0.0
+            };
+            let (pan_left, pan_right) = equal_power_pan(track.pan);
+
+            let synth = match (&track.kind, &track.instrument) {
+                (TrackKind::Instrument, Some(Instrument::Subtractive(settings))) => {
+                    Some(Synth::new(project.sample_rate.as_f64() as f32, settings))
+                }
+                _ => None,
+            };
+
+            tracks.push(synth.map(|synth| TrackRenderer {
+                synth,
+                gain,
+                pan_left,
+                pan_right,
+            }));
+        }
+
+        let events = build_events(project, total_frames);
+        let limiter = project
+            .master
+            .limiter_enabled
+            .then(|| SoftLimiter::new(0.999));
+
+        Ok(Self {
+            sample_rate: project.sample_rate.get(),
+            total_frames,
+            tracks,
+            events,
+            next_event: 0,
+            master_gain: db_to_linear(project.master.volume_db),
+            limiter,
+            track_buf: vec![0.0; INTERNAL_BLOCK_FRAMES],
+        })
+    }
+
+    /// Returns the number of frames this renderer will produce.
+    #[must_use]
+    pub fn total_frames(&self) -> u64 {
+        self.total_frames
+    }
+
+    /// Renders the complete project.
+    pub fn render(&mut self) -> Result<RenderedAudio, EngineError> {
+        let sample_count = usize::try_from(self.total_frames.saturating_mul(2))
+            .map_err(|_| EngineError::AllocationFailed)?;
+        let mut samples = Vec::new();
+        samples
+            .try_reserve_exact(sample_count)
+            .map_err(|_| EngineError::AllocationFailed)?;
+
+        let mut peak = 0.0_f32;
+        let mut sum_sq = 0.0_f64;
+        let mut nan_samples = 0_u64;
+        let mut clipped_samples = 0_u64;
+
+        let mut block_start = 0_u64;
+        while block_start < self.total_frames {
+            let block_len = ((self.total_frames - block_start) as usize).min(INTERNAL_BLOCK_FRAMES);
+            let block_end = block_start + block_len as u64;
+
+            let mut left = [0.0_f32; INTERNAL_BLOCK_FRAMES];
+            let mut right = [0.0_f32; INTERNAL_BLOCK_FRAMES];
+            let mut cursor = block_start;
+
+            while self.next_event < self.events.len()
+                && self.events[self.next_event].frame < block_end
+            {
+                let event = self.events[self.next_event];
+                let event_frame = event.frame.max(cursor);
+                let offset = (event_frame - block_start) as usize;
+                let segment_start = (cursor - block_start) as usize;
+
+                if offset > segment_start {
+                    self.render_segment(
+                        &mut left[segment_start..offset],
+                        &mut right[segment_start..offset],
+                    );
+                }
+
+                self.apply_event(event);
+                cursor = event_frame;
+                self.next_event += 1;
+            }
+
+            let segment_start = (cursor - block_start) as usize;
+            if segment_start < block_len {
+                self.render_segment(
+                    &mut left[segment_start..block_len],
+                    &mut right[segment_start..block_len],
+                );
+            }
+
+            for index in 0..block_len {
+                let mut l = left[index] * self.master_gain;
+                let mut r = right[index] * self.master_gain;
+
+                if let Some(limiter) = self.limiter.as_mut() {
+                    l = limiter.process(l);
+                    r = limiter.process(r);
+                }
+
+                if !l.is_finite() {
+                    l = 0.0;
+                    nan_samples += 1;
+                }
+                if !r.is_finite() {
+                    r = 0.0;
+                    nan_samples += 1;
+                }
+
+                let abs_l = l.abs();
+                let abs_r = r.abs();
+                peak = peak.max(abs_l).max(abs_r);
+                if abs_l > 1.0 {
+                    clipped_samples += 1;
+                }
+                if abs_r > 1.0 {
+                    clipped_samples += 1;
+                }
+
+                sum_sq += f64::from(l) * f64::from(l) + f64::from(r) * f64::from(r);
+                samples.push(l);
+                samples.push(r);
+            }
+
+            block_start = block_end;
+        }
+
+        let frames = self.total_frames;
+        let rms = if frames > 0 {
+            (sum_sq / (frames as f64 * 2.0)).sqrt() as f32
+        } else {
+            0.0
+        };
+
+        Ok(RenderedAudio {
+            samples,
+            stats: RenderStats {
+                frames,
+                sample_rate: self.sample_rate,
+                seconds: frames as f64 / f64::from(self.sample_rate),
+                peak,
+                rms,
+                nan_samples,
+                clipped_samples,
+            },
+        })
+    }
+
+    fn render_segment(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let frames = left.len().min(right.len()).min(self.track_buf.len());
+        if frames == 0 {
+            return;
+        }
+
+        let Self {
+            tracks, track_buf, ..
+        } = self;
+
+        for track in tracks.iter_mut().flatten() {
+            let buffer = &mut track_buf[..frames];
+            buffer.fill(0.0);
+            track.synth.render_add(buffer);
+
+            for (index, sample) in buffer.iter().enumerate() {
+                left[index] += *sample * track.gain * track.pan_left;
+                right[index] += *sample * track.gain * track.pan_right;
+            }
+        }
+    }
+
+    fn apply_event(&mut self, event: ScheduledEvent) {
+        let Some(slot) = self.tracks.get_mut(event.track_index) else {
+            return;
+        };
+        let Some(track) = slot.as_mut() else {
+            return;
+        };
+
+        match event.kind {
+            EventKind::NoteOn {
+                note_id,
+                pitch,
+                velocity,
+            } => track.synth.note_on(note_id, pitch, velocity),
+            EventKind::NoteOff { note_id, .. } => track.synth.note_off(note_id),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use justice_core::{
+        Clip, ClipId, Instrument, MidiClip, Note, NoteId, Project, SampleRate, SubtractiveSettings,
+        Tempo, Track, TrackId,
+    };
+    use justice_testkit::is_silent;
+
+    fn single_note_project(pan: f32) -> Project {
+        let mut project = Project::new(
+            "Pan",
+            SampleRate::new(48_000).expect("sample rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        let mut track = Track::instrument(
+            TrackId::new(1),
+            "Lead",
+            Instrument::Subtractive(SubtractiveSettings::default()),
+        );
+        track.pan = pan;
+        let mut clip = MidiClip::new(ClipId::new(2), "Clip", 0, 3_840);
+        clip.notes
+            .push(Note::new(NoteId::new(3), 69, 100, 0, 1_920));
+        track.clips.push(Clip::Midi(clip));
+        project.tracks.push(track);
+        project.next_id = 4;
+        project
+    }
+
+    fn deinterleave(samples: &[f32]) -> (Vec<f32>, Vec<f32>) {
+        let left = samples.iter().step_by(2).copied().collect();
+        let right = samples.iter().skip(1).step_by(2).copied().collect();
+        (left, right)
+    }
+
+    #[test]
+    fn hard_left_pan_silences_right_channel() {
+        let project = single_note_project(-1.0);
+        let mut renderer = Renderer::new(&project, 24_000).expect("renderer");
+        let audio = renderer.render().expect("render");
+        let (left, right) = deinterleave(&audio.samples);
+
+        assert!(!is_silent(&left, 1.0e-5));
+        assert!(is_silent(&right, 1.0e-9));
+    }
+
+    #[test]
+    fn hard_right_pan_silences_left_channel() {
+        let project = single_note_project(1.0);
+        let mut renderer = Renderer::new(&project, 24_000).expect("renderer");
+        let audio = renderer.render().expect("render");
+        let (left, right) = deinterleave(&audio.samples);
+
+        assert!(is_silent(&left, 1.0e-9));
+        assert!(!is_silent(&right, 1.0e-5));
+    }
+
+    #[test]
+    fn muted_track_is_silent() {
+        let mut project = single_note_project(0.0);
+        project.tracks[0].mute = true;
+        let mut renderer = Renderer::new(&project, 24_000).expect("renderer");
+        let audio = renderer.render().expect("render");
+        assert!(is_silent(&audio.samples, 1.0e-9));
+    }
+
+    #[test]
+    fn zero_frames_render_is_empty() {
+        let project = single_note_project(0.0);
+        let mut renderer = Renderer::new(&project, 0).expect("renderer");
+        let audio = renderer.render().expect("render");
+        assert!(audio.samples.is_empty());
+        assert_eq!(audio.stats.frames, 0);
+        assert_eq!(audio.stats.peak, 0.0);
+    }
+}

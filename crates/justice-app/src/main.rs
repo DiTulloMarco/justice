@@ -1,0 +1,210 @@
+//! The Justice command-line interface and application entry point.
+
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+use justice_core::{Project, SampleRate, Tempo, demo_project};
+use justice_engine::{render_offline, write_wav};
+use justice_project::ProjectStore;
+use std::path::PathBuf;
+
+/// A Linux-first, GPU-accelerated DAW.
+#[derive(Debug, Parser)]
+#[command(name = "justice", version, about, long_about = None)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Create a new project folder.
+    New {
+        /// Folder that will contain the project.
+        path: PathBuf,
+        /// Project name. Defaults to the folder name.
+        #[arg(long)]
+        name: Option<String>,
+        /// Tempo in beats per minute.
+        #[arg(long, default_value_t = 120.0)]
+        tempo: f64,
+        /// Sample rate in hertz.
+        #[arg(long, default_value_t = 48_000)]
+        sample_rate: u32,
+        /// Start from the built-in demo arrangement.
+        #[arg(long)]
+        demo: bool,
+    },
+    /// Render a project to a 24-bit stereo WAV file.
+    Render {
+        /// Project folder or `.jstc` document.
+        project: PathBuf,
+        /// Output WAV path. Defaults to `<project>/renders/<name>.wav`.
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Seconds of release tail rendered after the last clip.
+        #[arg(long, default_value_t = 0.5)]
+        tail: f64,
+    },
+    /// Print a summary of a project.
+    Info {
+        /// Project folder or `.jstc` document.
+        project: PathBuf,
+    },
+    /// Open the graphical interface.
+    Ui {
+        /// Project folder or `.jstc` document. Defaults to the demo arrangement.
+        project: Option<PathBuf>,
+    },
+}
+
+fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
+        )
+        .with_target(false)
+        .init();
+
+    let cli = Cli::parse();
+    match cli.command {
+        Command::New {
+            path,
+            name,
+            tempo,
+            sample_rate,
+            demo,
+        } => new_project(path, name, tempo, sample_rate, demo),
+        Command::Render {
+            project,
+            output,
+            tail,
+        } => render_project(project, output, tail),
+        Command::Info { project } => info_project(project),
+        Command::Ui { project } => ui(project),
+    }
+}
+
+fn new_project(
+    path: PathBuf,
+    name: Option<String>,
+    tempo: f64,
+    sample_rate: u32,
+    demo: bool,
+) -> Result<()> {
+    let name = match name {
+        Some(name) => name,
+        None => path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_owned)
+            .context("project folder must have a valid name; pass --name")?,
+    };
+
+    let sample_rate = SampleRate::new(sample_rate)
+        .with_context(|| format!("invalid sample rate {sample_rate} Hz"))?;
+    let tempo = Tempo::new(tempo).with_context(|| format!("invalid tempo {tempo} BPM"))?;
+
+    let project = if demo {
+        demo_project(name, sample_rate, tempo)
+    } else {
+        Project::new(name, sample_rate, tempo)
+    };
+
+    let store = ProjectStore::create(&path, &project)
+        .with_context(|| format!("could not create project at {}", path.display()))?;
+
+    println!("Created {}", store.document_path().display());
+    println!("  folder: {}", store.root().display());
+    println!("  tempo:  {:.2} BPM", project.tempo.bpm());
+    println!("  rate:   {} Hz", project.sample_rate.get());
+    println!("  tracks: {}", project.tracks.len());
+    Ok(())
+}
+
+fn render_project(project: PathBuf, output: Option<PathBuf>, tail: f64) -> Result<()> {
+    let (store, project) = ProjectStore::open(&project)
+        .with_context(|| format!("could not open project at {}", project.display()))?;
+
+    let output = output.unwrap_or_else(|| {
+        let stem = store
+            .document_path()
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("render");
+        store.root().join("renders").join(format!("{stem}.wav"))
+    });
+
+    if let Some(parent) = output.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("could not create {}", parent.display()))?;
+    }
+
+    let audio = render_offline(&project, tail).context("offline render failed")?;
+    write_wav(&output, &audio).with_context(|| format!("could not write {}", output.display()))?;
+
+    let stats = &audio.stats;
+    println!("Rendered {}", output.display());
+    println!("  duration: {:.2} s", stats.seconds);
+    println!("  frames:   {}", stats.frames);
+    println!("  peak:     {:.4}", stats.peak);
+    println!("  rms:      {:.4}", stats.rms);
+    if stats.nan_samples > 0 {
+        println!(
+            "  warning:  {} non-finite samples were silenced",
+            stats.nan_samples
+        );
+    }
+    Ok(())
+}
+
+fn info_project(path: PathBuf) -> Result<()> {
+    let (store, project) = ProjectStore::open(&path)
+        .with_context(|| format!("could not open project at {}", path.display()))?;
+
+    println!("{}", project.name);
+    println!("  document: {}", store.document_path().display());
+    println!("  folder:   {}", store.root().display());
+    println!("  tempo:    {:.2} BPM", project.tempo.bpm());
+    println!(
+        "  meter:    {}/{}",
+        project.time_signature.numerator(),
+        project.time_signature.denominator()
+    );
+    println!("  rate:     {} Hz", project.sample_rate.get());
+    println!("  length:   {:.2} s", project.duration_seconds());
+    println!("  tracks:   {}", project.tracks.len());
+    for track in &project.tracks {
+        let kind = match track.kind {
+            justice_core::TrackKind::Instrument => "instrument",
+            justice_core::TrackKind::Audio => "audio",
+            justice_core::TrackKind::Bus => "bus",
+        };
+        println!(
+            "    - {} [{kind}] {:.1} dB, pan {:.2}, {} clip(s)",
+            track.name,
+            track.volume_db,
+            track.pan,
+            track.clips.len()
+        );
+    }
+    Ok(())
+}
+
+fn ui(project: Option<PathBuf>) -> Result<()> {
+    let project = match project {
+        Some(path) => {
+            let (_, project) = ProjectStore::open(&path)
+                .with_context(|| format!("could not open project at {}", path.display()))?;
+            project
+        }
+        None => demo_project(
+            "Justice Demo",
+            SampleRate::new(48_000).expect("valid sample rate"),
+            Tempo::new(124.0).expect("valid tempo"),
+        ),
+    };
+
+    justice_ui::run(project);
+    Ok(())
+}
