@@ -1,0 +1,208 @@
+# Project format
+
+A Justice project is a **directory**, not a single opaque file. The directory contains a versioned JSON document, the audio assets it references, renders, backups and a regenerable cache.
+
+## Layout
+
+```text
+MyProject/
+├── MyProject.jstc          # project document (JSON, UTF-8)
+├── samples/                # imported, recorded and copied audio
+│   ├── kick.wav
+│   └── vocal-take-01.flac
+├── renders/                # bounced, frozen and resampled audio
+│   └── lead-freeze-2026-12-05.wav
+├── backups/                # timestamped copies of the document
+│   ├── MyProject-2026-12-05T18-30-00.jstc
+│   └── MyProject-2026-12-05T18-35-00.jstc
+└── cache/                  # regenerable data
+    ├── peaks/
+    └── analysis/
+```
+
+Rules:
+
+- The document file is named after the project at creation time. Renaming the project does not silently rename the file; "Save As" creates a new folder and document.
+- `samples/` and `renders/` are referenced with paths relative to the project directory. Absolute paths are never stored.
+- `cache/` may be deleted at any time. The app rebuilds it.
+- `backups/` is pruned by count (default: 20) and by age (default: 30 days).
+- Unknown files in the project directory are ignored, not deleted.
+
+## Document envelope
+
+The `.jstc` file is UTF-8 JSON with a stable envelope:
+
+```json
+{
+  "format": "justice-project",
+  "schema_version": 1,
+  "app_version": "0.1.0",
+  "project": {
+    "name": "JusticeDemo",
+    "sample_rate": 48000,
+    "tempo": 124.0,
+    "time_signature": { "numerator": 4, "denominator": 4 },
+    "master": { "volume_db": -3.0, "limiter_enabled": true },
+    "next_id": 64,
+    "tracks": []
+  }
+}
+```
+
+- `format` must be exactly `"justice-project"`.
+- `schema_version` is an integer. The current version is `1`.
+- `app_version` is informational; it records which build wrote the file.
+- `project` is validated after deserialization.
+
+## Schema versioning
+
+- A **minor** change (new optional field with a default) keeps the schema version.
+- A **breaking** change increments `schema_version` and adds a migration from the previous version.
+- Loading a file with a newer schema than the app supports fails with a clear error; it never guesses.
+- Loading an older schema runs migrations in order, then validates.
+- Unknown fields are rejected by default (`deny_unknown_fields`) to catch typos and version mistakes. If forward-compatible extension is needed, it must be an explicit, documented exception.
+
+Migration functions live in `justice-project/src/migrate.rs`. Each migration is a pure function from `serde_json::Value` to `serde_json::Value`, tested with a fixture of the old format.
+
+## Model
+
+### Project
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `name` | string | Non-empty, no path separators |
+| `sample_rate` | integer | 8000–384000 Hz; default 48000 |
+| `tempo` | float | 20–999 BPM |
+| `time_signature` | object | numerator 1–32, denominator power of two |
+| `master` | object | volume in dB, limiter flag |
+| `next_id` | integer | ID allocator; IDs are unique within the project |
+| `tracks` | array | Ordered; index is the track order |
+
+### Track
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | integer | Unique |
+| `name` | string | Display name |
+| `kind` | `"instrument"`, `"audio"`, `"bus"` | v1 implements instrument |
+| `mute`, `solo` | bool | |
+| `volume_db` | float | -96 to +24 |
+| `pan` | float | -1.0 (left) to 1.0 (right) |
+| `instrument` | object or null | Tagged by `type` |
+| `clips` | array | MIDI and audio clips |
+
+### MIDI clip
+
+```json
+{
+  "type": "midi",
+  "id": 12,
+  "name": "Lead 1",
+  "start_tick": 0,
+  "length_ticks": 7680,
+  "notes": [
+    { "id": 13, "pitch": 69, "velocity": 100, "start_tick": 0, "duration_ticks": 480 }
+  ]
+}
+```
+
+- `start_tick` is absolute in the arrangement.
+- Note `start_tick` is relative to the clip start.
+- Notes must fit inside `length_ticks` (a note may end exactly at the clip end).
+- `pitch` is 0–127, `velocity` is 1–127.
+- 960 ticks per quarter note.
+
+### Instrument: subtractive
+
+```json
+{
+  "type": "subtractive",
+  "oscillator": {
+    "waveform": "saw",
+    "octave": 0,
+    "detune_cents": 0.0,
+    "pulse_width": 0.5
+  },
+  "filter": {
+    "kind": "low_pass",
+    "cutoff_hz": 1800.0,
+    "resonance": 0.2,
+    "env_amount": 0.35
+  },
+  "amp_envelope": {
+    "attack_ms": 5.0,
+    "decay_ms": 180.0,
+    "sustain": 0.7,
+    "release_ms": 250.0
+  },
+  "filter_envelope": {
+    "attack_ms": 5.0,
+    "decay_ms": 250.0,
+    "sustain": 0.2,
+    "release_ms": 300.0
+  },
+  "gain_db": -6.0,
+  "polyphony": 16
+}
+```
+
+Waveforms: `sine`, `saw`, `square`, `triangle`. Filter kinds: `low_pass`, `band_pass`, `high_pass`.
+
+### Audio clip (reserved)
+
+Audio clips are part of the schema but not implemented in the first vertical slice:
+
+```json
+{
+  "type": "audio",
+  "id": 20,
+  "name": "Vocal",
+  "start_tick": 0,
+  "length_ticks": 7680,
+  "source": "samples/vocal-take-01.flac",
+  "offset_frames": 0,
+  "gain_db": 0.0,
+  "fade_in_ms": 5.0,
+  "fade_out_ms": 5.0
+}
+```
+
+`source` is relative to the project directory and must stay inside it. Path traversal (`..`, absolute paths) is rejected on load.
+
+## Saving
+
+1. Serialize the envelope to pretty JSON.
+2. Write to `<name>.jstc.tmp` in the project directory.
+3. Flush and fsync the file.
+4. If `<name>.jstc` exists, copy it to `backups/<name>-<millis>.jstc`, where `millis` is the UTC Unix epoch in milliseconds, zero-padded to 13 digits.
+5. Atomically rename the temp file over `<name>.jstc`.
+6. Prune the oldest backups so that at most 20 remain.
+
+A crash between steps leaves either the old document or the new one, never a truncated file. The `.tmp` file is removed on the next successful save.
+
+## Loading
+
+1. Resolve the project directory or the `.jstc` file.
+2. Read the envelope, check `format`.
+3. Check `schema_version`; migrate if older, fail if newer.
+4. Deserialize the project.
+5. Validate IDs, ranges, clip bounds, paths and finite values.
+6. Return the project and its directory.
+
+Validation errors include the file path and a precise message. A malformed project never reaches the engine.
+
+## Backup policy
+
+- Before every manual save, copy the existing document to `backups/`.
+- Keep the newest 20 backups; older ones are deleted on save.
+- Backup names use the UTC Unix epoch in milliseconds, zero-padded to 13 digits (`<name>-0000000000000.jstc`), so lexical order matches creation order.
+- A "Restore backup" action copies a chosen backup over the main document after saving the current state as a new backup.
+- Autosave (to `backups/autosave-<millis>.jstc`) and age-based pruning are planned but not implemented yet.
+
+## Portability
+
+- Paths are relative and use `/` as separator in the document.
+- Audio assets are copied into `samples/` on import; the project never references files outside its directory.
+- The document is UTF-8 and human-readable; users can diff and inspect it.
+- The cache is disposable; copying a project without `cache/` is supported.
+- The format is versioned independently of the application version.

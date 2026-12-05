@@ -1,0 +1,38 @@
+# Changelog
+
+All notable changes to Justice are documented here.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Cargo workspace with `core`, `dsp`, `engine`, `project`, `audio`, `midi`, `ui`, `app` and `testkit` crates.
+- Project model with validation, IDs, musical time and a demo project.
+- Subtractive synth DSP: polyBLEP oscillators, ADSR envelope, TPT state-variable filter.
+- Polyphonic voice allocation, sample-accurate event scheduling and offline rendering.
+- 24-bit WAV export.
+- `.jstc` project format with atomic saves, backups and schema versioning.
+- `justice new`, `justice info` and `justice render` CLI commands.
+- Read-only GPUI shell (`justice ui`) with a transport bar, track list and arrangement overview.
+- CLI integration tests covering create, info, render and error paths.
+- Vision, architecture, roadmap, real-time safety, project format and testing documentation.
+- Architecture decision records 0001–0011.
+- CI workflow for format, clippy, tests and release build.
+
+### Changed
+
+- Nothing yet.
+
+### Fixed
+
+- Build against `libc` 0.2.180+ by forwarding the `xattr` 0.2 API to the maintained 1.x implementation.
+
+### Security
+
+- Project validation rejects malformed IDs, out-of-range notes, non-finite parameters and path traversal in audio references.
+
+## [0.1.0] - TBD
+
+First pre-alpha milestone. Not released yet.
