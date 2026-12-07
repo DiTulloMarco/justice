@@ -24,10 +24,10 @@ Requirements: Linux, Rust 1.95, and the system libraries listed in [CONTRIBUTING
 
 ```bash
 # Create a demo project (folder with a .jstc document)
-cargo run -- new ~/Music/JusticeDemo
+cargo run -- new ~/Music/JusticeDemo --demo
 
 # Render it to a 24-bit WAV
-cargo run -- render ~/Music/JusticeDemo ~/Music/JusticeDemo.wav
+cargo run -- render ~/Music/JusticeDemo -o ~/Music/JusticeDemo.wav
 
 # Inspect the project
 cargo run -- info ~/Music/JusticeDemo
@@ -35,6 +35,8 @@ cargo run -- info ~/Music/JusticeDemo
 # Open the desktop application (work in progress)
 cargo run -- ui ~/Music/JusticeDemo
 ```
+
+The interface follows the current Omarchy theme live. [DESIGN.md](DESIGN.md) describes the layout, theme tokens and key bindings.
 
 ## Project format
 
