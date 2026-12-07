@@ -4,12 +4,14 @@
 //! used by the engine, the project store and the interface without pulling in platform code.
 
 pub mod demo;
+pub mod edit;
 pub mod ids;
 pub mod model;
 pub mod time;
 pub mod validation;
 
 pub use demo::demo_project;
+pub use edit::{Coalesce, Edit, EditError, History};
 pub use ids::{ClipId, DeviceId, EffectId, NoteId, SceneId, TrackId};
 pub use model::{
     AudioClip, Clip, DeviceSlot, EnvelopeSettings, FilterKind, FilterSettings, Instrument, Master,
