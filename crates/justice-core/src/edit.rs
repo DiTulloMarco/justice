@@ -1,0 +1,523 @@
+//! Undoable project edits (ADR-0011).
+//!
+//! Every change to a [`Project`] made by the user is an [`Edit`] carrying both the value before
+//! and after the change, so it can be applied and reverted deterministically. [`History`] keeps
+//! the undo and redo stacks, coalesces continuous gestures (a tempo drag is one undo step, not
+//! one per pixel) and tracks whether the project differs from its last save.
+
+use crate::{Project, Tempo, TimeSignature, TrackId};
+
+/// A single, invertible change to a project.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Edit {
+    /// Change the project tempo.
+    SetTempo {
+        /// Tempo before the edit.
+        before: Tempo,
+        /// Tempo after the edit.
+        after: Tempo,
+    },
+    /// Change the project time signature.
+    SetTimeSignature {
+        /// Signature before the edit.
+        before: TimeSignature,
+        /// Signature after the edit.
+        after: TimeSignature,
+    },
+    /// Mute or unmute a track.
+    SetTrackMute {
+        /// Target track.
+        track: TrackId,
+        /// State before the edit.
+        before: bool,
+        /// State after the edit.
+        after: bool,
+    },
+    /// Solo or unsolo a track.
+    SetTrackSolo {
+        /// Target track.
+        track: TrackId,
+        /// State before the edit.
+        before: bool,
+        /// State after the edit.
+        after: bool,
+    },
+}
+
+/// An edit could not be applied because its target no longer exists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum EditError {
+    /// The edit refers to a track that is not in the project.
+    #[error("track {0} does not exist")]
+    MissingTrack(TrackId),
+}
+
+impl Edit {
+    /// Applies the edit, moving the project to the "after" state.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error, leaving the project unchanged, if the target does not exist.
+    pub fn apply(&self, project: &mut Project) -> Result<(), EditError> {
+        self.set(project, true)
+    }
+
+    /// Reverts the edit, moving the project back to the "before" state.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error, leaving the project unchanged, if the target does not exist.
+    pub fn revert(&self, project: &mut Project) -> Result<(), EditError> {
+        self.set(project, false)
+    }
+
+    fn set(&self, project: &mut Project, forward: bool) -> Result<(), EditError> {
+        fn pick<T>(forward: bool, before: T, after: T) -> T {
+            if forward { after } else { before }
+        }
+        match *self {
+            Self::SetTempo { before, after } => project.tempo = pick(forward, before, after),
+            Self::SetTimeSignature { before, after } => {
+                project.time_signature = pick(forward, before, after);
+            }
+            Self::SetTrackMute {
+                track,
+                before,
+                after,
+            } => {
+                project
+                    .track_mut(track)
+                    .ok_or(EditError::MissingTrack(track))?
+                    .mute = pick(forward, before, after);
+            }
+            Self::SetTrackSolo {
+                track,
+                before,
+                after,
+            } => {
+                project
+                    .track_mut(track)
+                    .ok_or(EditError::MissingTrack(track))?
+                    .solo = pick(forward, before, after);
+            }
+        }
+        Ok(())
+    }
+
+    /// A short, human-readable description for menus ("Undo Set Tempo").
+    #[must_use]
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::SetTempo { .. } => "Set Tempo",
+            Self::SetTimeSignature { .. } => "Set Time Signature",
+            Self::SetTrackMute { after: true, .. } => "Mute Track",
+            Self::SetTrackMute { after: false, .. } => "Unmute Track",
+            Self::SetTrackSolo { after: true, .. } => "Solo Track",
+            Self::SetTrackSolo { after: false, .. } => "Unsolo Track",
+        }
+    }
+
+    /// Folds a later edit of the same target into this one, keeping this edit's "before".
+    /// Returns false, changing nothing, when the edits target different things.
+    fn absorb(&mut self, next: &Self) -> bool {
+        match (self, next) {
+            (Self::SetTempo { after, .. }, Self::SetTempo { after: next, .. }) => {
+                *after = *next;
+                true
+            }
+            (Self::SetTimeSignature { after, .. }, Self::SetTimeSignature { after: next, .. }) => {
+                *after = *next;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether applying the edit changes nothing.
+    fn is_noop(&self) -> bool {
+        match self {
+            Self::SetTempo { before, after } => before == after,
+            Self::SetTimeSignature { before, after } => before == after,
+            Self::SetTrackMute { before, after, .. } | Self::SetTrackSolo { before, after, .. } => {
+                before == after
+            }
+        }
+    }
+}
+
+/// How a committed edit relates to the previous one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Coalesce {
+    /// A new undo step.
+    No,
+    /// Part of the same gesture as the previous edit: merge when the targets match.
+    WithPrevious,
+}
+
+/// Undo and redo stacks for one project.
+#[derive(Clone, Debug)]
+pub struct History {
+    undo: Vec<Edit>,
+    redo: Vec<Edit>,
+    limit: usize,
+    /// Undo depth that matches the saved file, or `None` if that state is no longer reachable.
+    saved_depth: Option<usize>,
+}
+
+impl Default for History {
+    fn default() -> Self {
+        Self::new(500)
+    }
+}
+
+impl History {
+    /// An empty history keeping at most `limit` undo steps, matching the saved project.
+    #[must_use]
+    pub fn new(limit: usize) -> Self {
+        Self {
+            undo: Vec::new(),
+            redo: Vec::new(),
+            limit: limit.max(1),
+            saved_depth: Some(0),
+        }
+    }
+
+    /// Applies an edit and records it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error, recording nothing, if the edit cannot be applied.
+    pub fn commit(
+        &mut self,
+        project: &mut Project,
+        edit: Edit,
+        coalesce: Coalesce,
+    ) -> Result<(), EditError> {
+        edit.apply(project)?;
+        self.redo.clear();
+
+        let depth = self.undo.len();
+        if coalesce == Coalesce::WithPrevious
+            && let Some(last) = self.undo.last_mut()
+            && last.absorb(&edit)
+        {
+            let empty = last.is_noop();
+            if self.saved_depth == Some(depth) {
+                self.saved_depth = None;
+            }
+            if empty {
+                // The gesture came back to where it started: drop the step entirely.
+                self.undo.pop();
+            }
+            return Ok(());
+        }
+
+        if edit.is_noop() {
+            return Ok(());
+        }
+        if self
+            .saved_depth
+            .is_some_and(|depth| depth > self.undo.len())
+        {
+            // The saved state was on the redo branch we just discarded.
+            self.saved_depth = None;
+        }
+        self.undo.push(edit);
+        if self.undo.len() > self.limit {
+            self.undo.remove(0);
+            self.saved_depth = self.saved_depth.and_then(|depth| depth.checked_sub(1));
+        }
+        Ok(())
+    }
+
+    /// Reverts the most recent edit. Returns its label, or `None` if there was nothing to undo.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the edit no longer applies; it is dropped from the history.
+    pub fn undo(&mut self, project: &mut Project) -> Result<Option<&'static str>, EditError> {
+        let Some(edit) = self.undo.pop() else {
+            return Ok(None);
+        };
+        edit.revert(project)?;
+        let label = edit.label();
+        self.redo.push(edit);
+        Ok(Some(label))
+    }
+
+    /// Re-applies the most recently undone edit. Returns its label, or `None` if there was
+    /// nothing to redo.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the edit no longer applies; it is dropped from the history.
+    pub fn redo(&mut self, project: &mut Project) -> Result<Option<&'static str>, EditError> {
+        let Some(edit) = self.redo.pop() else {
+            return Ok(None);
+        };
+        edit.apply(project)?;
+        let label = edit.label();
+        self.undo.push(edit);
+        Ok(Some(label))
+    }
+
+    /// Label of the edit [`History::undo`] would revert.
+    #[must_use]
+    pub fn undo_label(&self) -> Option<&'static str> {
+        self.undo.last().map(Edit::label)
+    }
+
+    /// Label of the edit [`History::redo`] would re-apply.
+    #[must_use]
+    pub fn redo_label(&self) -> Option<&'static str> {
+        self.redo.last().map(Edit::label)
+    }
+
+    /// Records that the project was saved in its current state.
+    pub fn mark_saved(&mut self) {
+        self.saved_depth = Some(self.undo.len());
+    }
+
+    /// Records that the last save failed, so the project counts as modified.
+    pub fn mark_unsaved(&mut self) {
+        self.saved_depth = None;
+    }
+
+    /// Whether the project differs from the last save.
+    #[must_use]
+    pub fn is_dirty(&self) -> bool {
+        self.saved_depth != Some(self.undo.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{SampleRate, demo_project};
+
+    fn project() -> Project {
+        demo_project(
+            "Edit",
+            SampleRate::new(48_000).expect("sample rate"),
+            Tempo::new(120.0).expect("tempo"),
+        )
+    }
+
+    fn tempo(bpm: f64) -> Tempo {
+        Tempo::new(bpm).expect("tempo")
+    }
+
+    fn set_tempo(project: &Project, bpm: f64) -> Edit {
+        Edit::SetTempo {
+            before: project.tempo,
+            after: tempo(bpm),
+        }
+    }
+
+    #[test]
+    fn apply_then_revert_restores_the_project() {
+        let original = project();
+        let mut edited = original.clone();
+        let track = edited.tracks[0].id;
+        let edits = [
+            set_tempo(&edited, 140.0),
+            Edit::SetTimeSignature {
+                before: edited.time_signature,
+                after: TimeSignature::new(7, 8).expect("signature"),
+            },
+            Edit::SetTrackMute {
+                track,
+                before: false,
+                after: true,
+            },
+            Edit::SetTrackSolo {
+                track,
+                before: false,
+                after: true,
+            },
+        ];
+        for edit in &edits {
+            edit.apply(&mut edited).expect("apply");
+        }
+        assert_ne!(edited, original);
+        for edit in edits.iter().rev() {
+            edit.revert(&mut edited).expect("revert");
+        }
+        assert_eq!(edited, original);
+    }
+
+    #[test]
+    fn missing_tracks_are_reported() {
+        let mut project = project();
+        let edit = Edit::SetTrackMute {
+            track: TrackId::new(9_999),
+            before: false,
+            after: true,
+        };
+        assert_eq!(
+            edit.apply(&mut project),
+            Err(EditError::MissingTrack(TrackId::new(9_999)))
+        );
+    }
+
+    #[test]
+    fn undo_and_redo_walk_the_history() {
+        let mut project = project();
+        let mut history = History::default();
+        let edit = set_tempo(&project, 100.0);
+        history
+            .commit(&mut project, edit, Coalesce::No)
+            .expect("commit");
+        assert_eq!(project.tempo, tempo(100.0));
+        assert_eq!(history.undo_label(), Some("Set Tempo"));
+
+        assert_eq!(history.undo(&mut project), Ok(Some("Set Tempo")));
+        assert_eq!(project.tempo, tempo(120.0));
+        assert_eq!(history.undo(&mut project), Ok(None));
+
+        assert_eq!(history.redo(&mut project), Ok(Some("Set Tempo")));
+        assert_eq!(project.tempo, tempo(100.0));
+        assert_eq!(history.redo(&mut project), Ok(None));
+    }
+
+    #[test]
+    fn a_gesture_is_one_undo_step() {
+        let mut project = project();
+        let mut history = History::default();
+        for (index, bpm) in [121.0, 125.0, 131.0].into_iter().enumerate() {
+            let coalesce = if index == 0 {
+                Coalesce::No
+            } else {
+                Coalesce::WithPrevious
+            };
+            let edit = set_tempo(&project, bpm);
+            history
+                .commit(&mut project, edit, coalesce)
+                .expect("commit");
+        }
+        assert_eq!(project.tempo, tempo(131.0));
+        history.undo(&mut project).expect("undo");
+        assert_eq!(project.tempo, tempo(120.0));
+        assert_eq!(history.undo_label(), None);
+    }
+
+    #[test]
+    fn a_gesture_that_returns_to_the_start_leaves_no_step() {
+        let mut project = project();
+        let mut history = History::default();
+        let up = set_tempo(&project, 125.0);
+        history
+            .commit(&mut project, up, Coalesce::No)
+            .expect("commit");
+        let back = set_tempo(&project, 120.0);
+        history
+            .commit(&mut project, back, Coalesce::WithPrevious)
+            .expect("commit");
+        assert_eq!(history.undo_label(), None);
+        assert!(!history.is_dirty());
+    }
+
+    #[test]
+    fn different_targets_do_not_merge() {
+        let mut project = project();
+        let mut history = History::default();
+        let edit = set_tempo(&project, 100.0);
+        history
+            .commit(&mut project, edit, Coalesce::No)
+            .expect("commit");
+        let track = project.tracks[0].id;
+        history
+            .commit(
+                &mut project,
+                Edit::SetTrackMute {
+                    track,
+                    before: false,
+                    after: true,
+                },
+                Coalesce::WithPrevious,
+            )
+            .expect("commit");
+        assert_eq!(history.undo_label(), Some("Mute Track"));
+        history.undo(&mut project).expect("undo");
+        assert_eq!(history.undo_label(), Some("Set Tempo"));
+    }
+
+    #[test]
+    fn new_edits_clear_redo() {
+        let mut project = project();
+        let mut history = History::default();
+        let edit = set_tempo(&project, 100.0);
+        history
+            .commit(&mut project, edit, Coalesce::No)
+            .expect("commit");
+        history.undo(&mut project).expect("undo");
+        let edit = set_tempo(&project, 90.0);
+        history
+            .commit(&mut project, edit, Coalesce::No)
+            .expect("commit");
+        assert_eq!(history.redo_label(), None);
+    }
+
+    #[test]
+    fn dirty_tracking_follows_the_save_point() {
+        let mut project = project();
+        let mut history = History::default();
+        assert!(!history.is_dirty());
+
+        let edit = set_tempo(&project, 100.0);
+        history
+            .commit(&mut project, edit, Coalesce::No)
+            .expect("commit");
+        assert!(history.is_dirty());
+        history.mark_saved();
+        assert!(!history.is_dirty());
+
+        history.undo(&mut project).expect("undo");
+        assert!(history.is_dirty());
+        history.redo(&mut project).expect("redo");
+        assert!(!history.is_dirty());
+
+        // Saved state discarded by branching after an undo.
+        history.undo(&mut project).expect("undo");
+        let edit = set_tempo(&project, 90.0);
+        history
+            .commit(&mut project, edit, Coalesce::No)
+            .expect("commit");
+        history.undo(&mut project).expect("undo");
+        assert!(history.is_dirty());
+    }
+
+    #[test]
+    fn merging_into_the_saved_step_makes_the_project_dirty() {
+        let mut project = project();
+        let mut history = History::default();
+        let edit = set_tempo(&project, 100.0);
+        history
+            .commit(&mut project, edit, Coalesce::No)
+            .expect("commit");
+        history.mark_saved();
+        let edit = set_tempo(&project, 101.0);
+        history
+            .commit(&mut project, edit, Coalesce::WithPrevious)
+            .expect("commit");
+        assert!(history.is_dirty());
+    }
+
+    #[test]
+    fn history_is_bounded() {
+        let mut project = project();
+        let mut history = History::new(3);
+        for bpm in [100.0, 101.0, 102.0, 103.0, 104.0] {
+            let edit = set_tempo(&project, bpm);
+            history
+                .commit(&mut project, edit, Coalesce::No)
+                .expect("commit");
+        }
+        let mut steps = 0;
+        while history.undo(&mut project).expect("undo").is_some() {
+            steps += 1;
+        }
+        assert_eq!(steps, 3);
+        assert_eq!(project.tempo, tempo(101.0));
+    }
+}
