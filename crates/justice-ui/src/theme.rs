@@ -1,65 +1,567 @@
 //! Visual tokens shared by the Justice interface.
 //!
-//! Keeping colours, spacing and type sizes here makes it possible to introduce themes later
-//! without touching every view.
+//! Colours live in a [`Theme`] stored as a GPUI global, so every view reads the same palette and
+//! a theme change only needs a window refresh. Two sources exist:
+//!
+//! - **Omarchy:** on an [Omarchy](https://omarchy.org) desktop the palette is derived from the
+//!   current theme's `colors.toml` and follows `omarchy theme set` while the app is running.
+//! - **Built-in:** everywhere else, the "Industrial Dark Studio" palette from `DESIGN.md`.
+//!
+//! Spacing and sizes are plain constants: they do not change with the theme.
 
-use gpui::{Pixels, Rgba, px, rgb};
+use gpui::{App, Global, Pixels, Rgba, SharedString, px, rgb};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
-/// Base application background.
-pub fn background() -> Rgba {
-    rgb(0x0e1014)
+/// Environment variable that points Justice at a specific `colors.toml`, overriding Omarchy's.
+pub const COLORS_PATH_ENV: &str = "JUSTICE_THEME_COLORS";
+/// Environment variable that, when set to `builtin`, ignores the desktop theme entirely.
+pub const THEME_ENV: &str = "JUSTICE_THEME";
+
+/// How often the colour file is checked for changes.
+const WATCH_INTERVAL: Duration = Duration::from_millis(750);
+
+/// Whether a palette is meant for a dark or a light environment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// Light text on dark surfaces.
+    Dark,
+    /// Dark text on light surfaces.
+    Light,
 }
 
-/// Panel background.
-pub fn panel() -> Rgba {
-    rgb(0x161a22)
+/// Where the active palette came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// The palette compiled into Justice.
+    Builtin,
+    /// A `colors.toml` file, such as the current Omarchy theme.
+    File {
+        /// Theme name, when known (Omarchy writes it next to the theme directory).
+        name: Option<SharedString>,
+    },
 }
 
-/// Slightly lighter panel, used for alternating rows and controls.
-pub fn panel_alt() -> Rgba {
-    rgb(0x1c2230)
+/// The resolved colour tokens used by every view.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Theme {
+    /// Where the palette came from.
+    pub source: Source,
+    /// Dark or light.
+    pub mode: Mode,
+    /// Base canvas: timeline background.
+    pub canvas: Rgba,
+    /// Primary panels: browser, track headers, bars.
+    pub panel: Rgba,
+    /// Elevated surfaces: clip containers, device cards, alternate rows.
+    pub elevated: Rgba,
+    /// Interactive controls at rest.
+    pub control: Rgba,
+    /// One-pixel hairlines and dividers.
+    pub border: Rgba,
+    /// Primary text.
+    pub text: Rgba,
+    /// Secondary metadata text.
+    pub text_muted: Rgba,
+    /// Disabled text.
+    pub text_disabled: Rgba,
+    /// Selection and active-state accent.
+    pub accent: Rgba,
+    /// Text drawn on top of [`Theme::accent`] or a clip colour.
+    pub on_accent: Rgba,
+    /// Record arm, playhead and focus ring.
+    pub record: Rgba,
+    /// Meter: nominal signal.
+    pub meter_ok: Rgba,
+    /// Meter: headroom warning.
+    pub meter_warn: Rgba,
+    /// Meter: clipping.
+    pub meter_clip: Rgba,
+    /// Track and clip colours, cycled by track index.
+    pub clips: [Rgba; 6],
 }
 
-/// Hairline borders and separators.
-pub fn border() -> Rgba {
-    rgb(0x2a3242)
+impl Global for Theme {}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self::builtin()
+    }
 }
 
-/// Primary text.
-pub fn text() -> Rgba {
-    rgb(0xe6e9f0)
+impl Theme {
+    /// The "Industrial Dark Studio" palette from `DESIGN.md`.
+    #[must_use]
+    pub fn builtin() -> Self {
+        let text = rgb(0xebebfa);
+        Self {
+            source: Source::Builtin,
+            mode: Mode::Dark,
+            canvas: rgb(0x141619),
+            panel: rgb(0x1c1e24),
+            elevated: rgb(0x252830),
+            control: rgb(0x2e323c),
+            border: rgb(0x323642),
+            text: with_alpha(text, 0.87),
+            text_muted: with_alpha(text, 0.60),
+            text_disabled: with_alpha(text, 0.38),
+            accent: rgb(0xc82333),
+            on_accent: rgb(0xebebfa),
+            record: rgb(0xc82333),
+            meter_ok: rgb(0x3b9e6e),
+            meter_warn: rgb(0xd4a338),
+            meter_clip: rgb(0xff1e27),
+            // Slate blue, muted teal, ochre, plum, olive, rust.
+            clips: [
+                rgb(0x5b6f9a),
+                rgb(0x4a8a86),
+                rgb(0xb08a3e),
+                rgb(0x8a5f86),
+                rgb(0x7d8a4a),
+                rgb(0xa0634a),
+            ],
+        }
+    }
+
+    /// Builds a palette from an Omarchy-style `colors.toml`.
+    ///
+    /// Only `background` and `foreground` are required; every other key falls back to a value
+    /// derived from those two or to the built-in palette.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `background` or `foreground` is missing or not a hex colour.
+    pub fn from_colors_toml(source: &str) -> Result<Self, ThemeError> {
+        let colors = ColorFile::parse(source);
+        let background = colors.require("background")?;
+        let foreground = colors.require("foreground")?;
+        let builtin = Self::builtin();
+
+        let mode = match colors.raw("mode") {
+            Some("light") => Mode::Light,
+            Some("dark") => Mode::Dark,
+            _ if luminance(background) > 0.5 => Mode::Light,
+            _ => Mode::Dark,
+        };
+
+        // Surfaces are mixed from background towards foreground rather than taken from
+        // `lighter_background`, whose meaning differs between dark and light themes.
+        let surface = |amount| mix(background, foreground, amount);
+        let canvas = colors
+            .get("dark_background")
+            .unwrap_or_else(|| surface(-0.04));
+        let red = colors.get("red").unwrap_or(builtin.record);
+        let accent = colors.get("accent").unwrap_or(builtin.accent);
+
+        // Matte clip colours: the theme's hues pulled a quarter of the way towards the panel.
+        let matte =
+            |key: &str, fallback: Rgba| mix(colors.get(key).unwrap_or(fallback), background, 0.25);
+
+        Ok(Self {
+            source: Source::File { name: None },
+            mode,
+            canvas,
+            panel: background,
+            elevated: surface(0.06),
+            control: surface(0.10),
+            border: surface(0.16),
+            text: foreground,
+            text_muted: with_alpha(foreground, 0.62),
+            text_disabled: with_alpha(foreground, 0.38),
+            accent,
+            on_accent: readable_on(accent, background, foreground),
+            record: red,
+            meter_ok: colors.get("green").unwrap_or(builtin.meter_ok),
+            meter_warn: colors.get("yellow").unwrap_or(builtin.meter_warn),
+            meter_clip: colors.get("bright_red").unwrap_or(red),
+            clips: [
+                matte("blue", builtin.clips[0]),
+                matte("cyan", builtin.clips[1]),
+                matte("yellow", builtin.clips[2]),
+                matte("magenta", builtin.clips[3]),
+                matte("green", builtin.clips[4]),
+                matte("orange", red),
+            ],
+        })
+    }
+
+    /// A clip colour, cycled by track index.
+    #[must_use]
+    pub fn clip_color(&self, index: usize) -> Rgba {
+        self.clips[index % self.clips.len()]
+    }
+
+    /// Text drawn on a clip of the given track.
+    #[must_use]
+    pub fn on_clip(&self, index: usize) -> Rgba {
+        readable_on(self.clip_color(index), self.canvas, self.text)
+    }
+
+    /// Human-readable description of where the palette came from.
+    #[must_use]
+    pub fn label(&self) -> SharedString {
+        match &self.source {
+            Source::Builtin => "built-in theme".into(),
+            Source::File { name: Some(name) } => format!("theme: {name}").into(),
+            Source::File { name: None } => "custom theme".into(),
+        }
+    }
+
+    /// Loads the palette Justice should start with.
+    ///
+    /// Never fails: an unreadable or malformed colour file falls back to the built-in palette.
+    #[must_use]
+    pub fn load() -> Self {
+        let Some(path) = colors_path() else {
+            return Self::builtin();
+        };
+        match std::fs::read_to_string(&path) {
+            Ok(source) => Self::from_file_contents(&path, &source).unwrap_or_else(Self::builtin),
+            Err(_) => Self::builtin(),
+        }
+    }
+
+    fn from_file_contents(path: &Path, source: &str) -> Option<Self> {
+        let mut theme = Self::from_colors_toml(source).ok()?;
+        theme.source = Source::File {
+            name: theme_name(path),
+        };
+        Some(theme)
+    }
 }
 
-/// Secondary, muted text.
-pub fn text_muted() -> Rgba {
-    rgb(0x8b95a7)
+/// An error while reading a colour file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ThemeError {
+    /// A required key is missing or is not a `#rrggbb` / `#rrggbbaa` colour.
+    MissingColor(&'static str),
 }
 
-/// Primary accent, used for selection and the playhead.
-pub fn accent() -> Rgba {
-    rgb(0x5b8cff)
+impl std::fmt::Display for ThemeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MissingColor(key) => write!(f, "colour `{key}` is missing or invalid"),
+        }
+    }
 }
 
-/// Record accent.
-pub fn record() -> Rgba {
-    rgb(0xff5d5d)
+impl std::error::Error for ThemeError {}
+
+/// The active theme.
+#[must_use]
+pub fn active(cx: &App) -> &Theme {
+    match cx.try_global::<Theme>() {
+        Some(theme) => theme,
+        None => builtin_ref(),
+    }
 }
 
-/// A track clip colour, cycled by track index.
-pub fn clip_color(index: usize) -> Rgba {
-    const COLORS: [u32; 4] = [0x4f7cff, 0x35c08a, 0xe0a24a, 0xb07cff];
-    rgb(COLORS[index % COLORS.len()])
+fn builtin_ref() -> &'static Theme {
+    static BUILTIN: std::sync::OnceLock<Theme> = std::sync::OnceLock::new();
+    BUILTIN.get_or_init(Theme::builtin)
+}
+
+/// Installs the theme as a global and, when it comes from a file, keeps it in sync with that
+/// file for the lifetime of the app.
+pub fn init(cx: &mut App) {
+    cx.set_global(Theme::load());
+
+    let Some(path) = colors_path() else {
+        return;
+    };
+
+    // Omarchy replaces the whole theme directory on `omarchy theme set` (remove, then rename),
+    // which breaks file-level inotify watches. Polling one small file is cheap and robust.
+    cx.spawn(async move |cx| {
+        let executor = cx.background_executor().clone();
+        let mut last = std::fs::read_to_string(&path).ok();
+        loop {
+            executor.timer(WATCH_INTERVAL).await;
+            let read_path = path.clone();
+            let current = executor
+                .spawn(async move { std::fs::read_to_string(read_path).ok() })
+                .await;
+            // A missing file is usually a theme switch in progress: keep the current palette.
+            let Some(source) = current else { continue };
+            if last.as_deref() == Some(source.as_str()) {
+                continue;
+            }
+            last = Some(source.clone());
+            let Some(theme) = Theme::from_file_contents(&path, &source) else {
+                continue;
+            };
+            let updated = cx.update(|cx| {
+                cx.set_global(theme);
+                cx.refresh_windows();
+            });
+            if updated.is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
+/// The colour file to follow, if any.
+#[must_use]
+pub fn colors_path() -> Option<PathBuf> {
+    if std::env::var(THEME_ENV).is_ok_and(|value| value == "builtin") {
+        return None;
+    }
+    if let Some(path) = std::env::var_os(COLORS_PATH_ENV).filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(path));
+    }
+    let state_home = std::env::var_os("XDG_STATE_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".local/state")))?;
+    let path = state_home.join("omarchy/current/theme/colors.toml");
+    // Only follow Omarchy when it is installed; otherwise stay on the built-in palette.
+    path.parent()
+        .and_then(Path::parent)
+        .is_some_and(Path::is_dir)
+        .then_some(path)
+}
+
+/// Omarchy stores the theme name in `current/theme.name`, next to `current/theme/`.
+fn theme_name(colors: &Path) -> Option<SharedString> {
+    let name_file = colors.parent()?.parent()?.join("theme.name");
+    let name = std::fs::read_to_string(name_file).ok()?;
+    let name = name.trim();
+    (!name.is_empty()).then(|| SharedString::from(name.to_owned()))
+}
+
+/// A flat `key = "value"` file, the subset of TOML Omarchy's `colors.toml` uses.
+struct ColorFile<'a> {
+    entries: Vec<(&'a str, &'a str)>,
+}
+
+impl<'a> ColorFile<'a> {
+    fn parse(source: &'a str) -> Self {
+        let entries = source
+            .lines()
+            .filter_map(|line| {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') || line.starts_with('[') {
+                    return None;
+                }
+                let (key, value) = line.split_once('=')?;
+                let value = value.trim();
+                let value = value
+                    .strip_prefix('"')
+                    .and_then(|rest| rest.split_once('"').map(|(inner, _)| inner))
+                    .or_else(|| {
+                        value
+                            .strip_prefix('\'')
+                            .and_then(|rest| rest.split_once('\'').map(|(inner, _)| inner))
+                    })?;
+                Some((key.trim(), value))
+            })
+            .collect();
+        Self { entries }
+    }
+
+    fn raw(&self, key: &str) -> Option<&'a str> {
+        self.entries
+            .iter()
+            .rev()
+            .find(|(name, _)| *name == key)
+            .map(|(_, value)| *value)
+    }
+
+    fn get(&self, key: &str) -> Option<Rgba> {
+        self.raw(key).and_then(parse_hex)
+    }
+
+    fn require(&self, key: &'static str) -> Result<Rgba, ThemeError> {
+        self.get(key).ok_or(ThemeError::MissingColor(key))
+    }
+}
+
+/// Parses `#rgb`, `#rrggbb` or `#rrggbbaa`.
+fn parse_hex(value: &str) -> Option<Rgba> {
+    let hex = value.trim().strip_prefix('#')?;
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let channel = |index: usize| u8::from_str_radix(&hex[index..index + 2], 16).ok();
+    let (r, g, b, a) = match hex.len() {
+        3 => {
+            let short = |index: usize| {
+                u8::from_str_radix(&hex[index..=index], 16)
+                    .ok()
+                    .map(|v| v * 17)
+            };
+            (short(0)?, short(1)?, short(2)?, 255)
+        }
+        6 => (channel(0)?, channel(2)?, channel(4)?, 255),
+        8 => (channel(0)?, channel(2)?, channel(4)?, channel(6)?),
+        _ => return None,
+    };
+    Some(Rgba {
+        r: f32::from(r) / 255.0,
+        g: f32::from(g) / 255.0,
+        b: f32::from(b) / 255.0,
+        a: f32::from(a) / 255.0,
+    })
+}
+
+/// Linear interpolation from `from` towards `to`. Negative amounts move away from `to`.
+fn mix(from: Rgba, to: Rgba, amount: f32) -> Rgba {
+    let lerp = |a: f32, b: f32| (a + (b - a) * amount).clamp(0.0, 1.0);
+    Rgba {
+        r: lerp(from.r, to.r),
+        g: lerp(from.g, to.g),
+        b: lerp(from.b, to.b),
+        a: from.a,
+    }
+}
+
+fn with_alpha(color: Rgba, alpha: f32) -> Rgba {
+    Rgba { a: alpha, ..color }
+}
+
+/// Relative luminance per WCAG 2.
+fn luminance(color: Rgba) -> f32 {
+    let linear = |c: f32| {
+        if c <= 0.039_28 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+}
+
+fn contrast(a: Rgba, b: Rgba) -> f32 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// Picks whichever of two candidate text colours reads better on `surface`.
+fn readable_on(surface: Rgba, first: Rgba, second: Rgba) -> Rgba {
+    let second = with_alpha(second, 1.0);
+    if contrast(surface, first) >= contrast(surface, second) {
+        first
+    } else {
+        second
+    }
 }
 
 /// Standard horizontal gap.
 pub const GAP: Pixels = px(8.0);
 /// Standard panel padding.
 pub const PADDING: Pixels = px(12.0);
+/// Corner radius for controls and clips (`DESIGN.md`: 2–4 px).
+pub const RADIUS: Pixels = px(3.0);
 /// Height of the top bar.
-pub const HEADER_HEIGHT: Pixels = px(48.0);
+pub const HEADER_HEIGHT: Pixels = px(44.0);
 /// Height of the transport bar.
-pub const TRANSPORT_HEIGHT: Pixels = px(56.0);
+pub const TRANSPORT_HEIGHT: Pixels = px(52.0);
 /// Width of the track header column.
 pub const TRACK_HEADER_WIDTH: Pixels = px(220.0);
 /// Height of a single track row.
 pub const TRACK_ROW_HEIGHT: Pixels = px(64.0);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GRUVBOX: &str = r##"mode = "dark"
+
+accent = "#7daea3"
+background = "#282828"
+dark_background = "#1e1e1e"
+foreground = "#d4be98"
+red = "#ea6962"
+yellow = "#d8a657"
+green = "#a9b665"
+blue = "#7daea3"
+"##;
+
+    #[test]
+    fn parses_hex_forms() {
+        assert_eq!(parse_hex("#ffffff"), Some(rgb(0xffffff)));
+        assert_eq!(parse_hex("#FFF"), Some(rgb(0xffffff)));
+        assert_eq!(parse_hex("#00000080").map(|c| c.a), Some(128.0 / 255.0));
+        assert_eq!(parse_hex("ffffff"), None);
+        assert_eq!(parse_hex("#ggg"), None);
+        assert_eq!(parse_hex("#12345"), None);
+    }
+
+    #[test]
+    fn reads_omarchy_colors() {
+        let theme = Theme::from_colors_toml(GRUVBOX).unwrap();
+        assert_eq!(theme.mode, Mode::Dark);
+        assert_eq!(theme.panel, rgb(0x282828));
+        assert_eq!(theme.canvas, rgb(0x1e1e1e));
+        assert_eq!(theme.accent, rgb(0x7daea3));
+        assert_eq!(theme.record, rgb(0xea6962));
+        assert_eq!(theme.meter_warn, rgb(0xd8a657));
+        // Missing `bright_red` falls back to `red`.
+        assert_eq!(theme.meter_clip, rgb(0xea6962));
+    }
+
+    #[test]
+    fn surfaces_step_towards_foreground() {
+        let theme = Theme::from_colors_toml(GRUVBOX).unwrap();
+        let lum = luminance;
+        assert!(lum(theme.canvas) < lum(theme.panel));
+        assert!(lum(theme.panel) < lum(theme.elevated));
+        assert!(lum(theme.elevated) < lum(theme.control));
+        assert!(lum(theme.control) < lum(theme.border));
+    }
+
+    #[test]
+    fn light_themes_are_detected_and_readable() {
+        let theme = Theme::from_colors_toml(
+            "background = \"#ffffff\"\nforeground = \"#000000\"\naccent = \"#205ea6\"\n",
+        )
+        .unwrap();
+        assert_eq!(theme.mode, Mode::Light);
+        assert!(contrast(theme.accent, theme.on_accent) > 4.5);
+        for index in 0..theme.clips.len() {
+            assert!(contrast(theme.clip_color(index), theme.on_clip(index)) > 3.0);
+        }
+    }
+
+    #[test]
+    fn requires_background_and_foreground() {
+        assert_eq!(
+            Theme::from_colors_toml("foreground = \"#ffffff\""),
+            Err(ThemeError::MissingColor("background"))
+        );
+        assert_eq!(
+            Theme::from_colors_toml("background = \"#000000\""),
+            Err(ThemeError::MissingColor("foreground"))
+        );
+    }
+
+    #[test]
+    fn ignores_comments_and_tables() {
+        let file = ColorFile::parse("# note\n[extra]\naccent = \"#123456\" # trailing\n");
+        assert_eq!(file.get("accent"), Some(rgb(0x123456)));
+    }
+
+    #[test]
+    fn every_installed_omarchy_theme_parses() {
+        let Ok(entries) = std::fs::read_dir("/usr/share/omarchy/themes") else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path().join("colors.toml");
+            let Ok(source) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let theme = Theme::from_colors_toml(&source)
+                .unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+            assert!(
+                contrast(theme.panel, with_alpha(theme.text, 1.0)) > 3.0,
+                "{}: text unreadable",
+                path.display()
+            );
+        }
+    }
+}
