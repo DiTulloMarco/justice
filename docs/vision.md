@@ -74,4 +74,5 @@ These are targets, not guarantees, and will be refined as the engine matures:
 - Which time-stretch algorithm gives the best quality/CPU trade-off for v1? (Offline first, real-time later.)
 - Should the mixer support arbitrary bus routing in v1 or a fixed master + group hierarchy?
 - Which plugin format order after CLAP: LV2, then VST3 only with a licensing decision?
-- How much of the UI should be themeable, and should it follow the desktop's Omarchy/GTK palette?
+- ~~Should the UI follow the desktop's Omarchy/GTK palette?~~ Yes, on Omarchy; see ADR-0014.
+- Should FL-style pattern reuse be linked clips on per-track clips? Proposed in ADR-0013.

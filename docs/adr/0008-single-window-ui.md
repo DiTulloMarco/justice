@@ -20,10 +20,12 @@ GPUI supports multiple windows, but multi-window state, focus and platform quirk
 Use a **single main window with dockable/resizable panels**:
 
 - Top: transport and global controls.
-- Left: track headers.
-- Center: arrangement or clip launcher.
-- Bottom: piano roll, device inspector or mixer.
-- Right: browser/inspector (optional, collapsible).
+- Left: browser (collapsible).
+- Center: track headers beside the arrangement or clip launcher.
+- Bottom: dock with the selected track's device chain, the mixer, or the piano roll.
+- Bottom edge: status bar.
+
+> **Amended 2026-12-08:** the browser moved from the right to the left, and track headers now sit beside the timeline. Both Ableton Live and FL Studio put the browser on the left, and the device chain needs the full width of the dock (ADR-0012). `DESIGN.md` §4 has the sizes.
 
 Detached windows for the mixer and piano roll may be added later as a power-user feature. The layout is persisted per project or globally (decision deferred).
 

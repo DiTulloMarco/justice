@@ -141,13 +141,12 @@ Edits are commands with deterministic inverses. The UI applies a command to the 
 
 GPUI is pinned to an exact version because it is pre-1.0 and evolves quickly. The UI is a single main window with dockable panels:
 
-- Top: transport, tempo, time signature, CPU/meter, project name.
-- Left: track headers.
-- Center: arrangement timeline or clip launcher.
-- Bottom: piano roll, device inspector or mixer.
-- Right (optional): browser and inspector.
+- Top: transport, tempo, time signature, position, CPU/meter, project name.
+- Left: browser.
+- Center: track headers and the arrangement timeline or clip launcher.
+- Bottom: dock with the selected track's device chain (ADR-0012), the mixer, or the piano roll.
 
-The timeline and piano roll are custom-painted on a GPUI canvas, not composed from thousands of widgets. Interaction is handled by a small state machine (idle, drag clip, resize, draw note, select). Hit-testing uses the same geometry as painting.
+The timeline and piano roll are custom-painted on a GPUI canvas, not composed from thousands of widgets. Interaction is handled by a small state machine (idle, drag clip, resize, draw note, select). Hit-testing uses the same geometry as painting (`timeline::Timeline`). Colours come from a `Theme` global that follows the desktop theme (ADR-0014). `DESIGN.md` is the visual and interaction specification.
 
 The UI renders at display refresh rate; the playhead is driven by engine telemetry, not by the UI clock, to avoid drift.
 

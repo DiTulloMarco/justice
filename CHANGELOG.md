@@ -16,6 +16,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `.jstc` project format with atomic saves, backups and schema versioning.
 - `justice new`, `justice info` and `justice render` CLI commands.
 - Read-only GPUI shell (`justice ui`) with a transport bar, track list and arrangement overview.
+- Workspace layout from `DESIGN.md`: transport bar, browser, track headers with a custom-painted timeline (grid, note previews, playhead), a dock with an Ableton-style device chain and a mixer, and a status bar.
+- Silent UI-clock playback (Space / Shift+Space), start marker on the ruler, zoom, zoom-to-fit, scroll and middle-drag pan.
+- ADR-0012 (device chain), ADR-0013 (hybrid workflow, proposed), ADR-0014 (desktop theme); ADR-0008 amended.
 - UI theme follows the current Omarchy theme live (`~/.local/state/omarchy/current/theme/colors.toml`), falling back to the built-in "Industrial Dark Studio" palette; override with `JUSTICE_THEME_COLORS=<path>` or `JUSTICE_THEME=builtin`.
 - CLI integration tests covering create, info, render and error paths.
 - Vision, architecture, roadmap, real-time safety, project format and testing documentation.

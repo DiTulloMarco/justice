@@ -37,18 +37,20 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 
 **Exit criterion:** a demo project with at least three instruments and three effects renders reproducibly, with no NaN, no clipping and a measured render speed above 10x real time.
 
-## M2 — GPUI shell
+## M2 — GPUI shell (exit criterion met; editing items continue in M4)
 
 **Goal:** the application opens, looks like a DAW and navigates a real project.
 
 - [x] `justice-ui` crate with a single-window layout
 - [x] Dark theme and design tokens
 - [x] Top transport bar (play/stop, tempo, position, CPU/meter placeholders)
-- [~] Track headers with mute/solo/volume/pan (currently display-only)
-- [~] Arrangement timeline: ruler and clips (grid and playhead pending)
-- [ ] Custom canvas painting and hit-testing
-- [ ] Selection, zoom and horizontal scroll
-- [ ] Keyboard shortcuts (space, undo/redo, save)
+- [~] Track headers with mute/solo/volume/pan (display-only until the command model lands)
+- [x] Arrangement timeline: ruler, grid, clips with note previews, playhead
+- [x] Custom canvas painting and hit-testing
+- [x] Track selection, zoom, zoom-to-fit, horizontal scroll and middle-drag pan
+- [~] Keyboard shortcuts: transport, zoom and view toggles done; undo/redo/save need ADR-0011 commands
+- [x] Browser, Ableton-style device chain (read-only) and mixer views (ADR-0012)
+- [x] Theme follows the Omarchy desktop live (ADR-0014)
 - [x] Open a project folder from the CLI (`justice ui <project>`)
 
 **Exit criterion:** a user can open the demo project, see tracks and clips, scroll and zoom smoothly, and press play to animate the playhead (silent at this stage).
