@@ -450,20 +450,47 @@ fn readable_on(surface: Rgba, first: Rgba, second: Rgba) -> Rgba {
     }
 }
 
+/// The monospace family used for every numeric readout (tabular by construction).
+///
+/// Resolved once through fontconfig, so it matches `omarchy font set` at launch.
+#[must_use]
+pub fn mono_font() -> SharedString {
+    static FONT: std::sync::OnceLock<SharedString> = std::sync::OnceLock::new();
+    FONT.get_or_init(|| {
+        std::process::Command::new("fc-match")
+            .args(["monospace", "-f", "%{family}"])
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .and_then(|families| families.split(',').next().map(str::trim).map(str::to_owned))
+            .filter(|family| !family.is_empty())
+            .unwrap_or_else(|| "JetBrains Mono".to_owned())
+            .into()
+    })
+    .clone()
+}
+
 /// Standard horizontal gap.
 pub const GAP: Pixels = px(8.0);
 /// Standard panel padding.
-pub const PADDING: Pixels = px(12.0);
+pub const PADDING: Pixels = px(10.0);
 /// Corner radius for controls and clips (`DESIGN.md`: 2–4 px).
 pub const RADIUS: Pixels = px(3.0);
-/// Height of the top bar.
-pub const HEADER_HEIGHT: Pixels = px(44.0);
-/// Height of the transport bar.
-pub const TRANSPORT_HEIGHT: Pixels = px(52.0);
+/// Height of the top transport bar.
+pub const TOP_BAR_HEIGHT: Pixels = px(44.0);
+/// Height of the status bar.
+pub const STATUS_BAR_HEIGHT: Pixels = px(24.0);
+/// Height of a panel title strip (ruler, dock tabs, browser header).
+pub const STRIP_HEIGHT: Pixels = px(28.0);
+/// Default width of the browser.
+pub const BROWSER_WIDTH: Pixels = px(240.0);
+/// Default height of the bottom dock.
+pub const DOCK_HEIGHT: Pixels = px(220.0);
 /// Width of the track header column.
-pub const TRACK_HEADER_WIDTH: Pixels = px(220.0);
-/// Height of a single track row.
-pub const TRACK_ROW_HEIGHT: Pixels = px(64.0);
+pub const TRACK_HEADER_WIDTH: Pixels = px(200.0);
+/// Height of a single track lane.
+pub const TRACK_ROW_HEIGHT: Pixels = px(56.0);
 
 #[cfg(test)]
 mod tests {
