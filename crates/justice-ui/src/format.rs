@@ -1,0 +1,161 @@
+//! Text formatting for numeric readouts.
+//!
+//! Every readout that changes during playback is rendered in the monospace font, so these
+//! helpers only need to produce stable, predictable strings.
+
+use justice_core::{TICKS_PER_QUARTER, TimeSignature};
+
+/// Musical position as `BAR.BEAT.SIXTEENTH`, all one-based.
+#[must_use]
+pub fn bar_beat_sixteenth(ticks: u64, signature: TimeSignature) -> String {
+    let ticks_per_beat = (TICKS_PER_QUARTER * 4 / u64::from(signature.denominator())).max(1);
+    let ticks_per_bar = signature.ticks_per_bar().max(1);
+    let bar = ticks / ticks_per_bar + 1;
+    let beat = (ticks % ticks_per_bar) / ticks_per_beat + 1;
+    let sixteenth = (ticks % ticks_per_beat) * 4 / ticks_per_beat + 1;
+    format!("{bar}.{beat}.{sixteenth}")
+}
+
+/// Wall-clock time as `M:SS.mmm`.
+#[must_use]
+pub fn clock(seconds: f64) -> String {
+    let millis = (seconds.max(0.0) * 1_000.0).round() as u64;
+    let minutes = millis / 60_000;
+    let secs = (millis / 1_000) % 60;
+    let ms = millis % 1_000;
+    format!("{minutes}:{secs:02}.{ms:03}")
+}
+
+/// Gain in decibels, with `-inf` at the bottom of the range.
+#[must_use]
+pub fn decibels(db: f32) -> String {
+    if db <= -96.0 {
+        "-inf dB".to_owned()
+    } else if db > 0.0 {
+        format!("+{db:.1} dB")
+    } else {
+        format!("{db:.1} dB")
+    }
+}
+
+/// Pan position as `C`, `25L` or `40R`.
+#[must_use]
+pub fn pan(pan: f32) -> String {
+    let percent = (pan.clamp(-1.0, 1.0) * 100.0).round() as i32;
+    match percent {
+        0 => "C".to_owned(),
+        p if p < 0 => format!("{}L", -p),
+        p => format!("{p}R"),
+    }
+}
+
+/// Frequency in hertz or kilohertz.
+#[must_use]
+pub fn hertz(hz: f32) -> String {
+    if hz >= 1_000.0 {
+        format!("{:.2} kHz", hz / 1_000.0)
+    } else {
+        format!("{hz:.0} Hz")
+    }
+}
+
+/// Duration in milliseconds or seconds.
+#[must_use]
+pub fn millis(ms: f32) -> String {
+    if ms >= 1_000.0 {
+        format!("{:.2} s", ms / 1_000.0)
+    } else {
+        format!("{ms:.0} ms")
+    }
+}
+
+/// Sample rate as a compact badge, e.g. `48 kHz`.
+#[must_use]
+pub fn sample_rate(hz: u32) -> String {
+    if hz.is_multiple_of(1_000) {
+        format!("{} kHz", hz / 1_000)
+    } else {
+        format!("{:.1} kHz", f64::from(hz) / 1_000.0)
+    }
+}
+
+/// A grid step in ticks as a note value such as `1/16` or `2 bars`.
+#[must_use]
+pub fn grid_step(ticks: u64, ticks_per_bar: u64) -> String {
+    if ticks_per_bar > 0 && ticks >= ticks_per_bar && ticks.is_multiple_of(ticks_per_bar) {
+        let bars = ticks / ticks_per_bar;
+        return if bars == 1 {
+            "1 bar".to_owned()
+        } else {
+            format!("{bars} bars")
+        };
+    }
+    let whole = TICKS_PER_QUARTER * 4;
+    if ticks > 0 && whole.is_multiple_of(ticks) {
+        format!("1/{}", whole / ticks)
+    } else {
+        format!("{ticks} ticks")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn four_four() -> TimeSignature {
+        TimeSignature::new(4, 4).expect("signature")
+    }
+
+    #[test]
+    fn positions_are_one_based() {
+        assert_eq!(bar_beat_sixteenth(0, four_four()), "1.1.1");
+        assert_eq!(bar_beat_sixteenth(240, four_four()), "1.1.2");
+        assert_eq!(bar_beat_sixteenth(960, four_four()), "1.2.1");
+        assert_eq!(bar_beat_sixteenth(3_840, four_four()), "2.1.1");
+        assert_eq!(bar_beat_sixteenth(3_839, four_four()), "1.4.4");
+    }
+
+    #[test]
+    fn positions_follow_compound_meters() {
+        let six_eight = TimeSignature::new(6, 8).expect("signature");
+        // A 6/8 beat is an eighth note (480 ticks); a bar is 2_880 ticks.
+        assert_eq!(bar_beat_sixteenth(480, six_eight), "1.2.1");
+        assert_eq!(bar_beat_sixteenth(2_880, six_eight), "2.1.1");
+    }
+
+    #[test]
+    fn clock_formats_minutes_seconds_and_millis() {
+        assert_eq!(clock(0.0), "0:00.000");
+        assert_eq!(clock(61.5), "1:01.500");
+        assert_eq!(clock(-3.0), "0:00.000");
+    }
+
+    #[test]
+    fn decibels_and_pan() {
+        assert_eq!(decibels(0.0), "0.0 dB");
+        assert_eq!(decibels(3.0), "+3.0 dB");
+        assert_eq!(decibels(-6.04), "-6.0 dB");
+        assert_eq!(decibels(-96.0), "-inf dB");
+        assert_eq!(pan(0.0), "C");
+        assert_eq!(pan(-0.25), "25L");
+        assert_eq!(pan(1.0), "100R");
+    }
+
+    #[test]
+    fn units() {
+        assert_eq!(hertz(440.0), "440 Hz");
+        assert_eq!(hertz(1_200.0), "1.20 kHz");
+        assert_eq!(millis(5.0), "5 ms");
+        assert_eq!(millis(1_500.0), "1.50 s");
+        assert_eq!(sample_rate(48_000), "48 kHz");
+        assert_eq!(sample_rate(44_100), "44.1 kHz");
+    }
+
+    #[test]
+    fn grid_steps_read_as_note_values() {
+        assert_eq!(grid_step(240, 3_840), "1/16");
+        assert_eq!(grid_step(960, 3_840), "1/4");
+        assert_eq!(grid_step(3_840, 3_840), "1 bar");
+        assert_eq!(grid_step(15_360, 3_840), "4 bars");
+    }
+}
