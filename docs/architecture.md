@@ -34,7 +34,7 @@ This document describes the intended architecture. It is a living document: deci
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-The UI and the engine never share mutable state. The UI owns the editable `Project`; the engine receives immutable snapshots or compact edit commands and owns the DSP state. The audio callback writes telemetry into a preallocated SPSC ring buffer; the UI drains it.
+The UI and the engine never share mutable state. The UI owns the editable `Project`; the engine receives immutable snapshots or compact edit commands and owns the DSP state. Snapshots are cheap by construction: tracks and clip notes sit behind `Arc`, so cloning a project copies one pointer per track, and an edit (`Arc::make_mut`, via `Project::track_mut`) copies only the track or note list it changes. This matters at scale: the UI's cached regions, the undo history and the engine all hold snapshots, and a value drag commits an edit on every pointer move. The audio callback writes telemetry into a preallocated SPSC ring buffer; the UI drains it.
 
 ## Crates
 

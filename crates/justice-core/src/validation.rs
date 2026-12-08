@@ -401,7 +401,7 @@ fn validate_midi_clip(
 ) -> Result<(), ValidationError> {
     validate_clip_header(clip.id, &clip.name, clip.length_ticks)?;
 
-    for note in &clip.notes {
+    for note in clip.notes.iter() {
         if !note_ids.insert(note.id) {
             return Err(ValidationError::DuplicateNoteId(note.id));
         }
@@ -528,7 +528,7 @@ mod tests {
     #[test]
     fn valid_project_passes() {
         let mut project = base_project();
-        project.tracks.push(valid_instrument_track());
+        project.tracks.push(valid_instrument_track().into());
         project.next_id = 3;
         project.validate().expect("valid project");
     }
@@ -553,8 +553,8 @@ mod tests {
     #[test]
     fn duplicate_track_id_is_rejected() {
         let mut project = base_project();
-        project.tracks.push(valid_instrument_track());
-        project.tracks.push(valid_instrument_track());
+        project.tracks.push(valid_instrument_track().into());
+        project.tracks.push(valid_instrument_track().into());
         project.next_id = 3;
         assert_eq!(
             project.validate(),
@@ -569,7 +569,7 @@ mod tests {
         track
             .clips
             .push(Clip::Midi(MidiClip::new(ClipId::new(2), "Clip", 0, 3_840)));
-        project.tracks.push(track);
+        project.tracks.push(track.into());
         project.next_id = 3;
         assert_eq!(
             project.validate(),
@@ -582,10 +582,15 @@ mod tests {
         let mut project = base_project();
         let mut track = valid_instrument_track();
         if let Some(Clip::Midi(clip)) = track.clips.first_mut() {
-            clip.notes
-                .push(Note::new(NoteId::new(3), 69, 100, 3_800, 100));
+            std::sync::Arc::make_mut(&mut clip.notes).push(Note::new(
+                NoteId::new(3),
+                69,
+                100,
+                3_800,
+                100,
+            ));
         }
-        project.tracks.push(track);
+        project.tracks.push(track.into());
         project.next_id = 4;
         assert_eq!(
             project.validate(),
@@ -601,9 +606,15 @@ mod tests {
         let mut project = base_project();
         let mut track = valid_instrument_track();
         if let Some(Clip::Midi(clip)) = track.clips.first_mut() {
-            clip.notes.push(Note::new(NoteId::new(3), 200, 100, 0, 100));
+            std::sync::Arc::make_mut(&mut clip.notes).push(Note::new(
+                NoteId::new(3),
+                200,
+                100,
+                0,
+                100,
+            ));
         }
-        project.tracks.push(track);
+        project.tracks.push(track.into());
         project.next_id = 4;
         assert_eq!(
             project.validate(),
@@ -617,7 +628,7 @@ mod tests {
     #[test]
     fn next_id_must_cover_existing_ids() {
         let mut project = base_project();
-        project.tracks.push(valid_instrument_track());
+        project.tracks.push(valid_instrument_track().into());
         project.next_id = 2;
         assert_eq!(
             project.validate(),
@@ -643,7 +654,7 @@ mod tests {
             fade_in_ms: 0.0,
             fade_out_ms: 0.0,
         }));
-        project.tracks.push(track);
+        project.tracks.push(track.into());
         project.next_id = 3;
         assert_eq!(
             project.validate(),
@@ -666,7 +677,7 @@ mod tests {
             fade_in_ms: 0.0,
             fade_out_ms: 0.0,
         }));
-        project.tracks.push(track);
+        project.tracks.push(track.into());
         project.next_id = 3;
         assert_eq!(
             project.validate(),
@@ -691,7 +702,7 @@ mod tests {
         track
             .clips
             .push(Clip::Midi(MidiClip::new(ClipId::new(2), "Clip", 0, 3_840)));
-        project.tracks.push(track);
+        project.tracks.push(track.into());
         project.next_id = 3;
         assert!(matches!(
             project.validate(),
@@ -712,7 +723,7 @@ mod tests {
         track
             .clips
             .push(Clip::Midi(MidiClip::new(ClipId::new(2), "Clip", 0, 3_840)));
-        project.tracks.push(track);
+        project.tracks.push(track.into());
         project.next_id = 3;
         assert!(matches!(
             project.validate(),
