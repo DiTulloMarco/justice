@@ -19,7 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Workspace layout from `DESIGN.md`: transport bar, browser, track headers with a custom-painted timeline (grid, note previews, playhead), a dock with an Ableton-style device chain and a mixer, and a status bar.
 - Silent UI-clock playback (Space / Shift+Space), start marker on the ruler, zoom, zoom-to-fit, scroll and middle-drag pan.
 - Undoable edits with gesture coalescing and a modified indicator; Ctrl+Z, Ctrl+Shift+Z, Ctrl+S.
-- Command center (Ctrl+K) in place of menus; FL-style panel toggles; panels dock or float inside the window (ADR-0015).
+- Command palette (Ctrl+P) in place of menus and a keyboard shortcuts guide (Ctrl+K, as in Omarchy); FL-style panel toggles; panels dock or float inside the window (ADR-0015).
 - Tempo and time signature editable by drag or scroll; clickable mute and solo; process CPU meter.
 - ADR-0012 (device chain), ADR-0013 (hybrid workflow, proposed), ADR-0014 (desktop theme); ADR-0008 amended.
 - UI theme follows the current Omarchy theme live (`~/.local/state/omarchy/current/theme/colors.toml`), falling back to the built-in "Industrial Dark Studio" palette; override with `JUSTICE_THEME_COLORS=<path>` or `JUSTICE_THEME=builtin`.

@@ -1,4 +1,4 @@
-//! The top bar: identity and the command center on the left, transport and tempo in the
+//! The top bar: identity and the command palette on the left, transport and tempo in the
 //! centre, panel toggles and CPU on the right.
 //!
 //! Tempo and time signature are edited in place, the way both FL and Ableton do it: drag up or
@@ -87,7 +87,9 @@ impl Workspace {
                     .border_color(t.border)
                     .cursor_pointer()
                     .hover(|style| style.border_color(t.accent))
-                    .on_click(cx.listener(|this, _, window, cx| this.open_palette(window, cx)))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.run_command(Command::OpenCommandPalette, window, cx);
+                    }))
                     .child(icons::icon(Icon::Search, 12.0, t.text_muted))
                     .child(
                         div()
@@ -103,7 +105,7 @@ impl Workspace {
                             .text_size(px(10.0))
                             .font_family(theme::mono_font())
                             .text_color(t.text_muted)
-                            .child("Ctrl K"),
+                            .child("Ctrl P"),
                     ),
             )
     }

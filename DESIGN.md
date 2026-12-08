@@ -2,15 +2,15 @@
 
 Justice is a native Linux DAW built in Rust and GPUI. The interface combines **FL Studio's speed of use** (immediate playback, fast pattern reuse, step programming) with **Ableton Live's professional structure** (one window, per-track device chains, clear signal flow).
 
-This document describes the interface as built, with planned parts marked **(planned, Mx)** against [`docs/roadmap.md`](docs/roadmap.md). Decisions behind it live in [`docs/adr/`](docs/adr/): ADR-0008 and ADR-0015 (layout, panels, command center), ADR-0012 (device chain), ADR-0013 (hybrid workflow), ADR-0014 (theme).
+This document describes the interface as built, with planned parts marked **(planned, Mx)** against [`docs/roadmap.md`](docs/roadmap.md). Decisions behind it live in [`docs/adr/`](docs/adr/): ADR-0008 and ADR-0015 (layout, panels, command palette, shortcuts guide), ADR-0012 (device chain), ADR-0013 (hybrid workflow), ADR-0014 (theme).
 
 ---
 
 ## 1. Principles
 
-- **High density, no decoration.** Every pixel conveys musical or technical state. No gradients, compact padding, and shadows only on floating layers (panels, the command center).
+- **High density, no decoration.** Every pixel conveys musical or technical state. No gradients, compact padding, and shadows only on floating layers (panels, the command palette and shortcuts guide).
 - **Sharp and tactile.** Corner radii are 2–3 px (`theme::RADIUS` = 3 px); structure comes from 1 px hairlines and surface steps, not cards floating on shadows.
-- **Only what works is shown.** Features arrive in the interface when they work; there are no placeholder buttons or empty categories. Commands that exist but cannot run right now (Undo with nothing to undo) are dimmed in the command center.
+- **Only what works is shown.** Features arrive in the interface when they work; there are no placeholder buttons or empty categories. Commands that exist but cannot run right now (Undo with nothing to undo) are dimmed in the command palette.
 - **Native to the desktop.** Colours and the monospace font come from the desktop theme (ADR-0014).
 
 ---
@@ -59,7 +59,7 @@ One window. The arrangement is always visible; every other panel can be opened, 
 
 ```text
 ┌─────────────────────────────── top bar (44 px) ───────────────────────────────┐
-│ JUSTICE project • [⌕ Commands Ctrl K]   ■ ▶ │ 120.00 BPM 4/4 │ [1.1.1]   ▯ ▯▯▯ ⫶ │ CPU │
+│ JUSTICE project • [⌕ Commands Ctrl P]   ■ ▶ │ 120.00 BPM 4/4 │ [1.1.1]   ▯ ▯▯▯ ⫶ │ CPU │
 ├──────────┬──────────────┬─────────────────────────────────────────────────────┤
 │ browser  │ track headers│ ruler (28 px)                ┌── floating panel ──┐ │
 │ (240 px) │ (200 px)     │ arrangement: lanes of 56 px  │ title  ⇲ ×         │ │
@@ -70,7 +70,7 @@ One window. The arrangement is always visible; every other panel can be opened, 
 ```
 
 ### Top bar
-- **Left:** the wordmark, the project name with a dot while there are unsaved changes, and the **Commands** pill that opens the command center.
+- **Left:** the wordmark, the project name with a dot while there are unsaved changes, and the **Commands** pill that opens the command palette.
 - **Centre:** stop and play; **tempo** and **time signature**, edited in place (see §7); the **time display**, which shows `BAR.BEAT.16TH` or `M:SS.mmm` and switches on click.
 - **Right:** one icon button per panel (Browser, Devices, Mixer), highlighted with the accent while the panel is visible, then the **CPU** meter (process CPU until the engine reports DSP load in M3; green, amber from 60%, red from 85%).
 
@@ -91,16 +91,22 @@ One window. The arrangement is always visible; every other panel can be opened, 
 ### Browser
 Ableton-style categories, listing only what exists: Instruments (Subtractive) and Current Project (tracks, clickable to select). Audio Effects and Plug-ins appear with M6 and M8; drag and drop and search arrive with editing (M4).
 
-## 5. Command center
+## 5. Command palette and shortcuts guide
 
-Justice has no File/Edit/View menu bar. Ctrl+K, or the Commands pill, drops a sheet from the top of the window:
+Justice has no File/Edit/View menu bar. Two sheets drop from the top of the window and share one design:
 
-- **Search field** with an accent prompt and caret; typing filters every command with fuzzy matching (letters in order, word starts and runs score higher). Group names match too, so "panels" lists every panel command.
+- **Ctrl+P, command palette** (or the Commands pill): every command, label first, shortcut on the right.
+- **Ctrl+K, shortcuts guide:** every shortcut, keys first in a fixed column, including mouse gestures (Ctrl+Scroll, middle-drag, drag a value). This follows Omarchy's rule that the K key shows the keybindings (Super+K for the desktop), so the place to look is the same everywhere. Picking a key row runs it.
+
+Both have:
+
+
+- **Search field** with an accent prompt, a caret and the sheet's name (COMMANDS / SHORTCUTS); typing filters every command with fuzzy matching (letters in order, word starts and runs score higher). Group names match too, so "panels" lists every panel command.
 - **Grouped list**: Project, Edit, Transport, Panels, View. Each row shows the label and its shortcut as keycaps; the selected row has an accent tint and a 2 px accent bar. Labels are contextual ("Undo Set Tempo", "Hide Mixer", "Float Devices"). Commands that cannot run now are dimmed and skipped by Enter.
-- **Footer** with ↑↓ / ↵ / Esc hints and the version.
+- **Footer** with ↑↓ / ↵ / Esc hints, the key to switch to the other sheet, and the version.
 - The rest of the window is dimmed; clicking outside or Esc closes the sheet.
 
-The command center is the menu and the shortcut reference at once. Every new feature adds its commands here.
+Both read from one table of shortcuts in `app.rs` (`SHORTCUTS`), so the palette's keycaps and the guide cannot drift apart. Every new feature adds its commands and shortcuts there.
 
 ## 6. The device chain
 
@@ -131,7 +137,8 @@ The device chain is how instruments, effects and plugins are handled (ADR-0012).
 
 | Input | Action |
 | --- | --- |
-| Ctrl+K | Command center |
+| Ctrl+P | Command palette |
+| Ctrl+K | Keyboard shortcuts guide |
 | Space | Play from the start marker / stop and return to it (FL and Ableton default) |
 | Shift+Space | Continue from where playback stopped (Ableton) |
 | Home | Start marker to the beginning |
@@ -171,5 +178,5 @@ Every interactive widget defines rest, hover (+8% `text` over the surface, or `c
 - **Pair `.rounded()` with `.overflow_hidden()`** on panels, clips and meters; GPUI does not clip children to rounded corners.
 - **High-frequency views are painted, not composed.** Timeline, piano roll, waveforms and meters use `canvas` with `paint_quad` and `paint_path`, with viewport culling. Small fixed sets (track headers, strips, device cards) are `div`s.
 - **Painting and hit-testing share geometry.** `timeline::Timeline` maps ticks to pixels for both; the canvas records its bounds during prepaint for mouse handling.
-- **One key context per zone.** The workspace registers actions in the `Workspace` context and the command center in `CommandCenter`, whose bindings (Space, arrows, Enter, Esc) win while it is open; the timeline, piano roll and mixer get their own contexts and focus handles as they gain editing shortcuts, so keys never collide.
+- **One key context per zone.** The workspace registers actions in the `Workspace` context and the palette in `CommandCenter`, whose bindings (Space, arrows, Enter, Esc) win while it is open; the timeline, piano roll and mixer get their own contexts and focus handles as they gain editing shortcuts, so keys never collide.
 - **View state is not project state.** Selection, zoom, scroll and playhead live in the view and are not undoable; project edits are commands (ADR-0011).

@@ -12,7 +12,7 @@
 //! [`Workspace::commit`] as [`Edit`]s recorded in the [`History`] (ADR-0011).
 
 use crate::{
-    palette::{self, Command, Entry, Palette},
+    palette::{self, Command, Entry, Mode, Palette},
     panels::{PanelId, Panels, Placement},
     theme::{self, Theme},
     timeline::Timeline,
@@ -35,8 +35,10 @@ actions!(
         ContinuePlayback,
         /// Move the start marker to the beginning of the arrangement.
         ReturnToStart,
-        /// Open the command center.
-        OpenCommandCenter,
+        /// Open the command palette.
+        OpenCommandPalette,
+        /// Open the shortcuts guide.
+        ShowShortcuts,
         /// Show or hide the browser.
         ToggleBrowser,
         /// Show or hide the device chain.
@@ -72,7 +74,8 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("space", TogglePlayback, Some(CONTEXT)),
         KeyBinding::new("shift-space", ContinuePlayback, Some(CONTEXT)),
         KeyBinding::new("home", ReturnToStart, Some(CONTEXT)),
-        KeyBinding::new("ctrl-k", OpenCommandCenter, Some(CONTEXT)),
+        KeyBinding::new("ctrl-p", OpenCommandPalette, None),
+        KeyBinding::new("ctrl-k", ShowShortcuts, None),
         KeyBinding::new("alt-f8", ToggleBrowser, Some(CONTEXT)),
         KeyBinding::new("ctrl-alt-b", ToggleBrowser, Some(CONTEXT)),
         KeyBinding::new("f6", ToggleDevices, Some(CONTEXT)),
@@ -91,6 +94,141 @@ fn key_bindings() -> Vec<KeyBinding> {
     ];
     bindings.extend(palette::key_bindings());
     bindings
+}
+
+/// A documented shortcut: what the shortcuts guide lists and the palette shows as keycaps.
+pub(crate) struct Shortcut {
+    /// Section in the guide.
+    pub group: &'static str,
+    /// Keys as written for people, `+`-separated.
+    pub keys: &'static str,
+    /// What it does.
+    pub action: &'static str,
+    /// The command it runs, if it is a key and not a mouse gesture.
+    pub command: Option<Command>,
+}
+
+const fn shortcut(
+    group: &'static str,
+    keys: &'static str,
+    action: &'static str,
+    command: Option<Command>,
+) -> Shortcut {
+    Shortcut {
+        group,
+        keys,
+        action,
+        command,
+    }
+}
+
+/// Every shortcut, in guide order. The single source for the guide (Ctrl+K) and the keycaps in
+/// the palette (Ctrl+P); keep it in step with [`key_bindings`] and `DESIGN.md` §8.
+pub(crate) const SHORTCUTS: &[Shortcut] = &[
+    shortcut(
+        "General",
+        "Ctrl+P",
+        "Command palette",
+        Some(Command::OpenCommandPalette),
+    ),
+    shortcut(
+        "General",
+        "Ctrl+K",
+        "Keyboard shortcuts",
+        Some(Command::ShowShortcuts),
+    ),
+    shortcut("General", "Ctrl+S", "Save project", Some(Command::Save)),
+    shortcut("General", "Ctrl+Q", "Quit", Some(Command::Quit)),
+    shortcut("Edit", "Ctrl+Z", "Undo", Some(Command::Undo)),
+    shortcut("Edit", "Ctrl+Shift+Z", "Redo", Some(Command::Redo)),
+    shortcut("Edit", "Ctrl+Y", "Redo", Some(Command::Redo)),
+    shortcut(
+        "Transport",
+        "Space",
+        "Play from start marker / stop",
+        Some(Command::PlayStop),
+    ),
+    shortcut(
+        "Transport",
+        "Shift+Space",
+        "Continue from stop position",
+        Some(Command::Continue),
+    ),
+    shortcut(
+        "Transport",
+        "Home",
+        "Start marker to the beginning",
+        Some(Command::ReturnToStart),
+    ),
+    shortcut(
+        "Transport",
+        "Click ruler",
+        "Place the start marker on the grid",
+        None,
+    ),
+    shortcut(
+        "Transport",
+        "Alt+Click ruler",
+        "Place the start marker without snapping",
+        None,
+    ),
+    shortcut(
+        "Panels",
+        "Alt+F8",
+        "Browser",
+        Some(Command::TogglePanel(PanelId::Browser)),
+    ),
+    shortcut(
+        "Panels",
+        "Ctrl+Alt+B",
+        "Browser",
+        Some(Command::TogglePanel(PanelId::Browser)),
+    ),
+    shortcut(
+        "Panels",
+        "F6",
+        "Devices",
+        Some(Command::TogglePanel(PanelId::Devices)),
+    ),
+    shortcut(
+        "Panels",
+        "F9",
+        "Mixer",
+        Some(Command::TogglePanel(PanelId::Mixer)),
+    ),
+    shortcut("Panels", "Drag title", "Move a floating panel", None),
+    shortcut("Panels", "Drag corner", "Resize a floating panel", None),
+    shortcut("Arrangement", "Ctrl+Scroll", "Zoom at the pointer", None),
+    shortcut("Arrangement", "Ctrl+=", "Zoom in", Some(Command::ZoomIn)),
+    shortcut("Arrangement", "Ctrl+-", "Zoom out", Some(Command::ZoomOut)),
+    shortcut(
+        "Arrangement",
+        "Ctrl+0",
+        "Zoom to fit",
+        Some(Command::ZoomToFit),
+    ),
+    shortcut("Arrangement", "Scroll", "Scroll in time", None),
+    shortcut("Arrangement", "Middle-drag", "Pan", None),
+    shortcut("Arrangement", "Up", "Select the track above", None),
+    shortcut("Arrangement", "Down", "Select the track below", None),
+    shortcut("Values", "Drag", "Change tempo or time signature", None),
+    shortcut("Values", "Shift+Drag", "Fine tempo steps (0.01 BPM)", None),
+    shortcut("Values", "Scroll", "Step tempo or time signature", None),
+    shortcut(
+        "Values",
+        "Click time",
+        "Switch bars and minutes:seconds",
+        Some(Command::ToggleTimeFormat),
+    ),
+    shortcut("Values", "Click M / S", "Mute / solo a track", None),
+];
+
+/// The first key shortcut for a command, for keycaps in the palette.
+fn shortcut_for(command: Command) -> Option<&'static str> {
+    SHORTCUTS
+        .iter()
+        .find(|shortcut| shortcut.command == Some(command))
+        .map(|shortcut| shortcut.keys)
 }
 
 /// What the time display shows.
@@ -421,7 +559,7 @@ impl Workspace {
             .map(|bounds| f32::from(bounds.size.width))
     }
 
-    /// Runs a command from a key binding, a button or the command center.
+    /// Runs a command from a key binding, a button or the command palette.
     pub(crate) fn run_command(
         &mut self,
         command: Command,
@@ -459,6 +597,8 @@ impl Workspace {
                 self.auto_fit = true;
                 self.fit_width = None;
             }
+            Command::OpenCommandPalette => self.open_palette(Mode::Commands, window, cx),
+            Command::ShowShortcuts => self.open_palette(Mode::Shortcuts, window, cx),
             Command::ToggleTimeFormat => {
                 self.time_format = match self.time_format {
                     TimeFormat::Bars => TimeFormat::Clock,
@@ -473,47 +613,36 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Every command, grouped, as the command center lists them.
+    /// Every command, grouped, as the command palette lists them.
     pub(crate) fn command_entries(&self) -> Vec<Entry> {
-        let entry = |group, label: SharedString, command, shortcut, enabled| Entry {
-            command,
+        let entry = |group, label: SharedString, command, enabled| Entry {
+            command: Some(command),
             group,
             label,
-            shortcut,
+            shortcut: shortcut_for(command),
             enabled,
         };
+        let undo = self.history.undo_label();
+        let redo = self.history.redo_label();
         let mut entries = vec![
             entry(
                 "Project",
                 "Save".into(),
                 Command::Save,
-                Some("Ctrl+S"),
                 self.store.is_some(),
             ),
-            entry(
-                "Project",
-                "Quit".into(),
-                Command::Quit,
-                Some("Ctrl+Q"),
-                true,
-            ),
+            entry("Project", "Quit".into(), Command::Quit, true),
             entry(
                 "Edit",
-                self.history
-                    .undo_label()
-                    .map_or("Undo".into(), |label| format!("Undo {label}").into()),
+                undo.map_or("Undo".into(), |label| format!("Undo {label}").into()),
                 Command::Undo,
-                Some("Ctrl+Z"),
-                self.history.undo_label().is_some(),
+                undo.is_some(),
             ),
             entry(
                 "Edit",
-                self.history
-                    .redo_label()
-                    .map_or("Redo".into(), |label| format!("Redo {label}").into()),
+                redo.map_or("Redo".into(), |label| format!("Redo {label}").into()),
                 Command::Redo,
-                Some("Ctrl+Shift+Z"),
-                self.history.redo_label().is_some(),
+                redo.is_some(),
             ),
             entry(
                 "Transport",
@@ -523,37 +652,28 @@ impl Workspace {
                     "Play".into()
                 },
                 Command::PlayStop,
-                Some("Space"),
                 true,
             ),
             entry(
                 "Transport",
                 "Continue from Stop Position".into(),
                 Command::Continue,
-                Some("Shift+Space"),
                 !self.transport.is_playing(),
             ),
             entry(
                 "Transport",
                 "Return to Start".into(),
                 Command::ReturnToStart,
-                Some("Home"),
                 true,
             ),
         ];
 
         for id in PanelId::ALL {
             let visible = self.panels.is_visible(id);
-            let shortcut = match id {
-                PanelId::Browser => "Alt+F8",
-                PanelId::Devices => "F6",
-                PanelId::Mixer => "F9",
-            };
             entries.push(entry(
                 "Panels",
                 format!("{} {}", if visible { "Hide" } else { "Show" }, id.title()).into(),
                 Command::TogglePanel(id),
-                Some(shortcut),
                 true,
             ));
             let floating = self.panels.get(id).placement == Placement::Floating;
@@ -561,33 +681,14 @@ impl Workspace {
                 "Panels",
                 format!("{} {}", if floating { "Dock" } else { "Float" }, id.title()).into(),
                 Command::TogglePlacement(id),
-                None,
                 true,
             ));
         }
 
         entries.extend([
-            entry(
-                "View",
-                "Zoom In".into(),
-                Command::ZoomIn,
-                Some("Ctrl+="),
-                true,
-            ),
-            entry(
-                "View",
-                "Zoom Out".into(),
-                Command::ZoomOut,
-                Some("Ctrl+-"),
-                true,
-            ),
-            entry(
-                "View",
-                "Zoom to Fit".into(),
-                Command::ZoomToFit,
-                Some("Ctrl+0"),
-                true,
-            ),
+            entry("View", "Zoom In".into(), Command::ZoomIn, true),
+            entry("View", "Zoom Out".into(), Command::ZoomOut, true),
+            entry("View", "Zoom to Fit".into(), Command::ZoomToFit, true),
             entry(
                 "View",
                 match self.time_format {
@@ -595,11 +696,30 @@ impl Workspace {
                     TimeFormat::Clock => "Show Time as Bars and Beats".into(),
                 },
                 Command::ToggleTimeFormat,
-                None,
+                true,
+            ),
+            entry(
+                "Help",
+                "Keyboard Shortcuts".into(),
+                Command::ShowShortcuts,
                 true,
             ),
         ]);
         entries
+    }
+
+    /// Every shortcut, as the shortcuts guide lists them.
+    pub(crate) fn shortcut_entries(&self) -> Vec<Entry> {
+        SHORTCUTS
+            .iter()
+            .map(|shortcut| Entry {
+                command: shortcut.command,
+                group: shortcut.group,
+                label: shortcut.action.into(),
+                shortcut: Some(shortcut.keys),
+                enabled: true,
+            })
+            .collect()
     }
 
     fn on_mouse_move(
@@ -741,9 +861,8 @@ impl Render for Workspace {
             .on_action(cx.listener(on_command!(Undo, Command::Undo)))
             .on_action(cx.listener(on_command!(Redo, Command::Redo)))
             .on_action(cx.listener(on_command!(Save, Command::Save)))
-            .on_action(cx.listener(|this, _: &OpenCommandCenter, window, cx| {
-                this.open_palette(window, cx);
-            }))
+            .on_action(cx.listener(on_command!(OpenCommandPalette, Command::OpenCommandPalette)))
+            .on_action(cx.listener(on_command!(ShowShortcuts, Command::ShowShortcuts)))
             .on_action(cx.listener(|this, _: &SelectPreviousTrack, _, cx| {
                 let index = this
                     .selected_track

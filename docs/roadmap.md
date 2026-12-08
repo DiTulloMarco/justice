@@ -50,7 +50,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [x] Track selection, zoom, zoom-to-fit, horizontal scroll and middle-drag pan
 - [x] Keyboard shortcuts: transport, zoom, panels, undo/redo, save
 - [x] Undoable edit commands with gesture coalescing (ADR-0011): tempo, signature, mute, solo
-- [x] Command center and toggleable docked/floating panels (ADR-0015)
+- [x] Command palette, shortcuts guide and toggleable docked/floating panels (ADR-0015)
 - [x] Editable tempo and time signature
 - [x] Browser, Ableton-style device chain (read-only) and mixer views (ADR-0012)
 - [x] Theme follows the Omarchy desktop live (ADR-0014)
