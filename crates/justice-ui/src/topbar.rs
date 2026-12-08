@@ -257,21 +257,31 @@ impl Workspace {
             .flex()
             .items_center()
             .justify_end()
-            .gap(px(4.0))
+            .gap(px(12.0))
             .w(px(SIDE_WIDTH))
-            .children(PanelId::ALL.map(|id| {
-                let icon = match id {
-                    PanelId::Browser => Icon::Browser,
-                    PanelId::Devices => Icon::Devices,
-                    PanelId::Mixer => Icon::Mixer,
-                };
-                panel_button(t, id, icon, self.panels.is_visible(id)).on_click(cx.listener(
-                    move |this, _, window, cx| {
-                        this.run_command(Command::TogglePanel(id), window, cx);
-                    },
-                ))
-            }))
-            .child(div().w(px(1.0)).h(px(24.0)).mx(px(8.0)).bg(t.border))
+            .child(
+                // Segmented group, styled like the transport display.
+                div()
+                    .flex()
+                    .gap(px(2.0))
+                    .p(px(2.0))
+                    .rounded(px(6.0))
+                    .bg(t.canvas)
+                    .border_1()
+                    .border_color(t.border)
+                    .children(PanelId::ALL.map(|id| {
+                        let icon = match id {
+                            PanelId::Browser => Icon::Browser,
+                            PanelId::Devices => Icon::Devices,
+                            PanelId::Mixer => Icon::Mixer,
+                        };
+                        panel_button(t, id, icon, self.panels.is_visible(id)).on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.run_command(Command::TogglePanel(id), window, cx);
+                            },
+                        ))
+                    })),
+            )
             .child(cpu_meter(t, cpu))
     }
 
@@ -454,22 +464,20 @@ fn field_step(field: Field, fine: bool) -> f64 {
 }
 
 fn panel_button(t: &Theme, id: PanelId, icon: Icon, visible: bool) -> Stateful<Div> {
-    let tint = widgets::mix_over(t.panel, t.accent, 0.18);
+    let tint = widgets::mix_over(t.canvas, t.accent, 0.2);
     div()
         .id(SharedString::from(format!("panel-{}", id.title())))
         .flex()
         .items_center()
         .justify_center()
-        .size(px(30.0))
-        .rounded(theme::RADIUS)
-        .bg(if visible { tint } else { t.panel })
-        .border_1()
-        .border_color(if visible { t.accent } else { t.panel })
+        .size(px(28.0))
+        .rounded(px(4.0))
+        .bg(if visible { tint } else { t.canvas })
         .cursor_pointer()
         .hover(move |style| style.bg(if visible { tint } else { t.control }))
         .child(icons::icon(
             icon,
-            16.0,
+            17.0,
             if visible { t.accent } else { t.text_muted },
         ))
 }

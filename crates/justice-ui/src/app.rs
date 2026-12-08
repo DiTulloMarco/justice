@@ -912,34 +912,36 @@ impl Render for Workspace {
 
 /// Opens the Justice window for a project, optionally backed by a project folder for saving.
 pub fn run(project: Project, store: Option<ProjectStore>) {
-    Application::new().run(move |cx: &mut App| {
-        theme::init(cx);
-        cx.bind_keys(key_bindings());
-        cx.on_action(|_: &Quit, cx| cx.quit());
-        cx.on_window_closed(|cx| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
-
-        let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
-        let window = cx
-            .open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    app_id: Some("justice".to_owned()),
-                    ..Default::default()
-                },
-                |_, cx| cx.new(|cx| Workspace::new(project, store, cx)),
-            )
-            .expect("failed to open the Justice window");
-
-        window
-            .update(cx, |workspace, window, cx| {
-                window.focus(&workspace.focus_handle(cx));
+    Application::new()
+        .with_assets(crate::icons::Assets)
+        .run(move |cx: &mut App| {
+            theme::init(cx);
+            cx.bind_keys(key_bindings());
+            cx.on_action(|_: &Quit, cx| cx.quit());
+            cx.on_window_closed(|cx| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
             })
-            .ok();
-        cx.activate(true);
-    });
+            .detach();
+
+            let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
+            let window = cx
+                .open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(bounds)),
+                        app_id: Some("justice".to_owned()),
+                        ..Default::default()
+                    },
+                    |_, cx| cx.new(|cx| Workspace::new(project, store, cx)),
+                )
+                .expect("failed to open the Justice window");
+
+            window
+                .update(cx, |workspace, window, cx| {
+                    window.focus(&workspace.focus_handle(cx));
+                })
+                .ok();
+            cx.activate(true);
+        });
 }
