@@ -8,7 +8,7 @@
 
 use crate::{
     app::{Drag, Workspace},
-    format,
+    controls, format,
     icons::{self, Icon},
     palette::Command,
     panels::{PanelId, Placement},
@@ -20,10 +20,7 @@ use gpui::{
     AnyElement, App, Context, Div, FontWeight, MouseButton, MouseDownEvent, SharedString, Stateful,
     StyleRefinement, Window, div, prelude::*, px,
 };
-use justice_core::{
-    Coalesce, Edit, EnvelopeSettings, FilterKind, Instrument, Project, SubtractiveSettings, Track,
-    Waveform,
-};
+use justice_core::{Coalesce, Edit, Instrument, Param, Project, SynthParam, Track, TrackId};
 
 impl Workspace {
     /// A panel's content, independent of where it is shown.
@@ -343,6 +340,7 @@ pub(crate) struct MixerProps {
 impl Props for MixerProps {
     fn render(&self, t: &Theme, ws: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
         let master = &self.project.master;
+        let limiter = master.limiter_enabled;
         // Track strips scroll; the master stays pinned on the right, as in Ableton and FL.
         div()
             .flex()
@@ -367,6 +365,8 @@ impl Props for MixerProps {
                                 let selected = self.selected == Some(index);
                                 channel_strip(
                                     t,
+                                    ws,
+                                    &self.project,
                                     index,
                                     track,
                                     selected,
@@ -382,15 +382,27 @@ impl Props for MixerProps {
                 strip_frame(t, false)
                     .border_l_1()
                     .child(div().flex_none().h(px(3.0)).w_full().bg(t.text_muted))
-                    .child(strip_name(t, "Master", "--".to_owned()))
-                    .child(strip_fader(t, master.volume_db))
-                    .child(div().flex().gap(px(3.0)).child(widgets::chip(
-                        "limiter",
-                        t,
-                        "L",
-                        master.limiter_enabled,
-                        t.accent,
-                    ))),
+                    .child(strip_name(t, "Master", div().child("--")))
+                    .child(strip_fader(t, ws, &self.project, Param::MasterVolume))
+                    .child(
+                        div().flex().gap(px(3.0)).child(
+                            widgets::chip("limiter", t, "L", master.limiter_enabled, t.accent)
+                                .cursor_pointer()
+                                .on_click(ws.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    let before = f64::from(u8::from(limiter));
+                                    this.commit(
+                                        Edit::SetParam {
+                                            param: Param::MasterLimiter,
+                                            before,
+                                            after: 1.0 - before,
+                                        },
+                                        Coalesce::No,
+                                        cx,
+                                    );
+                                })),
+                        ),
+                    ),
             )
             .into_any_element()
     }
@@ -503,19 +515,10 @@ fn section(t: &Theme, label: &'static str, controls: Vec<AnyElement>) -> Div {
         .child(div().flex().gap(px(2.0)).children(controls))
 }
 
-fn subtractive_card(t: &Theme, s: &SubtractiveSettings) -> Div {
-    let osc = &s.oscillator;
-    let filter = &s.filter;
-    let waveform = match osc.waveform {
-        Waveform::Sine => "Sine",
-        Waveform::Saw => "Saw",
-        Waveform::Square => "Square",
-        Waveform::Triangle => "Tri",
-    };
-    let filter_kind = match filter.kind {
-        FilterKind::LowPass => "LP",
-        FilterKind::BandPass => "BP",
-        FilterKind::HighPass => "HP",
+fn subtractive_card(t: &Theme, ws: &WorkspaceHandle, project: &Project, track: TrackId) -> Div {
+    let p = |param| Param::Synth(track, param);
+    let knob = |param, label, format: fn(f64) -> String| {
+        controls::knob(t, ws, project, p(param), label, format)
     };
 
     device_card(t, "Subtractive", "INSTRUMENT", true).child(
@@ -526,79 +529,67 @@ fn subtractive_card(t: &Theme, s: &SubtractiveSettings) -> Div {
                 t,
                 "OSC",
                 vec![
-                    widgets::selector(t, "Wave", waveform),
-                    widgets::knob(
+                    controls::selector(
                         t,
-                        "Octave",
-                        format!("{:+}", osc.octave),
-                        (f32::from(osc.octave) + 4.0) / 8.0,
-                        true,
+                        ws,
+                        project,
+                        p(SynthParam::Waveform),
+                        "Wave",
+                        &["Sine", "Saw", "Square", "Tri"],
                     ),
-                    widgets::knob(
-                        t,
-                        "Detune",
-                        format!("{:+.0} ct", osc.detune_cents),
-                        (osc.detune_cents + 100.0) / 200.0,
-                        true,
-                    ),
-                    widgets::knob(
-                        t,
-                        "PW",
-                        format!("{:.0}%", osc.pulse_width * 100.0),
-                        (osc.pulse_width - 0.05) / 0.9,
-                        false,
-                    ),
+                    knob(SynthParam::Octave, "Octave", |v| format!("{v:+.0}")),
+                    knob(SynthParam::Detune, "Detune", |v| format!("{v:+.0} ct")),
+                    knob(SynthParam::PulseWidth, "PW", |v| {
+                        format!("{:.0}%", v * 100.0)
+                    }),
                 ],
             ))
             .child(section(
                 t,
                 "FILTER",
                 vec![
-                    widgets::selector(t, "Type", filter_kind),
-                    widgets::knob(
+                    controls::selector(
                         t,
-                        "Cutoff",
-                        format::hertz(filter.cutoff_hz),
-                        log_norm(filter.cutoff_hz, 20.0, 20_000.0),
-                        false,
+                        ws,
+                        project,
+                        p(SynthParam::FilterKind),
+                        "Type",
+                        &["LP", "BP", "HP"],
                     ),
-                    widgets::knob(
-                        t,
-                        "Res",
-                        format!("{:.2}", filter.resonance),
-                        log_norm(filter.resonance, 0.1, 10.0),
-                        false,
-                    ),
-                    widgets::knob(
-                        t,
-                        "Env",
-                        format!("{:+.0}%", filter.env_amount * 100.0),
-                        (filter.env_amount + 1.0) / 2.0,
-                        true,
-                    ),
+                    knob(SynthParam::Cutoff, "Cutoff", |v| format::hertz(v as f32)),
+                    knob(SynthParam::Resonance, "Res", |v| format!("{v:.2}")),
+                    knob(SynthParam::EnvAmount, "Env", |v| {
+                        format!("{:+.0}%", v * 100.0)
+                    }),
                 ],
             ))
-            .child(envelope_section(t, "AMP ENV", &s.amp_envelope))
-            .child(envelope_section(t, "FILTER ENV", &s.filter_envelope))
+            .child(section(
+                t,
+                "AMP ENV",
+                vec![
+                    knob(SynthParam::AmpAttack, "A", millis),
+                    knob(SynthParam::AmpDecay, "D", millis),
+                    knob(SynthParam::AmpSustain, "S", percent),
+                    knob(SynthParam::AmpRelease, "R", millis),
+                ],
+            ))
+            .child(section(
+                t,
+                "FILTER ENV",
+                vec![
+                    knob(SynthParam::FilterAttack, "A", millis),
+                    knob(SynthParam::FilterDecay, "D", millis),
+                    knob(SynthParam::FilterSustain, "S", percent),
+                    knob(SynthParam::FilterRelease, "R", millis),
+                ],
+            ))
             .child(
                 section(
                     t,
                     "OUT",
                     vec![
-                        widgets::knob(
-                            t,
-                            "Gain",
-                            format::decibels(s.gain_db),
-                            (s.gain_db + 60.0) / 72.0,
-                            false,
-                        ),
-                        widgets::knob(
-                            t,
-                            "Voices",
-                            s.polyphony.to_string(),
-                            f32::from(s.polyphony) / 64.0,
-                            false,
-                        ),
+                        knob(SynthParam::Gain, "Gain", |v| format::decibels(v as f32)),
+                        knob(SynthParam::Voices, "Voices", |v| format!("{v:.0}")),
                     ],
                 )
                 .border_r_0(),
@@ -606,42 +597,12 @@ fn subtractive_card(t: &Theme, s: &SubtractiveSettings) -> Div {
     )
 }
 
-fn envelope_section(t: &Theme, label: &'static str, env: &EnvelopeSettings) -> Div {
-    let time = |ms: f32| log_norm(ms + 1.0, 1.0, 60_001.0);
-    section(
-        t,
-        label,
-        vec![
-            widgets::knob(
-                t,
-                "A",
-                format::millis(env.attack_ms),
-                time(env.attack_ms),
-                false,
-            ),
-            widgets::knob(
-                t,
-                "D",
-                format::millis(env.decay_ms),
-                time(env.decay_ms),
-                false,
-            ),
-            widgets::knob(
-                t,
-                "S",
-                format!("{:.0}%", env.sustain * 100.0),
-                env.sustain,
-                false,
-            ),
-            widgets::knob(
-                t,
-                "R",
-                format::millis(env.release_ms),
-                time(env.release_ms),
-                false,
-            ),
-        ],
-    )
+fn millis(value: f64) -> String {
+    format::millis(value as f32)
+}
+
+fn percent(value: f64) -> String {
+    format!("{:.0}%", value * 100.0)
 }
 
 fn effects_slot(t: &Theme) -> Div {
@@ -697,7 +658,7 @@ fn strip_frame(t: &Theme, selected: bool) -> Div {
         .border_color(t.border)
 }
 
-fn strip_name(t: &Theme, name: impl Into<SharedString>, pan: String) -> Div {
+fn strip_name(t: &Theme, name: impl Into<SharedString>, pan: Div) -> Div {
     div()
         .flex()
         .flex_col()
@@ -721,25 +682,28 @@ fn strip_name(t: &Theme, name: impl Into<SharedString>, pan: String) -> Div {
         )
 }
 
-fn strip_fader(t: &Theme, volume_db: f32) -> Div {
+fn strip_fader(t: &Theme, ws: &WorkspaceHandle, project: &Project, param: Param) -> Div {
+    let volume = param.get(project).unwrap_or(param.spec().default);
     div()
         .flex()
         .flex_col()
         .flex_1()
         .items_center()
         .gap(px(4.0))
-        .child(widgets::fader(t, volume_db, px(92.0)))
+        .child(controls::fader(t, ws, project, param, px(92.0)))
         .child(
             div()
                 .text_size(px(10.0))
                 .font_family(theme::mono_font())
                 .text_color(t.text)
-                .child(format::decibels(volume_db)),
+                .child(format::decibels(volume as f32)),
         )
 }
 
 fn channel_strip(
     t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
     index: usize,
     track: &Track,
     selected: bool,
@@ -758,9 +722,11 @@ fn channel_strip(
         .child(strip_name(
             t,
             SharedString::from(track.name.clone()),
-            format::pan(track.pan),
+            controls::value_text(ws, project, Param::TrackPan(track.id), |v| {
+                format::pan(v as f32)
+            }),
         ))
-        .child(strip_fader(t, track.volume_db))
+        .child(strip_fader(t, ws, project, Param::TrackVolume(track.id)))
         .child(chips)
 }
 
@@ -772,24 +738,29 @@ pub(crate) struct DevicesProps {
 }
 
 impl Props for DevicesProps {
-    fn render(&self, t: &Theme, _: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
+    fn render(&self, t: &Theme, ws: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
         div()
             .id("devices-scroll")
             .flex()
             .size_full()
             .overflow_x_scroll()
-            .child(device_chain(t, &self.project, self.selected))
+            .child(device_chain(t, ws, &self.project, self.selected))
             .into_any_element()
     }
 }
 
-fn device_chain(t: &Theme, project: &Project, selected: Option<usize>) -> Div {
+fn device_chain(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    selected: Option<usize>,
+) -> Div {
     let Some(track) = selected.and_then(|index| project.tracks.get(index)) else {
         return empty_hint(t, "Select a track to see its devices.");
     };
 
     let instrument = match &track.instrument {
-        Some(Instrument::Subtractive(settings)) => subtractive_card(t, settings),
+        Some(Instrument::Subtractive(_)) => subtractive_card(t, ws, project, track.id),
         None => empty_slot(t, "No instrument", "Instruments come from the browser"),
     };
 
@@ -802,23 +773,4 @@ fn device_chain(t: &Theme, project: &Project, selected: Option<usize>) -> Div {
         .child(instrument)
         .child(signal_arrow(t))
         .child(effects_slot(t))
-}
-
-/// Position of `value` on a logarithmic scale from `min` to `max`, as 0..=1.
-fn log_norm(value: f32, min: f32, max: f32) -> f32 {
-    let value = value.clamp(min, max);
-    (value / min).ln() / (max / min).ln()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::log_norm;
-
-    #[test]
-    fn log_scale_hits_the_ends_and_the_geometric_middle() {
-        assert!(log_norm(20.0, 20.0, 20_000.0).abs() < 1e-6);
-        assert!((log_norm(20_000.0, 20.0, 20_000.0) - 1.0).abs() < 1e-6);
-        assert!((log_norm(632.456, 20.0, 20_000.0) - 0.5).abs() < 1e-3);
-        assert_eq!(log_norm(1.0, 20.0, 20_000.0), 0.0);
-    }
 }

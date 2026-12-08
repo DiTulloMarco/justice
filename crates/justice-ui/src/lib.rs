@@ -3,6 +3,7 @@
 pub mod app;
 mod arrangement;
 mod browser;
+mod controls;
 mod dock;
 pub mod format;
 mod icons;

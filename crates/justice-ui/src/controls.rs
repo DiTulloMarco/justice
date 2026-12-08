@@ -1,0 +1,287 @@
+//! Interactive controls: knobs, faders, selectors and pan bound to a [`Param`].
+//!
+//! Every control behaves the same way (`DESIGN.md` §8):
+//! - drag up or down to change the value, Shift for fine control; one drag is one undo step;
+//! - scroll to step it; quick successive scrolls are one undo step;
+//! - double-click to reset it to its default;
+//! - a selector also steps forward on a click.
+//!
+//! Controls work in normalised travel (`Spec::to_normalized`), so a log-scaled cutoff and a
+//! linear pan respond to the pointer the same way. Drags are followed by the workspace's
+//! window-wide listener (`docs/gpui.md` rule 10), not by the control itself.
+
+use crate::{
+    app::{Drag, Workspace},
+    region::WorkspaceHandle,
+    theme::Theme,
+    widgets,
+};
+use gpui::{
+    AnyElement, Context, Div, MouseButton, MouseDownEvent, Pixels, ScrollWheelEvent, Window, div,
+    prelude::*,
+};
+use justice_core::{Coalesce, Edit, Param, Project};
+use std::time::{Duration, Instant};
+
+/// Pointer travel, in pixels, that sweeps a knob across its whole range.
+const KNOB_TRAVEL: f32 = 200.0;
+/// Shift divides the speed of a drag by this.
+const FINE: f64 = 10.0;
+/// Scroll steps closer together than this are one undo step.
+const WHEEL_GESTURE: Duration = Duration::from_millis(600);
+/// Travel of one scroll step, for continuous parameters.
+const WHEEL_STEP: f64 = 0.02;
+
+/// A rotary knob for `param`. `format` writes the value under it.
+pub(crate) fn knob(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    param: Param,
+    label: &'static str,
+    format: impl Fn(f64) -> String,
+) -> AnyElement {
+    let spec = param.spec();
+    let value = param.get(project).unwrap_or(spec.default);
+    bind(
+        div().child(widgets::knob(
+            t,
+            label,
+            format(value),
+            spec.to_normalized(value) as f32,
+            spec.bipolar,
+        )),
+        ws,
+        param,
+        KNOB_TRAVEL,
+    )
+}
+
+/// A selector for a stepped `param`: shows `names[value]`; a click steps to the next one.
+pub(crate) fn selector(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    param: Param,
+    label: &'static str,
+    names: &'static [&'static str],
+) -> AnyElement {
+    let spec = param.spec();
+    let value = param.get(project).unwrap_or(spec.default);
+    let name = names
+        .get((value - spec.min).round() as usize)
+        .copied()
+        .unwrap_or("?");
+    let on_down = ws.listener(move |this, event: &MouseDownEvent, _, cx| {
+        cx.stop_propagation();
+        if event.click_count == 1 {
+            this.step_param(param, 1.0, true, Coalesce::No, cx);
+        }
+    });
+    div()
+        .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, on_down)
+        .on_scroll_wheel(ws.listener(move |this, event, window, cx| {
+            this.wheel_param(param, event, window, cx);
+        }))
+        .child(widgets::selector(t, label, name))
+        .into_any_element()
+}
+
+/// A volume fader for `param`; the cap follows the pointer.
+pub(crate) fn fader(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    param: Param,
+    height: Pixels,
+) -> AnyElement {
+    let value = param.get(project).unwrap_or(param.spec().default);
+    // The cap travels the well minus its own height; dragging by that much sweeps the range.
+    let travel = f32::from(height) - widgets::FADER_CAP_HEIGHT;
+    bind(
+        div().child(widgets::fader(t, value as f32, height)),
+        ws,
+        param,
+        travel,
+    )
+}
+
+/// A dragged text value, such as a strip's pan.
+pub(crate) fn value_text(
+    ws: &WorkspaceHandle,
+    project: &Project,
+    param: Param,
+    format: impl Fn(f64) -> String,
+) -> Div {
+    let value = param.get(project).unwrap_or(param.spec().default);
+    let element = bind(div().child(format(value)), ws, param, KNOB_TRAVEL);
+    div().child(element)
+}
+
+/// Makes `element` a control for `param`: drag, scroll and double-click reset.
+fn bind(element: Div, ws: &WorkspaceHandle, param: Param, travel: f32) -> AnyElement {
+    element
+        .on_mouse_down(
+            MouseButton::Left,
+            ws.listener(move |this, event: &MouseDownEvent, _, cx| {
+                // The strip or panel behind the control must not react to it.
+                cx.stop_propagation();
+                if event.click_count >= 2 {
+                    this.reset_param(param, cx);
+                } else {
+                    this.start_param_drag(param, event.position.y, travel);
+                }
+            }),
+        )
+        .on_scroll_wheel(ws.listener(move |this, event, window, cx| {
+            this.wheel_param(param, event, window, cx);
+        }))
+        .into_any_element()
+}
+
+impl Workspace {
+    /// Starts dragging a control. Nothing changes until the pointer moves.
+    fn start_param_drag(&mut self, param: Param, start_y: Pixels, travel: f32) {
+        let spec = param.spec();
+        let start = param.get(&self.project).unwrap_or(spec.default);
+        self.drag = Some(Drag::Param {
+            param,
+            start_y,
+            start: spec.to_normalized(start),
+            travel,
+            fine: false,
+            committed: false,
+        });
+    }
+
+    /// Follows a control drag: vertical travel since the start sets the value.
+    pub(crate) fn drag_param(&mut self, y: Pixels, fine: bool, cx: &mut Context<'_, Self>) {
+        let Some(Drag::Param {
+            param,
+            mut start_y,
+            mut start,
+            travel,
+            fine: was_fine,
+            committed,
+        }) = self.drag
+        else {
+            return;
+        };
+        let spec = param.spec();
+        let speed = |fine: bool| if fine { FINE } else { 1.0 } * f64::from(travel.max(1.0));
+        if fine != was_fine {
+            // Shift pressed or released mid-drag: carry on from here at the new speed,
+            // without a jump.
+            start += f64::from(f32::from(start_y - y)) / speed(was_fine);
+            start_y = y;
+        }
+        let position = start + f64::from(f32::from(start_y - y)) / speed(fine);
+        // Choices move a whole step at a time; rounding happens in `from_normalized`.
+        let value = spec.from_normalized(position);
+        let coalesce = if committed {
+            Coalesce::WithPrevious
+        } else {
+            Coalesce::No
+        };
+        let changed = self.set_param(param, value, coalesce, cx);
+        self.drag = Some(Drag::Param {
+            param,
+            start_y,
+            start,
+            travel,
+            fine,
+            committed: committed || changed,
+        });
+    }
+
+    /// Scrolling over a control steps it.
+    fn wheel_param(
+        &mut self,
+        param: Param,
+        event: &ScrollWheelEvent,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        cx.stop_propagation();
+        let delta = event.delta.pixel_delta(window.line_height());
+        let amount = f32::from(delta.y - delta.x);
+        if amount == 0.0 {
+            return;
+        }
+        let coalesce = match self.last_param_wheel {
+            Some((last, at)) if last == param && at.elapsed() < WHEEL_GESTURE => {
+                Coalesce::WithPrevious
+            }
+            _ => Coalesce::No,
+        };
+        self.last_param_wheel = Some((param, Instant::now()));
+        let direction = f64::from(amount.signum());
+        let fine = if event.modifiers.shift {
+            1.0 / FINE
+        } else {
+            1.0
+        };
+        self.step_param(param, direction * fine, false, coalesce, cx);
+    }
+
+    /// Moves a parameter by `steps`: one whole choice for stepped parameters (wrapping past
+    /// the last when `wrap`), otherwise `WHEEL_STEP` of travel per step.
+    fn step_param(
+        &mut self,
+        param: Param,
+        steps: f64,
+        wrap: bool,
+        coalesce: Coalesce,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let spec = param.spec();
+        let value = param.get(&self.project).unwrap_or(spec.default);
+        let next = match spec.choices() {
+            Some(choices) => {
+                let index = ((value - spec.min) / spec.step).round() + steps.signum();
+                let index = if wrap {
+                    index.rem_euclid(choices as f64)
+                } else {
+                    index
+                };
+                spec.min + index * spec.step
+            }
+            None => spec.from_normalized(spec.to_normalized(value) + steps * WHEEL_STEP),
+        };
+        self.set_param(param, next, coalesce, cx);
+    }
+
+    /// Double-click: back to the default value, as one undo step.
+    fn reset_param(&mut self, param: Param, cx: &mut Context<'_, Self>) {
+        self.drag = None;
+        self.set_param(param, param.spec().default, Coalesce::No, cx);
+    }
+
+    /// Commits a new value for a parameter. Returns true if the project changed.
+    fn set_param(
+        &mut self,
+        param: Param,
+        value: f64,
+        coalesce: Coalesce,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        let Ok(before) = param.get(&self.project) else {
+            return false;
+        };
+        let after = param.spec().quantize(value);
+        if after == before {
+            return false;
+        }
+        self.commit(
+            Edit::SetParam {
+                param,
+                before,
+                after,
+            },
+            coalesce,
+            cx,
+        );
+        true
+    }
+}

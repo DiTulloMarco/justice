@@ -44,7 +44,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [x] `justice-ui` crate with a single-window layout
 - [x] Dark theme and design tokens
 - [x] Top transport bar (play/stop, tempo, position, CPU/meter placeholders)
-- [~] Track headers with mute/solo/volume/pan (mute and solo editable; volume and pan with M6 faders)
+- [x] Track headers with mute/solo/volume/pan (volume and pan edited from the mixer)
 - [x] Arrangement timeline: ruler, grid, clips with note previews, playhead
 - [x] Custom canvas painting and hit-testing
 - [x] Track selection, zoom, zoom-to-fit, horizontal scroll and middle-drag pan
@@ -82,7 +82,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [ ] Quantize, transpose, duplicate, legato
 - [ ] MIDI input and MIDI Learn
 - [ ] Computer keyboard as MIDI input
-- [ ] Synth parameter UI and presets
+- [~] Synth parameter UI and presets (every parameter editable and undoable; presets to do)
 - [ ] Drum machine step sequencer
 - [ ] Sampler mapping and slicing
 
@@ -106,7 +106,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 
 **Goal:** finish a track inside Justice.
 
-- [ ] Mixer with channel strips, sends and master
+- [~] Mixer with channel strips, sends and master (volume, pan, mute, solo, master volume and limiter editable; sends to do)
 - [ ] Built-in effects: EQ, compressor, delay, reverb, filter, limiter, saturation, chorus
 - [ ] Effect chain editing and bypass
 - [ ] Automation lanes for any parameter

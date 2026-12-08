@@ -234,10 +234,13 @@ const FADER_WIDTH: f32 = 38.0;
 /// A vertical fader showing a gain position, with a meter well beside it, as one element.
 ///
 /// The meter stays empty until the live engine publishes levels (roadmap M3).
+/// Height of a fader's cap; the cap travels the well minus this.
+pub const FADER_CAP_HEIGHT: f32 = 22.0;
+
 pub fn fader(t: &Theme, volume_db: f32, height: Pixels) -> AnyElement {
     let normalized = fader_position(volume_db);
     let well = f32::from(height);
-    let cap_height = 22.0;
+    let cap_height = FADER_CAP_HEIGHT;
     let cap_y = (1.0 - normalized) * (well - cap_height);
     let unity_y = (1.0 - fader_position(0.0)) * (well - cap_height) + cap_height / 2.0;
     let groove = t.canvas;
