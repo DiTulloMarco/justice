@@ -1,9 +1,12 @@
-//! Toolbar icons, painted from simple geometry so they are crisp at any scale, follow the
-//! theme colour and need no icon font or asset files.
+//! Interface icons: SVG files in `assets/icons/`, embedded in the binary and tinted with the
+//! theme colour when drawn.
+//!
+//! The set shares one style: a 24 px grid, 1.75 px strokes with round caps and joins, and solid
+//! fills only for transport glyphs. GPUI draws an SVG as a mask, so the colours in the files do
+//! not matter; `icon` paints it in the colour asked for.
 
-use crate::widgets::stroke_arc;
-use gpui::{Bounds, Pixels, Rgba, Window, canvas, fill, outline, point, prelude::*, px, size};
-use std::f32::consts::PI;
+use gpui::{AssetSource, Rgba, SharedString, prelude::*, px, svg};
+use std::borrow::Cow;
 
 /// The icons Justice draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,7 +17,7 @@ pub enum Icon {
     Devices,
     /// Faders: the mixer.
     Mixer,
-    /// Magnifier: the command center.
+    /// Magnifier: the command palette.
     Search,
     /// Window with a docked bottom bar: dock this panel.
     Dock,
@@ -28,92 +31,115 @@ pub enum Icon {
     Stop,
 }
 
-/// An icon of `size` pixels in `color`.
-pub fn icon(icon: Icon, size_px: f32, color: Rgba) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, (), window, _| paint(window, icon, bounds, color),
-    )
-    .size(px(size_px))
+impl Icon {
+    /// Asset path of the icon.
+    #[must_use]
+    pub const fn path(self) -> &'static str {
+        match self {
+            Self::Browser => "icons/browser.svg",
+            Self::Devices => "icons/devices.svg",
+            Self::Mixer => "icons/mixer.svg",
+            Self::Search => "icons/search.svg",
+            Self::Dock => "icons/dock.svg",
+            Self::Float => "icons/float.svg",
+            Self::Close => "icons/close.svg",
+            Self::Play => "icons/play.svg",
+            Self::Stop => "icons/stop.svg",
+        }
+    }
 }
 
-fn paint(window: &mut Window, icon: Icon, bounds: Bounds<Pixels>, color: Rgba) {
-    let o = bounds.origin;
-    let s = f32::from(bounds.size.width.min(bounds.size.height));
-    let at = |x: f32, y: f32, w: f32, h: f32| {
-        Bounds::new(
-            point(o.x + px(x * s), o.y + px(y * s)),
-            size(px(w * s), px(h * s)),
-        )
-    };
-    let line = |window: &mut Window, from: (f32, f32), to: (f32, f32), width: f32| {
-        let mut path = gpui::PathBuilder::stroke(px(width));
-        path.move_to(point(o.x + px(from.0 * s), o.y + px(from.1 * s)));
-        path.line_to(point(o.x + px(to.0 * s), o.y + px(to.1 * s)));
-        if let Ok(path) = path.build() {
-            window.paint_path(path, color);
-        }
-    };
+/// An icon of `size_px` pixels in `color`.
+pub fn icon(icon: Icon, size_px: f32, color: Rgba) -> impl IntoElement {
+    svg()
+        .path(icon.path())
+        .flex_none()
+        .size(px(size_px))
+        .text_color(color)
+}
 
-    match icon {
-        Icon::Play => {
-            let mut path = gpui::PathBuilder::fill();
-            path.move_to(point(o.x + px(0.24 * s), o.y + px(0.14 * s)));
-            path.line_to(point(o.x + px(0.86 * s), o.y + px(0.5 * s)));
-            path.line_to(point(o.x + px(0.24 * s), o.y + px(0.86 * s)));
-            path.close();
-            if let Ok(path) = path.build() {
-                window.paint_path(path, color);
-            }
+/// Every embedded asset, by path.
+const ASSETS: &[(&str, &[u8])] = &[
+    (
+        "icons/browser.svg",
+        include_bytes!("../assets/icons/browser.svg"),
+    ),
+    (
+        "icons/devices.svg",
+        include_bytes!("../assets/icons/devices.svg"),
+    ),
+    (
+        "icons/mixer.svg",
+        include_bytes!("../assets/icons/mixer.svg"),
+    ),
+    (
+        "icons/search.svg",
+        include_bytes!("../assets/icons/search.svg"),
+    ),
+    ("icons/dock.svg", include_bytes!("../assets/icons/dock.svg")),
+    (
+        "icons/float.svg",
+        include_bytes!("../assets/icons/float.svg"),
+    ),
+    (
+        "icons/close.svg",
+        include_bytes!("../assets/icons/close.svg"),
+    ),
+    ("icons/play.svg", include_bytes!("../assets/icons/play.svg")),
+    ("icons/stop.svg", include_bytes!("../assets/icons/stop.svg")),
+];
+
+/// The asset source handed to GPUI: files compiled into the binary.
+pub struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        Ok(ASSETS
+            .iter()
+            .find(|(name, _)| *name == path)
+            .map(|(_, bytes)| Cow::Borrowed(*bytes)))
+    }
+
+    fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
+        Ok(ASSETS
+            .iter()
+            .filter(|(name, _)| name.starts_with(path))
+            .map(|(name, _)| SharedString::from(*name))
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL: [Icon; 9] = [
+        Icon::Browser,
+        Icon::Devices,
+        Icon::Mixer,
+        Icon::Search,
+        Icon::Dock,
+        Icon::Float,
+        Icon::Close,
+        Icon::Play,
+        Icon::Stop,
+    ];
+
+    #[test]
+    fn every_icon_is_embedded_and_is_an_svg() {
+        for icon in ALL {
+            let bytes = Assets
+                .load(icon.path())
+                .unwrap()
+                .unwrap_or_else(|| panic!("missing {}", icon.path()));
+            let text = std::str::from_utf8(&bytes).unwrap();
+            assert!(text.starts_with("<svg"), "{}", icon.path());
+            assert!(text.contains("viewBox=\"0 0 24 24\""), "{}", icon.path());
         }
-        Icon::Stop => {
-            window.paint_quad(gpui::quad(
-                at(0.2, 0.2, 0.6, 0.6),
-                px(1.5),
-                color,
-                px(0.0),
-                gpui::transparent_black(),
-                Default::default(),
-            ));
-        }
-        Icon::Browser => {
-            window.paint_quad(outline(at(0.1, 0.15, 0.8, 0.7), color, Default::default()));
-            window.paint_quad(fill(at(0.1, 0.15, 0.28, 0.7), color));
-        }
-        Icon::Devices => {
-            for x in [0.06, 0.38, 0.7] {
-                window.paint_quad(outline(at(x, 0.3, 0.24, 0.4), color, Default::default()));
-            }
-            window.paint_quad(fill(at(0.3, 0.49, 0.08, 0.04), color));
-            window.paint_quad(fill(at(0.62, 0.49, 0.08, 0.04), color));
-        }
-        Icon::Mixer => {
-            for (x, knob) in [(0.2, 0.55), (0.5, 0.25), (0.8, 0.45)] {
-                window.paint_quad(fill(at(x - 0.02, 0.12, 0.05, 0.76), color));
-                window.paint_quad(fill(at(x - 0.12, knob, 0.24, 0.12), color));
-            }
-        }
-        Icon::Search => {
-            let center = point(o.x + px(0.42 * s), o.y + px(0.42 * s));
-            stroke_arc(window, center, 0.27 * s, 0.0, 2.0 * PI, 1.6, color);
-            line(window, (0.62, 0.62), (0.88, 0.88), 1.8);
-        }
-        Icon::Dock => {
-            window.paint_quad(outline(
-                at(0.12, 0.15, 0.76, 0.7),
-                color,
-                Default::default(),
-            ));
-            window.paint_quad(fill(at(0.12, 0.6, 0.76, 0.25), color));
-        }
-        Icon::Float => {
-            window.paint_quad(outline(at(0.28, 0.12, 0.6, 0.5), color, Default::default()));
-            window.paint_quad(fill(at(0.12, 0.78, 0.76, 0.08), color));
-            line(window, (0.2, 0.7), (0.2, 0.4), 1.2);
-        }
-        Icon::Close => {
-            line(window, (0.25, 0.25), (0.75, 0.75), 1.4);
-            line(window, (0.75, 0.25), (0.25, 0.75), 1.4);
-        }
+    }
+
+    #[test]
+    fn unknown_assets_are_missing_not_errors() {
+        assert!(Assets.load("icons/nope.svg").unwrap().is_none());
     }
 }

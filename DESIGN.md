@@ -55,6 +55,10 @@ Surfaces are mixed from `background` towards `foreground` rather than read from 
 
 ## 4. Layout and panels
 
+### Icons
+SVG files in `crates/justice-ui/assets/icons/`, compiled into the binary and drawn with GPUI's `svg()`, which uses the shape as a mask and paints it in a theme colour, so the colours in the files do not matter. One style for the whole set: a 24 × 24 viewBox, 1.75 px strokes with round caps and joins, no fills except the transport glyphs. Toolbar icons are drawn at 17 px, frame buttons at 12 px. A new icon is a new file, an entry in `ASSETS` and a variant of `Icon` (`icons.rs`); a test checks that every variant is embedded.
+
+
 One window. The arrangement is always visible; every other panel can be opened, closed, docked or floated (ADR-0015).
 
 ```text
@@ -71,8 +75,8 @@ One window. The arrangement is always visible; every other panel can be opened, 
 
 ### Top bar
 - **Left:** the wordmark, the project name with a dot while there are unsaved changes, and the **Commands** pill that opens the command palette.
-- **Centre:** one transport display on the `canvas` colour, 34 px high, 6 px radius, divided by hairlines: painted stop and play icons (play tinted with the accent while playing), **tempo** with a `bpm` unit, **time signature** (both edited in place, see §8), and the **position** in 17 px monospace with a quiet `bars` or `time` label; it shows `BAR.BEAT.16TH` or `M:SS.mmm` and switches on click.
-- **Right:** one icon button per panel (Browser, Devices, Mixer), highlighted with the accent while the panel is visible, then the **CPU** meter (process CPU until the engine reports DSP load in M3; green, amber from 60%, red from 85%).
+- **Centre:** one transport display on the `canvas` colour, 34 px high, 6 px radius, divided by hairlines: stop and play icons (play tinted with the accent while playing), **tempo** with a `bpm` unit, **time signature** (both edited in place, see §8), and the **position** in 17 px monospace with a quiet `bars` or `time` label; it shows `BAR.BEAT.16TH` or `M:SS.mmm` and switches on click.
+- **Right:** a segmented group in the same style as the transport, one icon button per panel (Browser, Devices, Mixer), tinted with the accent while the panel is visible, then the **CPU** meter (process CPU until the engine reports DSP load in M3; green, amber from 60%, red from 85%).
 
 ### Panels
 | Panel | Toggle | Docked slot | Default |
