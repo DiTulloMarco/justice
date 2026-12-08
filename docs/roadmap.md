@@ -54,6 +54,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [x] Editable tempo and time signature
 - [x] Browser, Ableton-style device chain (read-only) and mixer views
 - [x] Theme follows the Omarchy desktop live
+- [x] Cached regions within a 144 Hz frame budget, and a GPUI usage policy (`docs/gpui.md`)
 - [x] Open a project folder from the CLI (`justice ui <project>`)
 
 **Exit criterion:** a user can open the demo project, see tracks and clips, scroll and zoom smoothly, and press play to animate the playhead (silent at this stage).
