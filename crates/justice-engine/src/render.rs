@@ -288,10 +288,15 @@ mod tests {
         );
         track.pan = pan;
         let mut clip = MidiClip::new(ClipId::new(2), "Clip", 0, 3_840);
-        clip.notes
-            .push(Note::new(NoteId::new(3), 69, 100, 0, 1_920));
+        std::sync::Arc::make_mut(&mut clip.notes).push(Note::new(
+            NoteId::new(3),
+            69,
+            100,
+            0,
+            1_920,
+        ));
         track.clips.push(Clip::Midi(clip));
-        project.tracks.push(track);
+        project.tracks.push(track.into());
         project.next_id = 4;
         project
     }
@@ -327,7 +332,7 @@ mod tests {
     #[test]
     fn muted_track_is_silent() {
         let mut project = single_note_project(0.0);
-        project.tracks[0].mute = true;
+        std::sync::Arc::make_mut(&mut project.tracks[0]).mute = true;
         let mut renderer = Renderer::new(&project, 24_000).expect("renderer");
         let audio = renderer.render().expect("render");
         assert!(is_silent(&audio.samples, 1.0e-9));

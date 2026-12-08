@@ -66,7 +66,7 @@ pub fn build_events(project: &Project, total_frames: u64) -> Vec<ScheduledEvent>
             };
             let clip_start = ticks_to_frames(clip.start_tick, project.sample_rate, project.tempo);
 
-            for note in &clip.notes {
+            for note in clip.notes.iter() {
                 let start = clip_start.saturating_add(ticks_to_frames(
                     note.start_tick,
                     project.sample_rate,

@@ -74,10 +74,15 @@ mod tests {
             Instrument::Subtractive(SubtractiveSettings::default()),
         );
         let mut clip = MidiClip::new(ClipId::new(2), "Clip", 3_840, 3_840);
-        clip.notes
-            .push(Note::new(NoteId::new(3), 69, 100, 0, 1_920));
+        std::sync::Arc::make_mut(&mut clip.notes).push(Note::new(
+            NoteId::new(3),
+            69,
+            100,
+            0,
+            1_920,
+        ));
         track.clips.push(Clip::Midi(clip));
-        project.tracks.push(track);
+        project.tracks.push(track.into());
         project.next_id = 4;
 
         let first_note_frame = ticks_to_frames(3_840, sample_rate, tempo) as usize;

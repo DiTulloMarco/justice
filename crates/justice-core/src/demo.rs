@@ -23,9 +23,9 @@ pub fn demo_project(name: impl Into<String>, sample_rate: SampleRate, tempo: Tem
         limiter_enabled: true,
     };
 
-    project.tracks.push(lead_track());
-    project.tracks.push(bass_track());
-    project.tracks.push(pad_track());
+    project.tracks.push(lead_track().into());
+    project.tracks.push(bass_track().into());
+    project.tracks.push(pad_track().into());
 
     project.next_id = 100;
     project
@@ -94,7 +94,7 @@ fn melody_clip(
     for (index, pitch) in pitches.iter().enumerate() {
         let note_id = first_note_id + index as u64;
         let velocity = if index % 4 == 0 { 108 } else { 92 };
-        clip.notes.push(Note::new(
+        std::sync::Arc::make_mut(&mut clip.notes).push(Note::new(
             NoteId::new(note_id),
             *pitch,
             velocity,
@@ -143,7 +143,7 @@ fn bass_track() -> Track {
     let mut clip = MidiClip::new(ClipId::new(50), "Bass", 0, 4 * BAR);
     let notes = [(45, 0), (41, BAR), (48, 2 * BAR), (43, 3 * BAR)];
     for (index, (pitch, start)) in notes.iter().enumerate() {
-        clip.notes.push(Note::new(
+        std::sync::Arc::make_mut(&mut clip.notes).push(Note::new(
             NoteId::new(51 + index as u64),
             *pitch,
             105,
@@ -193,7 +193,7 @@ fn pad_track() -> Track {
 
     let mut clip = MidiClip::new(ClipId::new(60), "Pad", 0, 4 * BAR);
     for (index, pitch) in [57, 60, 64].iter().enumerate() {
-        clip.notes.push(Note::new(
+        std::sync::Arc::make_mut(&mut clip.notes).push(Note::new(
             NoteId::new(61 + index as u64),
             *pitch,
             55,

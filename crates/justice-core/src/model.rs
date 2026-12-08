@@ -6,6 +6,7 @@
 use crate::ids::{ClipId, DeviceId, EffectId, NoteId, TrackId};
 use crate::time::{SampleRate, TICKS_PER_QUARTER, Tempo, TimeSignature, ticks_to_frames};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// The kind of content a track carries.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -222,7 +223,11 @@ pub struct MidiClip {
     /// Length in ticks.
     pub length_ticks: u64,
     /// Notes, relative to the clip start.
-    pub notes: Vec<Note>,
+    ///
+    /// Shared: cloning a project (for undo, the UI or the engine) copies a pointer, not the
+    /// notes. Edit through [`Arc::make_mut`], which copies only this clip's notes, and only if
+    /// a snapshot still holds them.
+    pub notes: Arc<Vec<Note>>,
 }
 
 impl MidiClip {
@@ -234,7 +239,7 @@ impl MidiClip {
             name: name.into(),
             start_tick,
             length_ticks,
-            notes: Vec::new(),
+            notes: Arc::default(),
         }
     }
 }
@@ -427,8 +432,11 @@ pub struct Project {
     #[serde(default = "default_next_id")]
     pub next_id: u64,
     /// Tracks, in display order.
+    ///
+    /// Shared like clip notes: a snapshot of the project costs one pointer per track, and an
+    /// edit copies only the track it changes ([`Project::track_mut`]).
     #[serde(default)]
-    pub tracks: Vec<Track>,
+    pub tracks: Vec<Arc<Track>>,
 }
 
 const fn default_next_id() -> u64 {
@@ -495,13 +503,19 @@ impl Project {
     /// Returns a track by ID.
     #[must_use]
     pub fn track(&self, id: TrackId) -> Option<&Track> {
-        self.tracks.iter().find(|track| track.id == id)
+        self.tracks
+            .iter()
+            .map(|track| &**track)
+            .find(|track| track.id == id)
     }
 
-    /// Returns a mutable track by ID.
+    /// Returns a mutable track by ID, copying it first if a snapshot shares it.
     #[must_use]
     pub fn track_mut(&mut self, id: TrackId) -> Option<&mut Track> {
-        self.tracks.iter_mut().find(|track| track.id == id)
+        self.tracks
+            .iter_mut()
+            .find(|track| track.id == id)
+            .map(Arc::make_mut)
     }
 
     /// Returns the number of ticks in one bar at the project time signature.
@@ -533,6 +547,34 @@ pub struct DeviceSlot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshots_share_tracks_and_edits_copy_only_what_they_change() {
+        let mut project = crate::demo::demo_project(
+            "Shared",
+            SampleRate::new(48_000).unwrap(),
+            Tempo::new(120.0).unwrap(),
+        );
+        let snapshot = project.clone();
+        for (a, b) in project.tracks.iter().zip(&snapshot.tracks) {
+            assert!(Arc::ptr_eq(a, b), "a clone shares every track");
+        }
+
+        let first = project.tracks[0].id;
+        project.track_mut(first).unwrap().mute = true;
+
+        assert!(!Arc::ptr_eq(&project.tracks[0], &snapshot.tracks[0]));
+        assert!(!snapshot.tracks[0].mute, "the snapshot keeps its value");
+        for (a, b) in project.tracks.iter().zip(&snapshot.tracks).skip(1) {
+            assert!(Arc::ptr_eq(a, b), "untouched tracks stay shared");
+        }
+        // The edited track's clips still share their notes with the snapshot.
+        let notes = |project: &Project| match &project.tracks[0].clips[0] {
+            Clip::Midi(clip) => clip.notes.clone(),
+            Clip::Audio(_) => unreachable!("the demo lead is MIDI"),
+        };
+        assert!(Arc::ptr_eq(&notes(&project), &notes(&snapshot)));
+    }
 
     fn sample_project() -> Project {
         let sr = SampleRate::new(48_000).expect("sample rate");
@@ -570,11 +612,10 @@ mod tests {
             Instrument::Subtractive(SubtractiveSettings::default()),
         );
         let mut clip = MidiClip::new(ClipId::new(2), "Clip", 960, 3_840);
-        clip.notes.push(Note::new(NoteId::new(3), 69, 100, 0, 480));
-        clip.notes
-            .push(Note::new(NoteId::new(4), 72, 100, 480, 480));
+        Arc::make_mut(&mut clip.notes).push(Note::new(NoteId::new(3), 69, 100, 0, 480));
+        Arc::make_mut(&mut clip.notes).push(Note::new(NoteId::new(4), 72, 100, 480, 480));
         track.clips.push(Clip::Midi(clip));
-        project.tracks.push(track);
+        project.tracks.push(track.into());
 
         assert_eq!(project.duration_ticks(), 4_800);
         assert_eq!(project.clip_count(), 1);
