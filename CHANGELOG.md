@@ -31,6 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Every synth knob and selector, track fader and pan, the master fader and the limiter can be edited: drag, scroll, double-click to reset, all undoable. Values are heard in `justice render` until live audio arrives.
 - Scrolling over the arrangement moves through tracks; Shift+Scroll moves in time. Selecting a track scrolls it into view.
 - The browser lists what can be added (instruments), not the project's tracks.
 - Large projects: the arrangement builds and paints only the rows in view, and long clips only the notes in view. With 200 tracks a frame takes about 4.4 ms, not 5.4 ms (with 3 tracks, 2.8 ms).

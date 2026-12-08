@@ -117,7 +117,7 @@ Both read from one table of shortcuts in `app.rs` (`SHORTCUTS`), so the palette'
 The device chain is how instruments, effects and plugins are handled (ADR-0012). It shows the selected track's devices left to right in signal order.
 
 - **Card frame:** 160 px tall, `elevated` surface, 22 px title bar on `control` with a power dot (`accent` when on), name, and kind (`INSTRUMENT`, `AUDIO EFFECT`, `PLUG-IN`, `MIXER`).
-- **Body:** parameter sections separated by hairlines, each with a 9 px caption (`OSC`, `FILTER`, `AMP ENV`, …). Continuous parameters are knobs; discrete ones (waveform, filter type) are selector slots.
+- **Body:** parameter sections separated by hairlines, each with a 9 px caption (`OSC`, `FILTER`, `AMP ENV`, …). Continuous parameters are knobs; discrete ones (waveform, filter type) are selector slots. Every control edits a `Param` (`justice_core::param`), which defines its range, scale and default; travel is normalised, so a log-scaled cutoff and a linear pan respond to the pointer alike.
 - **Knobs:** 32 px: a 3 px, 270° groove in `control` with the value arc in `accent` laid in it (bipolar parameters fill from the centre), around a raised `control` cap with a pointer in `text`. Label above, monospace value below. Frequencies and envelope times use logarithmic travel. The groove and arc are SVG, so their curves are antialiased; the arc snaps to 120 steps (2.25°).
 - **Plugins (planned, M8):** the same card with the parameters the user picks; the plugin's own editor opens in a floating window.
 - **Effects slot:** a slim bordered `+` slot after the last device shows where effects go; it becomes a drop target with M6. Volume and pan live in the mixer, not in the chain.
@@ -155,6 +155,11 @@ The device chain is how instruments, effects and plugins are handled (ADR-0012).
 | Scroll over tempo or signature | Step it; Shift for fine tempo steps; quick successive scrolls are one undo step |
 | Click the time display | Switch bars ↔ minutes:seconds |
 | Click M / S | Mute / solo the track (undoable) |
+| Drag a knob, fader or pan value up/down | Change it; Shift for 10× finer control, switchable mid-drag; one undo step per drag. A knob's full range is 200 px of travel; a fader's cap follows the pointer |
+| Scroll over a knob, fader, pan or selector | Step it (2% of the range, Shift 0.2%; one choice for selectors); quick successive scrolls are one undo step |
+| Double-click a knob, fader or pan value | Reset it to its default (0 dB for track faders, centre for pan) |
+| Click a selector (Wave, Type) | Next choice, wrapping around |
+| Click L on the master strip | Toggle the master limiter |
 | Ctrl+Scroll, Ctrl+= / Ctrl+- | Zoom horizontally, anchored at the pointer / view centre |
 | Ctrl+0 | Zoom to fit |
 | Scroll | Scroll through tracks (a horizontal swipe still moves in time) |
@@ -169,14 +174,14 @@ Playback is silent and driven by the UI clock until the live engine exists (M3);
 
 ### Planned
 
-- **Knobs (M4):** vertical drag (up increases), Shift for 0.1× precision, double-click or Alt+click to reset to the default.
-- **Faders:** a 4 px groove filled in `accent` up to a 22 × 22 px cap with a grip line, a 0 dB mark, and a two-bar meter beside it. Editing **(M6):** logarithmic travel from -inf to +6 dB with a live readout while dragging.
+- **Faders:** -inf at the bottom of the travel (now -60 dB), and typed values after a double-click on the readout.
+- **Parameters:** a hover tooltip with the full name and value, and MIDI Learn.
 - **Editing (M4):** B draw tool, Delete, Ctrl+D duplicate (ADR-0013: linked or unique), typing a tempo value after a double-click.
 - **Vertical zoom (M4):** Alt+Scroll; lane height becomes adjustable.
 
 ### States
 
-Every interactive widget defines rest, hover (+8% `text` over the surface, or `control`), pressed (+16%), selected or latched (accent tint or fill with an `accent` border) and disabled (`text_disabled`, no pointer). Draggable values show a vertical-resize cursor and an `accent` border while dragged. Focus rings (1 px `accent`) arrive with keyboard focus traversal inside panels.
+Every interactive widget defines rest, hover (+8% `text` over the surface, or `control`), pressed (+16%), selected or latched (accent tint or fill with an `accent` border) and disabled (`text_disabled`, no pointer). Draggable values (knobs, faders, pan, tempo, signature) keep the standard cursor. Focus rings (1 px `accent`) arrive with keyboard focus traversal inside panels.
 
 ---
 

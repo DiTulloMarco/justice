@@ -32,7 +32,7 @@ use gpui::{
     StyleRefinement, Window, WindowBounds, WindowOptions, actions, canvas, div, prelude::*, px,
     size,
 };
-use justice_core::{Coalesce, Edit, History, Project, TICKS_PER_QUARTER};
+use justice_core::{Coalesce, Edit, History, Param, Project, TICKS_PER_QUARTER};
 use justice_project::ProjectStore;
 use std::{sync::Arc, time::Duration, time::Instant};
 
@@ -271,6 +271,60 @@ pub enum Field {
     Denominator,
 }
 
+/// Which parts of the window show what an edit changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Scope {
+    arrangement: bool,
+    mixer: bool,
+    devices: bool,
+}
+
+impl Scope {
+    const ALL: Self = Self {
+        arrangement: true,
+        mixer: true,
+        devices: true,
+    };
+
+    /// A synth knob redraws the device chain only, not the arrangement and mixer: with
+    /// hundreds of tracks those cost milliseconds per pointer move.
+    fn of(edit: &Edit) -> Self {
+        let only = |arrangement, mixer, devices| Self {
+            arrangement,
+            mixer,
+            devices,
+        };
+        match edit {
+            Edit::SetTempo { .. } | Edit::SetTimeSignature { .. } => Self::ALL,
+            // Headers show mute, solo and volume; strips show everything but the synth.
+            Edit::SetTrackMute { .. } | Edit::SetTrackSolo { .. } => only(true, true, false),
+            Edit::SetParam { param, .. } => match param {
+                Param::TrackVolume(_) => only(true, true, false),
+                Param::TrackPan(_) | Param::MasterVolume | Param::MasterLimiter => {
+                    only(false, true, false)
+                }
+                Param::Synth(..) => only(false, false, true),
+            },
+        }
+    }
+}
+
+/// Change counters, one per part of the window that shows the project.
+#[derive(Clone, Copy, Debug, Default)]
+struct Revisions {
+    arrangement: u64,
+    mixer: u64,
+    devices: u64,
+}
+
+impl Revisions {
+    fn bump(&mut self, scope: Scope) {
+        self.arrangement += u64::from(scope.arrangement);
+        self.mixer += u64::from(scope.mixer);
+        self.devices += u64::from(scope.devices);
+    }
+}
+
 /// What the pointer is dragging.
 #[derive(Clone, Copy, Debug)]
 pub enum Drag {
@@ -282,6 +336,21 @@ pub enum Drag {
         start_y: Pixels,
         /// Value at the start.
         start: f64,
+        /// Whether an edit has been committed during this drag.
+        committed: bool,
+    },
+    /// A knob, fader or other parameter control (`controls.rs`).
+    Param {
+        /// The parameter.
+        param: Param,
+        /// Pointer y where the current speed took effect.
+        start_y: Pixels,
+        /// Normalised position at `start_y`.
+        start: f64,
+        /// Pointer travel, in pixels, across the whole range at normal speed.
+        travel: f32,
+        /// Whether Shift (fine control) was held at the last move.
+        fine: bool,
         /// Whether an edit has been committed during this drag.
         committed: bool,
     },
@@ -378,8 +447,8 @@ pub(crate) struct Regions {
 /// The root view of the Justice window.
 pub struct Workspace {
     pub(crate) project: Arc<Project>,
-    /// Bumped on every change to the project; regions compare it instead of the project.
-    revision: u64,
+    /// Change counters per part of the window; regions compare these instead of the project.
+    revisions: Revisions,
     pub(crate) store: Option<Arc<ProjectStore>>,
     pub(crate) history: History,
     pub(crate) timeline: Timeline,
@@ -393,6 +462,8 @@ pub struct Workspace {
     pub(crate) time_format: TimeFormat,
     pub(crate) drag: Option<Drag>,
     pub(crate) last_wheel: Option<(Field, Instant)>,
+    /// Last scrolled parameter control, to make quick successive scrolls one undo step.
+    pub(crate) last_param_wheel: Option<(Param, Instant)>,
     /// Process CPU usage in percent of one core, sampled once a second.
     pub(crate) cpu_percent: Option<f32>,
     pub(crate) toast: Option<SharedString>,
@@ -431,7 +502,7 @@ impl Workspace {
         .detach();
         Self {
             project: Arc::new(project),
-            revision: 0,
+            revisions: Revisions::default(),
             store: store.map(Arc::new),
             history: History::default(),
             timeline: Timeline::new(32.0, TICKS_PER_QUARTER),
@@ -443,6 +514,7 @@ impl Workspace {
             time_format: TimeFormat::Bars,
             drag: None,
             last_wheel: None,
+            last_param_wheel: None,
             cpu_percent: None,
             toast: None,
             toast_generation: 0,
@@ -516,10 +588,11 @@ impl Workspace {
     /// Applies an edit to the project and records it for undo.
     pub(crate) fn commit(&mut self, edit: Edit, coalesce: Coalesce, cx: &mut Context<'_, Self>) {
         let position = self.transport.position(self.ticks_per_second());
+        let scope = Scope::of(&edit);
         let result = self
             .history
             .commit(Arc::make_mut(&mut self.project), edit, coalesce);
-        self.after_project_change(position);
+        self.after_project_change(position, scope);
         if let Err(error) = result {
             self.notify_user(format!("Edit failed: {error}"), cx);
         }
@@ -527,8 +600,8 @@ impl Workspace {
     }
 
     /// Keeps the playhead where it was when the tempo changes under it.
-    fn after_project_change(&mut self, position: f64) {
-        self.revision += 1;
+    fn after_project_change(&mut self, position: f64, scope: Scope) {
+        self.revisions.bump(scope);
         if self.transport.is_playing() {
             self.transport.play_from(position);
         }
@@ -542,8 +615,9 @@ impl Workspace {
 
     fn undo(&mut self, cx: &mut Context<'_, Self>) {
         let position = self.transport.position(self.ticks_per_second());
+        let scope = self.history.next_undo().map_or(Scope::ALL, Scope::of);
         let result = self.history.undo(Arc::make_mut(&mut self.project));
-        self.after_project_change(position);
+        self.after_project_change(position, scope);
         match result {
             Ok(Some(label)) => self.notify_user(format!("Undo {label}"), cx),
             Ok(None) => self.notify_user("Nothing to undo", cx),
@@ -553,8 +627,9 @@ impl Workspace {
 
     fn redo(&mut self, cx: &mut Context<'_, Self>) {
         let position = self.transport.position(self.ticks_per_second());
+        let scope = self.history.next_redo().map_or(Scope::ALL, Scope::of);
         let result = self.history.redo(Arc::make_mut(&mut self.project));
-        self.after_project_change(position);
+        self.after_project_change(position, scope);
         match result {
             Ok(Some(label)) => self.notify_user(format!("Redo {label}"), cx),
             Ok(None) => self.notify_user("Nothing to redo", cx),
@@ -812,6 +887,7 @@ impl Workspace {
         }
         match drag {
             Drag::Value { .. } => self.drag_value(event, cx),
+            Drag::Param { .. } => self.drag_param(event.position.y, event.modifiers.shift, cx),
             Drag::MovePanel {
                 id,
                 start_mouse,
@@ -839,10 +915,11 @@ impl Workspace {
         }
     }
 
-    fn project_ref(&self) -> ProjectRef {
+    /// The project as seen by a region that redraws when `revision` changes.
+    fn project_ref(&self, revision: u64) -> ProjectRef {
         ProjectRef {
             project: self.project.clone(),
-            revision: self.revision,
+            revision,
         }
     }
 
@@ -878,7 +955,7 @@ impl Workspace {
 
     fn arrangement_props(&self) -> ArrangementProps {
         ArrangementProps {
-            project: self.project_ref(),
+            project: self.project_ref(self.revisions.arrangement),
             timeline: self.timeline,
             track_scroll: self.track_scroll,
             selected: self.selected_track,
@@ -890,14 +967,16 @@ impl Workspace {
     fn sync_regions(&mut self, position: f64, cx: &mut Context<'_, Self>) {
         let clock = self.clock_props(position);
         let arrangement = self.arrangement_props();
-        let project = self.project_ref();
         let selected = self.selected_track;
         let browser = BrowserProps;
         let devices = DevicesProps {
-            project: project.clone(),
+            project: self.project_ref(self.revisions.devices),
             selected,
         };
-        let mixer = MixerProps { project, selected };
+        let mixer = MixerProps {
+            project: self.project_ref(self.revisions.mixer),
+            selected,
+        };
 
         match &self.regions {
             Some(regions) => {
