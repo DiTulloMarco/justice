@@ -70,6 +70,8 @@ pub enum Command {
     Continue,
     /// Start marker to the beginning.
     ReturnToStart,
+    /// Arm or disarm recording.
+    ToggleRecord,
     /// Show or hide a panel.
     TogglePanel(PanelId),
     /// Dock or float a panel.

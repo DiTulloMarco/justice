@@ -75,7 +75,7 @@ One window. The arrangement is always visible; every other panel can be opened, 
 
 ### Top bar
 - **Left:** the wordmark, the project name with a dot while there are unsaved changes, and the **Commands** pill that opens the command palette.
-- **Centre:** one transport display on the `canvas` colour, 34 px high, 6 px radius, divided by hairlines: stop and play icons (play tinted with the accent while playing), **tempo** with a `bpm` unit, **time signature** (both edited in place, see §8), and the **position** in 17 px monospace with a quiet `bars` or `time` label; it shows `BAR.BEAT.16TH` or `M:SS.mmm` and switches on click.
+- **Centre:** one transport display on the `canvas` colour, 34 px high, 6 px radius, divided by hairlines: stop, play and record icons (play tinted with the accent while playing, record with `record` while armed; arming only lights the button until capture arrives in M5), **tempo** with a `bpm` unit, **time signature** (both edited in place, see §8), and the **position** in 17 px monospace with a quiet `bars` or `time` label; it shows `BAR.BEAT.16TH` or `M:SS.mmm` and switches on click.
 - **Right:** a segmented group in the same style as the transport, one icon button per panel (Browser, Devices, Mixer), tinted with the accent while the panel is visible, then the **CPU** meter (process CPU until the engine reports DSP load in M3; green, amber from 60%, red from 85%).
 
 ### Panels
@@ -147,6 +147,7 @@ The device chain is how instruments, effects and plugins are handled (ADR-0012).
 | Space | Play from the start marker / stop and return to it (FL and Ableton default) |
 | Shift+Space | Continue from where playback stopped (Ableton) |
 | Home | Start marker to the beginning |
+| Ctrl+R | Arm / disarm recording (capture arrives with M5) |
 | Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y | Undo / redo (a toast names the step) |
 | Ctrl+S | Save to the project folder (the built-in demo cannot be saved) |
 | Alt+F8 or Ctrl+Alt+B, F6, F9 | Toggle browser, devices, mixer |

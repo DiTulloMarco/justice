@@ -129,7 +129,8 @@ impl Workspace {
                 .text_color(t.text_muted)
                 .child(text)
         };
-        let transport_button = |id: &'static str, glyph: Icon, active: bool| {
+        // `lit` is the colour of an engaged button: accent for play, record red for record.
+        let transport_button = |id: &'static str, glyph: Icon, lit: Option<gpui::Rgba>| {
             div()
                 .id(id)
                 .flex()
@@ -137,18 +138,10 @@ impl Workspace {
                 .justify_center()
                 .size(px(28.0))
                 .rounded(px(4.0))
-                .bg(if active {
-                    widgets::mix_over(t.canvas, t.accent, 0.22)
-                } else {
-                    t.canvas
-                })
+                .bg(lit.map_or(t.canvas, |color| widgets::mix_over(t.canvas, color, 0.22)))
                 .hover(|style| style.bg(t.control))
                 .cursor_pointer()
-                .child(crate::icons::icon(
-                    glyph,
-                    14.0,
-                    if active { t.accent } else { t.text_muted },
-                ))
+                .child(crate::icons::icon(glyph, 14.0, lit.unwrap_or(t.text_muted)))
         };
 
         // One display unit, like a hardware transport: buttons, tempo, metre and position.
@@ -168,7 +161,7 @@ impl Workspace {
                     .flex()
                     .gap(px(2.0))
                     .child(
-                        transport_button("stop", Icon::Stop, false).on_click(cx.listener(
+                        transport_button("stop", Icon::Stop, None).on_click(cx.listener(
                             |this, _, window, cx| {
                                 let command = if this.transport.is_playing() {
                                     Command::PlayStop
@@ -180,11 +173,21 @@ impl Workspace {
                         )),
                     )
                     .child(
-                        transport_button("play", Icon::Play, playing).on_click(cx.listener(
-                            |this, _, window, cx| {
+                        transport_button("play", Icon::Play, playing.then_some(t.accent)).on_click(
+                            cx.listener(|this, _, window, cx| {
                                 this.run_command(Command::PlayStop, window, cx);
-                            },
-                        )),
+                            }),
+                        ),
+                    )
+                    .child(
+                        transport_button(
+                            "record",
+                            Icon::Record,
+                            self.record_armed.then_some(t.record),
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.run_command(Command::ToggleRecord, window, cx);
+                        })),
                     ),
             )
             .child(divider())

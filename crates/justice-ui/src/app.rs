@@ -35,6 +35,8 @@ actions!(
         ContinuePlayback,
         /// Move the start marker to the beginning of the arrangement.
         ReturnToStart,
+        /// Arm or disarm recording.
+        ToggleRecord,
         /// Open the command palette.
         OpenCommandPalette,
         /// Open the shortcuts guide.
@@ -74,6 +76,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("space", TogglePlayback, Some(CONTEXT)),
         KeyBinding::new("shift-space", ContinuePlayback, Some(CONTEXT)),
         KeyBinding::new("home", ReturnToStart, Some(CONTEXT)),
+        KeyBinding::new("ctrl-r", ToggleRecord, Some(CONTEXT)),
         KeyBinding::new("ctrl-p", OpenCommandPalette, None),
         KeyBinding::new("ctrl-k", ShowShortcuts, None),
         KeyBinding::new("alt-f8", ToggleBrowser, Some(CONTEXT)),
@@ -159,6 +162,12 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Home",
         "Start marker to the beginning",
         Some(Command::ReturnToStart),
+    ),
+    shortcut(
+        "Transport",
+        "Ctrl+R",
+        "Arm / disarm recording",
+        Some(Command::ToggleRecord),
     ),
     shortcut(
         "Transport",
@@ -353,6 +362,8 @@ pub struct Workspace {
     pub(crate) timeline: Timeline,
     pub(crate) transport: Transport,
     pub(crate) selected_track: Option<usize>,
+    /// Recording is armed: the record button is lit. Capturing input arrives with M5.
+    pub(crate) record_armed: bool,
     pub(crate) panels: Panels,
     pub(crate) time_format: TimeFormat,
     pub(crate) drag: Option<Drag>,
@@ -386,6 +397,7 @@ impl Workspace {
             timeline: Timeline::new(32.0, TICKS_PER_QUARTER),
             transport: Transport::new(),
             selected_track,
+            record_armed: false,
             panels: Panels::default(),
             time_format: TimeFormat::Bars,
             drag: None,
@@ -581,6 +593,15 @@ impl Workspace {
                 self.transport.locate(0.0);
                 self.timeline.scroll_tick = 0.0;
             }
+            Command::ToggleRecord => {
+                self.record_armed = !self.record_armed;
+                if self.record_armed {
+                    self.notify_user(
+                        "Recording armed. Capturing audio and MIDI arrives with M5.",
+                        cx,
+                    );
+                }
+            }
             Command::TogglePanel(id) => self.panels.toggle(id),
             Command::TogglePlacement(id) => self.panels.toggle_placement(id),
             Command::ZoomIn | Command::ZoomOut => {
@@ -664,6 +685,16 @@ impl Workspace {
                 "Transport",
                 "Return to Start".into(),
                 Command::ReturnToStart,
+                true,
+            ),
+            entry(
+                "Transport",
+                if self.record_armed {
+                    "Disarm Recording".into()
+                } else {
+                    "Arm Recording".into()
+                },
+                Command::ToggleRecord,
                 true,
             ),
         ];
@@ -843,6 +874,7 @@ impl Render for Workspace {
             .on_action(cx.listener(on_command!(TogglePlayback, Command::PlayStop)))
             .on_action(cx.listener(on_command!(ContinuePlayback, Command::Continue)))
             .on_action(cx.listener(on_command!(ReturnToStart, Command::ReturnToStart)))
+            .on_action(cx.listener(on_command!(ToggleRecord, Command::ToggleRecord)))
             .on_action(cx.listener(on_command!(
                 ToggleBrowser,
                 Command::TogglePanel(PanelId::Browser)
