@@ -159,8 +159,15 @@ struct State {
 }
 
 enum Command {
-    Play { from: u64, seq: u64 },
-    Stop { seq: u64 },
+    Play {
+        from: u64,
+        seq: u64,
+    },
+    Stop {
+        seq: u64,
+    },
+    /// Loop between two frames, or stop looping.
+    Loop(Option<(u64, u64)>),
     Swap(Box<State>),
 }
 
@@ -220,6 +227,7 @@ impl EngineHandle {
             playing: false,
             position: 0,
             next_event: 0,
+            loop_range: None,
             limiter: SoftLimiter::new(0.999),
             left: [0.0; INTERNAL_BLOCK_FRAMES],
             right: [0.0; INTERNAL_BLOCK_FRAMES],
@@ -281,6 +289,18 @@ impl EngineHandle {
     #[must_use]
     pub fn frames_per_tick(&self) -> f64 {
         self.frames_per_tick
+    }
+
+    /// Loops playback between two positions in ticks, or stops looping. Playback that
+    /// reaches the end from before it jumps back to the start, sample-accurately; playback
+    /// that starts after the end plays on.
+    pub fn set_loop(&mut self, range: Option<(f64, f64)>) {
+        let frames = range.and_then(|(start, end)| {
+            let to_frames = |tick: f64| (tick.max(0.0) * self.frames_per_tick).round() as u64;
+            let (start, end) = (to_frames(start), to_frames(end));
+            (end > start).then_some((start, end))
+        });
+        self.send(Command::Loop(frames));
     }
 
     /// Plays from a position in ticks.
@@ -418,6 +438,8 @@ pub struct LivePlayer {
     playing: bool,
     position: u64,
     next_event: usize,
+    /// Frames playback loops between, if looping.
+    loop_range: Option<(u64, u64)>,
     limiter: SoftLimiter,
     left: [f32; INTERNAL_BLOCK_FRAMES],
     right: [f32; INTERNAL_BLOCK_FRAMES],
@@ -482,6 +504,7 @@ impl LivePlayer {
                     self.telemetry.applied.store(seq, Ordering::Release);
                 }
                 Command::Swap(next) => self.swap(next),
+                Command::Loop(range) => self.loop_range = range,
             }
         }
         self.telemetry
@@ -508,13 +531,20 @@ impl LivePlayer {
                 next.synths[index] = synth;
             }
         }
-        // Keep the playhead on the same beat when the tempo changes.
+        // Keep the playhead and the loop on the same beats when the tempo changes.
         let ratio = next.frames_per_tick / self.state.frames_per_tick;
-        let position = if (ratio - 1.0).abs() > f64::EPSILON && self.state.frames_per_tick > 0.0 {
-            (self.position as f64 * ratio).round() as u64
-        } else {
-            self.position
+        let remap = |frame: u64| {
+            if (ratio - 1.0).abs() > f64::EPSILON && self.state.frames_per_tick > 0.0 {
+                (frame as f64 * ratio).round() as u64
+            } else {
+                frame
+            }
         };
+        let position = remap(self.position);
+        self.loop_range = self
+            .loop_range
+            .map(|(start, end)| (remap(start), remap(end)))
+            .filter(|(start, end)| end > start);
         std::mem::swap(&mut self.state, &mut next);
         self.seek(position);
         // The old program is freed on the UI thread. If its ring is full the UI has stopped
@@ -539,12 +569,51 @@ impl LivePlayer {
         }
     }
 
-    /// Renders one 64-frame block, with the same arithmetic as the offline renderer.
+    /// Renders one 64-frame block, with the same arithmetic as the offline renderer. A loop
+    /// end inside the block splits it: the rest is rendered from the loop start.
     fn render_block(&mut self) {
         let mut left = [0.0_f32; INTERNAL_BLOCK_FRAMES];
         let mut right = [0.0_f32; INTERNAL_BLOCK_FRAMES];
+        let mut done = 0;
+        while done < INTERNAL_BLOCK_FRAMES {
+            let mut frames = INTERNAL_BLOCK_FRAMES - done;
+            let loop_end = self
+                .loop_range
+                .filter(|(_, end)| self.playing && self.position < *end);
+            if let Some((_, end)) = loop_end {
+                frames = frames.min((end - self.position) as usize);
+            }
+            self.render_span(
+                &mut left[done..done + frames],
+                &mut right[done..done + frames],
+            );
+            done += frames;
+            if let Some((start, end)) = loop_end
+                && self.position == end
+            {
+                self.release_all();
+                self.seek(start);
+            }
+        }
+
+        let gain = self.state.master_gain;
+        for index in 0..INTERNAL_BLOCK_FRAMES {
+            let mut l = left[index] * gain;
+            let mut r = right[index] * gain;
+            if self.state.limiter_enabled {
+                l = self.limiter.process(l);
+                r = self.limiter.process(r);
+            }
+            self.left[index] = if l.is_finite() { l } else { 0.0 };
+            self.right[index] = if r.is_finite() { r } else { 0.0 };
+        }
+    }
+
+    /// Renders `left.len()` frames from the current position, applying the events in them, and
+    /// advances the position while playing.
+    fn render_span(&mut self, left: &mut [f32], right: &mut [f32]) {
         let block_start = self.position;
-        let block_end = block_start + INTERNAL_BLOCK_FRAMES as u64;
+        let block_end = block_start + left.len() as u64;
         let mut cursor = block_start;
 
         if self.playing {
@@ -568,18 +637,6 @@ impl LivePlayer {
         }
         let segment_start = (cursor - block_start) as usize;
         self.render_segment(&mut left[segment_start..], &mut right[segment_start..]);
-
-        let gain = self.state.master_gain;
-        for index in 0..INTERNAL_BLOCK_FRAMES {
-            let mut l = left[index] * gain;
-            let mut r = right[index] * gain;
-            if self.state.limiter_enabled {
-                l = self.limiter.process(l);
-                r = self.limiter.process(r);
-            }
-            self.left[index] = if l.is_finite() { l } else { 0.0 };
-            self.right[index] = if r.is_finite() { r } else { 0.0 };
-        }
 
         if self.playing {
             self.position = block_end;
@@ -734,6 +791,55 @@ mod tests {
         player.process(&mut out, 2);
         assert!(handle.is_caught_up());
         assert!(handle.position_ticks() > 1_920.0);
+    }
+
+    fn play_looped(buffer: usize, total: usize) -> (Vec<f32>, u64) {
+        let project = demo();
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        // One bar at 120 BPM in 4/4: two seconds.
+        let bar = project.ticks_per_bar() as f64;
+        handle.set_loop(Some((bar, 2.0 * bar)));
+        handle.play(bar);
+        let mut out = vec![0.0; total * 2];
+        for chunk in out.chunks_mut(buffer * 2) {
+            player.process(chunk, 2);
+        }
+        (out, handle.telemetry().position())
+    }
+
+    #[test]
+    fn a_loop_wraps_at_its_end_and_does_not_depend_on_the_buffer_size() {
+        let rate = demo().sample_rate.get() as usize;
+        // Two and a half passes through a two-second loop.
+        let (reference, position) = play_looped(64, 5 * rate);
+        let start = (2 * rate) as u64;
+        assert!((start..2 * start).contains(&position), "{position}");
+        assert!(
+            (position - start) as usize == rate,
+            "half way through the third pass"
+        );
+        for buffer in [37, 256, 1000] {
+            let (out, _) = play_looped(buffer, 5 * rate);
+            assert_eq!(out, reference, "buffer {buffer}");
+        }
+        // The second pass starts like the first: same notes from the same synth settings.
+        let pass = 2 * rate * 2;
+        let audible = |slice: &[f32]| slice.iter().any(|sample| sample.abs() > 1.0e-3);
+        assert!(audible(&reference[pass..pass + 4_800]));
+    }
+
+    #[test]
+    fn playback_after_the_loop_end_plays_on() {
+        let project = demo();
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        let bar = project.ticks_per_bar() as f64;
+        handle.set_loop(Some((0.0, bar)));
+        handle.play(2.0 * bar);
+        let mut out = vec![0.0; 9_600];
+        player.process(&mut out, 2);
+        assert!(handle.position_ticks() > 2.0 * bar);
     }
 
     #[test]
