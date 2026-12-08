@@ -1,0 +1,705 @@
+//! Live playback: the project played through an audio device as it is edited.
+//!
+//! Two halves talk through lock-free rings and atomics only (ADR-0007):
+//! - [`EngineHandle`] lives on the UI thread. It compiles the project into a program (synths,
+//!   gains, the note schedule), sends transport commands, and reads telemetry.
+//! - [`LivePlayer`] lives on the audio thread. It renders fixed 64-frame blocks (ADR-0009) with
+//!   the same arithmetic as the offline [`crate::Renderer`], so what you hear is what you
+//!   export, at any device buffer size.
+//!
+//! Edits reach the sound without interrupting it. A knob changes the settings of the running
+//! synth, so sounding notes follow it. Only what needs a new synth (an added track, a new
+//! voice count) is built, on the UI thread, and swapped in at a block boundary. Notes are
+//! released only where their schedule changed. Everything the audio thread replaces goes back
+//! to the UI thread to be freed: the audio thread never allocates or frees.
+
+use crate::event::{EventKind, ScheduledEvent, build_events};
+use crate::render::INTERNAL_BLOCK_FRAMES;
+use crate::synth::Synth;
+use justice_core::{
+    Clip, Instrument, Project, SampleRate, SubtractiveSettings, TICKS_PER_QUARTER, TrackId,
+    TrackKind, ticks_to_frames,
+};
+use justice_dsp::limiter::SoftLimiter;
+use justice_dsp::math::{db_to_linear, equal_power_pan};
+use rtrb::{Consumer, Producer, RingBuffer};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::time::Instant;
+
+/// Commands the audio thread can fall behind on before the UI's are dropped.
+const COMMAND_CAPACITY: usize = 256;
+/// Replaced programs waiting for the UI thread to free them.
+const GARBAGE_CAPACITY: usize = 64;
+/// Commands handled per callback, to bound the work done on the audio thread.
+const COMMANDS_PER_CALLBACK: usize = 32;
+
+/// Telemetry the audio thread publishes and the UI reads.
+#[derive(Debug, Default)]
+pub struct Telemetry {
+    position: AtomicU64,
+    playing: AtomicBool,
+    /// Peak of the master output since the UI last read it, as `f32` bits.
+    master_peak: AtomicU32,
+    /// Highest callback load (time spent / time available) since last read, as `f32` bits.
+    load: AtomicU32,
+    /// Callbacks that took longer than the audio they produced.
+    overruns: AtomicU64,
+    /// Device errors and buffer underruns reported by the backend.
+    xruns: AtomicU64,
+}
+
+impl Telemetry {
+    /// Playhead, in frames from the project start.
+    #[must_use]
+    pub fn position(&self) -> u64 {
+        self.position.load(Ordering::Acquire)
+    }
+
+    /// Whether the transport is running.
+    #[must_use]
+    pub fn is_playing(&self) -> bool {
+        self.playing.load(Ordering::Acquire)
+    }
+
+    /// Master peak since the last call, and resets it.
+    pub fn take_master_peak(&self) -> f32 {
+        f32::from_bits(self.master_peak.swap(0, Ordering::AcqRel))
+    }
+
+    /// Highest audio-thread load since the last call (1.0 = the whole deadline), and resets it.
+    pub fn take_load(&self) -> f32 {
+        f32::from_bits(self.load.swap(0, Ordering::AcqRel))
+    }
+
+    /// Callbacks that missed their deadline, plus device xruns.
+    #[must_use]
+    pub fn xruns(&self) -> u64 {
+        self.overruns.load(Ordering::Relaxed) + self.xruns.load(Ordering::Relaxed)
+    }
+
+    /// Records a device xrun (called by the audio backend's error callback).
+    pub fn report_xrun(&self) {
+        self.xruns.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Raises an `f32` peak stored as bits. Bits of non-negative floats order like the floats.
+fn raise(peak: &AtomicU32, value: f32) {
+    if value.is_finite() && value > 0.0 {
+        peak.fetch_max(value.to_bits(), Ordering::AcqRel);
+    }
+}
+
+/// Per-track meter levels, written by the audio thread.
+#[derive(Debug)]
+pub struct TrackMeters {
+    peaks: Box<[AtomicU32]>,
+}
+
+impl TrackMeters {
+    fn new(tracks: usize) -> Self {
+        Self {
+            peaks: (0..tracks).map(|_| AtomicU32::new(0)).collect(),
+        }
+    }
+
+    /// Peak of a track since the last call, and resets it. Indices follow the project's tracks
+    /// as of the last [`EngineHandle::set_project`].
+    pub fn take(&self, track: usize) -> f32 {
+        self.peaks
+            .get(track)
+            .map_or(0.0, |peak| f32::from_bits(peak.swap(0, Ordering::AcqRel)))
+    }
+}
+
+/// Where a track's synth comes from when a program is swapped in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    /// The synth now at this index keeps playing; release its notes if `release`.
+    Keep { index: usize, release: bool },
+    /// A new synth arrives with the program.
+    New,
+    /// The track makes no sound.
+    Silent,
+}
+
+#[derive(Clone, Debug)]
+struct TrackProgram {
+    gain: f32,
+    pan_left: f32,
+    pan_right: f32,
+    settings: Option<SubtractiveSettings>,
+    source: Source,
+}
+
+/// Everything the audio thread plays, built on the UI thread.
+struct State {
+    tracks: Vec<TrackProgram>,
+    synths: Vec<Option<Box<Synth>>>,
+    events: Vec<ScheduledEvent>,
+    frames_per_tick: f64,
+    master_gain: f32,
+    limiter_enabled: bool,
+    meters: Arc<TrackMeters>,
+}
+
+enum Command {
+    Play { from: u64 },
+    Stop,
+    Swap(Box<State>),
+}
+
+/// What the previous program looked like, to decide what the next one can reuse.
+#[derive(Clone, Debug, PartialEq)]
+struct TrackSummary {
+    id: TrackId,
+    polyphony: Option<u8>,
+    schedule: u64,
+}
+
+/// The UI side of the live engine.
+pub struct EngineHandle {
+    commands: Producer<Command>,
+    garbage: Consumer<Box<State>>,
+    telemetry: Arc<Telemetry>,
+    meters: Arc<TrackMeters>,
+    sample_rate: SampleRate,
+    previous: Vec<TrackSummary>,
+    frames_per_tick: f64,
+}
+
+impl EngineHandle {
+    /// Creates a handle and the player to run on the audio thread, at the device's rate.
+    #[must_use]
+    pub fn new(sample_rate: SampleRate) -> (Self, LivePlayer) {
+        let (commands, command_rx) = RingBuffer::new(COMMAND_CAPACITY);
+        let (garbage_tx, garbage) = RingBuffer::new(GARBAGE_CAPACITY);
+        let telemetry = Arc::new(Telemetry::default());
+        let meters = Arc::new(TrackMeters::new(0));
+        let empty = Box::new(State {
+            tracks: Vec::new(),
+            synths: Vec::new(),
+            events: Vec::new(),
+            frames_per_tick: 1.0,
+            master_gain: 1.0,
+            limiter_enabled: false,
+            meters: meters.clone(),
+        });
+        let player = LivePlayer {
+            commands: command_rx,
+            garbage: garbage_tx,
+            telemetry: telemetry.clone(),
+            state: empty,
+            playing: false,
+            position: 0,
+            next_event: 0,
+            limiter: SoftLimiter::new(0.999),
+            left: [0.0; INTERNAL_BLOCK_FRAMES],
+            right: [0.0; INTERNAL_BLOCK_FRAMES],
+            track_buf: [0.0; INTERNAL_BLOCK_FRAMES],
+            read: INTERNAL_BLOCK_FRAMES,
+            sample_rate: sample_rate.as_f64(),
+        };
+        let handle = Self {
+            commands,
+            garbage,
+            telemetry,
+            meters,
+            sample_rate,
+            previous: Vec::new(),
+            frames_per_tick: 1.0,
+        };
+        (handle, player)
+    }
+
+    /// The rate the engine runs at: the device's, which may differ from the project's.
+    #[must_use]
+    pub fn sample_rate(&self) -> SampleRate {
+        self.sample_rate
+    }
+
+    /// Telemetry from the audio thread.
+    #[must_use]
+    pub fn telemetry(&self) -> &Telemetry {
+        &self.telemetry
+    }
+
+    /// Track meters for the current program.
+    #[must_use]
+    pub fn meters(&self) -> &TrackMeters {
+        &self.meters
+    }
+
+    /// Playhead, in ticks.
+    #[must_use]
+    pub fn position_ticks(&self) -> f64 {
+        self.telemetry.position() as f64 / self.frames_per_tick
+    }
+
+    /// Frames per tick at the current tempo and the engine's rate.
+    #[must_use]
+    pub fn frames_per_tick(&self) -> f64 {
+        self.frames_per_tick
+    }
+
+    /// Plays from a position in ticks.
+    pub fn play(&mut self, from_tick: f64) {
+        let from = (from_tick.max(0.0) * self.frames_per_tick).round() as u64;
+        self.send(Command::Play { from });
+    }
+
+    /// Stops; sounding notes are released and ring out.
+    pub fn stop(&mut self) {
+        self.send(Command::Stop);
+    }
+
+    /// Sends the project to the engine. Call after every change; cheap when little changed.
+    pub fn set_project(&mut self, project: &Project) {
+        self.collect_garbage();
+        let rate = self.sample_rate;
+        let frames_per_tick = ticks_to_frames(TICKS_PER_QUARTER * 1_000, rate, project.tempo)
+            as f64
+            / (TICKS_PER_QUARTER * 1_000) as f64;
+        let tempo_changed = (frames_per_tick - self.frames_per_tick).abs() > f64::EPSILON;
+
+        let any_solo = project.tracks.iter().any(|track| track.solo);
+        let mut tracks = Vec::with_capacity(project.tracks.len());
+        let mut synths = Vec::with_capacity(project.tracks.len());
+        let mut summaries = Vec::with_capacity(project.tracks.len());
+        for track in &project.tracks {
+            let audible = if any_solo { track.solo } else { !track.mute };
+            let (pan_left, pan_right) = equal_power_pan(track.pan);
+            let settings = match (&track.kind, &track.instrument) {
+                (TrackKind::Instrument, Some(Instrument::Subtractive(settings))) => {
+                    Some(settings.clone())
+                }
+                _ => None,
+            };
+            let summary = TrackSummary {
+                id: track.id,
+                polyphony: settings.as_ref().map(|s| s.polyphony),
+                schedule: schedule_fingerprint(track),
+            };
+            let previous = self
+                .previous
+                .iter()
+                .position(|old| old.id == track.id && old.polyphony == summary.polyphony);
+            let source = match (&settings, previous) {
+                (None, _) => Source::Silent,
+                (Some(_), Some(index)) => Source::Keep {
+                    index,
+                    release: tempo_changed || self.previous[index].schedule != summary.schedule,
+                },
+                (Some(_), None) => Source::New,
+            };
+            synths.push(match (&settings, source) {
+                (Some(settings), Source::New) => {
+                    Some(Box::new(Synth::new(rate.as_f64() as f32, settings)))
+                }
+                _ => None,
+            });
+            tracks.push(TrackProgram {
+                gain: if audible {
+                    db_to_linear(track.volume_db)
+                } else {
+                    0.0
+                },
+                pan_left,
+                pan_right,
+                settings,
+                source,
+            });
+            summaries.push(summary);
+        }
+
+        // Same schedule as an export, at the engine's rate.
+        let mut timed = project.clone();
+        timed.sample_rate = rate;
+        let events = build_events(&timed, u64::MAX);
+
+        if summaries.len() != self.previous.len() {
+            self.meters = Arc::new(TrackMeters::new(summaries.len()));
+        }
+        self.previous = summaries;
+        self.frames_per_tick = frames_per_tick;
+        self.send(Command::Swap(Box::new(State {
+            tracks,
+            synths,
+            events,
+            frames_per_tick,
+            master_gain: db_to_linear(project.master.volume_db),
+            limiter_enabled: project.master.limiter_enabled,
+            meters: self.meters.clone(),
+        })));
+    }
+
+    /// Frees what the audio thread has finished with.
+    pub fn collect_garbage(&mut self) {
+        while self.garbage.pop().is_ok() {}
+    }
+
+    fn send(&mut self, command: Command) {
+        // A full ring means the audio thread is stalled; dropping a command beats blocking
+        // the UI. The next edit sends the whole project again.
+        let _ = self.commands.push(command);
+    }
+}
+
+/// A fingerprint of what a track plays: its clips and notes. Notes are shared between
+/// snapshots, so an unchanged note list is recognised by its pointer.
+fn schedule_fingerprint(track: &justice_core::Track) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for clip in &track.clips {
+        if let Clip::Midi(clip) = clip {
+            clip.id.hash(&mut hasher);
+            clip.start_tick.hash(&mut hasher);
+            clip.length_ticks.hash(&mut hasher);
+            (Arc::as_ptr(&clip.notes) as usize).hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
+/// The audio-thread side of the live engine. Call [`LivePlayer::process`] from the device
+/// callback.
+pub struct LivePlayer {
+    commands: Consumer<Command>,
+    garbage: Producer<Box<State>>,
+    telemetry: Arc<Telemetry>,
+    state: Box<State>,
+    playing: bool,
+    position: u64,
+    next_event: usize,
+    limiter: SoftLimiter,
+    left: [f32; INTERNAL_BLOCK_FRAMES],
+    right: [f32; INTERNAL_BLOCK_FRAMES],
+    track_buf: [f32; INTERNAL_BLOCK_FRAMES],
+    /// Frames of the current block already written to the device.
+    read: usize,
+    sample_rate: f64,
+}
+
+impl LivePlayer {
+    /// Fills an interleaved device buffer. Real-time safe: no allocation, locks or I/O.
+    pub fn process(&mut self, out: &mut [f32], channels: usize) {
+        let started = Instant::now();
+        self.handle_commands();
+        let channels = channels.max(1);
+        let frames = out.len() / channels;
+        let mut peak = 0.0_f32;
+        for frame in out.chunks_exact_mut(channels) {
+            if self.read == INTERNAL_BLOCK_FRAMES {
+                self.render_block();
+                self.read = 0;
+            }
+            let (l, r) = (self.left[self.read], self.right[self.read]);
+            self.read += 1;
+            peak = peak.max(l.abs()).max(r.abs());
+            match frame {
+                [mono] => *mono = 0.5 * (l + r),
+                [left, right, rest @ ..] => {
+                    *left = l;
+                    *right = r;
+                    rest.fill(0.0);
+                }
+                [] => {}
+            }
+        }
+        raise(&self.telemetry.master_peak, peak);
+        if frames > 0 {
+            let available = frames as f64 / self.sample_rate;
+            let load = (started.elapsed().as_secs_f64() / available) as f32;
+            raise(&self.telemetry.load, load);
+            if load > 1.0 {
+                self.telemetry.overruns.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    fn handle_commands(&mut self) {
+        for _ in 0..COMMANDS_PER_CALLBACK {
+            let Ok(command) = self.commands.pop() else {
+                break;
+            };
+            match command {
+                Command::Play { from } => {
+                    self.release_all();
+                    self.seek(from);
+                    self.playing = true;
+                }
+                Command::Stop => {
+                    self.release_all();
+                    self.playing = false;
+                }
+                Command::Swap(next) => self.swap(next),
+            }
+        }
+        self.telemetry
+            .playing
+            .store(self.playing, Ordering::Release);
+    }
+
+    fn swap(&mut self, mut next: Box<State>) {
+        for (index, track) in next.tracks.iter().enumerate() {
+            if let Source::Keep {
+                index: from,
+                release,
+            } = track.source
+            {
+                let mut synth = self.state.synths.get_mut(from).and_then(Option::take);
+                if let Some(synth) = synth.as_mut() {
+                    if let Some(settings) = &track.settings {
+                        synth.set_settings(settings);
+                    }
+                    if release {
+                        synth.all_notes_off();
+                    }
+                }
+                next.synths[index] = synth;
+            }
+        }
+        // Keep the playhead on the same beat when the tempo changes.
+        let ratio = next.frames_per_tick / self.state.frames_per_tick;
+        let position = if (ratio - 1.0).abs() > f64::EPSILON && self.state.frames_per_tick > 0.0 {
+            (self.position as f64 * ratio).round() as u64
+        } else {
+            self.position
+        };
+        std::mem::swap(&mut self.state, &mut next);
+        self.seek(position);
+        // The old program is freed on the UI thread. If its ring is full the UI has stopped
+        // draining it; leaking one program is better than freeing on the audio thread.
+        if let Err(rtrb::PushError::Full(old)) = self.garbage.push(next) {
+            std::mem::forget(old);
+        }
+    }
+
+    fn seek(&mut self, position: u64) {
+        self.position = position;
+        self.next_event = self
+            .state
+            .events
+            .partition_point(|event| event.frame < position);
+        self.telemetry.position.store(position, Ordering::Release);
+    }
+
+    fn release_all(&mut self) {
+        for synth in self.state.synths.iter_mut().flatten() {
+            synth.all_notes_off();
+        }
+    }
+
+    /// Renders one 64-frame block, with the same arithmetic as the offline renderer.
+    fn render_block(&mut self) {
+        let mut left = [0.0_f32; INTERNAL_BLOCK_FRAMES];
+        let mut right = [0.0_f32; INTERNAL_BLOCK_FRAMES];
+        let block_start = self.position;
+        let block_end = block_start + INTERNAL_BLOCK_FRAMES as u64;
+        let mut cursor = block_start;
+
+        if self.playing {
+            while let Some(&event) = self.state.events.get(self.next_event) {
+                if event.frame >= block_end {
+                    break;
+                }
+                let event_frame = event.frame.max(cursor);
+                let offset = (event_frame - block_start) as usize;
+                let segment_start = (cursor - block_start) as usize;
+                if offset > segment_start {
+                    self.render_segment(
+                        &mut left[segment_start..offset],
+                        &mut right[segment_start..offset],
+                    );
+                }
+                self.apply_event(event);
+                cursor = event_frame;
+                self.next_event += 1;
+            }
+        }
+        let segment_start = (cursor - block_start) as usize;
+        self.render_segment(&mut left[segment_start..], &mut right[segment_start..]);
+
+        let gain = self.state.master_gain;
+        for index in 0..INTERNAL_BLOCK_FRAMES {
+            let mut l = left[index] * gain;
+            let mut r = right[index] * gain;
+            if self.state.limiter_enabled {
+                l = self.limiter.process(l);
+                r = self.limiter.process(r);
+            }
+            self.left[index] = if l.is_finite() { l } else { 0.0 };
+            self.right[index] = if r.is_finite() { r } else { 0.0 };
+        }
+
+        if self.playing {
+            self.position = block_end;
+            self.telemetry.position.store(block_end, Ordering::Release);
+        }
+    }
+
+    fn render_segment(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let frames = left.len().min(right.len());
+        if frames == 0 {
+            return;
+        }
+        let State {
+            tracks,
+            synths,
+            meters,
+            ..
+        } = &mut *self.state;
+        for (index, (track, synth)) in tracks.iter().zip(synths.iter_mut()).enumerate() {
+            let Some(synth) = synth.as_mut() else {
+                continue;
+            };
+            let buffer = &mut self.track_buf[..frames];
+            buffer.fill(0.0);
+            synth.render_add(buffer);
+            let mut peak = 0.0_f32;
+            for (i, sample) in buffer.iter().enumerate() {
+                let l = *sample * track.gain * track.pan_left;
+                let r = *sample * track.gain * track.pan_right;
+                left[i] += l;
+                right[i] += r;
+                peak = peak.max(l.abs()).max(r.abs());
+            }
+            if let Some(meter) = meters.peaks.get(index) {
+                raise(meter, peak);
+            }
+        }
+    }
+
+    fn apply_event(&mut self, event: ScheduledEvent) {
+        let Some(Some(synth)) = self.state.synths.get_mut(event.track_index) else {
+            return;
+        };
+        match event.kind {
+            EventKind::NoteOn {
+                note_id,
+                pitch,
+                velocity,
+            } => synth.note_on(note_id, pitch, velocity),
+            EventKind::NoteOff { note_id, .. } => synth.note_off(note_id),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Renderer;
+    use justice_core::{Param, SynthParam, Tempo, demo_project};
+
+    fn demo() -> Project {
+        demo_project(
+            "Live",
+            SampleRate::new(48_000).expect("rate"),
+            Tempo::new(120.0).expect("tempo"),
+        )
+    }
+
+    fn play(project: &Project, frames: usize, buffer: usize) -> Vec<f32> {
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(project);
+        handle.play(0.0);
+        let mut out = vec![0.0; frames * 2];
+        for chunk in out.chunks_mut(buffer * 2) {
+            player.process(chunk, 2);
+        }
+        out
+    }
+
+    #[test]
+    fn live_output_matches_the_offline_render_at_any_buffer_size() {
+        let project = demo();
+        let frames = 48_000 * 2;
+        let offline = Renderer::new(&project, frames as u64)
+            .expect("renderer")
+            .render()
+            .expect("render")
+            .samples;
+        assert!(
+            offline.iter().any(|s| s.abs() > 0.01),
+            "the demo makes sound"
+        );
+        for buffer in [37, 64, 128, 256, 1_000] {
+            let live = play(&project, frames, buffer);
+            assert_eq!(live, offline, "buffer {buffer}");
+        }
+    }
+
+    #[test]
+    fn playhead_advances_only_while_playing() {
+        let project = demo();
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        let mut out = vec![0.0; 512];
+        player.process(&mut out, 2);
+        assert_eq!(handle.telemetry().position(), 0);
+        handle.play(960.0);
+        player.process(&mut out, 2);
+        let start = (960.0 * handle.frames_per_tick()).round() as u64;
+        assert!(handle.telemetry().is_playing());
+        assert!(handle.telemetry().position() > start);
+        handle.stop();
+        player.process(&mut out, 2);
+        let stopped = handle.telemetry().position();
+        player.process(&mut out, 2);
+        assert_eq!(handle.telemetry().position(), stopped);
+    }
+
+    #[test]
+    fn a_knob_change_keeps_notes_sounding_and_changes_the_sound() {
+        let mut project = demo();
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        handle.play(0.0);
+        let mut before = vec![0.0; 4_096];
+        player.process(&mut before, 2);
+
+        let track = project.tracks[0].id;
+        Param::Synth(track, SynthParam::Cutoff)
+            .set(&mut project, 200.0)
+            .expect("cutoff");
+        handle.set_project(&project);
+        let mut after = vec![0.0; 4_096];
+        player.process(&mut after, 2);
+
+        // Not released: the lead is still sounding right after the change.
+        assert!(after[..256].iter().any(|s| s.abs() > 1e-3));
+        // And it sounds different from an unchanged run.
+        let unchanged = play(&demo(), 4_096, 2_048);
+        assert_ne!(&after[..], &unchanged[4_096..8_192]);
+    }
+
+    #[test]
+    fn replaced_programs_are_freed_on_the_ui_thread() {
+        let project = demo();
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        let mut out = vec![0.0; 128];
+        for _ in 0..10 {
+            handle.set_project(&project);
+            player.process(&mut out, 2);
+        }
+        assert!(handle.garbage.slots() < GARBAGE_CAPACITY);
+        handle.collect_garbage();
+        assert!(handle.garbage.is_empty());
+    }
+
+    #[test]
+    fn meters_report_each_track() {
+        let project = demo();
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        handle.play(0.0);
+        let mut out = vec![0.0; 48_000];
+        player.process(&mut out, 2);
+        assert!(handle.meters().take(0) > 0.0);
+        assert_eq!(handle.meters().take(0), 0.0, "taking resets the peak");
+        assert!(handle.telemetry().take_master_peak() > 0.0);
+        assert!(handle.telemetry().take_load() > 0.0);
+    }
+}
