@@ -1,9 +1,12 @@
-//! The command center: Justice's menu.
+//! The command palette and the shortcuts guide: Justice's menu and its key reference.
 //!
-//! Instead of a row of File/Edit/View dropdowns, one sheet drops from the top of the window
-//! (Ctrl+K, or click the search pill). It lists every command, grouped, with its shortcut, so it
-//! is both the menu and the shortcut reference. Typing filters with fuzzy matching; arrows move;
-//! Enter runs; Esc closes.
+//! Instead of a row of File/Edit/View dropdowns, one sheet drops from the top of the window.
+//!
+//! - **Ctrl+P, command palette:** every command, grouped, with its shortcut.
+//! - **Ctrl+K, shortcuts guide:** every shortcut, keys first, including mouse gestures, following
+//!   Omarchy's rule that the K key shows the keybindings. Picking a row runs it when it can.
+//!
+//! Both filter with fuzzy matching as you type; arrows move; Enter runs; Esc closes.
 
 use crate::{
     app::Workspace,
@@ -79,13 +82,27 @@ pub enum Command {
     ZoomToFit,
     /// Switch the time display between bars and clock.
     ToggleTimeFormat,
+    /// Open the command palette.
+    OpenCommandPalette,
+    /// Open the shortcuts guide.
+    ShowShortcuts,
+}
+
+/// Which list the sheet shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    /// Commands, with their shortcuts.
+    #[default]
+    Commands,
+    /// Shortcuts, with what they do.
+    Shortcuts,
 }
 
 /// One row of the command center.
 #[derive(Clone, Debug)]
 pub struct Entry {
-    /// What runs.
-    pub command: Command,
+    /// What runs; `None` for rows that only describe a gesture.
+    pub command: Option<Command>,
     /// Section heading.
     pub group: &'static str,
     /// Row text.
@@ -103,6 +120,8 @@ pub struct Palette {
     pub query: String,
     /// Index into the filtered entries.
     pub selected: usize,
+    /// Commands or shortcuts.
+    pub mode: Mode,
 }
 
 /// Scores how well `query` matches `text`: every query character must appear in order.
@@ -162,8 +181,17 @@ pub fn filter(entries: &[Entry], query: &str) -> Vec<Entry> {
 }
 
 impl Workspace {
-    pub(crate) fn open_palette(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        self.palette = Some(Palette::default());
+    pub(crate) fn open_palette(
+        &mut self,
+        mode: Mode,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.palette = Some(Palette {
+            mode,
+            ..Palette::default()
+        });
+        self.palette_scroll.scroll_to_item(0);
         window.focus(&self.palette_focus);
         cx.notify();
     }
@@ -175,8 +203,14 @@ impl Workspace {
     }
 
     fn palette_entries(&self) -> Vec<Entry> {
-        let query = self.palette.as_ref().map_or("", |p| p.query.as_str());
-        filter(&self.command_entries(), query)
+        let Some(palette) = self.palette.as_ref() else {
+            return Vec::new();
+        };
+        let entries = match palette.mode {
+            Mode::Commands => self.command_entries(),
+            Mode::Shortcuts => self.shortcut_entries(),
+        };
+        filter(&entries, &palette.query)
     }
 
     fn palette_move(&mut self, delta: isize, cx: &mut Context<'_, Self>) {
@@ -199,11 +233,11 @@ impl Workspace {
         let Some(entry) = self.palette_entries().get(index).cloned() else {
             return;
         };
-        if !entry.enabled {
+        let Some(command) = entry.command.filter(|_| entry.enabled) else {
             return;
-        }
+        };
         self.close_palette(window, cx);
-        self.run_command(entry.command, window, cx);
+        self.run_command(command, window, cx);
     }
 
     fn palette_type(&mut self, text: &str, cx: &mut Context<'_, Self>) {
@@ -220,6 +254,7 @@ impl Workspace {
         let entries = self.palette_entries();
         let selected = palette.selected.min(entries.len().saturating_sub(1));
         let filtering = !palette.query.trim().is_empty();
+        let mode = palette.mode;
 
         let mut rows: Vec<gpui::AnyElement> = Vec::new();
         let mut last_group = "";
@@ -229,7 +264,7 @@ impl Workspace {
                 rows.push(group_heading(t, entry.group).into_any_element());
             }
             rows.push(
-                entry_row(t, entry, index == selected, filtering)
+                entry_row(t, entry, index == selected, filtering, mode)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.palette_run(index, window, cx);
                     }))
@@ -247,10 +282,12 @@ impl Workspace {
             );
         }
 
+        let (title, placeholder) = match mode {
+            Mode::Commands => ("COMMANDS", "Type a command, a panel or a setting"),
+            Mode::Shortcuts => ("SHORTCUTS", "Search shortcuts by key or action"),
+        };
         let query = if palette.query.is_empty() {
-            div()
-                .text_color(t.text_disabled)
-                .child("Type a command, a panel or a setting")
+            div().text_color(t.text_disabled).child(placeholder)
         } else {
             div()
                 .text_color(t.text)
@@ -329,6 +366,13 @@ impl Workspace {
                             .child(query)
                             .child(div().w(px(2.0)).h(px(18.0)).ml(px(1.0)).bg(t.accent)),
                     )
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.text_muted)
+                            .child(title),
+                    )
                     .child(keycap(t, "Esc")),
             )
             .child(
@@ -359,6 +403,10 @@ impl Workspace {
                     .child(hint(t, "\u{2191}\u{2193}", "move"))
                     .child(hint(t, "\u{21b5}", "run"))
                     .child(hint(t, "Esc", "close"))
+                    .child(match mode {
+                        Mode::Commands => hint(t, "Ctrl+K", "shortcuts"),
+                        Mode::Shortcuts => hint(t, "Ctrl+P", "commands"),
+                    })
                     .child(div().flex_1())
                     .child(
                         div()
@@ -417,10 +465,43 @@ fn group_heading(t: &Theme, group: &'static str) -> Div {
         .child(group.to_uppercase())
 }
 
-fn entry_row(t: &Theme, entry: &Entry, selected: bool, filtering: bool) -> gpui::Stateful<Div> {
+fn entry_row(
+    t: &Theme,
+    entry: &Entry,
+    selected: bool,
+    filtering: bool,
+    mode: Mode,
+) -> gpui::Stateful<Div> {
     let tint = widgets::mix_over(t.elevated, t.accent, 0.16);
-    div()
-        .id(SharedString::from(format!("cmd-{}", entry.label)))
+    let runnable = entry.enabled && entry.command.is_some();
+    let keys = entry.shortcut.map(|shortcut| {
+        div()
+            .flex()
+            .flex_none()
+            .gap(px(3.0))
+            .children(split_keys(shortcut).map(|key| keycap(t, key)))
+    });
+    let label = div()
+        .flex_1()
+        .text_size(px(13.0))
+        .text_color(if entry.enabled {
+            t.text
+        } else {
+            t.text_disabled
+        })
+        .child(entry.label.clone());
+    let group = filtering.then(|| {
+        div()
+            .text_size(px(11.0))
+            .text_color(t.text_disabled)
+            .child(entry.group)
+    });
+
+    let row = div()
+        .id(SharedString::from(format!(
+            "row-{}-{}",
+            entry.group, entry.label
+        )))
         .flex()
         .flex_none()
         .items_center()
@@ -432,35 +513,42 @@ fn entry_row(t: &Theme, entry: &Entry, selected: bool, filtering: bool) -> gpui:
         .bg(if selected { tint } else { t.elevated })
         .border_l_2()
         .border_color(if selected { t.accent } else { t.elevated })
-        .when(entry.enabled, |row| {
+        .when(runnable, |row| {
             row.cursor_pointer()
                 .hover(move |style| style.bg(if selected { tint } else { t.control }))
-        })
-        .child(
-            div()
-                .flex_1()
-                .text_size(px(13.0))
-                .text_color(if entry.enabled {
-                    t.text
-                } else {
-                    t.text_disabled
-                })
-                .child(entry.label.clone()),
-        )
-        .when(filtering, |row| {
-            row.child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(t.text_disabled)
-                    .child(entry.group),
-            )
-        })
-        .children(entry.shortcut.map(|shortcut| {
-            div()
-                .flex()
-                .gap(px(3.0))
-                .children(shortcut.split('+').map(|key| keycap(t, key)))
-        }))
+        });
+
+    match mode {
+        // Commands read label first; shortcuts read keys first, in a fixed column.
+        Mode::Commands => row.child(label).children(group).children(keys),
+        Mode::Shortcuts => row
+            .child(div().flex().w(px(150.0)).flex_none().children(keys))
+            .child(label)
+            .children(group),
+    }
+}
+
+/// Splits `Ctrl+Shift+Z` into keys, keeping a literal `+` or `-` key intact (`Ctrl+-`).
+fn split_keys(shortcut: &'static str) -> impl Iterator<Item = &'static str> {
+    let mut keys = Vec::new();
+    let mut rest = shortcut;
+    while !rest.is_empty() {
+        match rest.find('+') {
+            Some(0) => {
+                keys.push(&rest[..1]);
+                rest = rest[1..].strip_prefix('+').unwrap_or(&rest[1..]);
+            }
+            Some(index) => {
+                keys.push(&rest[..index]);
+                rest = &rest[index + 1..];
+            }
+            None => {
+                keys.push(rest);
+                rest = "";
+            }
+        }
+    }
+    keys.into_iter()
 }
 
 fn keycap(t: &Theme, key: &str) -> Div {
@@ -487,7 +575,12 @@ fn hint(t: &Theme, keys: &'static str, label: &'static str) -> Div {
         .flex()
         .items_center()
         .gap(px(5.0))
-        .child(keycap(t, keys))
+        .child(
+            div()
+                .flex()
+                .gap(px(3.0))
+                .children(split_keys(keys).map(|key| keycap(t, key))),
+        )
         .child(label)
 }
 
@@ -497,12 +590,23 @@ mod tests {
 
     fn entry(group: &'static str, label: &'static str) -> Entry {
         Entry {
-            command: Command::Quit,
+            command: Some(Command::Quit),
             group,
             label: label.into(),
             shortcut: None,
             enabled: true,
         }
+    }
+
+    #[test]
+    fn keys_split_on_plus_but_keep_symbol_keys() {
+        assert_eq!(
+            split_keys("Ctrl+Shift+Z").collect::<Vec<_>>(),
+            ["Ctrl", "Shift", "Z"]
+        );
+        assert_eq!(split_keys("Ctrl+-").collect::<Vec<_>>(), ["Ctrl", "-"]);
+        assert_eq!(split_keys("Ctrl++").collect::<Vec<_>>(), ["Ctrl", "+"]);
+        assert_eq!(split_keys("Space").collect::<Vec<_>>(), ["Space"]);
     }
 
     #[test]
