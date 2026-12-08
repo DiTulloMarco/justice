@@ -176,7 +176,7 @@ Playback is silent and driven by the UI clock until the live engine exists (M3);
 
 - **Faders:** -inf at the bottom of the travel (now -60 dB), and typed values after a double-click on the readout.
 - **Parameters:** a hover tooltip with the full name and value, and MIDI Learn.
-- **Editing (M4):** B draw tool, Delete, Ctrl+D duplicate (ADR-0013: linked or unique), typing a tempo value after a double-click.
+- **Editing (M4):** B draw tool, Delete, Ctrl+D linked duplicate, Alt+D unique duplicate (ADR-0013), typing a tempo value after a double-click.
 - **Vertical zoom (M4):** Alt+Scroll; lane height becomes adjustable.
 
 ### States

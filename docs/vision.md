@@ -75,4 +75,4 @@ These are targets, not guarantees, and will be refined as the engine matures:
 - Should the mixer support arbitrary bus routing in v1 or a fixed master + group hierarchy?
 - Which plugin format order after CLAP: LV2, then VST3 only with a licensing decision?
 - ~~Should the UI follow the desktop's Omarchy/GTK palette?~~ Yes, on Omarchy; see ADR-0014.
-- Should FL-style pattern reuse be linked clips on per-track clips? Proposed in ADR-0013.
+- FL-style pattern reuse is linked clips on per-track clips (ADR-0013, accepted): Ctrl+D links, Alt+D copies.
