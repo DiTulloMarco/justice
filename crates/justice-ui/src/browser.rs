@@ -4,18 +4,24 @@
 //! categories appear when those devices do (M6, M8).
 
 use crate::{
-    app::Workspace,
+    region::{ProjectRef, Props, WorkspaceHandle},
     theme::{self, Theme},
 };
-use gpui::{Context, Div, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, App, Div, FontWeight, SharedString, Window, div, prelude::*, px};
 
-impl Workspace {
-    pub(crate) fn browser_content(&self, t: &Theme, cx: &Context<'_, Self>) -> Div {
+/// Props of the browser region.
+#[derive(Clone, PartialEq)]
+pub(crate) struct BrowserProps {
+    pub project: ProjectRef,
+    pub selected: Option<usize>,
+}
+
+impl Props for BrowserProps {
+    fn render(&self, t: &Theme, ws: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
         div()
             .flex()
             .flex_col()
-            .flex_1()
-            .min_h(px(0.0))
+            .size_full()
             .overflow_hidden()
             .child(category(t, "Instruments"))
             .child(item(t, "Subtractive", "synth"))
@@ -26,7 +32,7 @@ impl Workspace {
                     .iter()
                     .enumerate()
                     .map(|(index, track)| {
-                        let selected = self.selected_track == Some(index);
+                        let selected = self.selected == Some(index);
                         div()
                             .id(("browser-track", index))
                             .flex()
@@ -38,7 +44,7 @@ impl Workspace {
                             .hover(|style| style.bg(t.elevated))
                             .cursor_pointer()
                             .on_click(
-                                cx.listener(move |this, _, _, cx| this.select_track(index, cx)),
+                                ws.listener(move |this, _, _, cx| this.select_track(index, cx)),
                             )
                             .child(div().size(px(8.0)).rounded(px(2.0)).bg(t.clip_color(index)))
                             .child(
@@ -56,6 +62,7 @@ impl Workspace {
                             ))
                     }),
             )
+            .into_any_element()
     }
 }
 

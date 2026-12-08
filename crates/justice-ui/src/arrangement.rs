@@ -1,46 +1,63 @@
 //! The arrangement: track headers on the left, a custom-painted timeline on the right.
 //!
-//! The timeline is one canvas, not a tree of `div`s: grid lines, clips, note previews and the
-//! playhead are painted directly with viewport culling, as `DESIGN.md` §6 requires.
+//! The timeline is one canvas, not a tree of `div`s: grid lines, clips and note previews are
+//! painted directly with viewport culling, as `DESIGN.md` §6 requires. The arrangement is a
+//! cached region (`docs/gpui.md`); the playhead is painted over it by [`playhead`].
 
 use crate::{
     app::Workspace,
     format,
+    region::{ProjectRef, Props, WorkspaceHandle},
     theme::{self, Theme},
     timeline::Timeline,
-    widgets,
+    widgets::{self, Align, paint_text},
 };
 use gpui::{
-    App, Bounds, ContentMask, Context, Div, Font, FontWeight, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Rgba, ScrollWheelEvent, SharedString, TextRun, Window,
-    canvas, div, fill, point, prelude::*, px, quad, size,
+    AnyElement, App, Bounds, Canvas, ContentMask, Context, Div, Font, FontWeight, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba, ScrollWheelEvent, SharedString,
+    Window, canvas, div, fill, point, prelude::*, px, quad, size,
 };
 use justice_core::{Clip, Project, TICKS_PER_QUARTER, Track, TrackKind};
-use std::sync::Arc;
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
-/// Everything the timeline paint closure needs, captured by value.
-struct Scene {
-    project: Arc<Project>,
-    timeline: Timeline,
-    playhead: f64,
-    selected: Option<usize>,
-    ticks_per_beat: u64,
-    ticks_per_bar: u64,
-    theme: Theme,
+/// Props of the arrangement region. The playhead is not one of them: it moves on every frame
+/// during playback and is painted by [`playhead`] over the cached arrangement.
+#[derive(Clone, PartialEq)]
+pub(crate) struct ArrangementProps {
+    pub project: ProjectRef,
+    pub timeline: Timeline,
+    pub selected: Option<usize>,
+    /// Where the timeline canvas reports its bounds for hit-testing and the playhead.
+    pub bounds: BoundsCell,
 }
 
-impl Workspace {
-    pub(crate) fn arrangement(&self, t: &Theme, playhead: f64, cx: &Context<'_, Self>) -> Div {
+/// Bounds shared between a canvas and whoever needs them after paint. Always equal as props:
+/// it is the same cell for the life of the workspace.
+#[derive(Clone, Default)]
+pub(crate) struct BoundsCell(pub Rc<Cell<Option<Bounds<Pixels>>>>);
+
+impl PartialEq for BoundsCell {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Props for ArrangementProps {
+    fn render(&self, t: &Theme, ws: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
         div()
             .flex()
-            .flex_1()
-            .min_w(px(0.0))
+            .size_full()
             .overflow_hidden()
-            .child(self.track_headers(t, cx))
-            .child(self.timeline_view(t, playhead, cx))
+            .child(self.track_headers(t, ws))
+            .child(self.timeline_view(t, ws))
+            .into_any_element()
     }
+}
 
-    fn track_headers(&self, t: &Theme, cx: &Context<'_, Self>) -> Div {
+impl ArrangementProps {
+    fn track_headers(&self, t: &Theme, ws: &WorkspaceHandle) -> Div {
+        let project = &self.project;
+        let (beat, bar) = (project.ticks_per_beat(), project.ticks_per_bar());
         div()
             .flex()
             .flex_col()
@@ -69,45 +86,31 @@ impl Workspace {
                     )
                     .child(div().child(format!(
                         "Grid {}",
-                        format::grid_step(
-                            self.timeline.grid_step(
-                                self.ticks_per_beat(),
-                                self.ticks_per_bar(),
-                                12.0
-                            ),
-                            self.ticks_per_bar()
-                        )
+                        format::grid_step(self.timeline.grid_step(beat, bar, 12.0), bar)
                     ))),
             )
-            .children(
-                self.project
-                    .tracks
-                    .iter()
-                    .enumerate()
-                    .map(|(index, track)| {
-                        track_header(
-                            t,
-                            index,
-                            track,
-                            self.selected_track == Some(index),
-                            self.mute_solo(index, track, t, cx),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| this.select_track(index, cx)))
-                    }),
-            )
+            .children(project.tracks.iter().enumerate().map(|(index, track)| {
+                track_header(
+                    t,
+                    index,
+                    track,
+                    self.selected == Some(index),
+                    crate::dock::mute_solo(index, track, t, ws),
+                )
+                .on_click(ws.listener(move |this, _, _, cx| this.select_track(index, cx)))
+            }))
     }
 
-    fn timeline_view(&self, t: &Theme, playhead: f64, cx: &Context<'_, Self>) -> impl IntoElement {
+    fn timeline_view(&self, t: &Theme, ws: &WorkspaceHandle) -> impl IntoElement {
         let scene = Scene {
-            project: self.project.clone(),
+            project: self.project.project.clone(),
             timeline: self.timeline,
-            playhead,
-            selected: self.selected_track,
-            ticks_per_beat: self.ticks_per_beat(),
-            ticks_per_bar: self.ticks_per_bar(),
+            selected: self.selected,
+            ticks_per_beat: self.project.ticks_per_beat(),
+            ticks_per_bar: self.project.ticks_per_bar(),
             theme: t.clone(),
         };
-        let bounds_cell = self.timeline_bounds.clone();
+        let bounds_cell = self.bounds.0.clone();
 
         div()
             .id("timeline")
@@ -116,19 +119,19 @@ impl Workspace {
             .min_w(px(0.0))
             .h_full()
             .overflow_hidden()
-            .on_scroll_wheel(cx.listener(Self::on_timeline_scroll))
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_timeline_click))
+            .on_scroll_wheel(ws.listener(Workspace::on_timeline_scroll))
+            .on_mouse_down(MouseButton::Left, ws.listener(Workspace::on_timeline_click))
             .on_mouse_down(
                 MouseButton::Middle,
-                cx.listener(|this, event: &MouseDownEvent, _, _| {
+                ws.listener(|this, event: &MouseDownEvent, _, _| {
                     this.pan_anchor = Some(event.position.x);
                 }),
             )
             .on_mouse_up(
                 MouseButton::Middle,
-                cx.listener(|this, _: &MouseUpEvent, _, _| this.pan_anchor = None),
+                ws.listener(|this, _: &MouseUpEvent, _, _| this.pan_anchor = None),
             )
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+            .on_mouse_move(ws.listener(|this, event: &MouseMoveEvent, _, cx| {
                 let Some(anchor) = this.pan_anchor else {
                     return;
                 };
@@ -149,14 +152,65 @@ impl Workspace {
                 .size_full(),
             )
     }
+}
 
-    fn on_timeline_scroll(
+/// Everything the timeline paint closure needs, captured by value.
+struct Scene {
+    project: Arc<Project>,
+    timeline: Timeline,
+    selected: Option<usize>,
+    ticks_per_beat: u64,
+    ticks_per_bar: u64,
+    theme: Theme,
+}
+
+/// The playhead, painted over the cached arrangement where the timeline was last drawn.
+///
+/// One element with a few quads: during playback this, the clock and the window chrome are all
+/// that is drawn again on each frame.
+pub(crate) fn playhead(
+    t: &Theme,
+    timeline: Timeline,
+    tick: f64,
+    bounds: &BoundsCell,
+) -> Canvas<()> {
+    let cell = bounds.0.clone();
+    let color = t.record;
+    canvas(
+        |_, _, _| {},
+        move |_, (), window, _| {
+            let Some(bounds) = cell.get() else { return };
+            let x = timeline.tick_to_x(tick);
+            if !(0.0..=f32::from(bounds.size.width)).contains(&x) {
+                return;
+            }
+            let x = bounds.origin.x + px(x.floor());
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                window.paint_quad(fill(
+                    Bounds::new(point(x, bounds.origin.y), size(px(1.0), bounds.size.height)),
+                    color,
+                ));
+                window.paint_quad(quad(
+                    Bounds::new(point(x - px(4.0), bounds.origin.y), size(px(9.0), px(6.0))),
+                    px(1.0),
+                    color,
+                    px(0.0),
+                    gpui::transparent_black(),
+                    gpui::BorderStyle::default(),
+                ));
+            });
+        },
+    )
+}
+
+impl Workspace {
+    pub(crate) fn on_timeline_scroll(
         &mut self,
         event: &ScrollWheelEvent,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(bounds) = self.timeline_bounds.get() else {
+        let Some(bounds) = self.timeline_bounds.0.get() else {
             return;
         };
         self.auto_fit = false;
@@ -172,13 +226,13 @@ impl Workspace {
         cx.notify();
     }
 
-    fn on_timeline_click(
+    pub(crate) fn on_timeline_click(
         &mut self,
         event: &MouseDownEvent,
         _: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(bounds) = self.timeline_bounds.get() else {
+        let Some(bounds) = self.timeline_bounds.0.get() else {
             return;
         };
         let x = f32::from(event.position.x - bounds.origin.x);
@@ -316,7 +370,11 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
             } else {
                 t.canvas
             };
-            window.paint_quad(fill(lane, shade));
+            // The canvas is already this colour: painting it again costs a full lane of
+            // fill rate on every frame (docs/gpui.md rule 6).
+            if shade != t.canvas {
+                window.paint_quad(fill(lane, shade));
+            }
             window.paint_quad(fill(
                 Bounds::new(
                     point(origin.x, top + row - px(1.0)),
@@ -427,26 +485,9 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                 px(10.0),
                 t.text_muted,
                 point(origin.x + px(x + 4.0), origin.y + px(5.0)),
+                Align::Left,
             );
             bar += label_every;
-        }
-
-        // Playhead.
-        let x = timeline.tick_to_x(scene.playhead);
-        if (0.0..=width).contains(&x) {
-            let x = origin.x + px(x.floor());
-            window.paint_quad(fill(
-                Bounds::new(point(x, origin.y), size(px(1.0), height)),
-                t.record,
-            ));
-            window.paint_quad(quad(
-                Bounds::new(point(x - px(4.0), origin.y), size(px(9.0), px(6.0))),
-                px(1.0),
-                t.record,
-                px(0.0),
-                gpui::transparent_black(),
-                gpui::BorderStyle::default(),
-            ));
         }
     });
 }
@@ -503,6 +544,7 @@ fn paint_clip(
             px(11.0),
             ink,
             point(bounds.origin.x + px(6.0), bounds.origin.y + px(1.0)),
+            Align::Left,
         );
     });
 
@@ -539,30 +581,6 @@ fn paint_clip(
             ));
         }
     });
-}
-
-fn paint_text(
-    window: &mut Window,
-    cx: &mut App,
-    text: &str,
-    font: &Font,
-    font_size: Pixels,
-    color: Rgba,
-    origin: gpui::Point<Pixels>,
-) {
-    let text = SharedString::from(text.to_owned());
-    let run = TextRun {
-        len: text.len(),
-        font: font.clone(),
-        color: color.into(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let line = window
-        .text_system()
-        .shape_line(text, font_size, &[run], None);
-    let _ = line.paint(origin, font_size * 1.2, window, cx);
 }
 
 fn with_alpha(color: Rgba, alpha: f32) -> Rgba {

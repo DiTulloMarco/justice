@@ -8,6 +8,7 @@ pub mod format;
 mod icons;
 mod palette;
 pub mod panels;
+mod region;
 pub mod theme;
 pub mod timeline;
 mod topbar;
