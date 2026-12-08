@@ -44,24 +44,6 @@ pub fn tool_button(
         .child(glyph.into())
 }
 
-/// A button that cannot be used yet. Rendered at the disabled text level and not clickable.
-pub fn disabled_button(t: &Theme, glyph: impl Into<SharedString>) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .h(px(28.0))
-        .min_w(px(32.0))
-        .px(px(8.0))
-        .rounded(theme::RADIUS)
-        .bg(t.panel)
-        .border_1()
-        .border_color(t.border)
-        .text_sm()
-        .text_color(t.text_disabled)
-        .child(glyph.into())
-}
-
 /// A small latched chip such as mute or solo.
 pub fn chip(
     id: impl Into<ElementId>,
@@ -84,27 +66,6 @@ pub fn chip(
         .border_1()
         .border_color(if active { color } else { t.border })
         .child(label)
-}
-
-/// A label above a value, used in the top bar.
-pub fn readout(t: &Theme, label: &'static str, value: impl Into<SharedString>) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .child(
-            div()
-                .text_size(px(9.0))
-                .text_color(t.text_muted)
-                .child(label),
-        )
-        .child(
-            div()
-                .text_sm()
-                .font_family(theme::mono_font())
-                .text_color(t.text)
-                .child(value.into()),
-        )
 }
 
 /// A rotary parameter: painted knob, label and value.
@@ -223,7 +184,7 @@ fn paint_knob(
     }
 }
 
-fn stroke_arc(
+pub(crate) fn stroke_arc(
     window: &mut Window,
     center: gpui::Point<Pixels>,
     radius: f32,
