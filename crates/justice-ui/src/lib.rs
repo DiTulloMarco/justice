@@ -2,6 +2,7 @@
 
 pub mod app;
 mod arrangement;
+pub mod audio;
 mod browser;
 mod controls;
 mod dock;

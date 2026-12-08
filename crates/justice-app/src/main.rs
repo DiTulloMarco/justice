@@ -50,6 +50,14 @@ enum Command {
         /// Project folder or `.jstc` document.
         project: PathBuf,
     },
+    /// Play a project through the default audio device, without the interface.
+    Play {
+        /// Project folder or `.jstc` document. Defaults to the demo arrangement.
+        project: Option<PathBuf>,
+        /// Seconds to play. Defaults to the project's length plus one second of tail.
+        #[arg(long)]
+        seconds: Option<f64>,
+    },
     /// Open the graphical interface.
     Ui {
         /// Project folder or `.jstc` document. Defaults to the demo arrangement.
@@ -81,6 +89,7 @@ fn main() -> Result<()> {
             tail,
         } => render_project(project, output, tail),
         Command::Info { project } => info_project(project),
+        Command::Play { project, seconds } => play(project, seconds),
         Command::Ui { project } => ui(project),
     }
 }
@@ -155,6 +164,47 @@ fn render_project(project: PathBuf, output: Option<PathBuf>, tail: f64) -> Resul
             stats.nan_samples
         );
     }
+    Ok(())
+}
+
+fn play(path: Option<PathBuf>, seconds: Option<f64>) -> Result<()> {
+    let project = match path {
+        Some(path) => {
+            ProjectStore::open(&path)
+                .with_context(|| format!("could not open project at {}", path.display()))?
+                .1
+        }
+        None => demo_project("Demo", SampleRate::default(), Tempo::new(120.0)?),
+    };
+    let mut audio = justice_ui::audio::LiveAudio::start(project.sample_rate)
+        .context("could not start audio output")?;
+    let config = audio.stream.config;
+    println!(
+        "playing {} on {} ({} Hz, {} frames, {:.1} ms)",
+        project.name,
+        audio.stream.device.name,
+        config.sample_rate.get(),
+        config.buffer_frames,
+        config.buffer_millis()
+    );
+    audio.engine.set_project(&project);
+    audio.engine.play(0.0);
+    let seconds = seconds.unwrap_or(project.duration_seconds() + 1.0);
+    let start = std::time::Instant::now();
+    while start.elapsed().as_secs_f64() < seconds {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let telemetry = audio.engine.telemetry();
+        println!(
+            "  {:6.2} s  peak {:5.3}  load {:4.1}%  xruns {}",
+            telemetry.position() as f64 / f64::from(config.sample_rate.get()),
+            telemetry.take_master_peak(),
+            telemetry.take_load() * 100.0,
+            telemetry.xruns()
+        );
+        audio.engine.collect_garbage();
+    }
+    audio.engine.stop();
+    std::thread::sleep(std::time::Duration::from_millis(300));
     Ok(())
 }
 
