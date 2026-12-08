@@ -49,6 +49,8 @@ pub struct Telemetry {
     overruns: AtomicU64,
     /// Device errors and buffer underruns reported by the backend.
     xruns: AtomicU64,
+    /// Sequence number of the last transport command the audio thread applied.
+    applied: AtomicU64,
 }
 
 impl Telemetry {
@@ -147,8 +149,8 @@ struct State {
 }
 
 enum Command {
-    Play { from: u64 },
-    Stop,
+    Play { from: u64, seq: u64 },
+    Stop { seq: u64 },
     Swap(Box<State>),
 }
 
@@ -169,6 +171,9 @@ pub struct EngineHandle {
     sample_rate: SampleRate,
     previous: Vec<TrackSummary>,
     frames_per_tick: f64,
+    /// Last transport command sent, and where it put the playhead.
+    sent: u64,
+    requested: u64,
 }
 
 impl EngineHandle {
@@ -220,6 +225,8 @@ impl EngineHandle {
             sample_rate,
             previous: Vec::new(),
             frames_per_tick: 1.0,
+            sent: 0,
+            requested: 0,
         };
         (handle, player)
     }
@@ -242,10 +249,22 @@ impl EngineHandle {
         &self.meters
     }
 
-    /// Playhead, in ticks.
+    /// Playhead, in ticks. Until the audio thread applies the last play or stop, this is where
+    /// that command put it, so the playhead never shows a stale position.
     #[must_use]
     pub fn position_ticks(&self) -> f64 {
-        self.telemetry.position() as f64 / self.frames_per_tick
+        let frames = if self.is_caught_up() {
+            self.telemetry.position()
+        } else {
+            self.requested
+        };
+        frames as f64 / self.frames_per_tick
+    }
+
+    /// Whether the audio thread has applied the last play or stop.
+    #[must_use]
+    pub fn is_caught_up(&self) -> bool {
+        self.telemetry.applied.load(Ordering::Acquire) >= self.sent
     }
 
     /// Frames per tick at the current tempo and the engine's rate.
@@ -257,12 +276,19 @@ impl EngineHandle {
     /// Plays from a position in ticks.
     pub fn play(&mut self, from_tick: f64) {
         let from = (from_tick.max(0.0) * self.frames_per_tick).round() as u64;
-        self.send(Command::Play { from });
+        self.sent += 1;
+        self.requested = from;
+        self.send(Command::Play {
+            from,
+            seq: self.sent,
+        });
     }
 
     /// Stops; sounding notes are released and ring out.
     pub fn stop(&mut self) {
-        self.send(Command::Stop);
+        self.sent += 1;
+        self.requested = self.telemetry.position();
+        self.send(Command::Stop { seq: self.sent });
     }
 
     /// Sends the project to the engine. Call after every change; cheap when little changed.
@@ -434,14 +460,16 @@ impl LivePlayer {
                 break;
             };
             match command {
-                Command::Play { from } => {
+                Command::Play { from, seq } => {
                     self.release_all();
                     self.seek(from);
                     self.playing = true;
+                    self.telemetry.applied.store(seq, Ordering::Release);
                 }
-                Command::Stop => {
+                Command::Stop { seq } => {
                     self.release_all();
                     self.playing = false;
+                    self.telemetry.applied.store(seq, Ordering::Release);
                 }
                 Command::Swap(next) => self.swap(next),
             }
@@ -682,6 +710,20 @@ mod tests {
         // And it sounds different from an unchanged run.
         let unchanged = play(&demo(), 4_096, 2_048);
         assert_ne!(&after[..], &unchanged[4_096..8_192]);
+    }
+
+    #[test]
+    fn the_playhead_shows_a_requested_position_until_the_engine_applies_it() {
+        let project = demo();
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        handle.play(1_920.0);
+        assert!(!handle.is_caught_up());
+        assert!((handle.position_ticks() - 1_920.0).abs() < 1.0);
+        let mut out = vec![0.0; 128];
+        player.process(&mut out, 2);
+        assert!(handle.is_caught_up());
+        assert!(handle.position_ticks() > 1_920.0);
     }
 
     #[test]

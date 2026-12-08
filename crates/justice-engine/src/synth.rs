@@ -130,15 +130,21 @@ impl Voice {
             self.base_cutoff * 2.0_f32.powf(self.env_amount * self.filter_envelope.level() * 4.0);
         self.filter.set_cutoff(cutoff);
 
-        for sample in output {
-            let oscillator = self.oscillator.next_sample();
-            let filtered = self.filter.process(oscillator);
-            let amplitude = self.amp_envelope.next_sample();
-            self.filter_envelope.next_sample();
-
-            *sample += filtered * amplitude * self.velocity_gain;
-
+        // Each stage runs over the whole segment: the oscillator, then the filter and the
+        // amplitude envelope. Same values as interleaving them sample by sample.
+        for chunk in output.chunks_mut(BLOCK) {
+            let frames = chunk.len();
+            let mut wave = [0.0_f32; BLOCK];
+            let mut amp = [0.0_f32; BLOCK];
+            self.oscillator.render(&mut wave[..frames]);
+            self.amp_envelope.render(&mut amp[..frames]);
+            self.filter_envelope.advance(frames);
+            let gain = self.velocity_gain;
+            for ((sample, wave), amp) in chunk.iter_mut().zip(&wave).zip(&amp) {
+                *sample += self.filter.process(*wave) * amp * gain;
+            }
             if !self.amp_envelope.is_active() {
+                // Past the release: the rest of the segment is silent.
                 self.active = false;
                 break;
             }
@@ -155,6 +161,9 @@ impl Voice {
         self.age = 0;
     }
 }
+
+/// Frames a voice renders at a time; the engine's segments are at most this long.
+const BLOCK: usize = 64;
 
 /// A polyphonic subtractive synthesizer with a fixed voice pool.
 #[derive(Clone, Debug)]
