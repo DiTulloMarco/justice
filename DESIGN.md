@@ -118,7 +118,7 @@ The device chain is how instruments, effects and plugins are handled (ADR-0012).
 
 - **Card frame:** 160 px tall, `elevated` surface, 22 px title bar on `control` with a power dot (`accent` when on), name, and kind (`INSTRUMENT`, `AUDIO EFFECT`, `PLUG-IN`, `MIXER`).
 - **Body:** parameter sections separated by hairlines, each with a 9 px caption (`OSC`, `FILTER`, `AMP ENV`, …). Continuous parameters are knobs; discrete ones (waveform, filter type) are selector slots.
-- **Knobs:** 32 px: a 3 px, 270° groove in `control` with the value arc in `accent` laid in it (bipolar parameters fill from the centre), around a raised `control` cap with a pointer in `text`. Label above, monospace value below. Frequencies and envelope times use logarithmic travel.
+- **Knobs:** 32 px: a 3 px, 270° groove in `control` with the value arc in `accent` laid in it (bipolar parameters fill from the centre), around a raised `control` cap with a pointer in `text`. Label above, monospace value below. Frequencies and envelope times use logarithmic travel. The groove and arc are SVG, so their curves are antialiased; the arc snaps to 120 steps (2.25°).
 - **Plugins (planned, M8):** the same card with the parameters the user picks; the plugin's own editor opens in a floating window.
 - **Effects slot:** a slim bordered `+` slot after the last device shows where effects go; it becomes a drop target with M6. Volume and pan live in the mixer, not in the chain.
 
@@ -126,7 +126,7 @@ The device chain is how instruments, effects and plugins are handled (ADR-0012).
 
 ## 7. Timeline
 
-- **Painting:** one GPUI `canvas`. In paint order: lanes (selected lane tinted with `accent` at 7%), shading after the arrangement end, grid lines (bars in `border`, beats at 55%, subdivisions at 25%), clips, ruler, playhead. Only visible ticks and clips are drawn.
+- **Painting:** one GPUI `canvas`. In paint order: lanes (selected lane tinted with `accent` at 7%), shading after the arrangement end, grid lines (bars in `border`, beats at 55%, subdivisions at 25%), clips, ruler. Only visible ticks and clips are drawn. The playhead is painted over the arrangement by the workspace, so playback does not redraw the arrangement.
 - **Clips:** 4 px radius; body in the track colour at 38% over `canvas`, 1 px border in the track colour (`text` when the track is selected), 15 px title strip in full track colour with the 11 px name in `on_clip`. MIDI clips show rounded note bars, the track colour lifted 35% towards `text`, scaled to the clip's own pitch range.
 - **Shading after the end:** `text` at 3% (dark themes) or 6% (light), so it reads as "outside the song" without muddying light themes.
 - **Grid:** the finest of 1/16, 1/8, 1/4, 1 bar, 2, 4, 8, 16 or 32 bars whose lines are at least 12 px apart; shown in the arrangement header.
@@ -182,7 +182,9 @@ Every interactive widget defines rest, hover (+8% `text` over the surface, or `c
 ## 9. GPUI implementation rules
 
 - **Pair `.rounded()` with `.overflow_hidden()`** on panels, clips and meters; GPUI does not clip children to rounded corners.
-- **High-frequency views are painted, not composed.** Timeline, piano roll, waveforms and meters use `canvas` with `paint_quad` and `paint_path`, with viewport culling. Small fixed sets (track headers, strips, device cards) are `div`s.
+- **Follow `docs/gpui.md`.** It sets the frame budget (3 ms of UI-thread time at 3440 × 1440, measured at 144 Hz) and the rules that keep frames within it (ADR-0016).
+- **Every region is a cached view.** The top bar, clock, arrangement, browser, devices panel and mixer each re-render only when their props change. The workspace draws only the chrome and the playhead.
+- **High-frequency views are painted, not composed.** Timeline, piano roll, waveforms and meters use a `canvas` with quads, SVG sprites and text, with viewport culling. Repeated controls (knobs, faders) are one painted element each. Curves are SVG (static, or generated and quantised like the knob arc), never paths. Small fixed sets (track headers, strip frames, device cards) are `div`s.
 - **Painting and hit-testing share geometry.** `timeline::Timeline` maps ticks to pixels for both; the canvas records its bounds during prepaint for mouse handling.
 - **One key context per zone.** The workspace registers actions in the `Workspace` context and the palette in `CommandCenter`, whose bindings (Space, arrows, Enter, Esc) win while it is open; the timeline, piano roll and mixer get their own contexts and focus handles as they gain editing shortcuts, so keys never collide.
 - **View state is not project state.** Selection, zoom, scroll and playhead live in the view and are not undoable; project edits are commands (ADR-0011).

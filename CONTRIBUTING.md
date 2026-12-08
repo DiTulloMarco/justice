@@ -7,6 +7,7 @@ Thanks for your interest. Justice is an ambitious project: a Linux-first DAW wit
 - Read [docs/vision.md](docs/vision.md), [docs/architecture.md](docs/architecture.md) and [docs/real-time-safety.md](docs/real-time-safety.md).
 - For anything that changes architecture, the project format or a public API, open an issue or a discussion first.
 - For engine changes, state explicitly which parts run on the audio thread.
+- For UI changes, follow [docs/gpui.md](docs/gpui.md): the frame budget and the rules that keep the interface smooth.
 - By contributing, you agree to license your contribution under MIT OR Apache-2.0.
 
 ## Development setup
@@ -70,6 +71,7 @@ make ci
 - [ ] `make ci` passes
 - [ ] Tests cover the change
 - [ ] Real-time paths follow the safety checklist
+- [ ] UI changes follow the [GPUI checklist](docs/gpui.md#checklist-for-review)
 - [ ] Project format changes include a migration and a fixture
 - [ ] Public APIs are documented where behavior is non-obvious
 - [ ] The roadmap or an ADR is updated if a decision changed
@@ -83,6 +85,7 @@ make ci
 - No `unsafe`. The workspace forbids it. If a dependency requires it, isolate and document it.
 - No `unwrap`/`expect` on user input, file data or device data. Tests may use them.
 - Keep the audio thread free of allocation, locks, I/O and logging.
+- Keep UI frames cheap: cached regions, one element per repeated control, no paths ([docs/gpui.md](docs/gpui.md)).
 - Comments explain *why*, not *what*. Link to the relevant ADR or issue for non-obvious decisions.
 
 ## Documentation language

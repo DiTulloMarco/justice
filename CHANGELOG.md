@@ -26,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - CLI integration tests covering create, info, render and error paths.
 - Vision, architecture, roadmap, real-time safety, project format and testing documentation.
 - Architecture decision records 0001–0011.
+- GPUI usage policy (`docs/gpui.md`, ADR-0016): every region of the window is a cached view fed with props, repeated controls are one painted element, curves are SVG; Clippy bans paths and full-window refreshes.
 - CI workflow for format, clippy, tests and release build.
 
 ### Changed
@@ -35,6 +36,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - Build against `libc` 0.2.180+ by forwarding the `xattr` 0.2 API to the maintained 1.x implementation.
+- Floating panels jumped while dragged: the drag listened on the root element and missed every pointer move while the cursor was over the panel. Drags now use window-wide listeners.
+- Frame cost on large, high-refresh displays: about 8 ms to 3.5 ms of CPU and 6.3 ms to 4.7 ms of GPU per frame at 3440 × 1440.
+- Faceted knob arcs: value arcs are antialiased SVG again.
 
 ### Security
 
