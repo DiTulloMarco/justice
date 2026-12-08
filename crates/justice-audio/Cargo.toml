@@ -13,4 +13,5 @@ workspace = true
 
 [dependencies]
 justice-core.workspace = true
+cpal.workspace = true
 thiserror.workspace = true

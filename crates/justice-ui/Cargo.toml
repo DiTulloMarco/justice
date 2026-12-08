@@ -12,6 +12,8 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+justice-audio.workspace = true
 justice-core.workspace = true
+justice-engine.workspace = true
 justice-project.workspace = true
 gpui.workspace = true

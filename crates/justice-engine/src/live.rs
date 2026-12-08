@@ -175,9 +175,18 @@ impl EngineHandle {
     /// Creates a handle and the player to run on the audio thread, at the device's rate.
     #[must_use]
     pub fn new(sample_rate: SampleRate) -> (Self, LivePlayer) {
+        Self::with_telemetry(sample_rate, Arc::new(Telemetry::default()))
+    }
+
+    /// Like [`EngineHandle::new`], publishing into existing telemetry: an audio backend's
+    /// error callback can hold it before the engine exists.
+    #[must_use]
+    pub fn with_telemetry(
+        sample_rate: SampleRate,
+        telemetry: Arc<Telemetry>,
+    ) -> (Self, LivePlayer) {
         let (commands, command_rx) = RingBuffer::new(COMMAND_CAPACITY);
         let (garbage_tx, garbage) = RingBuffer::new(GARBAGE_CAPACITY);
-        let telemetry = Arc::new(Telemetry::default());
         let meters = Arc::new(TrackMeters::new(0));
         let empty = Box::new(State {
             tracks: Vec::new(),
