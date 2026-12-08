@@ -12,31 +12,31 @@ use crate::{
     icons::{self, Icon},
     palette::Command,
     panels::{PanelId, Placement},
+    region::{self, ProjectRef, Props, WorkspaceHandle},
     theme::{self, Theme},
     widgets,
 };
 use gpui::{
-    AnyElement, Context, Div, FontWeight, MouseButton, MouseDownEvent, SharedString, Stateful, div,
-    prelude::*, px,
+    AnyElement, App, Context, Div, FontWeight, MouseButton, MouseDownEvent, SharedString, Stateful,
+    StyleRefinement, Window, div, prelude::*, px,
 };
 use justice_core::{
-    Coalesce, Edit, EnvelopeSettings, FilterKind, Instrument, SubtractiveSettings, Track, Waveform,
+    Coalesce, Edit, EnvelopeSettings, FilterKind, Instrument, Project, SubtractiveSettings, Track,
+    Waveform,
 };
 
 impl Workspace {
     /// A panel's content, independent of where it is shown.
-    fn panel_content(&self, id: PanelId, t: &Theme, cx: &Context<'_, Self>) -> AnyElement {
+    ///
+    /// Contents are cached regions: moving or resizing a floating panel lays out its content
+    /// again, but nothing else in the window.
+    fn panel_content(&self, id: PanelId) -> AnyElement {
+        let style = || StyleRefinement::default().flex_1().size_full();
+        let regions = self.regions();
         match id {
-            PanelId::Browser => self.browser_content(t, cx).into_any_element(),
-            PanelId::Devices => div()
-                .id("devices-scroll")
-                .flex()
-                .flex_1()
-                .size_full()
-                .overflow_x_scroll()
-                .child(self.device_chain(t))
-                .into_any_element(),
-            PanelId::Mixer => self.mixer(t, cx).into_any_element(),
+            PanelId::Browser => region::cached(&regions.browser, style()),
+            PanelId::Devices => region::cached(&regions.devices, style()),
+            PanelId::Mixer => region::cached(&regions.mixer, style()),
         }
     }
 
@@ -96,7 +96,7 @@ impl Workspace {
                     .child("Browser")
                     .child(self.panel_controls(PanelId::Browser, t, cx)),
             )
-            .child(self.panel_content(PanelId::Browser, t, cx))
+            .child(self.panel_content(PanelId::Browser))
     }
 
     /// The bottom dock: every open, docked bottom panel as a tab.
@@ -166,7 +166,7 @@ impl Workspace {
                         .flex_1()
                         .min_h(px(0.0))
                         .overflow_hidden()
-                        .child(self.panel_content(active, t, cx)),
+                        .child(self.panel_content(active)),
                 ),
         )
     }
@@ -255,7 +255,7 @@ impl Workspace {
                     .flex_1()
                     .min_h(px(0.0))
                     .overflow_hidden()
-                    .child(self.panel_content(id, t, cx)),
+                    .child(self.panel_content(id)),
             )
             .child(
                 div()
@@ -290,79 +290,58 @@ impl Workspace {
                     ),
             )
     }
+}
 
-    /// Mute and solo chips for a track, wired to undoable edits.
-    pub(crate) fn mute_solo(
-        &self,
-        index: usize,
-        track: &Track,
-        t: &Theme,
-        cx: &Context<'_, Self>,
-    ) -> Div {
-        let id = track.id;
-        let (mute, solo) = (track.mute, track.solo);
-        div()
-            .flex()
-            .gap(px(3.0))
-            .child(
-                widgets::chip(("mute", index), t, "M", mute, t.meter_warn)
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.commit(
-                            Edit::SetTrackMute {
-                                track: id,
-                                before: mute,
-                                after: !mute,
-                            },
-                            Coalesce::No,
-                            cx,
-                        );
-                    })),
-            )
-            .child(
-                widgets::chip(("solo", index), t, "S", solo, t.accent)
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.commit(
-                            Edit::SetTrackSolo {
-                                track: id,
-                                before: solo,
-                                after: !solo,
-                            },
-                            Coalesce::No,
-                            cx,
-                        );
-                    })),
-            )
-    }
+/// Mute and solo chips for a track, wired to undoable edits.
+pub(crate) fn mute_solo(index: usize, track: &Track, t: &Theme, ws: &WorkspaceHandle) -> Div {
+    let id = track.id;
+    let (mute, solo) = (track.mute, track.solo);
+    div()
+        .flex()
+        .gap(px(3.0))
+        .child(
+            widgets::chip(("mute", index), t, "M", mute, t.meter_warn)
+                .cursor_pointer()
+                .on_click(ws.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.commit(
+                        Edit::SetTrackMute {
+                            track: id,
+                            before: mute,
+                            after: !mute,
+                        },
+                        Coalesce::No,
+                        cx,
+                    );
+                })),
+        )
+        .child(
+            widgets::chip(("solo", index), t, "S", solo, t.accent)
+                .cursor_pointer()
+                .on_click(ws.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.commit(
+                        Edit::SetTrackSolo {
+                            track: id,
+                            before: solo,
+                            after: !solo,
+                        },
+                        Coalesce::No,
+                        cx,
+                    );
+                })),
+        )
+}
 
-    fn device_chain(&self, t: &Theme) -> Div {
-        let Some(track) = self
-            .selected_track
-            .and_then(|index| self.project.tracks.get(index))
-        else {
-            return empty_hint(t, "Select a track to see its devices.");
-        };
+/// Props of the mixer region.
+#[derive(Clone, PartialEq)]
+pub(crate) struct MixerProps {
+    pub project: ProjectRef,
+    pub selected: Option<usize>,
+}
 
-        let instrument = match &track.instrument {
-            Some(Instrument::Subtractive(settings)) => subtractive_card(t, settings),
-            None => empty_slot(t, "No instrument", "Instruments come from the browser"),
-        };
-
-        div()
-            .flex()
-            .items_start()
-            .gap(px(6.0))
-            .p(px(8.0))
-            .h_full()
-            .child(instrument)
-            .child(signal_arrow(t))
-            .child(effects_slot(t))
-    }
-
-    fn mixer(&self, t: &Theme, cx: &Context<'_, Self>) -> Div {
+impl Props for MixerProps {
+    fn render(&self, t: &Theme, ws: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
         let master = &self.project.master;
         // Track strips scroll; the master stays pinned on the right, as in Ableton and FL.
         div()
@@ -385,16 +364,16 @@ impl Workspace {
                             .iter()
                             .enumerate()
                             .map(|(index, track)| {
-                                let selected = self.selected_track == Some(index);
+                                let selected = self.selected == Some(index);
                                 channel_strip(
                                     t,
                                     index,
                                     track,
                                     selected,
-                                    self.mute_solo(index, track, t, cx),
+                                    mute_solo(index, track, t, ws),
                                 )
                                 .on_click(
-                                    cx.listener(move |this, _, _, cx| this.select_track(index, cx)),
+                                    ws.listener(move |this, _, _, cx| this.select_track(index, cx)),
                                 )
                             }),
                     ),
@@ -413,6 +392,7 @@ impl Workspace {
                         t.accent,
                     ))),
             )
+            .into_any_element()
     }
 }
 
@@ -504,7 +484,7 @@ fn device_card(t: &Theme, title: &'static str, kind: &'static str, enabled: bool
         )
 }
 
-fn section(t: &Theme, label: &'static str, controls: Vec<Div>) -> Div {
+fn section(t: &Theme, label: &'static str, controls: Vec<AnyElement>) -> Div {
     div()
         .flex()
         .flex_col()
@@ -782,6 +762,46 @@ fn channel_strip(
         ))
         .child(strip_fader(t, track.volume_db))
         .child(chips)
+}
+
+/// Props of the device chain region: the selected track's devices.
+#[derive(Clone, PartialEq)]
+pub(crate) struct DevicesProps {
+    pub project: ProjectRef,
+    pub selected: Option<usize>,
+}
+
+impl Props for DevicesProps {
+    fn render(&self, t: &Theme, _: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
+        div()
+            .id("devices-scroll")
+            .flex()
+            .size_full()
+            .overflow_x_scroll()
+            .child(device_chain(t, &self.project, self.selected))
+            .into_any_element()
+    }
+}
+
+fn device_chain(t: &Theme, project: &Project, selected: Option<usize>) -> Div {
+    let Some(track) = selected.and_then(|index| project.tracks.get(index)) else {
+        return empty_hint(t, "Select a track to see its devices.");
+    };
+
+    let instrument = match &track.instrument {
+        Some(Instrument::Subtractive(settings)) => subtractive_card(t, settings),
+        None => empty_slot(t, "No instrument", "Instruments come from the browser"),
+    };
+
+    div()
+        .flex()
+        .items_start()
+        .gap(px(6.0))
+        .p(px(8.0))
+        .h_full()
+        .child(instrument)
+        .child(signal_arrow(t))
+        .child(effects_slot(t))
 }
 
 /// Position of `value` on a logarithmic scale from `min` to `max`, as 0..=1.

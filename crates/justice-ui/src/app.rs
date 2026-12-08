@@ -10,21 +10,31 @@
 //!
 //! View state (selection, zoom, panels, playhead) is not undoable. Project changes go through
 //! [`Workspace::commit`] as [`Edit`]s recorded in the [`History`] (ADR-0011).
+//!
+//! The workspace owns all state but renders only the window chrome: panel frames, the palette,
+//! toasts and the playhead. Everything else is a cached [`Region`] that it hands props to on
+//! each render, so a frame costs what changed (`docs/gpui.md`, ADR-0016).
 
 use crate::{
+    arrangement::{self, ArrangementProps, BoundsCell},
+    browser::BrowserProps,
+    dock::{DevicesProps, MixerProps},
     palette::{self, Command, Entry, Mode, Palette},
     panels::{PanelId, Panels, Placement},
+    region::{self, ProjectRef, Region, WorkspaceHandle, new_region, update_region},
     theme::{self, Theme},
     timeline::Timeline,
+    topbar::{ClockProps, TopBarProps},
 };
 use gpui::{
-    App, Application, Bounds, Context, FocusHandle, Focusable, KeyBinding, Pixels, Point,
-    ScrollHandle, SharedString, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px,
+    App, Application, Bounds, Context, DispatchPhase, Entity, FocusHandle, Focusable, KeyBinding,
+    MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle, SharedString,
+    StyleRefinement, Window, WindowBounds, WindowOptions, actions, canvas, div, prelude::*, px,
     size,
 };
 use justice_core::{Coalesce, Edit, History, Project, TICKS_PER_QUARTER};
 use justice_project::ProjectStore;
-use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration, time::Instant};
+use std::{sync::Arc, time::Duration, time::Instant};
 
 actions!(
     justice,
@@ -354,9 +364,21 @@ impl Transport {
     }
 }
 
+/// The cached regions of the window (`docs/gpui.md`).
+pub(crate) struct Regions {
+    pub top_bar: Entity<Region<TopBarProps>>,
+    pub clock: Entity<Region<ClockProps>>,
+    pub arrangement: Entity<Region<ArrangementProps>>,
+    pub browser: Entity<Region<BrowserProps>>,
+    pub devices: Entity<Region<DevicesProps>>,
+    pub mixer: Entity<Region<MixerProps>>,
+}
+
 /// The root view of the Justice window.
 pub struct Workspace {
     pub(crate) project: Arc<Project>,
+    /// Bumped on every change to the project; regions compare it instead of the project.
+    revision: u64,
     pub(crate) store: Option<Arc<ProjectStore>>,
     pub(crate) history: History,
     pub(crate) timeline: Timeline,
@@ -373,7 +395,7 @@ pub struct Workspace {
     pub(crate) toast: Option<SharedString>,
     toast_generation: u64,
     /// Bounds of the timeline canvas from the last paint, used for hit-testing.
-    pub(crate) timeline_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(crate) timeline_bounds: BoundsCell,
     /// Last pointer x while middle-dragging the timeline.
     pub(crate) pan_anchor: Option<Pixels>,
     /// While true, the arrangement re-fits whenever the view width changes.
@@ -383,6 +405,9 @@ pub struct Workspace {
     pub(crate) palette_focus: FocusHandle,
     pub(crate) palette_scroll: ScrollHandle,
     pub(crate) focus: FocusHandle,
+    handle: WorkspaceHandle,
+    /// Created on the first render, from the workspace's own state.
+    regions: Option<Regions>,
 }
 
 impl Workspace {
@@ -392,6 +417,7 @@ impl Workspace {
         crate::topbar::start_cpu_monitor(cx);
         Self {
             project: Arc::new(project),
+            revision: 0,
             store: store.map(Arc::new),
             history: History::default(),
             timeline: Timeline::new(32.0, TICKS_PER_QUARTER),
@@ -405,7 +431,7 @@ impl Workspace {
             cpu_percent: None,
             toast: None,
             toast_generation: 0,
-            timeline_bounds: Rc::new(Cell::new(None)),
+            timeline_bounds: BoundsCell::default(),
             pan_anchor: None,
             auto_fit: true,
             fit_width: None,
@@ -413,6 +439,8 @@ impl Workspace {
             palette_focus: cx.focus_handle(),
             palette_scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
+            handle: WorkspaceHandle::new(cx.weak_entity()),
+            regions: None,
         }
     }
 
@@ -484,6 +512,7 @@ impl Workspace {
 
     /// Keeps the playhead where it was when the tempo changes under it.
     fn after_project_change(&mut self, position: f64) {
+        self.revision += 1;
         if self.transport.is_playing() {
             self.transport.play_from(position);
         }
@@ -567,6 +596,7 @@ impl Workspace {
 
     fn timeline_width(&self) -> Option<f32> {
         self.timeline_bounds
+            .0
             .get()
             .map(|bounds| f32::from(bounds.size.width))
     }
@@ -755,12 +785,12 @@ impl Workspace {
 
     fn on_mouse_move(
         &mut self,
-        event: &gpui::MouseMoveEvent,
+        event: &MouseMoveEvent,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
         let Some(drag) = self.drag else { return };
-        if event.pressed_button != Some(gpui::MouseButton::Left) {
+        if event.pressed_button != Some(MouseButton::Left) {
             self.drag = None;
             return;
         }
@@ -791,6 +821,133 @@ impl Workspace {
                 cx.notify();
             }
         }
+    }
+
+    fn project_ref(&self) -> ProjectRef {
+        ProjectRef {
+            project: self.project.clone(),
+            revision: self.revision,
+        }
+    }
+
+    fn clock_props(&self, position: f64) -> ClockProps {
+        ClockProps::at(
+            position,
+            self.time_format,
+            self.project.time_signature,
+            self.ticks_per_second(),
+            self.transport.is_playing(),
+        )
+    }
+
+    fn top_bar_props(&self, clock: Entity<Region<ClockProps>>) -> TopBarProps {
+        let signature = self.project.time_signature;
+        TopBarProps {
+            name: self.project.name.clone().into(),
+            dirty: self.history.is_dirty(),
+            playing: self.transport.is_playing(),
+            record_armed: self.record_armed,
+            tempo: format!("{:.2}", self.project.tempo.bpm()).into(),
+            numerator: signature.numerator(),
+            denominator: signature.denominator(),
+            active_field: match self.drag {
+                Some(Drag::Value { field, .. }) => Some(field),
+                _ => None,
+            },
+            visible: PanelId::ALL.map(|id| self.panels.is_visible(id)),
+            cpu: self.cpu_percent.map(|percent| percent.round() as u32),
+            clock,
+        }
+    }
+
+    fn arrangement_props(&self) -> ArrangementProps {
+        ArrangementProps {
+            project: self.project_ref(),
+            timeline: self.timeline,
+            selected: self.selected_track,
+            bounds: self.timeline_bounds.clone(),
+        }
+    }
+
+    /// Hands every region its props; each re-renders only if they changed.
+    fn sync_regions(&mut self, position: f64, cx: &mut Context<'_, Self>) {
+        let clock = self.clock_props(position);
+        let arrangement = self.arrangement_props();
+        let project = self.project_ref();
+        let selected = self.selected_track;
+        let browser = BrowserProps {
+            project: project.clone(),
+            selected,
+        };
+        let devices = DevicesProps {
+            project: project.clone(),
+            selected,
+        };
+        let mixer = MixerProps { project, selected };
+
+        match &self.regions {
+            Some(regions) => {
+                let top_bar = self.top_bar_props(regions.clock.clone());
+                update_region(&regions.clock, clock, cx);
+                update_region(&regions.top_bar, top_bar, cx);
+                update_region(&regions.arrangement, arrangement, cx);
+                update_region(&regions.browser, browser, cx);
+                update_region(&regions.devices, devices, cx);
+                update_region(&regions.mixer, mixer, cx);
+            }
+            None => {
+                let ws = &self.handle;
+                let clock = new_region(clock, ws, cx);
+                let top_bar = new_region(self.top_bar_props(clock.clone()), ws, cx);
+                self.regions = Some(Regions {
+                    top_bar,
+                    clock,
+                    arrangement: new_region(arrangement, ws, cx),
+                    browser: new_region(browser, ws, cx),
+                    devices: new_region(devices, ws, cx),
+                    mixer: new_region(mixer, ws, cx),
+                });
+            }
+        }
+    }
+
+    /// The regions; they exist from the first render on.
+    pub(crate) fn regions(&self) -> &Regions {
+        self.regions
+            .as_ref()
+            .expect("regions are created before anything renders them")
+    }
+
+    /// Window-wide pointer tracking for drags (panels, value fields).
+    ///
+    /// An element's `on_mouse_move` only fires while that element is hovered, and the panel
+    /// being dragged sits under the cursor and occludes everything behind it, so a drag that
+    /// listened on the root missed most moves and the panel jumped. Capture-phase listeners
+    /// see every pointer event in the window, whatever is under it.
+    fn drag_listener(&self) -> impl IntoElement {
+        let on_move = self.handle.listener(Self::on_mouse_move);
+        let on_up = self.handle.listener(|this, event: &MouseUpEvent, _, cx| {
+            if event.button == MouseButton::Left && this.drag.take().is_some() {
+                cx.notify();
+            }
+        });
+        canvas(
+            |_, _, _| {},
+            move |_, (), window, _| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        on_move(event, window, cx);
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        on_up(event, window, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
     }
 
     /// Size of the area floating panels live in: everything below the top bar.
@@ -865,6 +1022,8 @@ impl Render for Workspace {
             window.request_animation_frame();
         }
 
+        self.sync_regions(position, cx);
+        let regions = self.regions();
         let browser = self.panels.get(PanelId::Browser);
         let browser_docked = browser.open && browser.placement == Placement::Docked;
 
@@ -906,19 +1065,23 @@ impl Render for Workspace {
                 let index = this.selected_track.map_or(0, |index| (index + 1).min(last));
                 this.select_track(index, cx);
             }))
-            .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .on_mouse_up(
-                gpui::MouseButton::Left,
-                cx.listener(|this, _, _, _| this.drag = None),
-            )
+            .child(self.drag_listener())
             .relative()
             .flex()
             .flex_col()
             .size_full()
-            .bg(t.canvas)
+            // No background: the top bar, panels and timeline tile the window and paint their
+            // own, so every pixel is filled once. A root fill under them would double the fill
+            // rate the GPU spends on every frame (docs/gpui.md rule 6).
             .text_color(t.text)
             .text_sm()
-            .child(self.top_bar(t, position, cx))
+            .child(region::cached(
+                &regions.top_bar,
+                StyleRefinement::default()
+                    .flex_none()
+                    .w_full()
+                    .h(theme::TOP_BAR_HEIGHT),
+            ))
             .child(
                 div()
                     .relative()
@@ -932,7 +1095,16 @@ impl Render for Workspace {
                             .flex_1()
                             .min_h(px(0.0))
                             .when(browser_docked, |row| row.child(self.docked_browser(t, cx)))
-                            .child(self.arrangement(t, position, cx)),
+                            .child(region::cached(
+                                &regions.arrangement,
+                                StyleRefinement::default().flex_1().min_w(px(0.0)).h_full(),
+                            )),
+                    )
+                    // Over the cached arrangement, under the dock and floating panels.
+                    .child(
+                        arrangement::playhead(t, self.timeline, position, &self.timeline_bounds)
+                            .absolute()
+                            .inset_0(),
                     )
                     .children(self.bottom_dock(t, cx))
                     .children(self.floating_panels(t, cx))

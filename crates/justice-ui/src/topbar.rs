@@ -10,12 +10,14 @@ use crate::{
     icons::{self, Icon},
     palette::Command,
     panels::PanelId,
+    region::{self, Props, Region, WorkspaceHandle},
     theme::{self, Theme},
     widgets,
 };
 use gpui::{
-    Context, CursorStyle, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
-    ScrollWheelEvent, SharedString, Stateful, div, prelude::*, px,
+    AnyElement, App, Context, CursorStyle, Div, Entity, FontWeight, MouseButton, MouseDownEvent,
+    MouseMoveEvent, ScrollWheelEvent, SharedString, Stateful, StyleRefinement, Window, div,
+    prelude::*, px,
 };
 use justice_core::{Coalesce, Edit, Tempo, TimeSignature};
 use std::time::{Duration, Instant};
@@ -26,26 +28,49 @@ const DENOMINATORS: [u8; 6] = [1, 2, 4, 8, 16, 32];
 const WHEEL_GESTURE: Duration = Duration::from_millis(700);
 /// Width of the left and right sections, so the transport stays centred.
 const SIDE_WIDTH: f32 = 330.0;
+/// Width of the time display: fits `M:SS.mmm` and `BBB.B.SS` with the caption.
+const CLOCK_WIDTH: f32 = 136.0;
 
-impl Workspace {
-    pub(crate) fn top_bar(&self, t: &Theme, position: f64, cx: &Context<'_, Self>) -> Div {
+/// Props of the top bar region.
+#[derive(Clone, PartialEq)]
+pub(crate) struct TopBarProps {
+    pub name: SharedString,
+    pub dirty: bool,
+    pub playing: bool,
+    pub record_armed: bool,
+    pub tempo: SharedString,
+    pub numerator: u8,
+    pub denominator: u8,
+    /// The value field being dragged, drawn active.
+    pub active_field: Option<Field>,
+    /// Whether each panel in [`PanelId::ALL`] is visible.
+    pub visible: [bool; 3],
+    /// CPU load in whole percent.
+    pub cpu: Option<u32>,
+    /// The time display, a region of its own: it changes on every frame during playback.
+    pub clock: Entity<Region<ClockProps>>,
+}
+
+impl Props for TopBarProps {
+    fn render(&self, t: &Theme, ws: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
         div()
             .flex()
-            .flex_none()
             .items_center()
             .justify_between()
-            .h(theme::TOP_BAR_HEIGHT)
+            .size_full()
             .px(theme::PADDING)
             .bg(t.panel)
             .border_b_1()
             .border_color(t.border)
-            .child(self.identity(t, cx))
-            .child(self.transport_section(t, position, cx))
-            .child(self.panel_section(t, cx))
+            .child(self.identity(t, ws))
+            .child(self.transport_section(t, ws))
+            .child(self.panel_section(t, ws))
+            .into_any_element()
     }
+}
 
-    fn identity(&self, t: &Theme, cx: &Context<'_, Self>) -> Div {
-        let dirty = self.history.is_dirty();
+impl TopBarProps {
+    fn identity(&self, t: &Theme, ws: &WorkspaceHandle) -> Div {
         div()
             .flex()
             .items_center()
@@ -67,8 +92,8 @@ impl Workspace {
                     .overflow_hidden()
                     .text_sm()
                     .text_color(t.text_muted)
-                    .child(SharedString::from(self.project.name.clone()))
-                    .when(dirty, |name| {
+                    .child(self.name.clone())
+                    .when(self.dirty, |name| {
                         name.child(div().size(px(6.0)).rounded(px(3.0)).bg(t.text_muted))
                     }),
             )
@@ -87,7 +112,7 @@ impl Workspace {
                     .border_color(t.border)
                     .cursor_pointer()
                     .hover(|style| style.border_color(t.accent))
-                    .on_click(cx.listener(|this, _, window, cx| {
+                    .on_click(ws.listener(|this, _, window, cx| {
                         this.run_command(Command::OpenCommandPalette, window, cx);
                     }))
                     .child(icons::icon(Icon::Search, 12.0, t.text_muted))
@@ -110,25 +135,8 @@ impl Workspace {
             )
     }
 
-    fn transport_section(&self, t: &Theme, position: f64, cx: &Context<'_, Self>) -> Div {
-        let playing = self.transport.is_playing();
-        let signature = self.project.time_signature;
-        let tick = position.max(0.0) as u64;
-        let (time, caption) = match self.time_format {
-            TimeFormat::Bars => (format::bar_beat_sixteenth(tick, signature), "bars"),
-            TimeFormat::Clock => (
-                format::clock(position.max(0.0) / self.ticks_per_second()),
-                "time",
-            ),
-        };
-
+    fn transport_section(&self, t: &Theme, ws: &WorkspaceHandle) -> Div {
         let divider = || div().w(px(1.0)).h(px(18.0)).bg(t.border);
-        let unit = |text: &'static str| {
-            div()
-                .text_size(px(10.0))
-                .text_color(t.text_muted)
-                .child(text)
-        };
         // `lit` is the colour of an engaged button: accent for play, record red for record.
         let transport_button = |id: &'static str, glyph: Icon, lit: Option<gpui::Rgba>| {
             div()
@@ -161,7 +169,7 @@ impl Workspace {
                     .flex()
                     .gap(px(2.0))
                     .child(
-                        transport_button("stop", Icon::Stop, None).on_click(cx.listener(
+                        transport_button("stop", Icon::Stop, None).on_click(ws.listener(
                             |this, _, window, cx| {
                                 let command = if this.transport.is_playing() {
                                     Command::PlayStop
@@ -173,11 +181,10 @@ impl Workspace {
                         )),
                     )
                     .child(
-                        transport_button("play", Icon::Play, playing.then_some(t.accent)).on_click(
-                            cx.listener(|this, _, window, cx| {
+                        transport_button("play", Icon::Play, self.playing.then_some(t.accent))
+                            .on_click(ws.listener(|this, _, window, cx| {
                                 this.run_command(Command::PlayStop, window, cx);
-                            }),
-                        ),
+                            })),
                     )
                     .child(
                         transport_button(
@@ -185,7 +192,7 @@ impl Workspace {
                             Icon::Record,
                             self.record_armed.then_some(t.record),
                         )
-                        .on_click(cx.listener(|this, _, window, cx| {
+                        .on_click(ws.listener(|this, _, window, cx| {
                             this.run_command(Command::ToggleRecord, window, cx);
                         })),
                     ),
@@ -197,15 +204,10 @@ impl Workspace {
                     .items_baseline()
                     .gap(px(4.0))
                     .child(
-                        self.value_field(
-                            t,
-                            Field::Tempo,
-                            format!("{:.2}", self.project.tempo.bpm()),
-                            cx,
-                        )
-                        .w(px(70.0)),
+                        self.value_field(t, Field::Tempo, self.tempo.clone(), ws)
+                            .w(px(70.0)),
                     )
-                    .child(unit("bpm")),
+                    .child(unit(t, "bpm")),
             )
             .child(divider())
             .child(
@@ -215,47 +217,29 @@ impl Workspace {
                     .child(self.value_field(
                         t,
                         Field::Numerator,
-                        signature.numerator().to_string(),
-                        cx,
+                        self.numerator.to_string().into(),
+                        ws,
                     ))
                     .child(div().text_color(t.text_disabled).child("/"))
                     .child(self.value_field(
                         t,
                         Field::Denominator,
-                        signature.denominator().to_string(),
-                        cx,
+                        self.denominator.to_string().into(),
+                        ws,
                     )),
             )
             .child(divider())
-            .child(
-                div()
-                    .id("time-display")
-                    .flex()
-                    .items_baseline()
-                    .gap(px(6.0))
-                    .min_w(px(120.0))
-                    .h(px(28.0))
-                    .px(px(8.0))
-                    .pt(px(3.0))
-                    .rounded(px(4.0))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(t.panel))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.run_command(Command::ToggleTimeFormat, window, cx);
-                    }))
-                    .child(unit(caption))
-                    .child(
-                        div()
-                            .text_size(px(17.0))
-                            .font_family(theme::mono_font())
-                            .text_color(if playing { t.accent } else { t.text })
-                            .child(time),
-                    ),
-            )
+            .child(region::cached(
+                &self.clock,
+                // Fixed width: a cached region is sized by its parent, never by its content.
+                StyleRefinement::default()
+                    .flex_none()
+                    .w(px(CLOCK_WIDTH))
+                    .h(px(28.0)),
+            ))
     }
 
-    fn panel_section(&self, t: &Theme, cx: &Context<'_, Self>) -> Div {
-        let cpu = self.cpu_percent;
+    fn panel_section(&self, t: &Theme, ws: &WorkspaceHandle) -> Div {
         div()
             .flex()
             .items_center()
@@ -272,30 +256,35 @@ impl Workspace {
                     .bg(t.canvas)
                     .border_1()
                     .border_color(t.border)
-                    .children(PanelId::ALL.map(|id| {
-                        let icon = match id {
-                            PanelId::Browser => Icon::Browser,
-                            PanelId::Devices => Icon::Devices,
-                            PanelId::Mixer => Icon::Mixer,
-                        };
-                        panel_button(t, id, icon, self.panels.is_visible(id)).on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.run_command(Command::TogglePanel(id), window, cx);
-                            },
-                        ))
-                    })),
+                    .children(
+                        PanelId::ALL
+                            .into_iter()
+                            .zip(self.visible)
+                            .map(|(id, visible)| {
+                                let icon = match id {
+                                    PanelId::Browser => Icon::Browser,
+                                    PanelId::Devices => Icon::Devices,
+                                    PanelId::Mixer => Icon::Mixer,
+                                };
+                                panel_button(t, id, icon, visible).on_click(ws.listener(
+                                    move |this, _, window, cx| {
+                                        this.run_command(Command::TogglePanel(id), window, cx);
+                                    },
+                                ))
+                            }),
+                    ),
             )
-            .child(cpu_meter(t, cpu))
+            .child(cpu_meter(t, self.cpu))
     }
 
     fn value_field(
         &self,
         t: &Theme,
         field: Field,
-        text: String,
-        cx: &Context<'_, Self>,
+        text: SharedString,
+        ws: &WorkspaceHandle,
     ) -> Stateful<Div> {
-        let active = matches!(self.drag, Some(Drag::Value { field: f, .. }) if f == field);
+        let active = self.active_field == Some(field);
         let id = match field {
             Field::Tempo => "tempo",
             Field::Numerator => "numerator",
@@ -320,7 +309,7 @@ impl Workspace {
             .text_color(t.text)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                ws.listener(move |this, event: &MouseDownEvent, _, cx| {
                     this.drag = Some(Drag::Value {
                         field,
                         start_y: event.position.y,
@@ -332,7 +321,7 @@ impl Workspace {
                 }),
             )
             .on_scroll_wheel(
-                cx.listener(move |this, event: &ScrollWheelEvent, window, cx| {
+                ws.listener(move |this, event: &ScrollWheelEvent, window, cx| {
                     let delta = event.delta.pixel_delta(window.line_height());
                     let amount = f32::from(delta.y + delta.x);
                     if amount == 0.0 {
@@ -354,7 +343,76 @@ impl Workspace {
             )
             .child(text)
     }
+}
 
+/// Props of the time display.
+#[derive(Clone, PartialEq)]
+pub(crate) struct ClockProps {
+    pub time: SharedString,
+    pub caption: &'static str,
+    pub playing: bool,
+}
+
+impl ClockProps {
+    /// The display for a playhead position.
+    pub(crate) fn at(
+        position: f64,
+        format: TimeFormat,
+        signature: TimeSignature,
+        ticks_per_second: f64,
+        playing: bool,
+    ) -> Self {
+        let (time, caption) = match format {
+            TimeFormat::Bars => (
+                format::bar_beat_sixteenth(position.max(0.0) as u64, signature),
+                "bars",
+            ),
+            TimeFormat::Clock => (format::clock(position.max(0.0) / ticks_per_second), "time"),
+        };
+        Self {
+            time: time.into(),
+            caption,
+            playing,
+        }
+    }
+}
+
+impl Props for ClockProps {
+    fn render(&self, t: &Theme, ws: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
+        div()
+            .id("time-display")
+            .flex()
+            .items_baseline()
+            .gap(px(6.0))
+            .size_full()
+            .px(px(8.0))
+            .pt(px(3.0))
+            .rounded(px(4.0))
+            .cursor_pointer()
+            .hover(|style| style.bg(t.panel))
+            .on_click(ws.listener(|this, _, window, cx| {
+                this.run_command(Command::ToggleTimeFormat, window, cx);
+            }))
+            .child(unit(t, self.caption))
+            .child(
+                div()
+                    .text_size(px(17.0))
+                    .font_family(theme::mono_font())
+                    .text_color(if self.playing { t.accent } else { t.text })
+                    .child(self.time.clone()),
+            )
+            .into_any_element()
+    }
+}
+
+fn unit(t: &Theme, text: &'static str) -> Div {
+    div()
+        .text_size(px(10.0))
+        .text_color(t.text_muted)
+        .child(text)
+}
+
+impl Workspace {
     pub(crate) fn drag_value(&mut self, event: &MouseMoveEvent, cx: &mut Context<'_, Self>) {
         let Some(Drag::Value {
             field,
@@ -389,7 +447,7 @@ impl Workspace {
     }
 
     /// The field's value as a number; denominators are positions in [`DENOMINATORS`].
-    fn field_value(&self, field: Field) -> f64 {
+    pub(crate) fn field_value(&self, field: Field) -> f64 {
         let signature = self.project.time_signature;
         match field {
             Field::Tempo => self.project.tempo.bpm(),
@@ -402,7 +460,7 @@ impl Workspace {
     }
 
     /// Commits a new value for a field. Returns true if the project changed.
-    fn set_field(
+    pub(crate) fn set_field(
         &mut self,
         field: Field,
         value: f64,
@@ -485,8 +543,8 @@ fn panel_button(t: &Theme, id: PanelId, icon: Icon, visible: bool) -> Stateful<D
         ))
 }
 
-fn cpu_meter(t: &Theme, percent: Option<f32>) -> Div {
-    let load = percent.unwrap_or(0.0);
+fn cpu_meter(t: &Theme, percent: Option<u32>) -> Div {
+    let load = percent.unwrap_or(0) as f32;
     let color = if load >= 85.0 {
         t.meter_clip
     } else if load >= 60.0 {
@@ -510,7 +568,7 @@ fn cpu_meter(t: &Theme, percent: Option<f32>) -> Div {
                     div()
                         .font_family(theme::mono_font())
                         .text_color(t.text)
-                        .child(percent.map_or("--".to_owned(), |p| format!("{p:.0}%"))),
+                        .child(percent.map_or("--".to_owned(), |p| format!("{p}%"))),
                 ),
         )
         .child(

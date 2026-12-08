@@ -1,11 +1,17 @@
 //! Small, reusable building blocks: buttons, knobs, faders, readouts.
 //!
 //! Widgets take the [`Theme`] explicitly so they never reach for globals while painting.
+//! Dense, repeated controls (knobs, faders) are one painted element each, not a tree of
+//! `div`s: every element costs layout, prepaint and paint on each frame it is drawn
+//! (`docs/gpui.md`).
 
-use crate::theme::{self, Theme};
+use crate::{
+    icons,
+    theme::{self, Theme},
+};
 use gpui::{
-    Bounds, Div, ElementId, PathBuilder, Pixels, Rgba, Stateful, Window, canvas, div, point,
-    prelude::*, px,
+    AnyElement, App, Bounds, Div, ElementId, Font, PaintQuad, Pixels, Rgba, SharedString, Stateful,
+    TextRun, TransformationMatrix, Window, canvas, div, point, prelude::*, px, size,
 };
 use std::f32::consts::PI;
 
@@ -35,53 +41,96 @@ pub fn chip(
         .child(label)
 }
 
-/// A rotary parameter: painted knob, label and value.
+/// Width of a knob or selector slot.
+pub const KNOB_WIDTH: f32 = 52.0;
+/// Height of a knob: label, ring and value.
+pub const KNOB_HEIGHT: f32 = 62.0;
+/// Knob ring diameter; `assets/icons/knob-track.svg` is drawn for this size's ring geometry.
+const KNOB_SIZE: f32 = 32.0;
+const KNOB_START: f32 = 0.75 * PI;
+const KNOB_SWEEP: f32 = 1.5 * PI;
+
+/// A rotary parameter: label, ring and value, as one element (`docs/gpui.md`).
 ///
 /// `normalized` is 0..=1. Bipolar knobs draw their value arc from the centre.
-pub fn knob(t: &Theme, label: &'static str, value: String, normalized: f32, bipolar: bool) -> Div {
-    let track = t.control;
-    let fill = t.accent;
-    let pointer = t.text;
+pub fn knob(
+    t: &Theme,
+    label: &'static str,
+    value: String,
+    normalized: f32,
+    bipolar: bool,
+) -> AnyElement {
     let normalized = normalized.clamp(0.0, 1.0);
+    let arc = icons::knob_arc(normalized, bipolar);
+    let value = SharedString::from(value);
+    let (label_color, value_color) = (t.text_muted, t.text);
+    let (groove, fill, pointer) = (t.control, t.accent, t.text);
 
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(2.0))
-        .w(px(52.0))
-        .child(
-            div()
-                .text_size(px(9.0))
-                .text_color(t.text_muted)
-                .child(label),
-        )
-        .child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, (), window, _| {
-                    paint_knob(window, bounds, normalized, bipolar, track, fill, pointer);
-                },
-            )
-            .size(px(32.0)),
-        )
-        .child(
-            div()
-                .text_size(px(10.0))
-                .font_family(theme::mono_font())
-                .text_color(t.text)
-                .child(value),
-        )
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, cx| {
+            let center_x = bounds.center().x;
+            let ui = window.text_style().font();
+            let mono = Font {
+                family: theme::mono_font(),
+                ..ui.clone()
+            };
+            paint_text(
+                window,
+                cx,
+                label,
+                &ui,
+                px(9.0),
+                label_color,
+                point(center_x, bounds.origin.y),
+                Align::Center,
+            );
+
+            let ring = Bounds::new(
+                point(center_x - px(KNOB_SIZE / 2.0), bounds.origin.y + px(13.0)),
+                size(px(KNOB_SIZE), px(KNOB_SIZE)),
+            );
+            let unit = TransformationMatrix::unit();
+            window
+                .paint_svg(ring, icons::KNOB_TRACK.into(), unit, groove.into(), cx)
+                .ok();
+            if let Some(arc) = arc.clone() {
+                window.paint_svg(ring, arc, unit, fill.into(), cx).ok();
+            }
+
+            // Cap: a raised disc with a pointer dot.
+            let center = ring.center();
+            let cap = KNOB_SIZE / 2.0 - 6.5;
+            let angle = KNOB_START + KNOB_SWEEP * normalized;
+            window.paint_quad(disc(center, cap, groove));
+            window.paint_quad(disc(polar(center, cap - 3.5, angle), 1.6, pointer));
+
+            paint_text(
+                window,
+                cx,
+                &value,
+                &mono,
+                px(10.0),
+                value_color,
+                point(center_x, ring.bottom() + px(3.0)),
+                Align::Center,
+            );
+        },
+    )
+    .flex_none()
+    .w(px(KNOB_WIDTH))
+    .h(px(KNOB_HEIGHT))
+    .into_any_element()
 }
 
 /// A labelled discrete value (waveform, filter type) styled like a knob slot.
-pub fn selector(t: &Theme, label: &'static str, value: &'static str) -> Div {
+pub fn selector(t: &Theme, label: &'static str, value: &'static str) -> AnyElement {
     div()
         .flex()
         .flex_col()
         .items_center()
         .gap(px(2.0))
-        .w(px(52.0))
+        .w(px(KNOB_WIDTH))
         .child(
             div()
                 .text_size(px(9.0))
@@ -103,93 +152,31 @@ pub fn selector(t: &Theme, label: &'static str, value: &'static str) -> Div {
                 .text_color(t.text)
                 .child(value),
         )
+        .into_any_element()
 }
 
-const KNOB_START: f32 = 0.75 * PI;
-const KNOB_SWEEP: f32 = 1.5 * PI;
-
-fn paint_knob(
-    window: &mut Window,
-    bounds: Bounds<Pixels>,
-    normalized: f32,
-    bipolar: bool,
-    track: Rgba,
-    fill: Rgba,
-    pointer: Rgba,
-) {
-    let center = bounds.center();
-    let outer = f32::from(bounds.size.width.min(bounds.size.height)) / 2.0;
-    let ring = outer - 2.0;
-    let value_angle = KNOB_START + KNOB_SWEEP * normalized;
-    let from = if bipolar {
-        KNOB_START + KNOB_SWEEP * 0.5
-    } else {
-        KNOB_START
-    };
-
-    // Value ring: a groove with the value arc laid in it.
-    stroke_arc(
-        window,
-        center,
-        ring,
-        KNOB_START,
-        KNOB_START + KNOB_SWEEP,
-        3.0,
-        track,
-    );
-    stroke_arc(
-        window,
-        center,
-        ring,
-        from.min(value_angle),
-        from.max(value_angle),
-        3.0,
-        fill,
-    );
-
-    // Cap: a raised disc with a pointer line.
-    let cap = outer - 6.5;
-    window.paint_quad(gpui::quad(
+/// A filled circle as a quad: corner radii make it round, and GPUI antialiases its edge.
+fn disc(center: gpui::Point<Pixels>, radius: f32, color: Rgba) -> PaintQuad {
+    rect(
         Bounds::new(
-            point(center.x - px(cap), center.y - px(cap)),
-            gpui::size(px(cap * 2.0), px(cap * 2.0)),
+            point(center.x - px(radius), center.y - px(radius)),
+            size(px(radius * 2.0), px(radius * 2.0)),
         ),
-        px(cap),
-        track,
+        radius,
+        color,
+    )
+}
+
+/// A filled rounded rectangle.
+fn rect(bounds: Bounds<Pixels>, radius: f32, color: Rgba) -> PaintQuad {
+    gpui::quad(
+        bounds,
+        px(radius),
+        color,
         px(0.0),
         gpui::transparent_black(),
         gpui::BorderStyle::default(),
-    ));
-    let mut line = PathBuilder::stroke(px(2.0));
-    line.move_to(polar(center, cap * 0.2, value_angle));
-    line.line_to(polar(center, cap - 1.0, value_angle));
-    if let Ok(path) = line.build() {
-        window.paint_path(path, pointer);
-    }
-}
-
-pub(crate) fn stroke_arc(
-    window: &mut Window,
-    center: gpui::Point<Pixels>,
-    radius: f32,
-    from: f32,
-    to: f32,
-    width: f32,
-    color: Rgba,
-) {
-    if to - from < 0.01 {
-        return;
-    }
-    let segments = ((to - from) / (PI / 24.0)).ceil().max(1.0) as usize;
-    let mut builder = PathBuilder::stroke(px(width));
-    builder.move_to(polar(center, radius, from));
-    for step in 1..=segments {
-        let angle = from + (to - from) * step as f32 / segments as f32;
-        builder.line_to(polar(center, radius, angle));
-    }
-    if let Ok(path) = builder.build() {
-        window.paint_path(path, color);
-    }
+    )
 }
 
 fn polar(center: gpui::Point<Pixels>, radius: f32, angle: f32) -> gpui::Point<Pixels> {
@@ -199,82 +186,110 @@ fn polar(center: gpui::Point<Pixels>, radius: f32, angle: f32) -> gpui::Point<Pi
     )
 }
 
-/// A vertical fader showing a gain position, with a meter well beside it.
+/// Where a painted line of text sits relative to its anchor point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Align {
+    /// The anchor is the left edge.
+    Left,
+    /// The anchor is the centre.
+    Center,
+}
+
+/// Paints one line of text with its top at `anchor.y`.
+///
+/// GPUI caches shaped lines between frames, so painting text in a canvas costs a lookup.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_text(
+    window: &mut Window,
+    cx: &mut App,
+    text: &str,
+    font: &Font,
+    font_size: Pixels,
+    color: Rgba,
+    anchor: gpui::Point<Pixels>,
+    align: Align,
+) {
+    let text = SharedString::from(text.to_owned());
+    let run = TextRun {
+        len: text.len(),
+        font: font.clone(),
+        color: color.into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window
+        .text_system()
+        .shape_line(text, font_size, &[run], None);
+    let x = match align {
+        Align::Left => anchor.x,
+        Align::Center => anchor.x - line.width / 2.0,
+    };
+    let _ = line.paint(point(x, anchor.y), font_size * 1.25, window, cx);
+}
+
+/// Width of a fader with its meter.
+const FADER_WIDTH: f32 = 38.0;
+
+/// A vertical fader showing a gain position, with a meter well beside it, as one element.
 ///
 /// The meter stays empty until the live engine publishes levels (roadmap M3).
-pub fn fader(t: &Theme, volume_db: f32, height: Pixels) -> Div {
+pub fn fader(t: &Theme, volume_db: f32, height: Pixels) -> AnyElement {
     let normalized = fader_position(volume_db);
     let well = f32::from(height);
     let cap_height = 22.0;
     let cap_y = (1.0 - normalized) * (well - cap_height);
     let unity_y = (1.0 - fader_position(0.0)) * (well - cap_height) + cap_height / 2.0;
-    let meter = || div().w(px(4.0)).h_full().rounded(px(2.0)).bg(t.canvas);
+    let groove = t.canvas;
+    let level = mix_over(t.canvas, t.accent, 0.7);
+    let mark = t.text_muted;
+    let cap = mix_over(t.control, t.text, 0.12);
+    let cap_border = mix_over(t.control, t.text, 0.22);
+    let grip = t.text;
 
-    div()
-        .flex()
-        .gap(px(6.0))
-        .h(height)
-        .child(
-            div()
-                .relative()
-                .w(px(22.0))
-                .h_full()
-                // Groove, filled from the bottom up to the cap.
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(9.0))
-                        .top(px(cap_height / 2.0))
-                        .bottom(px(cap_height / 2.0))
-                        .w(px(4.0))
-                        .rounded(px(2.0))
-                        .bg(t.canvas),
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            let at = |x: f32, y: f32, w: f32, h: f32| {
+                Bounds::new(
+                    point(bounds.origin.x + px(x), bounds.origin.y + px(y)),
+                    size(px(w), px(h)),
                 )
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(9.0))
-                        .top(px(cap_y + cap_height / 2.0))
-                        .bottom(px(cap_height / 2.0))
-                        .w(px(4.0))
-                        .rounded(px(2.0))
-                        .bg(mix_over(t.canvas, t.accent, 0.7)),
-                )
-                // 0 dB mark.
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(2.0))
-                        .top(px(unity_y))
-                        .w(px(4.0))
-                        .h(px(1.0))
-                        .bg(t.text_muted),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top(px(cap_y))
-                        .w(px(22.0))
-                        .h(px(cap_height))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(4.0))
-                        .bg(mix_over(t.control, t.text, 0.12))
-                        .border_1()
-                        .border_color(mix_over(t.control, t.text, 0.22))
-                        .child(div().w(px(12.0)).h(px(2.0)).rounded(px(1.0)).bg(t.text)),
+            };
+            let half = cap_height / 2.0;
+            // Groove, filled from the bottom up to the cap.
+            window.paint_quad(rect(at(9.0, half, 4.0, well - cap_height), 2.0, groove));
+            window.paint_quad(rect(
+                at(
+                    9.0,
+                    cap_y + half,
+                    4.0,
+                    (well - half - (cap_y + half)).max(0.0),
                 ),
-        )
-        .child(
-            div()
-                .flex()
-                .gap(px(2.0))
-                .h_full()
-                .child(meter())
-                .child(meter()),
-        )
+                2.0,
+                level,
+            ));
+            // 0 dB mark.
+            window.paint_quad(rect(at(2.0, unity_y, 4.0, 1.0), 0.0, mark));
+            // Cap with a grip line.
+            window.paint_quad(gpui::quad(
+                at(0.0, cap_y, 22.0, cap_height),
+                px(4.0),
+                cap,
+                px(1.0),
+                cap_border,
+                gpui::BorderStyle::default(),
+            ));
+            window.paint_quad(rect(at(5.0, cap_y + half - 1.0, 12.0, 2.0), 1.0, grip));
+            // Meter wells.
+            window.paint_quad(rect(at(28.0, 0.0, 4.0, well), 2.0, groove));
+            window.paint_quad(rect(at(34.0, 0.0, 4.0, well), 2.0, groove));
+        },
+    )
+    .flex_none()
+    .w(px(FADER_WIDTH))
+    .h(height)
+    .into_any_element()
 }
 
 /// Fader travel for a gain: linear in dB from -60 dB to +6 dB, with -inf at the bottom.

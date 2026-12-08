@@ -61,8 +61,65 @@ pub fn icon(icon: Icon, size_px: f32, color: Rgba) -> impl IntoElement {
         .text_color(color)
 }
 
+/// The groove of a knob: a 270° ring, tinted and drawn under the value arc.
+pub const KNOB_TRACK: &str = "icons/knob-track.svg";
+
+/// Positions a knob's value arc snaps to: 2.25° apart, under half a pixel at knob size.
+pub const KNOB_ARC_STEPS: u32 = 120;
+const KNOB_ARC_PREFIX: &str = "knob-arc/";
+
+/// The value arc of a knob at `normalized` (0..=1), as a generated asset path, or `None` when
+/// there is no arc to draw (at the start, or at the centre of a bipolar knob).
+///
+/// Curves are SVG so they are antialiased and rasterised once per position (`docs/gpui.md`):
+/// GPUI caches each path and size in its sprite atlas, so a panel of knobs costs a handful of
+/// sprites per frame instead of a tessellated path each.
+#[must_use]
+pub fn knob_arc(normalized: f32, bipolar: bool) -> Option<SharedString> {
+    let step = (normalized.clamp(0.0, 1.0) * KNOB_ARC_STEPS as f32).round() as u32;
+    let empty = if bipolar {
+        step == KNOB_ARC_STEPS / 2
+    } else {
+        step == 0
+    };
+    (!empty).then(|| {
+        let kind = if bipolar { 'b' } else { 'u' };
+        format!("{KNOB_ARC_PREFIX}{kind}/{step}.svg").into()
+    })
+}
+
+/// The SVG for a `knob-arc/<u|b>/<step>.svg` path, drawn on the groove's geometry.
+fn knob_arc_svg(path: &str) -> Option<String> {
+    let rest = path.strip_prefix(KNOB_ARC_PREFIX)?.strip_suffix(".svg")?;
+    let (kind, step) = rest.split_once('/')?;
+    let step: u32 = step.parse().ok()?;
+    if step > KNOB_ARC_STEPS {
+        return None;
+    }
+    // Degrees, clockwise from +x in SVG's y-down space: the groove runs 135° to 405°.
+    let value = 135.0 + 270.0 * f64::from(step) / f64::from(KNOB_ARC_STEPS);
+    let (from, to) = match kind {
+        "u" => (135.0, value),
+        "b" => (270.0, value),
+        _ => return None,
+    };
+    let sweep = u8::from(to > from);
+    let large = u8::from((to - from).abs() > 180.0);
+    let point = |degrees: f64| {
+        let radians = degrees.to_radians();
+        (12.0 + 10.5 * radians.cos(), 12.0 + 10.5 * radians.sin())
+    };
+    let ((x0, y0), (x1, y1)) = (point(from), point(to));
+    Some(format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\">\
+         <path d=\"M{x0:.3} {y0:.3}A10.5 10.5 0 {large} {sweep} {x1:.3} {y1:.3}\" fill=\"none\" \
+         stroke=\"#000\" stroke-width=\"2.25\" stroke-linecap=\"round\"/></svg>"
+    ))
+}
+
 /// Every embedded asset, by path.
 const ASSETS: &[(&str, &[u8])] = &[
+    (KNOB_TRACK, include_bytes!("../assets/icons/knob-track.svg")),
     (
         "icons/browser.svg",
         include_bytes!("../assets/icons/browser.svg"),
@@ -101,6 +158,9 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        if let Some(svg) = knob_arc_svg(path) {
+            return Ok(Some(Cow::Owned(svg.into_bytes())));
+        }
         Ok(ASSETS
             .iter()
             .find(|(name, _)| *name == path)
@@ -144,6 +204,42 @@ mod tests {
             assert!(text.starts_with("<svg"), "{}", icon.path());
             assert!(text.contains("viewBox=\"0 0 24 24\""), "{}", icon.path());
         }
+    }
+
+    #[test]
+    fn every_asset_is_an_svg() {
+        for (path, bytes) in ASSETS {
+            assert!(bytes.starts_with(b"<svg"), "{path}");
+        }
+    }
+
+    #[test]
+    fn knob_arcs_are_generated_for_every_step() {
+        for bipolar in [false, true] {
+            for step in 0..=KNOB_ARC_STEPS {
+                let Some(path) = knob_arc(step as f32 / KNOB_ARC_STEPS as f32, bipolar) else {
+                    continue;
+                };
+                let bytes = Assets.load(&path).unwrap().expect("generated arc");
+                assert!(bytes.starts_with(b"<svg"), "{path}");
+            }
+        }
+    }
+
+    #[test]
+    fn knob_arcs_start_where_the_value_does() {
+        assert_eq!(knob_arc(0.0, false), None);
+        assert_eq!(knob_arc(0.5, true), None);
+        let full = knob_arc_svg(&knob_arc(1.0, false).unwrap()).unwrap();
+        // The full arc is the groove's own path: 270° from bottom left to bottom right.
+        assert!(
+            full.contains("M4.575 19.425A10.5 10.5 0 1 1 19.425 19.425"),
+            "{full}"
+        );
+        let left = knob_arc_svg(&knob_arc(0.0, true).unwrap()).unwrap();
+        assert!(left.contains("A10.5 10.5 0 0 0 4.575 19.425"), "{left}");
+        assert!(knob_arc_svg("knob-arc/x/3.svg").is_none());
+        assert!(knob_arc_svg("knob-arc/u/999.svg").is_none());
     }
 
     #[test]
