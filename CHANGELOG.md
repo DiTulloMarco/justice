@@ -19,6 +19,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Workspace layout from `DESIGN.md`: transport bar, browser, track headers with a custom-painted timeline (grid, note previews, playhead), a dock with an Ableton-style device chain and a mixer, and a status bar.
 - Playback (Space / Shift+Space), start marker on the ruler, zoom, zoom-to-fit, scroll and middle-drag pan.
 - Live audio: a lock-free real-time engine on the default output device (CPAL; ALSA, PipeWire through ALSA). Playback is heard, the playhead follows the audio, and every edit, knobs included, is heard at once without cutting sounding notes. Output is sample-identical to `justice render`. Without a device, playback runs silently on the UI clock and says why.
+- Time selection and loop: double-click and drag on the timeline selects a range (snapped, Alt for free), Ctrl+L or the loop button loops it, sample-accurately; double-click the ruler to clear it.
+- The time cursor (start marker) can be dragged along the ruler.
+- Double-clicking a track header, lane or mixer strip opens that track's devices.
 - `justice play [project] [--seconds N]` plays a project without the interface, printing position, peak, load and dropouts.
 - The top bar's CPU meter shows the audio thread's load while an engine runs; dropouts are reported.
 - Stereo peak meters on every mixer strip and the master, after fader and pan, green to -12 dBFS, yellow to 0, red above, falling at 24 dB/s.
@@ -40,6 +43,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The synth voice renders in blocks: with 200 tracks, export is about 3× faster (8.5 s of audio in 2.2 s, was 6.2 s) and live playback fits a 256-frame buffer.
 - Scrolling over the arrangement moves through tracks; Shift+Scroll moves in time. Selecting a track scrolls it into view.
 - The browser lists what can be added (instruments), not the project's tracks.
+- The top bar no longer shows the wordmark, the project name or the Commands pill: the name and unsaved mark are the window title, and the palette is Ctrl+P.
+- The device chain is always docked; only the browser and mixer float.
 - Large projects: the arrangement builds and paints only the rows in view, and long clips only the notes in view. With 200 tracks a frame takes about 4.4 ms, not 5.4 ms (with 3 tracks, 2.8 ms).
 - Project snapshots share tracks and notes, so an edit copies only the track it changes.
 - The mixer builds only the strips in view: with 200 tracks playing and the mixer open, a frame takes about 3.4 ms, not 6.5 ms.

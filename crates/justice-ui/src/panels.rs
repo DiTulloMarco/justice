@@ -44,6 +44,13 @@ impl PanelId {
         }
     }
 
+    /// Whether the panel can float. The device chain is always docked below the arrangement,
+    /// as in Ableton: it follows the selected track and belongs next to it.
+    #[must_use]
+    pub fn can_float(self) -> bool {
+        self != Self::Devices
+    }
+
     fn default_float_size(self) -> Size<Pixels> {
         match self {
             Self::Browser => size(px(260.0), px(420.0)),
@@ -173,8 +180,13 @@ impl Panels {
         self.get_mut(id).open = false;
     }
 
-    /// Switches a panel between docked and floating, keeping it open.
+    /// Switches a panel between docked and floating, keeping it open. Panels that cannot
+    /// float stay docked.
     pub fn toggle_placement(&mut self, id: PanelId) {
+        if !id.can_float() {
+            self.show(id);
+            return;
+        }
         let state = self.get_mut(id);
         state.placement = match state.placement {
             Placement::Docked => Placement::Floating,
@@ -300,17 +312,25 @@ mod tests {
     #[test]
     fn floating_panels_stack_and_toggle() {
         let mut panels = Panels::default();
-        panels.toggle_placement(PanelId::Devices);
+        panels.toggle_placement(PanelId::Browser);
         panels.toggle(PanelId::Mixer);
         panels.toggle_placement(PanelId::Mixer);
-        assert_eq!(panels.floating(), vec![PanelId::Devices, PanelId::Mixer]);
-        assert!(panels.bottom_tabs().is_empty());
+        assert_eq!(panels.floating(), vec![PanelId::Browser, PanelId::Mixer]);
+        assert_eq!(panels.bottom_tabs(), vec![PanelId::Devices]);
 
-        // Devices is behind the mixer: toggling raises it instead of closing.
-        panels.toggle(PanelId::Devices);
-        assert_eq!(panels.floating(), vec![PanelId::Mixer, PanelId::Devices]);
-        panels.toggle(PanelId::Devices);
+        // The browser is behind the mixer: toggling raises it instead of closing.
+        panels.toggle(PanelId::Browser);
+        assert_eq!(panels.floating(), vec![PanelId::Mixer, PanelId::Browser]);
+        panels.toggle(PanelId::Browser);
         assert_eq!(panels.floating(), vec![PanelId::Mixer]);
+    }
+
+    #[test]
+    fn devices_never_float() {
+        let mut panels = Panels::default();
+        panels.toggle_placement(PanelId::Devices);
+        assert_eq!(panels.get(PanelId::Devices).placement, Placement::Docked);
+        assert!(panels.is_visible(PanelId::Devices));
     }
 
     #[test]

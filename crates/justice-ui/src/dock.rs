@@ -18,8 +18,8 @@ use crate::{
     widgets,
 };
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, MouseButton, MouseDownEvent, ScrollHandle,
-    SharedString, Stateful, StyleRefinement, Window, canvas, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent,
+    ScrollHandle, SharedString, Stateful, StyleRefinement, Window, canvas, div, prelude::*, px,
 };
 use justice_core::{Coalesce, Edit, Instrument, Param, Project, SynthParam, Track, TrackId};
 
@@ -57,16 +57,18 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(2.0))
-            .child(
-                frame_button(
-                    t,
-                    SharedString::from(format!("place-{}", id.title())),
-                    if floating { Icon::Dock } else { Icon::Float },
+            .when(id.can_float(), |controls| {
+                controls.child(
+                    frame_button(
+                        t,
+                        SharedString::from(format!("place-{}", id.title())),
+                        if floating { Icon::Dock } else { Icon::Float },
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.run_command(Command::TogglePlacement(id), window, cx);
+                    })),
                 )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.run_command(Command::TogglePlacement(id), window, cx);
-                })),
-            )
+            })
             .child(
                 frame_button(
                     t,
@@ -442,9 +444,15 @@ impl Props for MixerProps {
                                     selected,
                                     &self.meters,
                                 )
-                                .on_click(
-                                    ws.listener(move |this, _, _, cx| this.select_track(index, cx)),
-                                )
+                                .on_click(ws.listener(
+                                    move |this, event: &ClickEvent, _, cx| {
+                                        if event.click_count() >= 2 {
+                                            this.open_track_devices(index, cx);
+                                        } else {
+                                            this.select_track(index, cx);
+                                        }
+                                    },
+                                ))
                             }),
                     )
                     .child(spacer(count - visible.end)),

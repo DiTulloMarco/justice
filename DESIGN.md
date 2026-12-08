@@ -59,11 +59,11 @@ Surfaces are mixed from `background` towards `foreground` rather than read from 
 SVG files in `crates/justice-ui/assets/icons/`, compiled into the binary and drawn with GPUI's `svg()`, which uses the shape as a mask and paints it in a theme colour, so the colours in the files do not matter. One style for the whole set: a 24 × 24 viewBox, 1.75 px strokes with round caps and joins, no fills except the transport glyphs. Toolbar icons are drawn at 17 px, frame buttons at 12 px. A new icon is a new file, an entry in `ASSETS` and a variant of `Icon` (`icons.rs`); a test checks that every variant is embedded.
 
 
-One window. The arrangement is always visible; every other panel can be opened, closed, docked or floated (ADR-0015).
+One window. The arrangement is always visible; every other panel can be opened and closed, and the browser and mixer can also float (ADR-0015). The device chain is always docked.
 
 ```text
 ┌─────────────────────────────── top bar (44 px) ───────────────────────────────┐
-│ JUSTICE project • [⌕ Commands Ctrl P]   ■ ▶ │ 120.00 BPM 4/4 │ [1.1.1]   ▯ ▯▯▯ ⫶ │ CPU │
+│                       ■ ▶ ● ⟳ │ 120.00 BPM │ 4/4 │ [1.1.1]          ▯ ▯▯▯ ⫶ │ CPU │
 ├──────────┬──────────────┬─────────────────────────────────────────────────────┤
 │ browser  │ track headers│ ruler (28 px)                ┌── floating panel ──┐ │
 │ (240 px) │ (200 px)     │ arrangement: lanes of 56 px  │ title  ⇲ ×         │ │
@@ -74,21 +74,21 @@ One window. The arrangement is always visible; every other panel can be opened, 
 ```
 
 ### Top bar
-- **Left:** the wordmark, the project name with a dot while there are unsaved changes, and the **Commands** pill that opens the command palette.
-- **Centre:** one transport display on the `canvas` colour, 34 px high, 6 px radius, divided by hairlines: stop, play and record icons (play tinted with the accent while playing, record with `record` while armed; arming only lights the button until capture arrives in M5), **tempo** with a `bpm` unit, **time signature** (both edited in place, see §8), and the **position** in 17 px monospace with a quiet `bars` or `time` label; it shows `BAR.BEAT.16TH` or `M:SS.mmm` and switches on click.
-- **Right:** a segmented group in the same style as the transport, one icon button per panel (Browser, Devices, Mixer), tinted with the accent while the panel is visible, then the **CPU** meter (process CPU until the engine reports DSP load in M3; green, amber from 60%, red from 85%).
+- **Left:** empty, balancing the right side so the transport stays centred. The project name, with a dot while there are unsaved changes, is the window title (`Demo • — Justice`); the command palette is Ctrl+P.
+- **Centre:** one transport display on the `canvas` colour, 34 px high, 6 px radius, divided by hairlines: stop, play, record and loop icons (play and loop tinted with the accent while on, record with `record` while armed; arming only lights the button until capture arrives in M5), **tempo** with a `bpm` unit, **time signature** (both edited in place, see §8), and the **position** in 17 px monospace with a quiet `bars` or `time` label; it shows `BAR.BEAT.16TH` or `M:SS.mmm` and switches on click.
+- **Right:** a segmented group in the same style as the transport, one icon button per panel (Browser, Devices, Mixer), tinted with the accent while the panel is visible, then the **CPU** meter (the audio thread's load while the engine runs, process CPU without an audio device; green, amber from 60%, red from 85%).
 
 ### Panels
 | Panel | Toggle | Docked slot | Default |
 | --- | --- | --- | --- |
 | Browser | icon, Alt+F8, Ctrl+Alt+B | left, 240 px | open, docked |
-| Devices | icon, F6 | bottom dock tab | open, docked |
+| Devices | icon, F6, double-click a track | bottom dock tab, never floats | open, docked |
 | Mixer | icon, F9 | bottom dock tab | closed |
 | Piano roll **(planned, M4)** | icon, F7 | bottom dock tab | closed |
 | Plugin editors **(planned, M8)** | from the device card | always floating | closed |
 
 - **Toggling:** a click opens a closed panel; if the panel is open but hidden behind another (a background dock tab, or a floating panel underneath), the click brings it forward; otherwise it closes it.
-- **Docked:** the browser sits left of the arrangement with a title strip; bottom panels share the 220 px dock as tabs, with the selected track's name and the panel's float and close buttons on the right.
+- **Docked:** the browser sits left of the arrangement with a title strip; bottom panels share the 220 px dock as tabs, with the selected track's name and the panel's float (browser and mixer only) and close buttons on the right.
 - **Floating:** drawn inside the window over the workspace, with a 26 px title bar (drag to move), float/dock and close buttons, and a resize grip in the bottom-right corner. The frontmost panel has a brighter border; clicking a panel raises it. Floating panels stay inside the workspace and have a minimum size of 220 × 140 px. They use the only shadow in the interface, to separate the layer.
 - Panel layout is not saved between sessions yet.
 
@@ -99,7 +99,7 @@ Ableton-style categories, listing only what exists: Instruments (Subtractive). I
 
 Justice has no File/Edit/View menu bar. Two sheets drop from the top of the window and share one design:
 
-- **Ctrl+P, command palette** (or the Commands pill): every command, label first, shortcut on the right.
+- **Ctrl+P, command palette**: every command, label first, shortcut on the right.
 - **Ctrl+K, shortcuts guide:** every shortcut, keys first in a fixed column, including mouse gestures (Ctrl+Scroll, middle-drag, drag a value). This follows Omarchy's rule that the K key shows the keybindings (Super+K for the desktop), so the place to look is the same everywhere. Picking a key row runs it.
 
 Both have:
@@ -148,6 +148,7 @@ The device chain is how instruments, effects and plugins are handled (ADR-0012).
 | Shift+Space | Continue from where playback stopped (Ableton) |
 | Home | Start marker to the beginning |
 | Ctrl+R | Arm / disarm recording (capture arrives with M5) |
+| Ctrl+L or the loop button | Loop the selection / stop looping; the loop is sample-accurate in the engine, and playback started after its end plays on |
 | Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y | Undo / redo (a toast names the step) |
 | Ctrl+S | Save to the project folder (the built-in demo cannot be saved) |
 | Alt+F8 or Ctrl+Alt+B, F6, F9 | Toggle browser, devices, mixer |
@@ -166,11 +167,15 @@ The device chain is how instruments, effects and plugins are handled (ADR-0012).
 | Shift+Scroll | Scroll the timeline horizontally |
 | Middle-drag | Pan the timeline |
 | Click ruler | Place the start marker (Alt: no snapping) |
+| Drag ruler | Move the start marker (time cursor) along the grid; during playback, playback follows it |
+| Double-click, then drag (ruler or lanes) | Select a time range, snapped to the grid (Alt: free); a looped selection is drawn in the accent colour |
+| Double-click the ruler | Clear the selection (and stop looping) |
 | Click lane, header, strip; Up / Down | Select a track; the arrangement scrolls to keep it in view |
+| Double-click a track header, lane or mixer strip | Open that track's devices |
 | Drag a floating panel's title / corner | Move / resize it |
 | Ctrl+Q | Quit |
 
-Playback is silent and driven by the UI clock until the live engine exists (M3); the engine will then drive the playhead through telemetry. Changing the tempo during playback keeps the playhead where it is.
+Playback goes through the live engine, which drives the playhead through telemetry; without an audio device it runs silently on the UI clock. Changing the tempo during playback keeps the playhead, and the loop, on the same beats.
 
 ### Planned
 

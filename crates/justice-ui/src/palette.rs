@@ -72,6 +72,8 @@ pub enum Command {
     ReturnToStart,
     /// Arm or disarm recording.
     ToggleRecord,
+    /// Loop the selected time range, or stop looping.
+    ToggleLoop,
     /// Show or hide a panel.
     TogglePanel(PanelId),
     /// Dock or float a panel.

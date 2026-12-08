@@ -49,6 +49,8 @@ actions!(
         ReturnToStart,
         /// Arm or disarm recording.
         ToggleRecord,
+        /// Loop the selected range, or stop looping.
+        ToggleLoop,
         /// Open the command palette.
         OpenCommandPalette,
         /// Open the shortcuts guide.
@@ -89,6 +91,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-space", ContinuePlayback, Some(CONTEXT)),
         KeyBinding::new("home", ReturnToStart, Some(CONTEXT)),
         KeyBinding::new("ctrl-r", ToggleRecord, Some(CONTEXT)),
+        KeyBinding::new("ctrl-l", ToggleLoop, Some(CONTEXT)),
         KeyBinding::new("ctrl-p", OpenCommandPalette, None),
         KeyBinding::new("ctrl-k", ShowShortcuts, None),
         KeyBinding::new("alt-f8", ToggleBrowser, Some(CONTEXT)),
@@ -183,8 +186,27 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     ),
     shortcut(
         "Transport",
+        "Ctrl+L",
+        "Loop the selection / stop looping",
+        Some(Command::ToggleLoop),
+    ),
+    shortcut(
+        "Transport",
         "Click ruler",
         "Place the start marker on the grid",
+        None,
+    ),
+    shortcut("Transport", "Drag ruler", "Move the start marker", None),
+    shortcut(
+        "Transport",
+        "Double-click+Drag",
+        "Select a time range to loop",
+        None,
+    ),
+    shortcut(
+        "Transport",
+        "Double-click ruler",
+        "Clear the selection",
         None,
     ),
     shortcut(
@@ -233,6 +255,12 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     shortcut("Arrangement", "Middle-drag", "Pan", None),
     shortcut("Arrangement", "Up", "Select the track above", None),
     shortcut("Arrangement", "Down", "Select the track below", None),
+    shortcut(
+        "Arrangement",
+        "Double-click track",
+        "Open the track's devices",
+        None,
+    ),
     shortcut("Values", "Drag", "Change tempo or time signature", None),
     shortcut("Values", "Shift+Drag", "Fine tempo steps (0.01 BPM)", None),
     shortcut("Values", "Scroll", "Step tempo or time signature", None),
@@ -356,6 +384,17 @@ pub enum Drag {
         /// Whether an edit has been committed during this drag.
         committed: bool,
     },
+    /// Moving the time cursor along the ruler.
+    Cursor,
+    /// Selecting a time range: double-click, then drag.
+    Select {
+        /// Where the drag started, in ticks.
+        anchor: f64,
+        /// The track double-clicked, if the drag started on a lane.
+        lane: Option<usize>,
+        /// Whether the pointer has left the anchor.
+        moved: bool,
+    },
     /// Moving a floating panel by its title bar.
     MovePanel {
         /// The panel.
@@ -391,6 +430,8 @@ pub struct Transport {
     /// pulled back to the engine's position when they drift apart. The engine reports a new
     /// position once per device buffer, which would make the playhead step.
     anchor: Cell<(f64, Instant)>,
+    /// Range playback loops between, in ticks.
+    loop_range: Option<(f64, f64)>,
 }
 
 impl Transport {
@@ -403,6 +444,24 @@ impl Transport {
             stopped_tick: 0.0,
             audio,
             anchor: Cell::new((0.0, Instant::now())),
+            loop_range: None,
+        }
+    }
+
+    /// Loops playback between two ticks, or stops looping.
+    fn set_loop(&mut self, range: Option<(f64, f64)>) {
+        self.loop_range = range.filter(|(start, end)| end > start);
+        if let Some(audio) = &mut self.audio {
+            audio.engine.set_loop(self.loop_range);
+        }
+    }
+
+    /// Where a playhead that moved from `from` to `tick` really is: back inside the loop if
+    /// it crossed the loop's end. The engine wraps the same way.
+    fn wrap(&self, from: f64, tick: f64) -> f64 {
+        match self.loop_range {
+            Some((start, end)) if from < end && tick >= end => start + (tick - end) % (end - start),
+            _ => tick,
         }
     }
 
@@ -420,9 +479,10 @@ impl Transport {
         }
         let Some(audio) = &self.audio else {
             return match self.started {
-                Some(started) => {
-                    self.origin_tick + started.elapsed().as_secs_f64() * ticks_per_second
-                }
+                Some(started) => self.wrap(
+                    self.origin_tick,
+                    self.origin_tick + started.elapsed().as_secs_f64() * ticks_per_second,
+                ),
                 None => self.origin_tick,
             };
         };
@@ -433,7 +493,7 @@ impl Transport {
             return reported;
         }
         let (tick, at) = self.anchor.get();
-        let predicted = tick + at.elapsed().as_secs_f64() * ticks_per_second;
+        let predicted = self.wrap(tick, tick + at.elapsed().as_secs_f64() * ticks_per_second);
         // Two device buffers of slack: more means the clocks disagree, so trust the engine.
         let buffer = f64::from(audio.stream.config.buffer_frames) / engine.frames_per_tick();
         if (predicted - reported).abs() > 2.0 * buffer {
@@ -525,6 +585,12 @@ pub struct Workspace {
     /// Where the mixer laid out its meters, and the levels they show.
     pub(crate) meter_slots: MeterSlots,
     mixer_scroll: ScrollHandle,
+    /// Last title given to the window: project name, unsaved mark.
+    window_title: String,
+    /// Time range selected by double-click and drag, in ticks.
+    pub(crate) selection: Option<(f64, f64)>,
+    /// Whether playback loops the selection.
+    pub(crate) looping: bool,
     pub(crate) levels: meters::Levels,
     pub(crate) toast: Option<SharedString>,
     toast_generation: u64,
@@ -589,6 +655,9 @@ impl Workspace {
             reported_xruns: 0,
             meter_slots: MeterSlots::default(),
             mixer_scroll: ScrollHandle::new(),
+            window_title: String::new(),
+            selection: None,
+            looping: false,
             levels: meters::Levels::default(),
             toast: None,
             toast_generation: 0,
@@ -656,6 +725,40 @@ impl Workspace {
             self.reveal_track(index);
             cx.notify();
         }
+    }
+
+    /// Selects a track and shows its device chain.
+    pub(crate) fn open_track_devices(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        self.select_track(index, cx);
+        self.panels.show(PanelId::Devices);
+        cx.notify();
+    }
+
+    /// Sets the time selection; a looping transport follows it.
+    pub(crate) fn set_selection(&mut self, selection: Option<(f64, f64)>) {
+        self.selection = selection;
+        if self.looping {
+            if selection.is_none() {
+                self.looping = false;
+            }
+            self.transport.set_loop(selection);
+        }
+    }
+
+    fn toggle_loop(&mut self, cx: &mut Context<'_, Self>) {
+        if self.looping {
+            self.looping = false;
+            self.transport.set_loop(None);
+        } else if let Some(selection) = self.selection {
+            self.looping = true;
+            self.transport.set_loop(Some(selection));
+        } else {
+            self.notify_user(
+                "Nothing to loop: double-click on the timeline and drag to select a range.",
+                cx,
+            );
+        }
+        cx.notify();
     }
 
     pub(crate) fn locate(&mut self, tick: f64, cx: &mut Context<'_, Self>) {
@@ -822,6 +925,7 @@ impl Workspace {
                     );
                 }
             }
+            Command::ToggleLoop => self.toggle_loop(cx),
             Command::TogglePanel(id) => self.panels.toggle(id),
             Command::TogglePlacement(id) => self.panels.toggle_placement(id),
             Command::ZoomIn | Command::ZoomOut => {
@@ -917,6 +1021,16 @@ impl Workspace {
                 Command::ToggleRecord,
                 true,
             ),
+            entry(
+                "Transport",
+                if self.looping {
+                    "Stop Looping".into()
+                } else {
+                    "Loop Selection".into()
+                },
+                Command::ToggleLoop,
+                self.looping || self.selection.is_some(),
+            ),
         ];
 
         for id in PanelId::ALL {
@@ -927,13 +1041,15 @@ impl Workspace {
                 Command::TogglePanel(id),
                 true,
             ));
-            let floating = self.panels.get(id).placement == Placement::Floating;
-            entries.push(entry(
-                "Panels",
-                format!("{} {}", if floating { "Dock" } else { "Float" }, id.title()).into(),
-                Command::TogglePlacement(id),
-                true,
-            ));
+            if id.can_float() {
+                let floating = self.panels.get(id).placement == Placement::Floating;
+                entries.push(entry(
+                    "Panels",
+                    format!("{} {}", if floating { "Dock" } else { "Float" }, id.title()).into(),
+                    Command::TogglePlacement(id),
+                    true,
+                ));
+            }
         }
 
         entries.extend([
@@ -985,6 +1101,7 @@ impl Workspace {
             return;
         }
         match drag {
+            Drag::Cursor | Drag::Select { .. } => self.drag_timeline(event, cx),
             Drag::Value { .. } => self.drag_value(event, cx),
             Drag::Param { .. } => self.drag_param(event.position.y, event.modifiers.shift, cx),
             Drag::MovePanel {
@@ -1035,9 +1152,8 @@ impl Workspace {
     fn top_bar_props(&self, clock: Entity<Region<ClockProps>>) -> TopBarProps {
         let signature = self.project.time_signature;
         TopBarProps {
-            name: self.project.name.clone().into(),
-            dirty: self.history.is_dirty(),
             playing: self.transport.is_playing(),
+            looping: self.looping,
             record_armed: self.record_armed,
             tempo: format!("{:.2}", self.project.tempo.bpm()).into(),
             numerator: signature.numerator(),
@@ -1121,7 +1237,10 @@ impl Workspace {
     fn drag_listener(&self) -> impl IntoElement {
         let on_move = self.handle.listener(Self::on_mouse_move);
         let on_up = self.handle.listener(|this, event: &MouseUpEvent, _, cx| {
-            if event.button == MouseButton::Left && this.drag.take().is_some() {
+            if event.button == MouseButton::Left
+                && let Some(drag) = this.drag.take()
+            {
+                this.end_timeline_drag(drag, cx);
                 cx.notify();
             }
         });
@@ -1224,6 +1343,16 @@ impl Render for Workspace {
             window.request_animation_frame();
         }
 
+        let title = format!(
+            "{}{} — Justice",
+            self.project.name,
+            if self.history.is_dirty() { " •" } else { "" }
+        );
+        if self.window_title != title {
+            window.set_window_title(&title);
+            self.window_title = title;
+        }
+
         self.sync_regions(position, cx);
         let regions = self.regions();
         let browser = self.panels.get(PanelId::Browser);
@@ -1236,6 +1365,7 @@ impl Render for Workspace {
             .on_action(cx.listener(on_command!(ContinuePlayback, Command::Continue)))
             .on_action(cx.listener(on_command!(ReturnToStart, Command::ReturnToStart)))
             .on_action(cx.listener(on_command!(ToggleRecord, Command::ToggleRecord)))
+            .on_action(cx.listener(on_command!(ToggleLoop, Command::ToggleLoop)))
             .on_action(cx.listener(on_command!(
                 ToggleBrowser,
                 Command::TogglePanel(PanelId::Browser)
@@ -1304,9 +1434,16 @@ impl Render for Workspace {
                     )
                     // Over the cached arrangement, under the dock and floating panels.
                     .child(
-                        arrangement::playhead(t, self.timeline, position, &self.timeline_bounds)
-                            .absolute()
-                            .inset_0(),
+                        arrangement::overlay(
+                            t,
+                            self.timeline,
+                            position,
+                            self.selection,
+                            self.looping,
+                            &self.timeline_bounds,
+                        )
+                        .absolute()
+                        .inset_0(),
                     )
                     .children(self.bottom_dock(t, cx))
                     .children(self.floating_panels(t, cx))
