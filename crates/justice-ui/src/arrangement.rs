@@ -18,7 +18,7 @@ use gpui::{
     Window, canvas, div, fill, point, prelude::*, px, quad, size,
 };
 use justice_core::{Clip, Project, TICKS_PER_QUARTER, Track, TrackKind};
-use std::{cell::Cell, rc::Rc, sync::Arc};
+use std::{cell::Cell, ops::Range, rc::Rc, sync::Arc};
 
 /// Props of the arrangement region. The playhead is not one of them: it moves on every frame
 /// during playback and is painted by [`playhead`] over the cached arrangement.
@@ -26,6 +26,8 @@ use std::{cell::Cell, rc::Rc, sync::Arc};
 pub(crate) struct ArrangementProps {
     pub project: ProjectRef,
     pub timeline: Timeline,
+    /// Vertical scroll of the track lanes, in pixels.
+    pub track_scroll: f32,
     pub selected: Option<usize>,
     /// Where the timeline canvas reports its bounds for hit-testing and the playhead.
     pub bounds: BoundsCell,
@@ -43,19 +45,36 @@ impl PartialEq for BoundsCell {
 }
 
 impl Props for ArrangementProps {
-    fn render(&self, t: &Theme, ws: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
+    fn render(
+        &self,
+        t: &Theme,
+        ws: &WorkspaceHandle,
+        window: &mut Window,
+        _: &mut App,
+    ) -> AnyElement {
+        // Rows that can be on screen: enough to cover the window. Using the window and not the
+        // region keeps this right on the frame a resize happens, before the region is measured.
+        let rows = visible_rows(
+            self.track_scroll,
+            f32::from(window.viewport_size().height),
+            self.project.tracks.len(),
+        );
         div()
             .flex()
             .size_full()
             .overflow_hidden()
-            .child(self.track_headers(t, ws))
+            .child(self.track_headers(t, ws, rows))
             .child(self.timeline_view(t, ws))
             .into_any_element()
     }
 }
 
 impl ArrangementProps {
-    fn track_headers(&self, t: &Theme, ws: &WorkspaceHandle) -> Div {
+    /// Headers for the rows in `rows` only: a project with hundreds of tracks builds the
+    /// dozen that can be seen (`docs/gpui.md` rule 6).
+    fn track_headers(&self, t: &Theme, ws: &WorkspaceHandle, rows: Range<usize>) -> Div {
+        let row = f32::from(theme::TRACK_ROW_HEIGHT);
+        let offset = rows.start as f32 * row - self.track_scroll;
         let project = &self.project;
         let (beat, bar) = (project.ticks_per_beat(), project.ticks_per_bar());
         div()
@@ -89,22 +108,44 @@ impl ArrangementProps {
                         format::grid_step(self.timeline.grid_step(beat, bar, 12.0), bar)
                     ))),
             )
-            .children(project.tracks.iter().enumerate().map(|(index, track)| {
-                track_header(
-                    t,
-                    index,
-                    track,
-                    self.selected == Some(index),
-                    crate::dock::mute_solo(index, track, t, ws),
-                )
-                .on_click(ws.listener(move |this, _, _, cx| this.select_track(index, cx)))
-            }))
+            .child(
+                div()
+                    .id("track-headers")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .overflow_hidden()
+                    .on_scroll_wheel(ws.listener(Workspace::on_track_scroll))
+                    .child(
+                        div().flex().flex_col().flex_none().mt(px(offset)).children(
+                            project.tracks[rows.clone()]
+                                .iter()
+                                .zip(rows)
+                                .map(|(track, index)| {
+                                    track_header(
+                                        t,
+                                        index,
+                                        track,
+                                        self.selected == Some(index),
+                                        crate::dock::mute_solo(index, track, t, ws),
+                                    )
+                                    .on_click(ws.listener(
+                                        move |this, _, _, cx| {
+                                            this.select_track(index, cx);
+                                        },
+                                    ))
+                                }),
+                        ),
+                    ),
+            )
     }
 
     fn timeline_view(&self, t: &Theme, ws: &WorkspaceHandle) -> impl IntoElement {
         let scene = Scene {
             project: self.project.project.clone(),
             timeline: self.timeline,
+            track_scroll: self.track_scroll,
             selected: self.selected,
             ticks_per_beat: self.project.ticks_per_beat(),
             ticks_per_bar: self.project.ticks_per_bar(),
@@ -158,10 +199,20 @@ impl ArrangementProps {
 struct Scene {
     project: Arc<Project>,
     timeline: Timeline,
+    track_scroll: f32,
     selected: Option<usize>,
     ticks_per_beat: u64,
     ticks_per_bar: u64,
     theme: Theme,
+}
+
+/// Indices of the tracks whose rows intersect a lane area `height` pixels tall, scrolled by
+/// `scroll` pixels.
+pub(crate) fn visible_rows(scroll: f32, height: f32, tracks: usize) -> Range<usize> {
+    let row = f32::from(theme::TRACK_ROW_HEIGHT);
+    let first = ((scroll / row).floor().max(0.0) as usize).min(tracks);
+    let last = (((scroll + height) / row).ceil().max(0.0) as usize).min(tracks);
+    first..last.max(first)
 }
 
 /// The playhead, painted over the cached arrangement where the timeline was last drawn.
@@ -213,17 +264,65 @@ impl Workspace {
         let Some(bounds) = self.timeline_bounds.0.get() else {
             return;
         };
-        self.auto_fit = false;
         let delta = event.delta.pixel_delta(window.line_height());
         let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
         if event.modifiers.control {
+            // Ctrl+Scroll: zoom in time at the pointer.
+            self.auto_fit = false;
             let anchor = f32::from(event.position.x - bounds.origin.x);
             self.timeline
                 .zoom_at((dy * 0.01).exp(), anchor, TICKS_PER_QUARTER);
-        } else {
+        } else if event.modifiers.shift {
+            // Shift+Scroll: time. Mice send vertical wheel deltas, so both axes count.
+            self.auto_fit = false;
             self.timeline.scroll_by(-(dx + dy));
+        } else {
+            // Scroll: tracks, as in Ableton and FL; a horizontal swipe still moves in time.
+            if dx != 0.0 {
+                self.auto_fit = false;
+                self.timeline.scroll_by(-dx);
+            }
+            self.scroll_tracks(-dy);
         }
         cx.notify();
+    }
+
+    /// Scrolling over the track headers moves the tracks, whatever the modifiers.
+    pub(crate) fn on_track_scroll(
+        &mut self,
+        event: &ScrollWheelEvent,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let delta = event.delta.pixel_delta(window.line_height());
+        self.scroll_tracks(-f32::from(delta.y));
+        cx.notify();
+    }
+
+    /// Height of the lane area: the timeline below the ruler.
+    fn lanes_height(&self) -> f32 {
+        self.timeline_bounds.0.get().map_or(0.0, |bounds| {
+            f32::from(bounds.size.height - theme::STRIP_HEIGHT)
+        })
+    }
+
+    /// Scrolls the track lanes, keeping the last track at the bottom at most.
+    pub(crate) fn scroll_tracks(&mut self, by: f32) {
+        let content = self.project.tracks.len() as f32 * f32::from(theme::TRACK_ROW_HEIGHT);
+        let max = (content - self.lanes_height()).max(0.0);
+        self.track_scroll = (self.track_scroll + by).clamp(0.0, max);
+    }
+
+    /// Scrolls so that a track's row is fully visible.
+    pub(crate) fn reveal_track(&mut self, index: usize) {
+        let row = f32::from(theme::TRACK_ROW_HEIGHT);
+        let (top, bottom) = (index as f32 * row, (index + 1) as f32 * row);
+        let height = self.lanes_height();
+        if top < self.track_scroll {
+            self.track_scroll = top;
+        } else if height > 0.0 && bottom > self.track_scroll + height {
+            self.track_scroll = bottom - height;
+        }
     }
 
     pub(crate) fn on_timeline_click(
@@ -254,7 +353,8 @@ impl Workspace {
             return;
         }
 
-        let lane = f32::from(y - theme::STRIP_HEIGHT) / f32::from(theme::TRACK_ROW_HEIGHT);
+        let lane = (f32::from(y - theme::STRIP_HEIGHT) + self.track_scroll)
+            / f32::from(theme::TRACK_ROW_HEIGHT);
         if lane >= 0.0 {
             self.select_track(lane as usize, cx);
         }
@@ -356,12 +456,19 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
         window.paint_quad(fill(bounds, t.canvas));
 
+        // Only the rows on screen are painted: lanes, then their clips.
+        let rows = visible_rows(
+            scene.track_scroll,
+            f32::from(height - ruler),
+            scene.project.tracks.len(),
+        );
+        let lane_top = |index: usize| {
+            origin.y + ruler + px(index as f32 * f32::from(row) - scene.track_scroll)
+        };
+
         // Lanes.
-        for index in 0..scene.project.tracks.len() {
-            let top = origin.y + ruler + row * index as f32;
-            if top > origin.y + height {
-                break;
-            }
+        for index in rows.clone() {
+            let top = lane_top(index);
             let lane = Bounds::new(point(origin.x, top), size(bounds.size.width, row));
             let shade = if scene.selected == Some(index) {
                 widgets::mix_over(t.canvas, t.accent, 0.07)
@@ -427,8 +534,8 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
         }
 
         // Clips.
-        for (index, track) in scene.project.tracks.iter().enumerate() {
-            let top = origin.y + ruler + row * index as f32;
+        for (track, index) in scene.project.tracks[rows.clone()].iter().zip(rows) {
+            let top = lane_top(index);
             for clip in &track.clips {
                 let x0 = timeline.tick_to_x(clip.start_tick() as f64);
                 let x1 = timeline.tick_to_x(clip.end_tick() as f64);
@@ -564,10 +671,16 @@ fn paint_clip(
     let note_color = widgets::mix_over(color, t.text, 0.35);
 
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
-        for note in notes {
+        let visible = window.content_mask().bounds;
+        for note in notes.iter() {
             let y = (f32::from(high - note.pitch) / span) * (body_height - note_height).max(0.0);
             let x = note.start_tick as f32 * x_scale;
             let w = (note.duration_ticks as f32 * x_scale - 1.0).max(1.0);
+            // Notes outside the visible part of a long clip cost a primitive each otherwise.
+            let left = bounds.origin.x + px(x);
+            if left > visible.right() || left + px(w) < visible.left() {
+                continue;
+            }
             window.paint_quad(quad(
                 Bounds::new(
                     point(bounds.origin.x + px(x), body_top + px(y)),
@@ -587,5 +700,36 @@ fn with_alpha(color: Rgba, alpha: f32) -> Rgba {
     Rgba {
         a: color.a * alpha,
         ..color
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::visible_rows;
+    use crate::theme;
+
+    const ROW: f32 = 56.0;
+
+    #[test]
+    fn row_height_matches_the_theme() {
+        assert_eq!(f32::from(theme::TRACK_ROW_HEIGHT), ROW);
+    }
+
+    #[test]
+    fn only_rows_in_view_are_visible() {
+        // 200 tracks, 560 px of lanes: ten rows, from the top.
+        assert_eq!(visible_rows(0.0, 560.0, 200), 0..10);
+        // Scrolled by half a row: the first and an eleventh are partly visible.
+        assert_eq!(visible_rows(ROW / 2.0, 560.0, 200), 0..11);
+        assert_eq!(visible_rows(ROW * 50.0, 560.0, 200), 50..60);
+    }
+
+    #[test]
+    fn visible_rows_stay_in_bounds() {
+        assert_eq!(visible_rows(0.0, 560.0, 3), 0..3);
+        assert_eq!(visible_rows(ROW * 500.0, 560.0, 3), 3..3);
+        assert_eq!(visible_rows(-20.0, 560.0, 3), 0..3);
+        assert_eq!(visible_rows(0.0, 0.0, 3), 0..0);
+        assert_eq!(visible_rows(0.0, 560.0, 0), 0..0);
     }
 }
