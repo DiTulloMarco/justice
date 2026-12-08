@@ -59,11 +59,16 @@ impl Workspace {
                     .px(theme::PADDING)
                     .border_b_1()
                     .border_color(t.border)
-                    .text_size(px(10.0))
+                    .text_size(px(11.0))
                     .text_color(t.text_muted)
-                    .child("ARRANGEMENT")
-                    .child(div().font_family(theme::mono_font()).child(format!(
-                        "grid {}",
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.text)
+                            .child("Arrangement"),
+                    )
+                    .child(div().child(format!(
+                        "Grid {}",
                         format::grid_step(
                             self.timeline.grid_step(
                                 self.ticks_per_beat(),
@@ -210,67 +215,70 @@ fn track_header(
     chips: Div,
 ) -> gpui::Stateful<Div> {
     let kind = match track.kind {
-        TrackKind::Instrument => "MIDI",
+        TrackKind::Instrument => "Instrument",
         TrackKind::Audio => "Audio",
         TrackKind::Bus => "Bus",
     };
+    let color = t.clip_color(index);
+    let dimmed = track.mute;
 
     div()
         .id(("track-header", index))
         .flex()
         .flex_none()
         .items_center()
-        .gap(theme::GAP)
+        .gap(px(10.0))
         .h(theme::TRACK_ROW_HEIGHT)
+        .pl(px(8.0))
         .pr(theme::PADDING)
         .border_b_1()
         .border_color(t.border)
-        .bg(if selected { t.elevated } else { t.panel })
+        .bg(if selected {
+            widgets::mix_over(t.panel, t.accent, 0.08)
+        } else {
+            t.panel
+        })
         .hover(|style| style.bg(t.elevated))
         .cursor_pointer()
-        .child(div().w(px(4.0)).h_full().bg(t.clip_color(index)))
+        // Track colour as a rounded tab, brighter when selected.
+        .child(
+            div()
+                .flex_none()
+                .w(px(4.0))
+                .h(px(36.0))
+                .rounded(px(2.0))
+                .bg(if dimmed {
+                    widgets::mix_over(t.panel, color, 0.35)
+                } else {
+                    color
+                }),
+        )
         .child(
             div()
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_w(px(0.0))
-                .gap(px(2.0))
+                .gap(px(3.0))
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(if dimmed { t.text_muted } else { t.text })
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .child(SharedString::from(track.name.clone())),
+                )
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(6.0))
-                        .child(
-                            div()
-                                .text_size(px(10.0))
-                                .font_family(theme::mono_font())
-                                .text_color(t.text_muted)
-                                .child(format!("{:02}", index + 1)),
-                        )
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(if selected {
-                                    FontWeight::SEMIBOLD
-                                } else {
-                                    FontWeight::NORMAL
-                                })
-                                .text_color(t.text)
-                                .overflow_hidden()
-                                .child(SharedString::from(track.name.clone())),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(10.0))
-                        .font_family(theme::mono_font())
+                        .text_size(px(11.0))
                         .text_color(t.text_muted)
-                        .child(format!(
-                            "{kind} · {} · {}",
-                            format::decibels(track.volume_db),
-                            format::pan(track.pan)
-                        )),
+                        .child(kind)
+                        .child(div().size(px(3.0)).rounded(px(2.0)).bg(t.text_disabled))
+                        .child(format::decibels(track.volume_db)),
                 ),
         )
         .child(chips)
@@ -327,12 +335,14 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                     point(origin.x + start, origin.y + ruler),
                     size(bounds.size.width - start, height - ruler),
                 ),
-                Rgba {
-                    r: 0.0,
-                    g: 0.0,
-                    b: 0.0,
-                    a: 0.12,
-                },
+                with_alpha(
+                    t.text,
+                    if t.mode == theme::Mode::Light {
+                        0.06
+                    } else {
+                        0.03
+                    },
+                ),
             ));
         }
 
@@ -375,8 +385,8 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                     clip,
                     index,
                     Bounds::from_corners(
-                        point(origin.x + px(x0 + 1.0), top + px(3.0)),
-                        point(origin.x + px(x1 - 1.0), top + row - px(4.0)),
+                        point(origin.x + px(x0 + 1.0), top + px(4.0)),
+                        point(origin.x + px(x1 - 1.0), top + row - px(5.0)),
                     ),
                     scene.selected == Some(index),
                 );
@@ -457,26 +467,24 @@ fn paint_clip(
     }
     let color = t.clip_color(index);
     let ink = t.on_clip(index);
-    let title_height = px(14.0);
+    let title_height = px(15.0);
+    let radius = px(4.0);
 
+    // Body: the clip colour deepened towards the canvas, so notes in full colour stand out.
     window.paint_quad(quad(
         bounds,
-        theme::RADIUS,
-        widgets::mix_over(color, t.canvas, 0.35),
+        radius,
+        widgets::mix_over(t.canvas, color, 0.38),
         px(1.0),
-        if selected {
-            color
-        } else {
-            with_alpha(color, 0.6)
-        },
+        if selected { t.text } else { color },
         gpui::BorderStyle::default(),
     ));
     let title = Bounds::new(bounds.origin, size(bounds.size.width, title_height));
     window.paint_quad(quad(
         title,
         gpui::Corners {
-            top_left: theme::RADIUS,
-            top_right: theme::RADIUS,
+            top_left: radius,
+            top_right: radius,
             bottom_left: px(0.0),
             bottom_right: px(0.0),
         },
@@ -492,9 +500,9 @@ fn paint_clip(
             cx,
             clip.name(),
             font,
-            px(10.0),
+            px(11.0),
             ink,
-            point(bounds.origin.x + px(4.0), bounds.origin.y + px(1.0)),
+            point(bounds.origin.x + px(6.0), bounds.origin.y + px(1.0)),
         );
     });
 
@@ -507,23 +515,27 @@ fn paint_clip(
         (lo.min(note.pitch), hi.max(note.pitch))
     });
     let span = f32::from(high - low) + 1.0;
-    let body_top = bounds.origin.y + title_height + px(3.0);
-    let body_height = f32::from(bounds.size.height - title_height) - 6.0;
-    let note_height = (body_height / span).clamp(2.0, 5.0);
+    let body_top = bounds.origin.y + title_height + px(4.0);
+    let body_height = f32::from(bounds.size.height - title_height) - 8.0;
+    let note_height = (body_height / span).clamp(2.0, 4.0);
     let x_scale = f32::from(bounds.size.width) / clip.length_ticks() as f32;
-    let note_color = with_alpha(color, 0.95);
+    let note_color = widgets::mix_over(color, t.text, 0.35);
 
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
         for note in notes {
-            let y = (f32::from(high - note.pitch) / span) * (body_height - note_height);
+            let y = (f32::from(high - note.pitch) / span) * (body_height - note_height).max(0.0);
             let x = note.start_tick as f32 * x_scale;
             let w = (note.duration_ticks as f32 * x_scale - 1.0).max(1.0);
-            window.paint_quad(fill(
+            window.paint_quad(quad(
                 Bounds::new(
                     point(bounds.origin.x + px(x), body_top + px(y)),
                     size(px(w), px(note_height)),
                 ),
+                px(1.0),
                 note_color,
+                px(0.0),
+                gpui::transparent_black(),
+                gpui::BorderStyle::default(),
             ));
         }
     });

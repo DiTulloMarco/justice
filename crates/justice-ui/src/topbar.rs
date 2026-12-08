@@ -115,67 +115,107 @@ impl Workspace {
         let signature = self.project.time_signature;
         let tick = position.max(0.0) as u64;
         let (time, caption) = match self.time_format {
-            TimeFormat::Bars => (
-                format::bar_beat_sixteenth(tick, signature),
-                "BAR · BEAT · 16TH",
-            ),
+            TimeFormat::Bars => (format::bar_beat_sixteenth(tick, signature), "bars"),
             TimeFormat::Clock => (
                 format::clock(position.max(0.0) / self.ticks_per_second()),
-                "MIN : SEC",
+                "time",
             ),
         };
 
+        let divider = || div().w(px(1.0)).h(px(18.0)).bg(t.border);
+        let unit = |text: &'static str| {
+            div()
+                .text_size(px(10.0))
+                .text_color(t.text_muted)
+                .child(text)
+        };
+        let transport_button = |id: &'static str, glyph: Icon, active: bool| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(28.0))
+                .rounded(px(4.0))
+                .bg(if active {
+                    widgets::mix_over(t.canvas, t.accent, 0.22)
+                } else {
+                    t.canvas
+                })
+                .hover(|style| style.bg(t.control))
+                .cursor_pointer()
+                .child(crate::icons::icon(
+                    glyph,
+                    14.0,
+                    if active { t.accent } else { t.text_muted },
+                ))
+        };
+
+        // One display unit, like a hardware transport: buttons, tempo, metre and position.
         div()
             .flex()
             .items_center()
-            .gap(px(6.0))
-            .child(
-                widgets::tool_button("stop", t, "\u{25a0}", t.text, false).on_click(cx.listener(
-                    |this, _, window, cx| {
-                        let command = if this.transport.is_playing() {
-                            Command::PlayStop
-                        } else {
-                            Command::ReturnToStart
-                        };
-                        this.run_command(command, window, cx);
-                    },
-                )),
-            )
-            .child(
-                widgets::tool_button("play", t, "\u{25b6}", t.accent, playing).on_click(
-                    cx.listener(|this, _, window, cx| {
-                        this.run_command(Command::PlayStop, window, cx);
-                    }),
-                ),
-            )
-            .child(div().w(px(1.0)).h(px(24.0)).mx(px(6.0)).bg(t.border))
-            .child(
-                self.value_field(
-                    t,
-                    Field::Tempo,
-                    format!("{:.2}", self.project.tempo.bpm()),
-                    cx,
-                )
-                .w(px(74.0)),
-            )
+            .gap(px(10.0))
+            .h(px(34.0))
+            .pl(px(3.0))
+            .pr(px(3.0))
+            .rounded(px(6.0))
+            .bg(t.canvas)
+            .border_1()
+            .border_color(t.border)
             .child(
                 div()
-                    .text_size(px(9.0))
-                    .text_color(t.text_muted)
-                    .child("BPM"),
+                    .flex()
+                    .gap(px(2.0))
+                    .child(
+                        transport_button("stop", Icon::Stop, false).on_click(cx.listener(
+                            |this, _, window, cx| {
+                                let command = if this.transport.is_playing() {
+                                    Command::PlayStop
+                                } else {
+                                    Command::ReturnToStart
+                                };
+                                this.run_command(command, window, cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        transport_button("play", Icon::Play, playing).on_click(cx.listener(
+                            |this, _, window, cx| {
+                                this.run_command(Command::PlayStop, window, cx);
+                            },
+                        )),
+                    ),
             )
+            .child(divider())
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(4.0))
+                    .child(
+                        self.value_field(
+                            t,
+                            Field::Tempo,
+                            format!("{:.2}", self.project.tempo.bpm()),
+                            cx,
+                        )
+                        .w(px(70.0)),
+                    )
+                    .child(unit("bpm")),
+            )
+            .child(divider())
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .ml(px(8.0))
                     .child(self.value_field(
                         t,
                         Field::Numerator,
                         signature.numerator().to_string(),
                         cx,
                     ))
-                    .child(div().text_color(t.text_muted).child("/"))
+                    .child(div().text_color(t.text_disabled).child("/"))
                     .child(self.value_field(
                         t,
                         Field::Denominator,
@@ -183,37 +223,30 @@ impl Workspace {
                         cx,
                     )),
             )
-            .child(div().w(px(1.0)).h(px(24.0)).mx(px(6.0)).bg(t.border))
+            .child(divider())
             .child(
                 div()
                     .id("time-display")
                     .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .w(px(124.0))
-                    .h(px(34.0))
-                    .rounded(theme::RADIUS)
-                    .bg(t.canvas)
-                    .border_1()
-                    .border_color(t.border)
+                    .items_baseline()
+                    .gap(px(6.0))
+                    .min_w(px(120.0))
+                    .h(px(28.0))
+                    .px(px(8.0))
+                    .pt(px(3.0))
+                    .rounded(px(4.0))
                     .cursor_pointer()
-                    .hover(|style| style.border_color(t.text_muted))
+                    .hover(|style| style.bg(t.panel))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.run_command(Command::ToggleTimeFormat, window, cx);
                     }))
+                    .child(unit(caption))
                     .child(
                         div()
-                            .text_size(px(15.0))
+                            .text_size(px(17.0))
                             .font_family(theme::mono_font())
-                            .text_color(if playing { t.text } else { t.text_muted })
+                            .text_color(if playing { t.accent } else { t.text })
                             .child(time),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(8.0))
-                            .text_color(t.text_disabled)
-                            .child(caption),
                     ),
             )
     }
@@ -264,12 +297,12 @@ impl Workspace {
             .min_w(px(26.0))
             .px(px(4.0))
             .rounded(theme::RADIUS)
-            .bg(if active { t.control } else { t.panel })
+            .bg(if active { t.control } else { t.canvas })
             .border_1()
-            .border_color(if active { t.accent } else { t.panel })
+            .border_color(if active { t.accent } else { t.canvas })
             .hover(|style| style.bg(t.control))
             .cursor(CursorStyle::ResizeUpDown)
-            .text_size(px(15.0))
+            .text_size(px(16.0))
             .font_family(theme::mono_font())
             .text_color(t.text)
             .on_mouse_down(

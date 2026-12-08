@@ -90,9 +90,10 @@ impl Workspace {
                     .pr(px(4.0))
                     .border_b_1()
                     .border_color(t.border)
-                    .text_size(px(10.0))
-                    .text_color(t.text_muted)
-                    .child("BROWSER")
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.text)
+                    .child("Browser")
                     .child(self.panel_controls(PanelId::Browser, t, cx)),
             )
             .child(self.panel_content(PanelId::Browser, t, cx))
@@ -725,15 +726,16 @@ fn strip_name(t: &Theme, name: impl Into<SharedString>, pan: String) -> Div {
         .px(px(4.0))
         .child(
             div()
-                .text_size(px(11.0))
+                .text_size(px(12.0))
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text)
+                .whitespace_nowrap()
                 .overflow_hidden()
                 .child(name.into()),
         )
         .child(
             div()
                 .text_size(px(10.0))
-                .font_family(theme::mono_font())
                 .text_color(t.text_muted)
                 .child(pan),
         )
@@ -746,7 +748,7 @@ fn strip_fader(t: &Theme, volume_db: f32) -> Div {
         .flex_1()
         .items_center()
         .gap(px(4.0))
-        .child(widgets::fader(t, volume_db, px(96.0)))
+        .child(widgets::fader(t, volume_db, px(92.0)))
         .child(
             div()
                 .text_size(px(10.0))
