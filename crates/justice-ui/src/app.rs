@@ -418,6 +418,17 @@ impl Workspace {
     pub fn new(project: Project, store: Option<ProjectStore>, cx: &mut Context<'_, Self>) -> Self {
         let selected_track = (!project.tracks.is_empty()).then_some(0);
         crate::topbar::start_cpu_monitor(cx);
+        // Regions get their new props as soon as the workspace changes, before the next frame
+        // is drawn. Props pushed during the workspace's own render arrive after the regions
+        // have been drawn from cache for that frame, and nothing asks for another frame until
+        // some unrelated event: an undo showed up seconds late (`docs/gpui.md` rule 2).
+        cx.observe_self(|this, cx| {
+            if this.regions.is_some() {
+                let position = this.transport.position(this.ticks_per_second());
+                this.sync_regions(position, cx);
+            }
+        })
+        .detach();
         Self {
             project: Arc::new(project),
             revision: 0,

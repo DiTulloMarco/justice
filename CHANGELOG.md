@@ -42,6 +42,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Floating panels jumped while dragged: the drag listened on the root element and missed every pointer move while the cursor was over the panel. Drags now use window-wide listeners.
 - Frame cost on large, high-refresh displays: about 8 ms to 3.5 ms of CPU and 6.3 ms to 4.7 ms of GPU per frame at 3440 × 1440.
 - Faceted knob arcs: value arcs are antialiased SVG again.
+- Changes made from the keyboard (undo, redo) could take seconds to appear: the regions were updated during the frame they had already been drawn from cache.
 
 ### Security
 

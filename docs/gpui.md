@@ -35,10 +35,11 @@ Before ADR-0016 the whole window was one view: about 350 elements and 8 ms per f
 
 ### 2. Regions get props, not access
 
-- A region's props are a `PartialEq` value. The workspace hands them over on each of its renders, and the region re-renders only when they differ.
+- A region's props are a `PartialEq` value. The workspace hands them over whenever it notifies (`observe_self` in `Workspace::new`), and the region re-renders only when they differ.
+- Hand props over before the frame, not only from the workspace's `render`. Props pushed during the render arrive after the regions were drawn from cache for that frame, and GPUI asks for no further frame until an unrelated event: a keyboard undo showed up seconds late.
 - The project travels as a `ProjectRef`, compared by revision. Never compare or clone the project data itself.
 - **A region never reads the workspace or any other entity in `render`.** GPUI tracks every entity read during a cached view's render and re-renders the view whenever one of them notifies. One read of the workspace undoes the cache.
-- Interaction goes back through `WorkspaceHandle::listener`, which updates the workspace. The workspace changes its state, renders, and hands new props to whatever needs them.
+- Interaction goes back through `WorkspaceHandle::listener`, which updates the workspace. The workspace changes its state, notifies, and hands new props to whatever needs them.
 
 ### 3. What changes every frame lives in the smallest possible view
 
