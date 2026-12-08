@@ -1,8 +1,7 @@
 //! The browser: what can be added to the project, and what the project contains.
 //!
-//! Categories follow Ableton's browser; items are dragged into the device chain or the
-//! arrangement once editing lands. Categories that have nothing yet say which milestone fills
-//! them instead of pretending to work.
+//! Categories follow Ableton's browser. Only what exists is listed: effect and plug-in
+//! categories appear when those devices do (M6, M8).
 
 use crate::{
     app::Workspace,
@@ -11,37 +10,15 @@ use crate::{
 use gpui::{Context, Div, FontWeight, SharedString, div, prelude::*, px};
 
 impl Workspace {
-    pub(crate) fn browser(&self, t: &Theme, cx: &Context<'_, Self>) -> Div {
+    pub(crate) fn browser_content(&self, t: &Theme, cx: &Context<'_, Self>) -> Div {
         div()
             .flex()
             .flex_col()
-            .flex_none()
-            .w(theme::BROWSER_WIDTH)
-            .bg(t.panel)
-            .border_r_1()
-            .border_color(t.border)
+            .flex_1()
+            .min_h(px(0.0))
             .overflow_hidden()
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .h(theme::STRIP_HEIGHT)
-                    .px(theme::PADDING)
-                    .border_b_1()
-                    .border_color(t.border)
-                    .text_size(px(10.0))
-                    .text_color(t.text_muted)
-                    .child("BROWSER"),
-            )
             .child(category(t, "Instruments"))
-            .child(item(t, "Subtractive", "built-in"))
-            .child(pending(t, "Drum Machine", "M1"))
-            .child(pending(t, "Sampler", "M1"))
-            .child(category(t, "Audio Effects"))
-            .child(pending(t, "EQ, Compressor, Delay, Reverb", "M6"))
-            .child(category(t, "Plug-ins"))
-            .child(pending(t, "CLAP (not scanned)", "M8"))
+            .child(item(t, "Subtractive", "synth"))
             .child(category(t, "Current Project"))
             .children(
                 self.project
@@ -111,23 +88,5 @@ fn item(t: &Theme, label: &'static str, badge: &'static str) -> Div {
                 .text_size(px(10.0))
                 .text_color(t.text_muted)
                 .child(badge),
-        )
-}
-
-fn pending(t: &Theme, label: &'static str, milestone: &'static str) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .h(px(22.0))
-        .px(theme::PADDING)
-        .text_size(px(12.0))
-        .text_color(t.text_disabled)
-        .child(label)
-        .child(
-            div()
-                .text_size(px(10.0))
-                .font_family(theme::mono_font())
-                .child(milestone),
         )
 }

@@ -1,30 +1,30 @@
-//! The GPUI application shell: window, workspace state, actions and the top and status bars.
-//!
-//! Layout (see `DESIGN.md`):
+//! The GPUI application shell: window, workspace state, commands and layout.
 //!
 //! ```text
-//! ┌──────────────────────── top bar: transport ─────────────────────────┐
-//! │ browser │ track headers │ arrangement timeline                      │
-//! ├─────────┴───────────────┴───────────────────────────────────────────┤
-//! │ dock: device chain | mixer                                          │
-//! ├─────────────────────────────── status ──────────────────────────────┤
+//! ┌──────────────────────────── top bar ────────────────────────────────┐
+//! │ browser │ track headers │ arrangement timeline   ┌──floating──┐     │
+//! │ (dock)  │               │                        │  panels    │     │
+//! ├─────────┴───────────────┴────────────────────────└────────────┘─────┤
+//! │ bottom dock: docked panels as tabs (devices, mixer)                 │
 //! ```
 //!
-//! The view state here (selection, zoom, scroll, playhead) is not part of the project and is
-//! not undoable. Project edits arrive with the command/undo model (ADR-0011).
+//! View state (selection, zoom, panels, playhead) is not undoable. Project changes go through
+//! [`Workspace::commit`] as [`Edit`]s recorded in the [`History`] (ADR-0011).
 
 use crate::{
-    format,
+    palette::{self, Command, Entry, Palette},
+    panels::{PanelId, Panels, Placement},
     theme::{self, Theme},
     timeline::Timeline,
-    widgets,
 };
 use gpui::{
-    App, Application, Bounds, Context, Div, FocusHandle, Focusable, FontWeight, KeyBinding, Pixels,
-    SharedString, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
+    App, Application, Bounds, Context, FocusHandle, Focusable, KeyBinding, Pixels, Point,
+    ScrollHandle, SharedString, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px,
+    size,
 };
-use justice_core::{Project, TICKS_PER_QUARTER};
-use std::{cell::Cell, rc::Rc, sync::Arc, time::Instant};
+use justice_core::{Coalesce, Edit, History, Project, TICKS_PER_QUARTER};
+use justice_project::ProjectStore;
+use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration, time::Instant};
 
 actions!(
     justice,
@@ -35,12 +35,14 @@ actions!(
         ContinuePlayback,
         /// Move the start marker to the beginning of the arrangement.
         ReturnToStart,
+        /// Open the command center.
+        OpenCommandCenter,
         /// Show or hide the browser.
         ToggleBrowser,
-        /// Switch the dock between the device chain and the mixer.
-        ToggleDockView,
-        /// Show or hide the dock.
-        ToggleDock,
+        /// Show or hide the device chain.
+        ToggleDevices,
+        /// Show or hide the mixer.
+        ToggleMixer,
         /// Zoom the arrangement in.
         ZoomIn,
         /// Zoom the arrangement out.
@@ -51,6 +53,12 @@ actions!(
         SelectPreviousTrack,
         /// Select the track below.
         SelectNextTrack,
+        /// Undo the last edit.
+        Undo,
+        /// Redo the last undone edit.
+        Redo,
+        /// Save the project.
+        Save,
         /// Quit Justice.
         Quit,
     ]
@@ -58,32 +66,85 @@ actions!(
 
 const CONTEXT: &str = "Workspace";
 
-/// Key bindings. Ableton conventions where they exist, FL Studio's where Ableton has none.
+/// Key bindings. Panel keys follow FL Studio (F6, F9, Alt+F8); the rest follow Ableton.
 fn key_bindings() -> Vec<KeyBinding> {
-    vec![
+    let mut bindings = vec![
         KeyBinding::new("space", TogglePlayback, Some(CONTEXT)),
         KeyBinding::new("shift-space", ContinuePlayback, Some(CONTEXT)),
         KeyBinding::new("home", ReturnToStart, Some(CONTEXT)),
+        KeyBinding::new("ctrl-k", OpenCommandCenter, Some(CONTEXT)),
+        KeyBinding::new("alt-f8", ToggleBrowser, Some(CONTEXT)),
         KeyBinding::new("ctrl-alt-b", ToggleBrowser, Some(CONTEXT)),
-        KeyBinding::new("shift-tab", ToggleDockView, Some(CONTEXT)),
-        KeyBinding::new("ctrl-alt-l", ToggleDock, Some(CONTEXT)),
+        KeyBinding::new("f6", ToggleDevices, Some(CONTEXT)),
+        KeyBinding::new("f9", ToggleMixer, Some(CONTEXT)),
         KeyBinding::new("ctrl-=", ZoomIn, Some(CONTEXT)),
         KeyBinding::new("ctrl-+", ZoomIn, Some(CONTEXT)),
         KeyBinding::new("ctrl--", ZoomOut, Some(CONTEXT)),
         KeyBinding::new("ctrl-0", ZoomToFit, Some(CONTEXT)),
         KeyBinding::new("up", SelectPreviousTrack, Some(CONTEXT)),
         KeyBinding::new("down", SelectNextTrack, Some(CONTEXT)),
+        KeyBinding::new("ctrl-z", Undo, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-z", Redo, Some(CONTEXT)),
+        KeyBinding::new("ctrl-y", Redo, Some(CONTEXT)),
+        KeyBinding::new("ctrl-s", Save, Some(CONTEXT)),
         KeyBinding::new("ctrl-q", Quit, None),
-    ]
+    ];
+    bindings.extend(palette::key_bindings());
+    bindings
 }
 
-/// What the bottom dock shows.
+/// What the time display shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DockView {
-    /// Ableton-style left-to-right device chain of the selected track.
-    Devices,
-    /// Channel strips for every track plus the master.
-    Mixer,
+pub enum TimeFormat {
+    /// `BAR.BEAT.SIXTEENTH`.
+    Bars,
+    /// `M:SS.mmm`.
+    Clock,
+}
+
+/// A value edited by dragging or scrolling in the top bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    /// Project tempo.
+    Tempo,
+    /// Beats per bar.
+    Numerator,
+    /// Beat note value.
+    Denominator,
+}
+
+/// What the pointer is dragging.
+#[derive(Clone, Copy, Debug)]
+pub enum Drag {
+    /// A value field: vertical travel changes the value, one undo step per drag.
+    Value {
+        /// The field.
+        field: Field,
+        /// Pointer y at the start.
+        start_y: Pixels,
+        /// Value at the start.
+        start: f64,
+        /// Whether an edit has been committed during this drag.
+        committed: bool,
+    },
+    /// Moving a floating panel by its title bar.
+    MovePanel {
+        /// The panel.
+        id: PanelId,
+        /// Pointer position at the start.
+        start_mouse: Point<Pixels>,
+        /// Panel origin at the start.
+        start_origin: Point<Pixels>,
+    },
+    /// Resizing a floating panel by its corner grip.
+    ResizePanel {
+        /// The panel.
+        id: PanelId,
+        /// Pointer position at the start.
+        start_mouse: Point<Pixels>,
+        /// Panel size at the start.
+        start_size: gpui::Size<Pixels>,
+    },
 }
 
 /// UI-side transport. Until the live engine exists (M3) playback is silent and the playhead is
@@ -149,12 +210,19 @@ impl Transport {
 /// The root view of the Justice window.
 pub struct Workspace {
     pub(crate) project: Arc<Project>,
+    pub(crate) store: Option<Arc<ProjectStore>>,
+    pub(crate) history: History,
     pub(crate) timeline: Timeline,
     pub(crate) transport: Transport,
     pub(crate) selected_track: Option<usize>,
-    pub(crate) browser_open: bool,
-    pub(crate) dock_open: bool,
-    pub(crate) dock: DockView,
+    pub(crate) panels: Panels,
+    pub(crate) time_format: TimeFormat,
+    pub(crate) drag: Option<Drag>,
+    pub(crate) last_wheel: Option<(Field, Instant)>,
+    /// Process CPU usage in percent of one core, sampled once a second.
+    pub(crate) cpu_percent: Option<f32>,
+    pub(crate) toast: Option<SharedString>,
+    toast_generation: u64,
     /// Bounds of the timeline canvas from the last paint, used for hit-testing.
     pub(crate) timeline_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Last pointer x while middle-dragging the timeline.
@@ -162,25 +230,38 @@ pub struct Workspace {
     /// While true, the arrangement re-fits whenever the view width changes.
     pub(crate) auto_fit: bool,
     fit_width: Option<f32>,
-    focus: FocusHandle,
+    pub(crate) palette: Option<Palette>,
+    pub(crate) palette_focus: FocusHandle,
+    pub(crate) palette_scroll: ScrollHandle,
+    pub(crate) focus: FocusHandle,
 }
 
 impl Workspace {
-    /// Creates the root view for a project.
-    pub fn new(project: Project, cx: &mut Context<'_, Self>) -> Self {
+    /// Creates the root view for a project, optionally backed by a project folder.
+    pub fn new(project: Project, store: Option<ProjectStore>, cx: &mut Context<'_, Self>) -> Self {
         let selected_track = (!project.tracks.is_empty()).then_some(0);
+        crate::topbar::start_cpu_monitor(cx);
         Self {
             project: Arc::new(project),
+            store: store.map(Arc::new),
+            history: History::default(),
             timeline: Timeline::new(32.0, TICKS_PER_QUARTER),
             transport: Transport::new(),
             selected_track,
-            browser_open: true,
-            dock_open: true,
-            dock: DockView::Devices,
+            panels: Panels::default(),
+            time_format: TimeFormat::Bars,
+            drag: None,
+            last_wheel: None,
+            cpu_percent: None,
+            toast: None,
+            toast_generation: 0,
             timeline_bounds: Rc::new(Cell::new(None)),
             pan_anchor: None,
             auto_fit: true,
             fit_width: None,
+            palette: None,
+            palette_focus: cx.focus_handle(),
+            palette_scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
         }
     }
@@ -215,14 +296,121 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Shows a short message over the workspace for a few seconds.
+    pub(crate) fn notify_user(
+        &mut self,
+        message: impl Into<SharedString>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.toast = Some(message.into());
+        self.toast_generation += 1;
+        let generation = self.toast_generation;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(3)).await;
+            this.update(cx, |this, cx| {
+                if this.toast_generation == generation {
+                    this.toast = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Applies an edit to the project and records it for undo.
+    pub(crate) fn commit(&mut self, edit: Edit, coalesce: Coalesce, cx: &mut Context<'_, Self>) {
+        let position = self.transport.position(self.ticks_per_second());
+        let result = self
+            .history
+            .commit(Arc::make_mut(&mut self.project), edit, coalesce);
+        self.after_project_change(position);
+        if let Err(error) = result {
+            self.notify_user(format!("Edit failed: {error}"), cx);
+        }
+        cx.notify();
+    }
+
+    /// Keeps the playhead where it was when the tempo changes under it.
+    fn after_project_change(&mut self, position: f64) {
+        if self.transport.is_playing() {
+            self.transport.play_from(position);
+        }
+        if self
+            .selected_track
+            .is_some_and(|index| index >= self.project.tracks.len())
+        {
+            self.selected_track = self.project.tracks.len().checked_sub(1);
+        }
+    }
+
+    fn undo(&mut self, cx: &mut Context<'_, Self>) {
+        let position = self.transport.position(self.ticks_per_second());
+        let result = self.history.undo(Arc::make_mut(&mut self.project));
+        self.after_project_change(position);
+        match result {
+            Ok(Some(label)) => self.notify_user(format!("Undo {label}"), cx),
+            Ok(None) => self.notify_user("Nothing to undo", cx),
+            Err(error) => self.notify_user(format!("Undo failed: {error}"), cx),
+        }
+    }
+
+    fn redo(&mut self, cx: &mut Context<'_, Self>) {
+        let position = self.transport.position(self.ticks_per_second());
+        let result = self.history.redo(Arc::make_mut(&mut self.project));
+        self.after_project_change(position);
+        match result {
+            Ok(Some(label)) => self.notify_user(format!("Redo {label}"), cx),
+            Ok(None) => self.notify_user("Nothing to redo", cx),
+            Err(error) => self.notify_user(format!("Redo failed: {error}"), cx),
+        }
+    }
+
+    fn save(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(store) = self.store.clone() else {
+            self.notify_user(
+                "This is the built-in demo. Create a project with `justice new` to save.",
+                cx,
+            );
+            return;
+        };
+        let project = (*self.project).clone();
+        self.history.mark_saved();
+        cx.notify();
+        let task = cx
+            .background_executor()
+            .spawn(async move { store.save(&project) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| match result {
+                Ok(()) => this.notify_user("Saved", cx),
+                Err(error) => {
+                    this.history.mark_unsaved();
+                    this.notify_user(format!("Save failed: {error}"), cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn toggle_playback(&mut self) {
+        let tps = self.ticks_per_second();
+        if self.transport.is_playing() {
+            self.transport.stop(tps);
+        } else {
+            self.transport.play_from(self.transport.marker_tick);
+        }
+    }
+
     fn zoom_to_fit(&mut self, width: f32) {
         let ticks = self.content_ticks() as f32;
         if width > 0.0 && ticks > 0.0 {
             let current = self.timeline.px_per_tick;
-            let anchor = 0.0;
             self.timeline.scroll_tick = 0.0;
             self.timeline
-                .zoom_at(width / ticks / current, anchor, TICKS_PER_QUARTER);
+                .zoom_at(width / ticks / current, 0.0, TICKS_PER_QUARTER);
             self.timeline.scroll_tick = 0.0;
         }
     }
@@ -233,272 +421,256 @@ impl Workspace {
             .map(|bounds| f32::from(bounds.size.width))
     }
 
-    fn toggle_playback(&mut self, _: &TogglePlayback, _: &mut Window, cx: &mut Context<'_, Self>) {
-        let tps = self.ticks_per_second();
-        if self.transport.is_playing() {
-            self.transport.stop(tps);
-        } else {
-            self.transport.play_from(self.transport.marker_tick);
-        }
-        cx.notify();
-    }
-
-    fn continue_playback(
+    /// Runs a command from a key binding, a button or the command center.
+    pub(crate) fn run_command(
         &mut self,
-        _: &ContinuePlayback,
-        _: &mut Window,
+        command: Command,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        if !self.transport.is_playing() {
-            self.transport.play_from(self.transport.stopped_tick);
-            cx.notify();
+        match command {
+            Command::Save => self.save(cx),
+            Command::Quit => cx.quit(),
+            Command::Undo => self.undo(cx),
+            Command::Redo => self.redo(cx),
+            Command::PlayStop => self.toggle_playback(),
+            Command::Continue => {
+                if !self.transport.is_playing() {
+                    self.transport.play_from(self.transport.stopped_tick);
+                }
+            }
+            Command::ReturnToStart => {
+                self.transport.locate(0.0);
+                self.timeline.scroll_tick = 0.0;
+            }
+            Command::TogglePanel(id) => self.panels.toggle(id),
+            Command::TogglePlacement(id) => self.panels.toggle_placement(id),
+            Command::ZoomIn | Command::ZoomOut => {
+                let factor = if command == Command::ZoomIn {
+                    1.5
+                } else {
+                    1.0 / 1.5
+                };
+                let anchor = self.timeline_width().unwrap_or(0.0) / 2.0;
+                self.auto_fit = false;
+                self.timeline.zoom_at(factor, anchor, TICKS_PER_QUARTER);
+            }
+            Command::ZoomToFit => {
+                self.auto_fit = true;
+                self.fit_width = None;
+            }
+            Command::ToggleTimeFormat => {
+                self.time_format = match self.time_format {
+                    TimeFormat::Bars => TimeFormat::Clock,
+                    TimeFormat::Clock => TimeFormat::Bars,
+                };
+            }
         }
-    }
-
-    fn return_to_start(&mut self, _: &ReturnToStart, _: &mut Window, cx: &mut Context<'_, Self>) {
-        self.transport.locate(0.0);
-        self.timeline.scroll_tick = 0.0;
+        // Keep keyboard focus on the workspace unless a command opened something else.
+        if self.palette.is_none() && !self.focus.is_focused(window) {
+            window.focus(&self.focus);
+        }
         cx.notify();
     }
 
-    fn toggle_browser(&mut self, _: &ToggleBrowser, _: &mut Window, cx: &mut Context<'_, Self>) {
-        self.browser_open = !self.browser_open;
-        cx.notify();
-    }
-
-    fn toggle_dock_view(&mut self, _: &ToggleDockView, _: &mut Window, cx: &mut Context<'_, Self>) {
-        self.dock_open = true;
-        self.dock = match self.dock {
-            DockView::Devices => DockView::Mixer,
-            DockView::Mixer => DockView::Devices,
+    /// Every command, grouped, as the command center lists them.
+    pub(crate) fn command_entries(&self) -> Vec<Entry> {
+        let entry = |group, label: SharedString, command, shortcut, enabled| Entry {
+            command,
+            group,
+            label,
+            shortcut,
+            enabled,
         };
-        cx.notify();
+        let mut entries = vec![
+            entry(
+                "Project",
+                "Save".into(),
+                Command::Save,
+                Some("Ctrl+S"),
+                self.store.is_some(),
+            ),
+            entry(
+                "Project",
+                "Quit".into(),
+                Command::Quit,
+                Some("Ctrl+Q"),
+                true,
+            ),
+            entry(
+                "Edit",
+                self.history
+                    .undo_label()
+                    .map_or("Undo".into(), |label| format!("Undo {label}").into()),
+                Command::Undo,
+                Some("Ctrl+Z"),
+                self.history.undo_label().is_some(),
+            ),
+            entry(
+                "Edit",
+                self.history
+                    .redo_label()
+                    .map_or("Redo".into(), |label| format!("Redo {label}").into()),
+                Command::Redo,
+                Some("Ctrl+Shift+Z"),
+                self.history.redo_label().is_some(),
+            ),
+            entry(
+                "Transport",
+                if self.transport.is_playing() {
+                    "Stop".into()
+                } else {
+                    "Play".into()
+                },
+                Command::PlayStop,
+                Some("Space"),
+                true,
+            ),
+            entry(
+                "Transport",
+                "Continue from Stop Position".into(),
+                Command::Continue,
+                Some("Shift+Space"),
+                !self.transport.is_playing(),
+            ),
+            entry(
+                "Transport",
+                "Return to Start".into(),
+                Command::ReturnToStart,
+                Some("Home"),
+                true,
+            ),
+        ];
+
+        for id in PanelId::ALL {
+            let visible = self.panels.is_visible(id);
+            let shortcut = match id {
+                PanelId::Browser => "Alt+F8",
+                PanelId::Devices => "F6",
+                PanelId::Mixer => "F9",
+            };
+            entries.push(entry(
+                "Panels",
+                format!("{} {}", if visible { "Hide" } else { "Show" }, id.title()).into(),
+                Command::TogglePanel(id),
+                Some(shortcut),
+                true,
+            ));
+            let floating = self.panels.get(id).placement == Placement::Floating;
+            entries.push(entry(
+                "Panels",
+                format!("{} {}", if floating { "Dock" } else { "Float" }, id.title()).into(),
+                Command::TogglePlacement(id),
+                None,
+                true,
+            ));
+        }
+
+        entries.extend([
+            entry(
+                "View",
+                "Zoom In".into(),
+                Command::ZoomIn,
+                Some("Ctrl+="),
+                true,
+            ),
+            entry(
+                "View",
+                "Zoom Out".into(),
+                Command::ZoomOut,
+                Some("Ctrl+-"),
+                true,
+            ),
+            entry(
+                "View",
+                "Zoom to Fit".into(),
+                Command::ZoomToFit,
+                Some("Ctrl+0"),
+                true,
+            ),
+            entry(
+                "View",
+                match self.time_format {
+                    TimeFormat::Bars => "Show Time as Minutes and Seconds".into(),
+                    TimeFormat::Clock => "Show Time as Bars and Beats".into(),
+                },
+                Command::ToggleTimeFormat,
+                None,
+                true,
+            ),
+        ]);
+        entries
     }
 
-    fn toggle_dock(&mut self, _: &ToggleDock, _: &mut Window, cx: &mut Context<'_, Self>) {
-        self.dock_open = !self.dock_open;
-        cx.notify();
-    }
-
-    fn zoom_in(&mut self, _: &ZoomIn, _: &mut Window, cx: &mut Context<'_, Self>) {
-        let anchor = self.timeline_width().unwrap_or(0.0) / 2.0;
-        self.auto_fit = false;
-        self.timeline.zoom_at(1.5, anchor, TICKS_PER_QUARTER);
-        cx.notify();
-    }
-
-    fn zoom_out(&mut self, _: &ZoomOut, _: &mut Window, cx: &mut Context<'_, Self>) {
-        let anchor = self.timeline_width().unwrap_or(0.0) / 2.0;
-        self.auto_fit = false;
-        self.timeline.zoom_at(1.0 / 1.5, anchor, TICKS_PER_QUARTER);
-        cx.notify();
-    }
-
-    fn zoom_fit(&mut self, _: &ZoomToFit, _: &mut Window, cx: &mut Context<'_, Self>) {
-        self.auto_fit = true;
-        self.fit_width = None;
-        cx.notify();
-    }
-
-    fn select_previous(
+    fn on_mouse_move(
         &mut self,
-        _: &SelectPreviousTrack,
-        _: &mut Window,
+        event: &gpui::MouseMoveEvent,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let index = self
-            .selected_track
-            .map_or(0, |index| index.saturating_sub(1));
-        self.select_track(index, cx);
+        let Some(drag) = self.drag else { return };
+        if event.pressed_button != Some(gpui::MouseButton::Left) {
+            self.drag = None;
+            return;
+        }
+        match drag {
+            Drag::Value { .. } => self.drag_value(event, cx),
+            Drag::MovePanel {
+                id,
+                start_mouse,
+                start_origin,
+            } => {
+                let area = self.floating_area(window);
+                self.panels
+                    .move_to(id, start_origin + (event.position - start_mouse), area);
+                cx.notify();
+            }
+            Drag::ResizePanel {
+                id,
+                start_mouse,
+                start_size,
+            } => {
+                let delta = event.position - start_mouse;
+                let area = self.floating_area(window);
+                self.panels.resize_to(
+                    id,
+                    size(start_size.width + delta.x, start_size.height + delta.y),
+                    area,
+                );
+                cx.notify();
+            }
+        }
     }
 
-    fn select_next(&mut self, _: &SelectNextTrack, _: &mut Window, cx: &mut Context<'_, Self>) {
-        let last = self.project.tracks.len().saturating_sub(1);
-        let index = self.selected_track.map_or(0, |index| (index + 1).min(last));
-        self.select_track(index, cx);
+    /// Size of the area floating panels live in: everything below the top bar.
+    pub(crate) fn floating_area(&self, window: &Window) -> gpui::Size<Pixels> {
+        let viewport = window.viewport_size();
+        size(viewport.width, viewport.height - theme::TOP_BAR_HEIGHT)
     }
 
-    fn top_bar(&self, t: &Theme, position: f64, cx: &Context<'_, Self>) -> Div {
-        let project = &self.project;
-        let playing = self.transport.is_playing();
-        let tick = position.max(0.0) as u64;
-        let seconds = position.max(0.0) / self.ticks_per_second();
-
-        let left = div()
-            .flex()
-            .items_center()
-            .gap(theme::GAP)
-            .w(theme::BROWSER_WIDTH)
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(t.record)
-                    .child("JUSTICE"),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(t.text_muted)
-                    .overflow_hidden()
-                    .child(SharedString::from(project.name.clone())),
-            );
-
-        let transport = div()
-            .flex()
-            .items_center()
-            .gap(px(4.0))
-            .child(
-                widgets::tool_button("stop", t, "■", t.text, false).on_click(cx.listener(
-                    |this, _, window, cx| {
-                        if this.transport.is_playing() {
-                            this.toggle_playback(&TogglePlayback, window, cx);
-                        } else {
-                            this.return_to_start(&ReturnToStart, window, cx);
-                        }
-                    },
-                )),
-            )
-            .child(
-                widgets::tool_button("play", t, "▶", t.accent, playing).on_click(cx.listener(
-                    |this, _, window, cx| this.toggle_playback(&TogglePlayback, window, cx),
-                )),
-            )
-            .child(widgets::disabled_button(t, "●"))
-            .child(widgets::disabled_button(t, "LOOP"));
-
-        let readouts = div()
-            .flex()
-            .items_center()
-            .gap(px(16.0))
-            .child(widgets::readout(
-                t,
-                "TEMPO",
-                format!("{:.2}", project.tempo.bpm()),
-            ))
-            .child(widgets::readout(
-                t,
-                "SIG",
-                format!(
-                    "{}/{}",
-                    project.time_signature.numerator(),
-                    project.time_signature.denominator()
+    fn toast_view(&self, t: &Theme) -> Option<gpui::Div> {
+        let message = self.toast.clone()?;
+        Some(
+            div()
+                .absolute()
+                .bottom(px(16.0))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .px(px(14.0))
+                        .py(px(6.0))
+                        .rounded(px(4.0))
+                        .bg(t.control)
+                        .border_1()
+                        .border_color(t.border)
+                        .text_size(px(12.0))
+                        .text_color(t.text)
+                        .child(message),
                 ),
-            ))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .w(px(96.0))
-                    .px(px(8.0))
-                    .py(px(2.0))
-                    .rounded(theme::RADIUS)
-                    .bg(t.canvas)
-                    .border_1()
-                    .border_color(t.border)
-                    .child(
-                        div()
-                            .text_size(px(15.0))
-                            .font_family(theme::mono_font())
-                            .text_color(if playing { t.text } else { t.text_muted })
-                            .child(format::bar_beat_sixteenth(tick, project.time_signature)),
-                    ),
-            )
-            .child(widgets::readout(t, "TIME", format::clock(seconds)));
-
-        let right = div()
-            .flex()
-            .items_center()
-            .justify_end()
-            .gap(theme::GAP)
-            .w(theme::BROWSER_WIDTH)
-            .child(
-                div()
-                    .px(px(6.0))
-                    .py(px(2.0))
-                    .rounded(px(2.0))
-                    .border_1()
-                    .border_color(t.border)
-                    .text_xs()
-                    .font_family(theme::mono_font())
-                    .text_color(t.text_muted)
-                    .child(format!(
-                        "{} · no device",
-                        format::sample_rate(project.sample_rate.get())
-                    )),
-            )
-            .child(widgets::readout(t, "CPU", "--"));
-
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_between()
-            .h(theme::TOP_BAR_HEIGHT)
-            .px(theme::PADDING)
-            .bg(t.panel)
-            .border_b_1()
-            .border_color(t.border)
-            .child(left)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(20.0))
-                    .child(transport)
-                    .child(readouts),
-            )
-            .child(right)
-    }
-
-    fn status_bar(&self, t: &Theme) -> Div {
-        let grid = self
-            .timeline
-            .grid_step(self.ticks_per_beat(), self.ticks_per_bar(), 12.0);
-        let state = if self.transport.is_playing() {
-            "Playing (silent until M3)"
-        } else {
-            "Stopped"
-        };
-
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_between()
-            .gap(theme::GAP)
-            .h(theme::STATUS_BAR_HEIGHT)
-            .px(theme::PADDING)
-            .bg(t.panel)
-            .border_t_1()
-            .border_color(t.border)
-            .text_xs()
-            .text_color(t.text_muted)
-            .child(div().flex_none().child(state))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_color(t.text_disabled)
-                    .child(
-                        "Space play · Shift+Space continue · Ctrl+Scroll zoom · Ctrl+0 fit · \
-                         Shift+Tab devices/mixer · Ctrl+Alt+B browser",
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .gap(px(12.0))
-                    .child(div().font_family(theme::mono_font()).child(format!(
-                        "grid {}",
-                        format::grid_step(grid, self.ticks_per_bar())
-                    )))
-                    .child(t.label()),
-            )
+        )
     }
 }
 
@@ -506,6 +678,14 @@ impl Focusable for Workspace {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
     }
+}
+
+macro_rules! on_command {
+    ($action:ty, $command:expr) => {
+        |this: &mut Workspace, _: &$action, window: &mut Window, cx: &mut Context<'_, Workspace>| {
+            this.run_command($command, window, cx)
+        }
+    };
 }
 
 impl Render for Workspace {
@@ -534,20 +714,53 @@ impl Render for Workspace {
             window.request_animation_frame();
         }
 
+        let browser = self.panels.get(PanelId::Browser);
+        let browser_docked = browser.open && browser.placement == Placement::Docked;
+
         div()
             .key_context(CONTEXT)
             .track_focus(&self.focus)
-            .on_action(cx.listener(Self::toggle_playback))
-            .on_action(cx.listener(Self::continue_playback))
-            .on_action(cx.listener(Self::return_to_start))
-            .on_action(cx.listener(Self::toggle_browser))
-            .on_action(cx.listener(Self::toggle_dock_view))
-            .on_action(cx.listener(Self::toggle_dock))
-            .on_action(cx.listener(Self::zoom_in))
-            .on_action(cx.listener(Self::zoom_out))
-            .on_action(cx.listener(Self::zoom_fit))
-            .on_action(cx.listener(Self::select_previous))
-            .on_action(cx.listener(Self::select_next))
+            .on_action(cx.listener(on_command!(TogglePlayback, Command::PlayStop)))
+            .on_action(cx.listener(on_command!(ContinuePlayback, Command::Continue)))
+            .on_action(cx.listener(on_command!(ReturnToStart, Command::ReturnToStart)))
+            .on_action(cx.listener(on_command!(
+                ToggleBrowser,
+                Command::TogglePanel(PanelId::Browser)
+            )))
+            .on_action(cx.listener(on_command!(
+                ToggleDevices,
+                Command::TogglePanel(PanelId::Devices)
+            )))
+            .on_action(cx.listener(on_command!(
+                ToggleMixer,
+                Command::TogglePanel(PanelId::Mixer)
+            )))
+            .on_action(cx.listener(on_command!(ZoomIn, Command::ZoomIn)))
+            .on_action(cx.listener(on_command!(ZoomOut, Command::ZoomOut)))
+            .on_action(cx.listener(on_command!(ZoomToFit, Command::ZoomToFit)))
+            .on_action(cx.listener(on_command!(Undo, Command::Undo)))
+            .on_action(cx.listener(on_command!(Redo, Command::Redo)))
+            .on_action(cx.listener(on_command!(Save, Command::Save)))
+            .on_action(cx.listener(|this, _: &OpenCommandCenter, window, cx| {
+                this.open_palette(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SelectPreviousTrack, _, cx| {
+                let index = this
+                    .selected_track
+                    .map_or(0, |index| index.saturating_sub(1));
+                this.select_track(index, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SelectNextTrack, _, cx| {
+                let last = this.project.tracks.len().saturating_sub(1);
+                let index = this.selected_track.map_or(0, |index| (index + 1).min(last));
+                this.select_track(index, cx);
+            }))
+            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_mouse_up(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, _| this.drag = None),
+            )
+            .relative()
             .flex()
             .flex_col()
             .size_full()
@@ -557,19 +770,29 @@ impl Render for Workspace {
             .child(self.top_bar(t, position, cx))
             .child(
                 div()
+                    .relative()
                     .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h(px(0.0))
-                    .when(self.browser_open, |row| row.child(self.browser(t, cx)))
-                    .child(self.arrangement(t, position, cx)),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .when(browser_docked, |row| row.child(self.docked_browser(t, cx)))
+                            .child(self.arrangement(t, position, cx)),
+                    )
+                    .children(self.bottom_dock(t, cx))
+                    .children(self.floating_panels(t, cx))
+                    .children(self.toast_view(t)),
             )
-            .when(self.dock_open, |column| column.child(self.dock(t, cx)))
-            .child(self.status_bar(t))
+            .children(self.command_center(t, cx))
     }
 }
 
-/// Opens the Justice window for the given project.
-pub fn run(project: Project) {
+/// Opens the Justice window for a project, optionally backed by a project folder for saving.
+pub fn run(project: Project, store: Option<ProjectStore>) {
     Application::new().run(move |cx: &mut App| {
         theme::init(cx);
         cx.bind_keys(key_bindings());
@@ -589,7 +812,7 @@ pub fn run(project: Project) {
                     app_id: Some("justice".to_owned()),
                     ..Default::default()
                 },
-                |_, cx| cx.new(|cx| Workspace::new(project, cx)),
+                |_, cx| cx.new(|cx| Workspace::new(project, store, cx)),
             )
             .expect("failed to open the Justice window");
 

@@ -192,19 +192,22 @@ fn info_project(path: PathBuf) -> Result<()> {
 }
 
 fn ui(project: Option<PathBuf>) -> Result<()> {
-    let project = match project {
+    let (project, store) = match project {
         Some(path) => {
-            let (_, project) = ProjectStore::open(&path)
+            let (store, project) = ProjectStore::open(&path)
                 .with_context(|| format!("could not open project at {}", path.display()))?;
-            project
+            (project, Some(store))
         }
-        None => demo_project(
-            "Justice Demo",
-            SampleRate::new(48_000).expect("valid sample rate"),
-            Tempo::new(124.0).expect("valid tempo"),
+        None => (
+            demo_project(
+                "Justice Demo",
+                SampleRate::new(48_000).expect("valid sample rate"),
+                Tempo::new(124.0).expect("valid tempo"),
+            ),
+            None,
         ),
     };
 
-    justice_ui::run(project);
+    justice_ui::run(project, store);
     Ok(())
 }

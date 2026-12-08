@@ -1,0 +1,542 @@
+//! The top bar: identity and the command center on the left, transport and tempo in the
+//! centre, panel toggles and CPU on the right.
+//!
+//! Tempo and time signature are edited in place, the way both FL and Ableton do it: drag up or
+//! down (Shift for fine steps) or scroll over the value. A drag is one undo step.
+
+use crate::{
+    app::{Drag, Field, TimeFormat, Workspace},
+    format,
+    icons::{self, Icon},
+    palette::Command,
+    panels::PanelId,
+    theme::{self, Theme},
+    widgets,
+};
+use gpui::{
+    Context, CursorStyle, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
+    ScrollWheelEvent, SharedString, Stateful, div, prelude::*, px,
+};
+use justice_core::{Coalesce, Edit, Tempo, TimeSignature};
+use std::time::{Duration, Instant};
+
+/// Denominators a time signature can have, in order.
+const DENOMINATORS: [u8; 6] = [1, 2, 4, 8, 16, 32];
+/// Scroll ticks on the same field closer together than this are one undo step.
+const WHEEL_GESTURE: Duration = Duration::from_millis(700);
+/// Width of the left and right sections, so the transport stays centred.
+const SIDE_WIDTH: f32 = 330.0;
+
+impl Workspace {
+    pub(crate) fn top_bar(&self, t: &Theme, position: f64, cx: &Context<'_, Self>) -> Div {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .h(theme::TOP_BAR_HEIGHT)
+            .px(theme::PADDING)
+            .bg(t.panel)
+            .border_b_1()
+            .border_color(t.border)
+            .child(self.identity(t, cx))
+            .child(self.transport_section(t, position, cx))
+            .child(self.panel_section(t, cx))
+    }
+
+    fn identity(&self, t: &Theme, cx: &Context<'_, Self>) -> Div {
+        let dirty = self.history.is_dirty();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .w(px(SIDE_WIDTH))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(t.record)
+                    .child("JUSTICE"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .text_sm()
+                    .text_color(t.text_muted)
+                    .child(SharedString::from(self.project.name.clone()))
+                    .when(dirty, |name| {
+                        name.child(div().size(px(6.0)).rounded(px(3.0)).bg(t.text_muted))
+                    }),
+            )
+            .child(
+                div()
+                    .id("command-center-button")
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .h(px(26.0))
+                    .pl(px(8.0))
+                    .pr(px(4.0))
+                    .rounded(px(13.0))
+                    .bg(t.canvas)
+                    .border_1()
+                    .border_color(t.border)
+                    .cursor_pointer()
+                    .hover(|style| style.border_color(t.accent))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_palette(window, cx)))
+                    .child(icons::icon(Icon::Search, 12.0, t.text_muted))
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(t.text_muted)
+                            .child("Commands"),
+                    )
+                    .child(
+                        div()
+                            .px(px(5.0))
+                            .rounded(px(8.0))
+                            .bg(t.control)
+                            .text_size(px(10.0))
+                            .font_family(theme::mono_font())
+                            .text_color(t.text_muted)
+                            .child("Ctrl K"),
+                    ),
+            )
+    }
+
+    fn transport_section(&self, t: &Theme, position: f64, cx: &Context<'_, Self>) -> Div {
+        let playing = self.transport.is_playing();
+        let signature = self.project.time_signature;
+        let tick = position.max(0.0) as u64;
+        let (time, caption) = match self.time_format {
+            TimeFormat::Bars => (
+                format::bar_beat_sixteenth(tick, signature),
+                "BAR · BEAT · 16TH",
+            ),
+            TimeFormat::Clock => (
+                format::clock(position.max(0.0) / self.ticks_per_second()),
+                "MIN : SEC",
+            ),
+        };
+
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                widgets::tool_button("stop", t, "\u{25a0}", t.text, false).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        let command = if this.transport.is_playing() {
+                            Command::PlayStop
+                        } else {
+                            Command::ReturnToStart
+                        };
+                        this.run_command(command, window, cx);
+                    },
+                )),
+            )
+            .child(
+                widgets::tool_button("play", t, "\u{25b6}", t.accent, playing).on_click(
+                    cx.listener(|this, _, window, cx| {
+                        this.run_command(Command::PlayStop, window, cx);
+                    }),
+                ),
+            )
+            .child(div().w(px(1.0)).h(px(24.0)).mx(px(6.0)).bg(t.border))
+            .child(
+                self.value_field(
+                    t,
+                    Field::Tempo,
+                    format!("{:.2}", self.project.tempo.bpm()),
+                    cx,
+                )
+                .w(px(74.0)),
+            )
+            .child(
+                div()
+                    .text_size(px(9.0))
+                    .text_color(t.text_muted)
+                    .child("BPM"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .ml(px(8.0))
+                    .child(self.value_field(
+                        t,
+                        Field::Numerator,
+                        signature.numerator().to_string(),
+                        cx,
+                    ))
+                    .child(div().text_color(t.text_muted).child("/"))
+                    .child(self.value_field(
+                        t,
+                        Field::Denominator,
+                        signature.denominator().to_string(),
+                        cx,
+                    )),
+            )
+            .child(div().w(px(1.0)).h(px(24.0)).mx(px(6.0)).bg(t.border))
+            .child(
+                div()
+                    .id("time-display")
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .w(px(124.0))
+                    .h(px(34.0))
+                    .rounded(theme::RADIUS)
+                    .bg(t.canvas)
+                    .border_1()
+                    .border_color(t.border)
+                    .cursor_pointer()
+                    .hover(|style| style.border_color(t.text_muted))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.run_command(Command::ToggleTimeFormat, window, cx);
+                    }))
+                    .child(
+                        div()
+                            .text_size(px(15.0))
+                            .font_family(theme::mono_font())
+                            .text_color(if playing { t.text } else { t.text_muted })
+                            .child(time),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(8.0))
+                            .text_color(t.text_disabled)
+                            .child(caption),
+                    ),
+            )
+    }
+
+    fn panel_section(&self, t: &Theme, cx: &Context<'_, Self>) -> Div {
+        let cpu = self.cpu_percent;
+        div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(px(4.0))
+            .w(px(SIDE_WIDTH))
+            .children(PanelId::ALL.map(|id| {
+                let icon = match id {
+                    PanelId::Browser => Icon::Browser,
+                    PanelId::Devices => Icon::Devices,
+                    PanelId::Mixer => Icon::Mixer,
+                };
+                panel_button(t, id, icon, self.panels.is_visible(id)).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        this.run_command(Command::TogglePanel(id), window, cx);
+                    },
+                ))
+            }))
+            .child(div().w(px(1.0)).h(px(24.0)).mx(px(8.0)).bg(t.border))
+            .child(cpu_meter(t, cpu))
+    }
+
+    fn value_field(
+        &self,
+        t: &Theme,
+        field: Field,
+        text: String,
+        cx: &Context<'_, Self>,
+    ) -> Stateful<Div> {
+        let active = matches!(self.drag, Some(Drag::Value { field: f, .. }) if f == field);
+        let id = match field {
+            Field::Tempo => "tempo",
+            Field::Numerator => "numerator",
+            Field::Denominator => "denominator",
+        };
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(26.0))
+            .min_w(px(26.0))
+            .px(px(4.0))
+            .rounded(theme::RADIUS)
+            .bg(if active { t.control } else { t.panel })
+            .border_1()
+            .border_color(if active { t.accent } else { t.panel })
+            .hover(|style| style.bg(t.control))
+            .cursor(CursorStyle::ResizeUpDown)
+            .text_size(px(15.0))
+            .font_family(theme::mono_font())
+            .text_color(t.text)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.drag = Some(Drag::Value {
+                        field,
+                        start_y: event.position.y,
+                        start: this.field_value(field),
+                        committed: false,
+                    });
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .on_scroll_wheel(
+                cx.listener(move |this, event: &ScrollWheelEvent, window, cx| {
+                    let delta = event.delta.pixel_delta(window.line_height());
+                    let amount = f32::from(delta.y + delta.x);
+                    if amount == 0.0 {
+                        return;
+                    }
+                    let fine = event.modifiers.shift;
+                    let step = amount.signum() as f64 * field_step(field, fine);
+                    let coalesce = match this.last_wheel {
+                        Some((last, at)) if last == field && at.elapsed() < WHEEL_GESTURE => {
+                            Coalesce::WithPrevious
+                        }
+                        _ => Coalesce::No,
+                    };
+                    this.last_wheel = Some((field, Instant::now()));
+                    let value = this.field_value(field) + step;
+                    this.set_field(field, value, fine, coalesce, cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .child(text)
+    }
+
+    pub(crate) fn drag_value(&mut self, event: &MouseMoveEvent, cx: &mut Context<'_, Self>) {
+        let Some(Drag::Value {
+            field,
+            start_y,
+            start,
+            committed,
+        }) = self.drag
+        else {
+            return;
+        };
+        let fine = event.modifiers.shift;
+        let travel = f64::from(f32::from(start_y - event.position.y));
+        let pixels_per_step = match field {
+            Field::Tempo => 3.0,
+            Field::Numerator => 10.0,
+            Field::Denominator => 18.0,
+        };
+        let value = start + (travel / pixels_per_step).trunc() * field_step(field, fine);
+        let coalesce = if committed {
+            Coalesce::WithPrevious
+        } else {
+            Coalesce::No
+        };
+        if self.set_field(field, value, fine, coalesce, cx) {
+            self.drag = Some(Drag::Value {
+                field,
+                start_y,
+                start,
+                committed: true,
+            });
+        }
+    }
+
+    /// The field's value as a number; denominators are positions in [`DENOMINATORS`].
+    fn field_value(&self, field: Field) -> f64 {
+        let signature = self.project.time_signature;
+        match field {
+            Field::Tempo => self.project.tempo.bpm(),
+            Field::Numerator => f64::from(signature.numerator()),
+            Field::Denominator => DENOMINATORS
+                .iter()
+                .position(|d| *d == signature.denominator())
+                .unwrap_or(2) as f64,
+        }
+    }
+
+    /// Commits a new value for a field. Returns true if the project changed.
+    fn set_field(
+        &mut self,
+        field: Field,
+        value: f64,
+        fine: bool,
+        coalesce: Coalesce,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        let signature = self.project.time_signature;
+        let edit = match field {
+            Field::Tempo => {
+                let rounded = if fine {
+                    (value * 100.0).round() / 100.0
+                } else {
+                    value.round()
+                };
+                let bpm = rounded.clamp(Tempo::MIN, Tempo::MAX);
+                let Ok(after) = Tempo::new(bpm) else {
+                    return false;
+                };
+                if after == self.project.tempo {
+                    return false;
+                }
+                Edit::SetTempo {
+                    before: self.project.tempo,
+                    after,
+                }
+            }
+            Field::Numerator | Field::Denominator => {
+                let (numerator, denominator) = if field == Field::Numerator {
+                    (
+                        value.round().clamp(1.0, 32.0) as u8,
+                        signature.denominator(),
+                    )
+                } else {
+                    let index = value.round().clamp(0.0, (DENOMINATORS.len() - 1) as f64);
+                    (signature.numerator(), DENOMINATORS[index as usize])
+                };
+                let Ok(after) = TimeSignature::new(numerator, denominator) else {
+                    return false;
+                };
+                if after == signature {
+                    return false;
+                }
+                Edit::SetTimeSignature {
+                    before: signature,
+                    after,
+                }
+            }
+        };
+        self.commit(edit, coalesce, cx);
+        true
+    }
+}
+
+/// One step of a field: whole BPM (0.01 with Shift), one beat, one denominator position.
+fn field_step(field: Field, fine: bool) -> f64 {
+    match (field, fine) {
+        (Field::Tempo, false) => 1.0,
+        (Field::Tempo, true) => 0.01,
+        _ => 1.0,
+    }
+}
+
+fn panel_button(t: &Theme, id: PanelId, icon: Icon, visible: bool) -> Stateful<Div> {
+    let tint = widgets::mix_over(t.panel, t.accent, 0.18);
+    div()
+        .id(SharedString::from(format!("panel-{}", id.title())))
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(30.0))
+        .rounded(theme::RADIUS)
+        .bg(if visible { tint } else { t.panel })
+        .border_1()
+        .border_color(if visible { t.accent } else { t.panel })
+        .cursor_pointer()
+        .hover(move |style| style.bg(if visible { tint } else { t.control }))
+        .child(icons::icon(
+            icon,
+            16.0,
+            if visible { t.accent } else { t.text_muted },
+        ))
+}
+
+fn cpu_meter(t: &Theme, percent: Option<f32>) -> Div {
+    let load = percent.unwrap_or(0.0);
+    let color = if load >= 85.0 {
+        t.meter_clip
+    } else if load >= 60.0 {
+        t.meter_warn
+    } else {
+        t.meter_ok
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(3.0))
+        .w(px(56.0))
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .text_size(px(9.0))
+                .text_color(t.text_muted)
+                .child("CPU")
+                .child(
+                    div()
+                        .font_family(theme::mono_font())
+                        .text_color(t.text)
+                        .child(percent.map_or("--".to_owned(), |p| format!("{p:.0}%"))),
+                ),
+        )
+        .child(
+            div()
+                .h(px(4.0))
+                .w_full()
+                .rounded(px(2.0))
+                .overflow_hidden()
+                .bg(t.canvas)
+                .child(
+                    div()
+                        .h_full()
+                        .w(gpui::relative((load / 100.0).clamp(0.0, 1.0)))
+                        .bg(color),
+                ),
+        )
+}
+
+/// Samples this process's CPU time once a second.
+///
+/// Until the live engine reports DSP load (M3), this is the whole process's usage as a
+/// percentage of one core, read from `/proc/self/stat` off the UI thread.
+pub(crate) fn start_cpu_monitor(cx: &mut Context<'_, Workspace>) {
+    cx.spawn(async move |this, cx| {
+        let executor = cx.background_executor().clone();
+        let mut previous: Option<(u64, Instant)> = None;
+        loop {
+            let sample = executor.spawn(async { process_cpu_ticks() }).await;
+            let now = Instant::now();
+            if let (Some(ticks), Some((last_ticks, last_time))) = (sample, previous) {
+                let seconds = now.duration_since(last_time).as_secs_f64();
+                // The kernel reports CPU time in clock ticks of 1/100 s on Linux.
+                let percent = (ticks.saturating_sub(last_ticks) as f64 / 100.0) / seconds * 100.0;
+                let updated = this.update(cx, |this, cx| {
+                    this.cpu_percent = Some(percent as f32);
+                    cx.notify();
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+            previous = sample.map(|ticks| (ticks, now));
+            executor.timer(Duration::from_secs(1)).await;
+        }
+    })
+    .detach();
+}
+
+/// User plus system CPU time of this process, in clock ticks.
+fn process_cpu_ticks() -> Option<u64> {
+    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+    parse_cpu_ticks(&stat)
+}
+
+fn parse_cpu_ticks(stat: &str) -> Option<u64> {
+    // Fields after the parenthesised command name start at field 3 (state); utime and stime
+    // are fields 14 and 15.
+    let rest = &stat[stat.rfind(')')? + 1..];
+    let mut fields = rest.split_whitespace().skip(11);
+    let user: u64 = fields.next()?.parse().ok()?;
+    let system: u64 = fields.next()?.parse().ok()?;
+    Some(user + system)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_cpu_ticks;
+
+    #[test]
+    fn parses_proc_stat_with_spaces_in_the_name() {
+        let stat = "1234 (my (odd) app) S 1 2 3 4 5 6 7 8 9 10 250 50 0 0 20 0";
+        assert_eq!(parse_cpu_ticks(stat), Some(300));
+        assert_eq!(parse_cpu_ticks("garbage"), None);
+    }
+}

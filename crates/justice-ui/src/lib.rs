@@ -5,8 +5,12 @@ mod arrangement;
 mod browser;
 mod dock;
 pub mod format;
+mod icons;
+mod palette;
+pub mod panels;
 pub mod theme;
 pub mod timeline;
+mod topbar;
 mod widgets;
 
 pub use app::run;

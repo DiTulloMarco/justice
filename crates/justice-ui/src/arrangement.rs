@@ -62,11 +62,17 @@ impl Workspace {
                     .text_size(px(10.0))
                     .text_color(t.text_muted)
                     .child("ARRANGEMENT")
-                    .child(
-                        div()
-                            .font_family(theme::mono_font())
-                            .child(format!("{} tracks", self.project.tracks.len())),
-                    ),
+                    .child(div().font_family(theme::mono_font()).child(format!(
+                        "grid {}",
+                        format::grid_step(
+                            self.timeline.grid_step(
+                                self.ticks_per_beat(),
+                                self.ticks_per_bar(),
+                                12.0
+                            ),
+                            self.ticks_per_bar()
+                        )
+                    ))),
             )
             .children(
                 self.project
@@ -74,9 +80,14 @@ impl Workspace {
                     .iter()
                     .enumerate()
                     .map(|(index, track)| {
-                        track_header(t, index, track, self.selected_track == Some(index)).on_click(
-                            cx.listener(move |this, _, _, cx| this.select_track(index, cx)),
+                        track_header(
+                            t,
+                            index,
+                            track,
+                            self.selected_track == Some(index),
+                            self.mute_solo(index, track, t, cx),
                         )
+                        .on_click(cx.listener(move |this, _, _, cx| this.select_track(index, cx)))
                     }),
             )
     }
@@ -191,7 +202,13 @@ impl Workspace {
     }
 }
 
-fn track_header(t: &Theme, index: usize, track: &Track, selected: bool) -> gpui::Stateful<Div> {
+fn track_header(
+    t: &Theme,
+    index: usize,
+    track: &Track,
+    selected: bool,
+    chips: Div,
+) -> gpui::Stateful<Div> {
     let kind = match track.kind {
         TrackKind::Instrument => "MIDI",
         TrackKind::Audio => "Audio",
@@ -256,19 +273,7 @@ fn track_header(t: &Theme, index: usize, track: &Track, selected: bool) -> gpui:
                         )),
                 ),
         )
-        .child(
-            div()
-                .flex()
-                .gap(px(3.0))
-                .child(widgets::chip(
-                    ("mute", index),
-                    t,
-                    "M",
-                    track.mute,
-                    t.meter_warn,
-                ))
-                .child(widgets::chip(("solo", index), t, "S", track.solo, t.accent)),
-        )
+        .child(chips)
 }
 
 fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {

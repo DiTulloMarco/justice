@@ -1,105 +1,340 @@
-//! The bottom dock: an Ableton-style device chain for the selected track, or the mixer.
+//! Panels and their frames: the docked browser, the bottom dock, and floating panels.
 //!
-//! Devices read left to right in signal order: instrument first, then audio effects, ending at
-//! the track's mixer channel. Every device is a card with a title bar and parameter sections,
-//! the same frame that hosted CLAP plugins will use (ADR-0012).
+//! Every panel can be docked in its slot or float over the workspace (ADR-0015). The frame
+//! (title, dock/float, close) is the same in both places; only the content differs.
+//!
+//! The device chain follows ADR-0012: instrument, then audio effects, left to right in signal
+//! order. The mixer shows one strip per track with the master pinned on the right.
 
 use crate::{
-    app::{DockView, Workspace},
+    app::{Drag, Workspace},
     format,
+    icons::{self, Icon},
+    palette::Command,
+    panels::{PanelId, Placement},
     theme::{self, Theme},
     widgets,
 };
-use gpui::{Context, Div, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, Div, FontWeight, MouseButton, MouseDownEvent, SharedString, Stateful, div,
+    prelude::*, px,
+};
 use justice_core::{
-    EnvelopeSettings, FilterKind, Instrument, SubtractiveSettings, Track, Waveform,
+    Coalesce, Edit, EnvelopeSettings, FilterKind, Instrument, SubtractiveSettings, Track, Waveform,
 };
 
 impl Workspace {
-    pub(crate) fn dock(&self, t: &Theme, cx: &Context<'_, Self>) -> Div {
-        let body = match self.dock {
-            DockView::Devices => div()
-                .id("dock-body")
+    /// A panel's content, independent of where it is shown.
+    fn panel_content(&self, id: PanelId, t: &Theme, cx: &Context<'_, Self>) -> AnyElement {
+        match id {
+            PanelId::Browser => self.browser_content(t, cx).into_any_element(),
+            PanelId::Devices => div()
+                .id("devices-scroll")
                 .flex()
                 .flex_1()
-                .min_h(px(0.0))
+                .size_full()
                 .overflow_x_scroll()
                 .child(self.device_chain(t))
                 .into_any_element(),
-            DockView::Mixer => self.mixer(t, cx).into_any_element(),
-        };
+            PanelId::Mixer => self.mixer(t, cx).into_any_element(),
+        }
+    }
 
+    /// Dock/float and close buttons shared by every panel frame.
+    fn panel_controls(&self, id: PanelId, t: &Theme, cx: &Context<'_, Self>) -> Div {
+        let floating = self.panels.get(id).placement == Placement::Floating;
+        div()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .child(
+                frame_button(
+                    t,
+                    SharedString::from(format!("place-{}", id.title())),
+                    if floating { Icon::Dock } else { Icon::Float },
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.run_command(Command::TogglePlacement(id), window, cx);
+                })),
+            )
+            .child(
+                frame_button(
+                    t,
+                    SharedString::from(format!("close-{}", id.title())),
+                    Icon::Close,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.run_command(Command::TogglePanel(id), window, cx);
+                })),
+            )
+    }
+
+    pub(crate) fn docked_browser(&self, t: &Theme, cx: &Context<'_, Self>) -> Div {
         div()
             .flex()
             .flex_col()
             .flex_none()
-            .h(theme::DOCK_HEIGHT)
+            .w(theme::BROWSER_WIDTH)
             .bg(t.panel)
-            .border_t_1()
+            .border_r_1()
             .border_color(t.border)
-            .child(self.dock_tabs(t, cx))
+            .overflow_hidden()
             .child(
                 div()
                     .flex()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .overflow_hidden()
-                    .child(body),
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .h(theme::STRIP_HEIGHT)
+                    .pl(theme::PADDING)
+                    .pr(px(4.0))
+                    .border_b_1()
+                    .border_color(t.border)
+                    .text_size(px(10.0))
+                    .text_color(t.text_muted)
+                    .child("BROWSER")
+                    .child(self.panel_controls(PanelId::Browser, t, cx)),
             )
+            .child(self.panel_content(PanelId::Browser, t, cx))
     }
 
-    fn dock_tabs(&self, t: &Theme, cx: &Context<'_, Self>) -> Div {
-        let tab = |id: &'static str, label: &'static str, view: DockView| {
-            let active = self.dock == view;
+    /// The bottom dock: every open, docked bottom panel as a tab.
+    pub(crate) fn bottom_dock(&self, t: &Theme, cx: &Context<'_, Self>) -> Option<Div> {
+        let active = self.panels.bottom_tab()?;
+        let tabs = self.panels.bottom_tabs();
+
+        let tab_strip = div().flex().h_full().children(tabs.into_iter().map(|id| {
+            let current = id == active;
             div()
-                .id(id)
+                .id(SharedString::from(format!("tab-{}", id.title())))
                 .flex()
                 .items_center()
                 .h_full()
                 .px(theme::PADDING)
                 .text_size(px(11.0))
-                .text_color(if active { t.text } else { t.text_muted })
+                .text_color(if current { t.text } else { t.text_muted })
                 .border_b_2()
-                .border_color(if active { t.accent } else { t.panel })
+                .border_color(if current { t.accent } else { t.panel })
                 .cursor_pointer()
                 .hover(|style| style.text_color(t.text))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.dock = view;
+                    this.panels.show(id);
                     cx.notify();
                 }))
-                .child(label)
-        };
+                .child(id.title())
+        }));
 
         let selected = self
             .selected_track
             .and_then(|index| self.project.tracks.get(index).map(|track| (index, track)));
 
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .h(theme::DOCK_HEIGHT)
+                .bg(t.panel)
+                .border_t_1()
+                .border_color(t.border)
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_between()
+                        .h(theme::STRIP_HEIGHT)
+                        .pr(px(4.0))
+                        .border_b_1()
+                        .border_color(t.border)
+                        .child(tab_strip)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.0))
+                                .children(
+                                    selected.map(|(index, track)| track_badge(t, index, track)),
+                                )
+                                .child(self.panel_controls(active, t, cx)),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .overflow_hidden()
+                        .child(self.panel_content(active, t, cx)),
+                ),
+        )
+    }
+
+    /// Floating panels, back to front, positioned inside the workspace area.
+    pub(crate) fn floating_panels(&self, t: &Theme, cx: &Context<'_, Self>) -> Vec<Stateful<Div>> {
+        self.panels
+            .floating()
+            .into_iter()
+            .map(|id| self.floating_panel(id, t, cx))
+            .collect()
+    }
+
+    fn floating_panel(&self, id: PanelId, t: &Theme, cx: &Context<'_, Self>) -> Stateful<Div> {
+        let bounds = self.panels.get(id).float_bounds;
+        let front = self.panels.floating().last() == Some(&id);
+
         div()
+            .id(SharedString::from(format!("float-{}", id.title())))
+            .occlude()
+            .absolute()
+            .left(bounds.origin.x)
+            .top(bounds.origin.y)
+            .w(bounds.size.width)
+            .h(bounds.size.height)
             .flex()
-            .flex_none()
-            .items_center()
-            .justify_between()
-            .h(theme::STRIP_HEIGHT)
-            .pr(theme::PADDING)
-            .border_b_1()
-            .border_color(t.border)
+            .flex_col()
+            .rounded(px(4.0))
+            .overflow_hidden()
+            .bg(t.panel)
+            .border_1()
+            .border_color(if front { t.text_disabled } else { t.border })
+            .shadow(vec![gpui::BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.35),
+                offset: gpui::point(px(0.0), px(8.0)),
+                blur_radius: px(24.0),
+                spread_radius: px(0.0),
+            }])
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.panels.raise(id);
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("float-title-{}", id.title())))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .h(px(26.0))
+                    .pl(theme::PADDING)
+                    .pr(px(4.0))
+                    .bg(t.control)
+                    .border_b_1()
+                    .border_color(t.border)
+                    .cursor_grab()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            this.panels.raise(id);
+                            this.drag = Some(Drag::MovePanel {
+                                id,
+                                start_mouse: event.position,
+                                start_origin: this.panels.get(id).float_bounds.origin,
+                            });
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if front { t.text } else { t.text_muted })
+                            .child(id.title()),
+                    )
+                    .child(self.panel_controls(id, t, cx)),
+            )
             .child(
                 div()
                     .flex()
-                    .h_full()
-                    .child(tab("dock-devices", "Devices", DockView::Devices))
-                    .child(tab("dock-mixer", "Mixer", DockView::Mixer)),
+                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .overflow_hidden()
+                    .child(self.panel_content(id, t, cx)),
             )
-            .children(selected.map(|(index, track)| {
+            .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .text_size(px(11.0))
-                    .text_color(t.text_muted)
-                    .child(div().size(px(8.0)).rounded(px(2.0)).bg(t.clip_color(index)))
-                    .child(SharedString::from(track.name.clone()))
-            }))
+                    .id(SharedString::from(format!("float-grip-{}", id.title())))
+                    .absolute()
+                    .right_0()
+                    .bottom_0()
+                    .size(px(14.0))
+                    .cursor(gpui::CursorStyle::ResizeUpLeftDownRight)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            this.panels.raise(id);
+                            this.drag = Some(Drag::ResizePanel {
+                                id,
+                                start_mouse: event.position,
+                                start_size: this.panels.get(id).float_bounds.size,
+                            });
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .right(px(3.0))
+                            .bottom(px(3.0))
+                            .size(px(6.0))
+                            .border_r_2()
+                            .border_b_2()
+                            .border_color(t.text_disabled),
+                    ),
+            )
+    }
+
+    /// Mute and solo chips for a track, wired to undoable edits.
+    pub(crate) fn mute_solo(
+        &self,
+        index: usize,
+        track: &Track,
+        t: &Theme,
+        cx: &Context<'_, Self>,
+    ) -> Div {
+        let id = track.id;
+        let (mute, solo) = (track.mute, track.solo);
+        div()
+            .flex()
+            .gap(px(3.0))
+            .child(
+                widgets::chip(("mute", index), t, "M", mute, t.meter_warn)
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.commit(
+                            Edit::SetTrackMute {
+                                track: id,
+                                before: mute,
+                                after: !mute,
+                            },
+                            Coalesce::No,
+                            cx,
+                        );
+                    })),
+            )
+            .child(
+                widgets::chip(("solo", index), t, "S", solo, t.accent)
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.commit(
+                            Edit::SetTrackSolo {
+                                track: id,
+                                before: solo,
+                                after: !solo,
+                            },
+                            Coalesce::No,
+                            cx,
+                        );
+                    })),
+            )
     }
 
     fn device_chain(&self, t: &Theme) -> Div {
@@ -112,11 +347,7 @@ impl Workspace {
 
         let instrument = match &track.instrument {
             Some(Instrument::Subtractive(settings)) => subtractive_card(t, settings),
-            None => empty_slot(
-                t,
-                "Drop an instrument here",
-                "Instruments come from the browser",
-            ),
+            None => empty_slot(t, "No instrument", "Instruments come from the browser"),
         };
 
         div()
@@ -127,13 +358,7 @@ impl Workspace {
             .h_full()
             .child(instrument)
             .child(signal_arrow(t))
-            .child(empty_slot(
-                t,
-                "Drop audio effects here",
-                "Built-in effects in M6 · CLAP in M8",
-            ))
-            .child(signal_arrow(t))
-            .child(channel_card(t, track))
+            .child(effects_slot(t))
     }
 
     fn mixer(&self, t: &Theme, cx: &Context<'_, Self>) -> Div {
@@ -143,6 +368,7 @@ impl Workspace {
             .flex()
             .flex_1()
             .w_full()
+            .h_full()
             .min_h(px(0.0))
             .child(
                 div()
@@ -159,7 +385,14 @@ impl Workspace {
                             .enumerate()
                             .map(|(index, track)| {
                                 let selected = self.selected_track == Some(index);
-                                channel_strip(t, index, track, selected).on_click(
+                                channel_strip(
+                                    t,
+                                    index,
+                                    track,
+                                    selected,
+                                    self.mute_solo(index, track, t, cx),
+                                )
+                                .on_click(
                                     cx.listener(move |this, _, _, cx| this.select_track(index, cx)),
                                 )
                             }),
@@ -180,6 +413,30 @@ impl Workspace {
                     ))),
             )
     }
+}
+
+fn frame_button(t: &Theme, id: SharedString, icon: Icon) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(20.0))
+        .rounded(px(3.0))
+        .cursor_pointer()
+        .hover(|style| style.bg(t.elevated))
+        .child(icons::icon(icon, 12.0, t.text_muted))
+}
+
+fn track_badge(t: &Theme, index: usize, track: &Track) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .text_size(px(11.0))
+        .text_color(t.text_muted)
+        .child(div().size(px(8.0)).rounded(px(2.0)).bg(t.clip_color(index)))
+        .child(SharedString::from(track.name.clone()))
 }
 
 fn empty_hint(t: &Theme, text: &'static str) -> Div {
@@ -406,30 +663,19 @@ fn envelope_section(t: &Theme, label: &'static str, env: &EnvelopeSettings) -> D
     )
 }
 
-/// The end of every chain: where the track meets its mixer channel.
-fn channel_card(t: &Theme, track: &Track) -> Div {
-    device_card(t, "Channel", "MIXER", true).w(px(120.0)).child(
-        div()
-            .flex()
-            .flex_1()
-            .justify_center()
-            .gap(px(2.0))
-            .py(px(4.0))
-            .child(widgets::knob(
-                t,
-                "Volume",
-                format::decibels(track.volume_db),
-                widgets::fader_position(track.volume_db),
-                false,
-            ))
-            .child(widgets::knob(
-                t,
-                "Pan",
-                format::pan(track.pan),
-                (track.pan + 1.0) / 2.0,
-                true,
-            )),
-    )
+fn effects_slot(t: &Theme) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .w(px(28.0))
+        .h(px(160.0))
+        .rounded(theme::RADIUS)
+        .border_1()
+        .border_color(t.border)
+        .text_color(t.text_disabled)
+        .child("+")
 }
 
 fn empty_slot(t: &Theme, title: &'static str, detail: &'static str) -> Div {
@@ -510,7 +756,13 @@ fn strip_fader(t: &Theme, volume_db: f32) -> Div {
         )
 }
 
-fn channel_strip(t: &Theme, index: usize, track: &Track, selected: bool) -> gpui::Stateful<Div> {
+fn channel_strip(
+    t: &Theme,
+    index: usize,
+    track: &Track,
+    selected: bool,
+    chips: Div,
+) -> gpui::Stateful<Div> {
     strip_frame(t, selected)
         .id(("strip", index))
         .cursor_pointer()
@@ -527,25 +779,7 @@ fn channel_strip(t: &Theme, index: usize, track: &Track, selected: bool) -> gpui
             format::pan(track.pan),
         ))
         .child(strip_fader(t, track.volume_db))
-        .child(
-            div()
-                .flex()
-                .gap(px(3.0))
-                .child(widgets::chip(
-                    ("strip-mute", index),
-                    t,
-                    "M",
-                    track.mute,
-                    t.meter_warn,
-                ))
-                .child(widgets::chip(
-                    ("strip-solo", index),
-                    t,
-                    "S",
-                    track.solo,
-                    t.accent,
-                )),
-        )
+        .child(chips)
 }
 
 /// Position of `value` on a logarithmic scale from `min` to `max`, as 0..=1.
