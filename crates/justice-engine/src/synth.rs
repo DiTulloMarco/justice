@@ -29,6 +29,7 @@ struct Voice {
     mode: FilterMode,
     resonance: f32,
     note_id: Option<NoteId>,
+    pitch: u8,
     velocity_gain: f32,
     active: bool,
     age: u64,
@@ -54,15 +55,46 @@ impl Voice {
             mode: map_filter_kind(settings.filter.kind),
             resonance: settings.filter.resonance,
             note_id: None,
+            pitch: 0,
             velocity_gain: 0.0,
             active: false,
             age: 0,
         }
     }
 
+    fn frequency(&self) -> f32 {
+        let midi = f32::from(self.pitch) + f32::from(self.octave) * 12.0;
+        midi_to_hz(midi) * 2.0_f32.powf(self.detune_cents / 1_200.0)
+    }
+
+    /// Takes new settings, including while sounding: knobs move live.
+    fn apply(&mut self, settings: &SubtractiveSettings) {
+        let osc = &settings.oscillator;
+        let filter = &settings.filter;
+        self.octave = osc.octave;
+        self.detune_cents = osc.detune_cents;
+        self.waveform = map_waveform(osc.waveform);
+        self.pulse_width = osc.pulse_width;
+        self.base_cutoff = filter.cutoff_hz;
+        self.env_amount = filter.env_amount;
+        self.mode = map_filter_kind(filter.kind);
+        self.resonance = filter.resonance;
+        self.amp_envelope
+            .set_config(map_envelope(&settings.amp_envelope));
+        self.filter_envelope
+            .set_config(map_envelope(&settings.filter_envelope));
+        self.filter.set_mode(self.mode);
+        self.filter.set_resonance(self.resonance);
+        if self.active {
+            self.oscillator.set_waveform(self.waveform);
+            self.oscillator.set_pulse_width(self.pulse_width);
+            self.oscillator.set_frequency(self.frequency());
+        }
+    }
+
     fn note_on(&mut self, note_id: NoteId, pitch: u8, velocity: u8, age: u64) {
-        let midi = f32::from(pitch) + f32::from(self.octave) * 12.0;
-        let frequency = midi_to_hz(midi) * 2.0_f32.powf(self.detune_cents / 1_200.0);
+        self.pitch = pitch;
+        let frequency = self.frequency();
 
         self.oscillator.reset();
         self.oscillator.set_waveform(self.waveform);
@@ -145,6 +177,15 @@ impl Synth {
             voices,
             gain: db_to_linear(settings.gain_db),
             next_age: 1,
+        }
+    }
+
+    /// Takes new settings without allocating; sounding notes follow them. A change of
+    /// polyphony is ignored: it needs a new synth (built off the audio thread).
+    pub fn set_settings(&mut self, settings: &SubtractiveSettings) {
+        self.gain = db_to_linear(settings.gain_db);
+        for voice in &mut self.voices {
+            voice.apply(settings);
         }
     }
 
