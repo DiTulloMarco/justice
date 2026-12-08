@@ -10,6 +10,7 @@ use crate::{
     app::{Drag, Workspace},
     controls, format,
     icons::{self, Icon},
+    meters::{self, MeterSlots},
     palette::Command,
     panels::{PanelId, Placement},
     region::{self, ProjectRef, Props, WorkspaceHandle},
@@ -17,8 +18,8 @@ use crate::{
     widgets,
 };
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, MouseButton, MouseDownEvent, SharedString, Stateful,
-    StyleRefinement, Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, FontWeight, MouseButton, MouseDownEvent, ScrollHandle,
+    SharedString, Stateful, StyleRefinement, Window, canvas, div, prelude::*, px,
 };
 use justice_core::{Coalesce, Edit, Instrument, Param, Project, SynthParam, Track, TrackId};
 
@@ -27,13 +28,25 @@ impl Workspace {
     ///
     /// Contents are cached regions: moving or resizing a floating panel lays out its content
     /// again, but nothing else in the window.
-    fn panel_content(&self, id: PanelId) -> AnyElement {
+    fn panel_content(&self, id: PanelId, t: &Theme) -> AnyElement {
         let style = || StyleRefinement::default().flex_1().size_full();
         let regions = self.regions();
         match id {
             PanelId::Browser => region::cached(&regions.browser, style()),
             PanelId::Devices => region::cached(&regions.devices, style()),
-            PanelId::Mixer => region::cached(&regions.mixer, style()),
+            // Meters change every frame: painted over the cached mixer, not inside it.
+            PanelId::Mixer => div()
+                .relative()
+                .flex()
+                .flex_1()
+                .size_full()
+                .child(region::cached(&regions.mixer, style()))
+                .child(
+                    meters::overlay(t, &self.meter_slots, &self.levels)
+                        .absolute()
+                        .inset_0(),
+                )
+                .into_any_element(),
         }
     }
 
@@ -93,7 +106,7 @@ impl Workspace {
                     .child("Browser")
                     .child(self.panel_controls(PanelId::Browser, t, cx)),
             )
-            .child(self.panel_content(PanelId::Browser))
+            .child(self.panel_content(PanelId::Browser, t))
     }
 
     /// The bottom dock: every open, docked bottom panel as a tab.
@@ -163,7 +176,7 @@ impl Workspace {
                         .flex_1()
                         .min_h(px(0.0))
                         .overflow_hidden()
-                        .child(self.panel_content(active)),
+                        .child(self.panel_content(active, t)),
                 ),
         )
     }
@@ -252,7 +265,7 @@ impl Workspace {
                     .flex_1()
                     .min_h(px(0.0))
                     .overflow_hidden()
-                    .child(self.panel_content(id)),
+                    .child(self.panel_content(id, t)),
             )
             .child(
                 div()
@@ -331,16 +344,55 @@ pub(crate) fn mute_solo(index: usize, track: &Track, t: &Theme, ws: &WorkspaceHa
 }
 
 /// Props of the mixer region.
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 pub(crate) struct MixerProps {
     pub project: ProjectRef,
     pub selected: Option<usize>,
+    pub meters: MeterSlots,
+    /// Scroll position of the track strips. Scrolling re-renders the region by itself.
+    pub scroll: ScrollHandle,
 }
 
+impl PartialEq for MixerProps {
+    fn eq(&self, other: &Self) -> bool {
+        // The scroll handle is the workspace's, always the same one.
+        self.project == other.project
+            && self.selected == other.selected
+            && self.meters == other.meters
+    }
+}
+
+/// Width of a channel strip, border included.
+const STRIP_WIDTH: f32 = 84.0;
+
 impl Props for MixerProps {
-    fn render(&self, t: &Theme, ws: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
+    fn render(
+        &self,
+        t: &Theme,
+        ws: &WorkspaceHandle,
+        window: &mut Window,
+        _: &mut App,
+    ) -> AnyElement {
         let master = &self.project.master;
         let limiter = master.limiter_enabled;
+        // Only the strips in view are built; spacers stand in for the rest, so a cached replay
+        // of the region costs the same with 20 tracks or 2000. The width is known once the
+        // strips have been laid out: until then build none, and render again next frame.
+        let count = self.project.tracks.len();
+        let view = self.scroll.bounds().size.width;
+        let visible = if view > px(0.0) {
+            let left = f32::from(-self.scroll.offset().x).max(0.0);
+            let first = ((left / STRIP_WIDTH).floor() as usize).min(count);
+            let last =
+                (((left + f32::from(view)) / STRIP_WIDTH).ceil() as usize).clamp(first, count);
+            first..last
+        } else {
+            window.request_animation_frame();
+            0..0
+        };
+        let spacer = |strips: usize| div().flex_none().w(px(strips as f32 * STRIP_WIDTH));
+        // Strips that are not built report no meter position.
+        self.meters.clear();
         // Track strips scroll; the master stays pinned on the right, as in Ableton and FL.
         div()
             .flex()
@@ -356,11 +408,29 @@ impl Props for MixerProps {
                     .min_w(px(0.0))
                     .h_full()
                     .overflow_x_scroll()
+                    .track_scroll(&self.scroll)
+                    // Culling used last layout's width: if the strips area is now another
+                    // width (the panel was resized), render again with the new one.
+                    .child(
+                        canvas(
+                            move |bounds, window, _| {
+                                if bounds.size.width != view {
+                                    window.request_animation_frame();
+                                }
+                            },
+                            |_, (), _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                    .child(spacer(visible.start))
                     .children(
                         self.project
                             .tracks
                             .iter()
                             .enumerate()
+                            .skip(visible.start)
+                            .take(visible.len())
                             .map(|(index, track)| {
                                 let selected = self.selected == Some(index);
                                 channel_strip(
@@ -370,20 +440,27 @@ impl Props for MixerProps {
                                     index,
                                     track,
                                     selected,
-                                    mute_solo(index, track, t, ws),
+                                    &self.meters,
                                 )
                                 .on_click(
                                     ws.listener(move |this, _, _, cx| this.select_track(index, cx)),
                                 )
                             }),
-                    ),
+                    )
+                    .child(spacer(count - visible.end)),
             )
             .child(
                 strip_frame(t, false)
                     .border_l_1()
                     .child(div().flex_none().h(px(3.0)).w_full().bg(t.text_muted))
                     .child(strip_name(t, "Master", div().child("--")))
-                    .child(strip_fader(t, ws, &self.project, Param::MasterVolume))
+                    .child(strip_fader(
+                        t,
+                        ws,
+                        &self.project,
+                        Param::MasterVolume,
+                        meters::slot(&self.meters, meters::MASTER),
+                    ))
                     .child(
                         div().flex().gap(px(3.0)).child(
                             widgets::chip("limiter", t, "L", master.limiter_enabled, t.accent)
@@ -650,7 +727,7 @@ fn strip_frame(t: &Theme, selected: bool) -> Div {
         .flex_none()
         .items_center()
         .gap(px(6.0))
-        .w(px(84.0))
+        .w(px(STRIP_WIDTH))
         .h_full()
         .pb(px(6.0))
         .bg(if selected { t.elevated } else { t.panel })
@@ -682,7 +759,16 @@ fn strip_name(t: &Theme, name: impl Into<SharedString>, pan: Div) -> Div {
         )
 }
 
-fn strip_fader(t: &Theme, ws: &WorkspaceHandle, project: &Project, param: Param) -> Div {
+/// Height of the strip faders and their meters.
+const FADER_HEIGHT: f32 = 92.0;
+
+fn strip_fader(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    param: Param,
+    meter: impl IntoElement,
+) -> Div {
     let volume = param.get(project).unwrap_or(param.spec().default);
     div()
         .flex()
@@ -690,7 +776,12 @@ fn strip_fader(t: &Theme, ws: &WorkspaceHandle, project: &Project, param: Param)
         .flex_1()
         .items_center()
         .gap(px(4.0))
-        .child(controls::fader(t, ws, project, param, px(92.0)))
+        .child(
+            div()
+                .relative()
+                .child(controls::fader(t, ws, project, param, px(FADER_HEIGHT)))
+                .child(meter),
+        )
         .child(
             div()
                 .text_size(px(10.0))
@@ -707,7 +798,7 @@ fn channel_strip(
     index: usize,
     track: &Track,
     selected: bool,
-    chips: Div,
+    meters: &MeterSlots,
 ) -> gpui::Stateful<Div> {
     strip_frame(t, selected)
         .id(("strip", index))
@@ -726,8 +817,14 @@ fn channel_strip(
                 format::pan(v as f32)
             }),
         ))
-        .child(strip_fader(t, ws, project, Param::TrackVolume(track.id)))
-        .child(chips)
+        .child(strip_fader(
+            t,
+            ws,
+            project,
+            Param::TrackVolume(track.id),
+            meters::slot(meters, index),
+        ))
+        .child(mute_solo(index, track, t, ws))
 }
 
 /// Props of the device chain region: the selected track's devices.

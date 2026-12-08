@@ -1,0 +1,256 @@
+//! Level meters on the mixer strips.
+//!
+//! Meters change on every frame, so they are not part of the cached mixer region
+//! (`docs/gpui.md`, rule 3). The cached fader paints two empty meter wells; a [`slot`] over them
+//! records where they were laid out, and [`overlay`], painted over the mixer by the workspace
+//! on every frame, fills them with the left and right levels the engine reports.
+
+use crate::{
+    theme::Theme,
+    widgets::{METER_WELL_STEP, METER_WELL_WIDTH, METER_WELLS_X},
+};
+use gpui::{
+    Bounds, Canvas, ContentMask, Pixels, Rgba, Window, canvas, div, fill, point, prelude::*, px,
+    size,
+};
+use justice_engine::EngineHandle;
+use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Instant};
+
+/// Slot key of the master strip; tracks use their index.
+pub(crate) const MASTER: usize = usize::MAX;
+
+/// Lowest level shown, in dBFS; the top of a meter is +6 dBFS.
+const FLOOR_DB: f32 = -60.0;
+const CEILING_DB: f32 = 6.0;
+/// Above this the meter turns to the warning colour.
+const WARN_DB: f32 = -12.0;
+/// How fast a meter falls after a peak, in dB per second.
+const FALL_DB_PER_SECOND: f32 = 24.0;
+
+/// Where each meter was laid out, and the clip of its strip (a strip scrolled under the master
+/// strip is partly hidden).
+#[derive(Clone, Default)]
+pub(crate) struct MeterSlots(Rc<RefCell<HashMap<usize, Slot>>>);
+
+/// A meter's wells, and the visible part of its strip.
+type Slot = (Bounds<Pixels>, Bounds<Pixels>);
+
+impl PartialEq for MeterSlots {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl MeterSlots {
+    /// Forgets every position; the strips that are built again report theirs.
+    pub(crate) fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
+}
+
+/// Placed over a fader (`widgets::fader`), in a relatively positioned parent of the same
+/// size: records where the fader's meter wells were laid out.
+pub(crate) fn slot(slots: &MeterSlots, key: usize) -> impl IntoElement {
+    let slots = slots.0.clone();
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(px(METER_WELLS_X))
+        .w(px(METER_WELL_STEP + METER_WELL_WIDTH))
+        .child(
+            canvas(
+                move |bounds, window, _| {
+                    let clip = window.content_mask().bounds;
+                    slots.borrow_mut().insert(key, (bounds, clip));
+                },
+                |_, (), _, _| {},
+            )
+            .size_full(),
+        )
+}
+
+/// Levels on screen: peaks from the engine, falling at a fixed rate.
+#[derive(Default)]
+pub(crate) struct Levels {
+    tracks: Vec<[f32; 2]>,
+    master: [f32; 2],
+    updated: Option<Instant>,
+}
+
+impl Levels {
+    /// Takes the peaks since the last frame. Returns whether any meter is above the floor,
+    /// that is whether another frame is needed.
+    pub(crate) fn update(&mut self, engine: Option<&EngineHandle>, tracks: usize) -> bool {
+        let now = Instant::now();
+        let elapsed = self
+            .updated
+            .map_or(0.0, |at| now.duration_since(at).as_secs_f32());
+        self.updated = Some(now);
+        let fall = db_to_gain(-FALL_DB_PER_SECOND * elapsed);
+        self.tracks.resize(tracks, [0.0; 2]);
+        let ballistic = |shown: &mut [f32; 2], peak: [f32; 2]| {
+            for (shown, peak) in shown.iter_mut().zip(peak) {
+                let fallen = *shown * fall;
+                *shown = if peak.is_finite() {
+                    peak.max(fallen)
+                } else {
+                    fallen
+                };
+                if *shown < db_to_gain(FLOOR_DB) {
+                    *shown = 0.0;
+                }
+            }
+        };
+        let (meters, master) = match engine {
+            Some(engine) => (Some(engine.meters()), engine.telemetry().take_master_peak()),
+            None => (None, [0.0; 2]),
+        };
+        for (index, shown) in self.tracks.iter_mut().enumerate() {
+            ballistic(shown, meters.map_or([0.0; 2], |meters| meters.take(index)));
+        }
+        ballistic(&mut self.master, master);
+        if !self.is_active() {
+            self.updated = None;
+        }
+        self.is_active()
+    }
+
+    fn is_active(&self) -> bool {
+        let on = |levels: &[f32; 2]| levels.iter().any(|level| *level > 0.0);
+        on(&self.master) || self.tracks.iter().any(on)
+    }
+
+    fn snapshot(&self) -> Vec<(usize, [f32; 2])> {
+        self.tracks
+            .iter()
+            .copied()
+            .enumerate()
+            .chain(std::iter::once((MASTER, self.master)))
+            .collect()
+    }
+}
+
+/// Paints every meter into its slot. Laid over the mixer panel; paints nothing outside it.
+pub(crate) fn overlay(t: &Theme, slots: &MeterSlots, levels: &Levels) -> Canvas<()> {
+    let slots = slots.0.clone();
+    let levels = levels.snapshot();
+    let colors = Colors {
+        ok: t.meter_ok,
+        warn: t.meter_warn,
+        clip: t.meter_clip,
+    };
+    canvas(
+        |_, _, _| {},
+        move |area, (), window, _| {
+            let slots = slots.borrow();
+            for (key, [left, right]) in &levels {
+                let Some((bounds, clip)) = slots.get(key) else {
+                    continue;
+                };
+                let Some(mask) = clip.intersect(&area).nonempty() else {
+                    continue;
+                };
+                window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
+                    let well = |index: f32| {
+                        Bounds::new(
+                            point(
+                                bounds.origin.x + px(index * METER_WELL_STEP),
+                                bounds.origin.y,
+                            ),
+                            size(px(METER_WELL_WIDTH), bounds.size.height),
+                        )
+                    };
+                    paint_meter(window, well(0.0), *left, &colors);
+                    paint_meter(window, well(1.0), *right, &colors);
+                });
+            }
+        },
+    )
+}
+
+struct Colors {
+    ok: Rgba,
+    warn: Rgba,
+    clip: Rgba,
+}
+
+fn paint_meter(window: &mut Window, bounds: Bounds<Pixels>, level: f32, colors: &Colors) {
+    if level <= 0.0 {
+        return;
+    }
+    let height = f32::from(bounds.size.height);
+    let bottom = bounds.origin.y + bounds.size.height;
+    let to_px = |db: f32| position(db) * height;
+    let top = to_px(gain_to_db(level));
+    // Green to -12 dB, yellow to 0 dB, red above.
+    for (from, to, color) in [
+        (0.0, to_px(WARN_DB), colors.ok),
+        (to_px(WARN_DB), to_px(0.0), colors.warn),
+        (to_px(0.0), height, colors.clip),
+    ] {
+        let to = to.min(top);
+        if to <= from {
+            continue;
+        }
+        window.paint_quad(fill(
+            Bounds::new(
+                point(bounds.origin.x, bottom - px(to)),
+                size(bounds.size.width, px(to - from)),
+            ),
+            color,
+        ));
+    }
+}
+
+/// Height fraction of a level in dBFS.
+fn position(db: f32) -> f32 {
+    ((db - FLOOR_DB) / (CEILING_DB - FLOOR_DB)).clamp(0.0, 1.0)
+}
+
+fn gain_to_db(gain: f32) -> f32 {
+    20.0 * gain.max(1.0e-9).log10()
+}
+
+fn db_to_gain(db: f32) -> f32 {
+    10.0_f32.powf(db / 20.0)
+}
+
+trait NonEmpty: Sized {
+    fn nonempty(self) -> Option<Self>;
+}
+
+impl NonEmpty for Bounds<Pixels> {
+    fn nonempty(self) -> Option<Self> {
+        (self.size.width > px(0.0) && self.size.height > px(0.0)).then_some(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn meter_scale_runs_from_minus_sixty_to_plus_six() {
+        assert_eq!(position(-80.0), 0.0);
+        assert_eq!(position(-60.0), 0.0);
+        assert!((position(0.0) - 60.0 / 66.0).abs() < 1.0e-6);
+        assert_eq!(position(12.0), 1.0);
+    }
+
+    #[test]
+    fn levels_fall_after_a_peak_and_reach_zero() {
+        let mut levels = Levels {
+            tracks: vec![[1.0, 0.25]],
+            master: [0.5; 2],
+            updated: Some(Instant::now() - std::time::Duration::from_millis(500)),
+        };
+        assert!(levels.update(None, 1));
+        // Half a second at 24 dB/s: 12 dB down.
+        assert!((gain_to_db(levels.tracks[0][0]) + 12.0).abs() < 0.5);
+        levels.updated = Some(Instant::now() - std::time::Duration::from_secs(5));
+        assert!(!levels.update(None, 1));
+        assert_eq!(levels.tracks[0], [0.0; 2]);
+        assert_eq!(levels.master, [0.0; 2]);
+    }
+}
