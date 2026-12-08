@@ -29,6 +29,8 @@ pub enum Icon {
     Play,
     /// Square: stop.
     Stop,
+    /// Disc: record.
+    Record,
 }
 
 impl Icon {
@@ -45,6 +47,7 @@ impl Icon {
             Self::Close => "icons/close.svg",
             Self::Play => "icons/play.svg",
             Self::Stop => "icons/stop.svg",
+            Self::Record => "icons/record.svg",
         }
     }
 }
@@ -87,6 +90,10 @@ const ASSETS: &[(&str, &[u8])] = &[
     ),
     ("icons/play.svg", include_bytes!("../assets/icons/play.svg")),
     ("icons/stop.svg", include_bytes!("../assets/icons/stop.svg")),
+    (
+        "icons/record.svg",
+        include_bytes!("../assets/icons/record.svg"),
+    ),
 ];
 
 /// The asset source handed to GPUI: files compiled into the binary.
@@ -113,7 +120,7 @@ impl AssetSource for Assets {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 9] = [
+    const ALL: [Icon; 10] = [
         Icon::Browser,
         Icon::Devices,
         Icon::Mixer,
@@ -123,6 +130,7 @@ mod tests {
         Icon::Close,
         Icon::Play,
         Icon::Stop,
+        Icon::Record,
     ];
 
     #[test]
