@@ -157,10 +157,11 @@ The device chain is how instruments, effects and plugins are handled (ADR-0012).
 | Click M / S | Mute / solo the track (undoable) |
 | Ctrl+Scroll, Ctrl+= / Ctrl+- | Zoom horizontally, anchored at the pointer / view centre |
 | Ctrl+0 | Zoom to fit |
-| Scroll, Shift+Scroll | Scroll the timeline horizontally |
+| Scroll | Scroll through tracks (a horizontal swipe still moves in time) |
+| Shift+Scroll | Scroll the timeline horizontally |
 | Middle-drag | Pan the timeline |
 | Click ruler | Place the start marker (Alt: no snapping) |
-| Click lane, header, strip, browser item; Up / Down | Select a track |
+| Click lane, header, strip, browser item; Up / Down | Select a track; the arrangement scrolls to keep it in view |
 | Drag a floating panel's title / corner | Move / resize it |
 | Ctrl+Q | Quit |
 

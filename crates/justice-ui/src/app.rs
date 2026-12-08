@@ -226,7 +226,8 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Zoom to fit",
         Some(Command::ZoomToFit),
     ),
-    shortcut("Arrangement", "Scroll", "Scroll in time", None),
+    shortcut("Arrangement", "Scroll", "Scroll through tracks", None),
+    shortcut("Arrangement", "Shift+Scroll", "Scroll in time", None),
     shortcut("Arrangement", "Middle-drag", "Pan", None),
     shortcut("Arrangement", "Up", "Select the track above", None),
     shortcut("Arrangement", "Down", "Select the track below", None),
@@ -382,6 +383,8 @@ pub struct Workspace {
     pub(crate) store: Option<Arc<ProjectStore>>,
     pub(crate) history: History,
     pub(crate) timeline: Timeline,
+    /// Vertical scroll of the track lanes, in pixels.
+    pub(crate) track_scroll: f32,
     pub(crate) transport: Transport,
     pub(crate) selected_track: Option<usize>,
     /// Recording is armed: the record button is lit. Capturing input arrives with M5.
@@ -421,6 +424,7 @@ impl Workspace {
             store: store.map(Arc::new),
             history: History::default(),
             timeline: Timeline::new(32.0, TICKS_PER_QUARTER),
+            track_scroll: 0.0,
             transport: Transport::new(),
             selected_track,
             record_armed: false,
@@ -465,6 +469,7 @@ impl Workspace {
     pub(crate) fn select_track(&mut self, index: usize, cx: &mut Context<'_, Self>) {
         if index < self.project.tracks.len() {
             self.selected_track = Some(index);
+            self.reveal_track(index);
             cx.notify();
         }
     }
@@ -864,6 +869,7 @@ impl Workspace {
         ArrangementProps {
             project: self.project_ref(),
             timeline: self.timeline,
+            track_scroll: self.track_scroll,
             selected: self.selected_track,
             bounds: self.timeline_bounds.clone(),
         }

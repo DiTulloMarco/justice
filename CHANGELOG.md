@@ -31,7 +31,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- Nothing yet.
+- Scrolling over the arrangement moves through tracks; Shift+Scroll moves in time. Selecting a track scrolls it into view.
+- Large projects: the arrangement and the browser build and paint only the rows in view, and long clips only the notes in view. With 200 tracks a frame takes about 4.4 ms, not 5.4 ms (with 3 tracks, 2.8 ms).
+- Project snapshots share tracks and notes, so an edit copies only the track it changes.
 
 ### Fixed
 
