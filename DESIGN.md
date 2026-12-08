@@ -71,7 +71,7 @@ One window. The arrangement is always visible; every other panel can be opened, 
 
 ### Top bar
 - **Left:** the wordmark, the project name with a dot while there are unsaved changes, and the **Commands** pill that opens the command palette.
-- **Centre:** stop and play; **tempo** and **time signature**, edited in place (see §7); the **time display**, which shows `BAR.BEAT.16TH` or `M:SS.mmm` and switches on click.
+- **Centre:** one transport display on the `canvas` colour, 34 px high, 6 px radius, divided by hairlines: painted stop and play icons (play tinted with the accent while playing), **tempo** with a `bpm` unit, **time signature** (both edited in place, see §8), and the **position** in 17 px monospace with a quiet `bars` or `time` label; it shows `BAR.BEAT.16TH` or `M:SS.mmm` and switches on click.
 - **Right:** one icon button per panel (Browser, Devices, Mixer), highlighted with the accent while the panel is visible, then the **CPU** meter (process CPU until the engine reports DSP load in M3; green, amber from 60%, red from 85%).
 
 ### Panels
@@ -114,7 +114,7 @@ The device chain is how instruments, effects and plugins are handled (ADR-0012).
 
 - **Card frame:** 160 px tall, `elevated` surface, 22 px title bar on `control` with a power dot (`accent` when on), name, and kind (`INSTRUMENT`, `AUDIO EFFECT`, `PLUG-IN`, `MIXER`).
 - **Body:** parameter sections separated by hairlines, each with a 9 px caption (`OSC`, `FILTER`, `AMP ENV`, …). Continuous parameters are knobs; discrete ones (waveform, filter type) are selector slots.
-- **Knobs:** 26 px, a 270° track arc in `border`, a value arc in `accent` (bipolar parameters fill from the centre), and a pointer in `text`. Label above, monospace value below. Frequencies and envelope times use logarithmic travel.
+- **Knobs:** 32 px: a 3 px, 270° groove in `control` with the value arc in `accent` laid in it (bipolar parameters fill from the centre), around a raised `control` cap with a pointer in `text`. Label above, monospace value below. Frequencies and envelope times use logarithmic travel.
 - **Plugins (planned, M8):** the same card with the parameters the user picks; the plugin's own editor opens in a floating window.
 - **Effects slot:** a slim bordered `+` slot after the last device shows where effects go; it becomes a drop target with M6. Volume and pan live in the mixer, not in the chain.
 
@@ -123,7 +123,8 @@ The device chain is how instruments, effects and plugins are handled (ADR-0012).
 ## 7. Timeline
 
 - **Painting:** one GPUI `canvas`. In paint order: lanes (selected lane tinted with `accent` at 7%), shading after the arrangement end, grid lines (bars in `border`, beats at 55%, subdivisions at 25%), clips, ruler, playhead. Only visible ticks and clips are drawn.
-- **Clips:** body in the track colour mixed 35% towards `canvas`, 1 px border (full colour when the track is selected), 14 px title strip in the track colour with the name in `on_clip`. MIDI clips show a note preview scaled to the clip's own pitch range.
+- **Clips:** 4 px radius; body in the track colour at 38% over `canvas`, 1 px border in the track colour (`text` when the track is selected), 15 px title strip in full track colour with the 11 px name in `on_clip`. MIDI clips show rounded note bars, the track colour lifted 35% towards `text`, scaled to the clip's own pitch range.
+- **Shading after the end:** `text` at 3% (dark themes) or 6% (light), so it reads as "outside the song" without muddying light themes.
 - **Grid:** the finest of 1/16, 1/8, 1/4, 1 bar, 2, 4, 8, 16 or 32 bars whose lines are at least 12 px apart; shown in the arrangement header.
 - **Ruler:** bar numbers spaced at least 36 px apart, tick marks at labelled bars. Clicking places the start marker, snapped to the grid; hold Alt to bypass snapping.
 - **Playhead:** 1 px `record` line with a cap in the ruler. During playback the view pages forward to keep it visible.
@@ -163,7 +164,7 @@ Playback is silent and driven by the UI clock until the live engine exists (M3);
 ### Planned
 
 - **Knobs (M4):** vertical drag (up increases), Shift for 0.1× precision, double-click or Alt+click to reset to the default.
-- **Faders (M6):** logarithmic travel from -inf to +6 dB with a live readout while dragging.
+- **Faders:** a 4 px groove filled in `accent` up to a 22 × 22 px cap with a grip line, a 0 dB mark, and a two-bar meter beside it. Editing **(M6):** logarithmic travel from -inf to +6 dB with a live readout while dragging.
 - **Editing (M4):** B draw tool, Delete, Ctrl+D duplicate (ADR-0013: linked or unique), typing a tempo value after a double-click.
 - **Vertical zoom (M4):** Alt+Scroll; lane height becomes adjustable.
 
