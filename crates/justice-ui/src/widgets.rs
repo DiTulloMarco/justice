@@ -231,12 +231,16 @@ pub fn paint_text(
 /// Width of a fader with its meter.
 const FADER_WIDTH: f32 = 38.0;
 
-/// A vertical fader showing a gain position, with a meter well beside it, as one element.
-///
-/// The meter stays empty until the live engine publishes levels (roadmap M3).
+/// Left edge of a fader's two meter wells, their width and the distance between them. The
+/// wells are painted empty here; `meters::overlay` fills them.
+pub const METER_WELLS_X: f32 = 28.0;
+pub const METER_WELL_WIDTH: f32 = 4.0;
+pub const METER_WELL_STEP: f32 = 6.0;
+
 /// Height of a fader's cap; the cap travels the well minus this.
 pub const FADER_CAP_HEIGHT: f32 = 22.0;
 
+/// A vertical fader showing a gain position, with two meter wells beside it, as one element.
 pub fn fader(t: &Theme, volume_db: f32, height: Pixels) -> AnyElement {
     let normalized = fader_position(volume_db);
     let well = f32::from(height);
@@ -285,8 +289,9 @@ pub fn fader(t: &Theme, volume_db: f32, height: Pixels) -> AnyElement {
             ));
             window.paint_quad(rect(at(5.0, cap_y + half - 1.0, 12.0, 2.0), 1.0, grip));
             // Meter wells.
-            window.paint_quad(rect(at(28.0, 0.0, 4.0, well), 2.0, groove));
-            window.paint_quad(rect(at(34.0, 0.0, 4.0, well), 2.0, groove));
+            for x in [METER_WELLS_X, METER_WELLS_X + METER_WELL_STEP] {
+                window.paint_quad(rect(at(x, 0.0, METER_WELL_WIDTH, well), 2.0, groove));
+            }
         },
     )
     .flex_none()

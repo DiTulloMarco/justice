@@ -197,7 +197,10 @@ fn play(path: Option<PathBuf>, seconds: Option<f64>) -> Result<()> {
         println!(
             "  {:6.2} s  peak {:5.3}  load {:4.1}%  xruns {}",
             telemetry.position() as f64 / f64::from(config.sample_rate.get()),
-            telemetry.take_master_peak(),
+            {
+                let [l, r] = telemetry.take_master_peak();
+                l.max(r)
+            },
             telemetry.take_load() * 100.0,
             telemetry.xruns()
         );

@@ -16,6 +16,7 @@
 //! each render, so a frame costs what changed (`docs/gpui.md`, ADR-0016).
 
 use crate::audio::LiveAudio;
+use crate::meters::{self, MeterSlots};
 use crate::{
     arrangement::{self, ArrangementProps, BoundsCell},
     browser::BrowserProps,
@@ -521,6 +522,10 @@ pub struct Workspace {
     pub(crate) cpu_percent: Option<f32>,
     /// Audio dropouts already reported to the user.
     reported_xruns: u64,
+    /// Where the mixer laid out its meters, and the levels they show.
+    pub(crate) meter_slots: MeterSlots,
+    mixer_scroll: ScrollHandle,
+    pub(crate) levels: meters::Levels,
     pub(crate) toast: Option<SharedString>,
     toast_generation: u64,
     /// Bounds of the timeline canvas from the last paint, used for hit-testing.
@@ -582,6 +587,9 @@ impl Workspace {
             last_param_wheel: None,
             cpu_percent: None,
             reported_xruns: 0,
+            meter_slots: MeterSlots::default(),
+            mixer_scroll: ScrollHandle::new(),
+            levels: meters::Levels::default(),
             toast: None,
             toast_generation: 0,
             timeline_bounds: BoundsCell::default(),
@@ -1067,6 +1075,8 @@ impl Workspace {
         let mixer = MixerProps {
             project: self.project_ref(self.revisions.mixer),
             selected,
+            meters: self.meter_slots.clone(),
+            scroll: self.mixer_scroll.clone(),
         };
 
         match &self.regions {
@@ -1203,6 +1213,14 @@ impl Render for Workspace {
             if let Some(width) = self.timeline_width() {
                 self.timeline.follow(position, width);
             }
+            window.request_animation_frame();
+        }
+
+        let metering = self.levels.update(
+            self.transport.audio_mut().map(|audio| &audio.engine),
+            self.project.tracks.len(),
+        );
+        if metering {
             window.request_animation_frame();
         }
 

@@ -8,6 +8,7 @@ mod controls;
 mod dock;
 pub mod format;
 mod icons;
+mod meters;
 mod palette;
 pub mod panels;
 mod region;

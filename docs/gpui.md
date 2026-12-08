@@ -45,7 +45,8 @@ Before ADR-0016 the whole window was one view: about 350 elements and 8 ms per f
 
 - Anything that changes on every frame gets a view or overlay of its own. Examples: the playhead, the clock, meters and the CPU load.
 - Never put it in the props of a large region. The playhead is painted over the cached arrangement (`arrangement::playhead`), and the clock is a region inside the top bar.
-- Meters (M3) follow the same rule: one painted element per strip, fed from telemetry, in a view of its own.
+- Meters follow the same rule: the cached fader paints empty wells, a slot records where they are, and `meters::overlay`, laid over the mixer and painted every frame, fills them from telemetry.
+- Long rows of strips are culled like the arrangement's rows: the mixer builds only the strips in view and stands spacers in for the rest, since even a cached replay costs time per element.
 
 ### 4. Dense, repeated controls are one element
 

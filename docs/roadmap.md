@@ -68,7 +68,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [x] Latency presets: recording, balanced, mixing
 - [x] Fixed internal 64-frame block, device callback splitting
 - [x] Lock-free UI → engine commands and engine → UI telemetry
-- [ ] Playhead (done) and meters driven by engine telemetry
+- [x] Playhead and meters driven by engine telemetry
 - [x] Xrun and CPU load reporting
 - [ ] Device hotplug and graceful fallback
 

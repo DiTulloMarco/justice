@@ -41,8 +41,8 @@ const COMMANDS_PER_CALLBACK: usize = 32;
 pub struct Telemetry {
     position: AtomicU64,
     playing: AtomicBool,
-    /// Peak of the master output since the UI last read it, as `f32` bits.
-    master_peak: AtomicU32,
+    /// Left and right peaks of the master output since the UI last read them, as `f32` bits.
+    master_peak: [AtomicU32; 2],
     /// Highest callback load (time spent / time available) since last read, as `f32` bits.
     load: AtomicU32,
     /// Callbacks that took longer than the audio they produced.
@@ -66,9 +66,9 @@ impl Telemetry {
         self.playing.load(Ordering::Acquire)
     }
 
-    /// Master peak since the last call, and resets it.
-    pub fn take_master_peak(&self) -> f32 {
-        f32::from_bits(self.master_peak.swap(0, Ordering::AcqRel))
+    /// Left and right master peaks since the last call, and resets them.
+    pub fn take_master_peak(&self) -> [f32; 2] {
+        take(&self.master_peak)
     }
 
     /// Highest audio-thread load since the last call (1.0 = the whole deadline), and resets it.
@@ -88,6 +88,17 @@ impl Telemetry {
     }
 }
 
+fn raise_pair(peaks: &[AtomicU32; 2], values: [f32; 2]) {
+    raise(&peaks[0], values[0]);
+    raise(&peaks[1], values[1]);
+}
+
+fn take(peaks: &[AtomicU32; 2]) -> [f32; 2] {
+    peaks
+        .each_ref()
+        .map(|peak| f32::from_bits(peak.swap(0, Ordering::AcqRel)))
+}
+
 /// Raises an `f32` peak stored as bits. Bits of non-negative floats order like the floats.
 fn raise(peak: &AtomicU32, value: f32) {
     if value.is_finite() && value > 0.0 {
@@ -98,22 +109,21 @@ fn raise(peak: &AtomicU32, value: f32) {
 /// Per-track meter levels, written by the audio thread.
 #[derive(Debug)]
 pub struct TrackMeters {
-    peaks: Box<[AtomicU32]>,
+    peaks: Box<[[AtomicU32; 2]]>,
 }
 
 impl TrackMeters {
     fn new(tracks: usize) -> Self {
         Self {
-            peaks: (0..tracks).map(|_| AtomicU32::new(0)).collect(),
+            peaks: (0..tracks).map(|_| Default::default()).collect(),
         }
     }
 
-    /// Peak of a track since the last call, and resets it. Indices follow the project's tracks
-    /// as of the last [`EngineHandle::set_project`].
-    pub fn take(&self, track: usize) -> f32 {
-        self.peaks
-            .get(track)
-            .map_or(0.0, |peak| f32::from_bits(peak.swap(0, Ordering::AcqRel)))
+    /// Left and right peaks of a track since the last call, after its fader and pan, and
+    /// resets them. Indices follow the project's tracks as of the last
+    /// [`EngineHandle::set_project`].
+    pub fn take(&self, track: usize) -> [f32; 2] {
+        self.peaks.get(track).map_or([0.0; 2], take)
     }
 }
 
@@ -424,7 +434,7 @@ impl LivePlayer {
         self.handle_commands();
         let channels = channels.max(1);
         let frames = out.len() / channels;
-        let mut peak = 0.0_f32;
+        let mut peak = [0.0_f32; 2];
         for frame in out.chunks_exact_mut(channels) {
             if self.read == INTERNAL_BLOCK_FRAMES {
                 self.render_block();
@@ -432,7 +442,7 @@ impl LivePlayer {
             }
             let (l, r) = (self.left[self.read], self.right[self.read]);
             self.read += 1;
-            peak = peak.max(l.abs()).max(r.abs());
+            peak = [peak[0].max(l.abs()), peak[1].max(r.abs())];
             match frame {
                 [mono] => *mono = 0.5 * (l + r),
                 [left, right, rest @ ..] => {
@@ -443,7 +453,7 @@ impl LivePlayer {
                 [] => {}
             }
         }
-        raise(&self.telemetry.master_peak, peak);
+        raise_pair(&self.telemetry.master_peak, peak);
         if frames > 0 {
             let available = frames as f64 / self.sample_rate;
             let load = (started.elapsed().as_secs_f64() / available) as f32;
@@ -595,16 +605,16 @@ impl LivePlayer {
             let buffer = &mut self.track_buf[..frames];
             buffer.fill(0.0);
             synth.render_add(buffer);
-            let mut peak = 0.0_f32;
+            let mut peak = [0.0_f32; 2];
             for (i, sample) in buffer.iter().enumerate() {
                 let l = *sample * track.gain * track.pan_left;
                 let r = *sample * track.gain * track.pan_right;
                 left[i] += l;
                 right[i] += r;
-                peak = peak.max(l.abs()).max(r.abs());
+                peak = [peak[0].max(l.abs()), peak[1].max(r.abs())];
             }
             if let Some(meter) = meters.peaks.get(index) {
-                raise(meter, peak);
+                raise_pair(meter, peak);
             }
         }
     }
@@ -748,9 +758,11 @@ mod tests {
         handle.play(0.0);
         let mut out = vec![0.0; 48_000];
         player.process(&mut out, 2);
-        assert!(handle.meters().take(0) > 0.0);
-        assert_eq!(handle.meters().take(0), 0.0, "taking resets the peak");
-        assert!(handle.telemetry().take_master_peak() > 0.0);
+        // The demo's lead is panned left.
+        let [left, right] = handle.meters().take(0);
+        assert!(left > right && right > 0.0, "{left} {right}");
+        assert_eq!(handle.meters().take(0), [0.0; 2], "taking resets the peak");
+        assert!(handle.telemetry().take_master_peak()[0] > 0.0);
         assert!(handle.telemetry().take_load() > 0.0);
     }
 }

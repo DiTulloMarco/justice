@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Live audio: a lock-free real-time engine on the default output device (CPAL; ALSA, PipeWire through ALSA). Playback is heard, the playhead follows the audio, and every edit, knobs included, is heard at once without cutting sounding notes. Output is sample-identical to `justice render`. Without a device, playback runs silently on the UI clock and says why.
 - `justice play [project] [--seconds N]` plays a project without the interface, printing position, peak, load and dropouts.
 - The top bar's CPU meter shows the audio thread's load while an engine runs; dropouts are reported.
+- Stereo peak meters on every mixer strip and the master, after fader and pan, green to -12 dBFS, yellow to 0, red above, falling at 24 dB/s.
 - Undoable edits with gesture coalescing and a modified indicator; Ctrl+Z, Ctrl+Shift+Z, Ctrl+S.
 - Command palette (Ctrl+P) in place of menus and a keyboard shortcuts guide (Ctrl+K, as in Omarchy); FL-style panel toggles; panels dock or float inside the window (ADR-0015).
 - Tempo and time signature editable by drag or scroll; clickable mute and solo; process CPU meter.
@@ -41,6 +42,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The browser lists what can be added (instruments), not the project's tracks.
 - Large projects: the arrangement builds and paints only the rows in view, and long clips only the notes in view. With 200 tracks a frame takes about 4.4 ms, not 5.4 ms (with 3 tracks, 2.8 ms).
 - Project snapshots share tracks and notes, so an edit copies only the track it changes.
+- The mixer builds only the strips in view: with 200 tracks playing and the mixer open, a frame takes about 3.4 ms, not 6.5 ms.
 
 ### Fixed
 
