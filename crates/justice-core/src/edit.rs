@@ -5,7 +5,7 @@
 //! the undo and redo stacks, coalesces continuous gestures (a tempo drag is one undo step, not
 //! one per pixel) and tracks whether the project differs from its last save.
 
-use crate::{Project, Tempo, TimeSignature, TrackId};
+use crate::{Param, Project, Tempo, TimeSignature, TrackId};
 
 /// A single, invertible change to a project.
 #[derive(Clone, Debug, PartialEq)]
@@ -42,6 +42,15 @@ pub enum Edit {
         /// State after the edit.
         after: bool,
     },
+    /// Change a knob, fader or selector value ([`Param`]).
+    SetParam {
+        /// Target parameter.
+        param: Param,
+        /// Value before the edit.
+        before: f64,
+        /// Value after the edit.
+        after: f64,
+    },
 }
 
 /// An edit could not be applied because its target no longer exists.
@@ -50,6 +59,9 @@ pub enum EditError {
     /// The edit refers to a track that is not in the project.
     #[error("track {0} does not exist")]
     MissingTrack(TrackId),
+    /// The edit refers to a parameter whose track or instrument is not in the project.
+    #[error(transparent)]
+    MissingParam(#[from] crate::param::MissingParam),
 }
 
 impl Edit {
@@ -100,6 +112,11 @@ impl Edit {
                     .ok_or(EditError::MissingTrack(track))?
                     .solo = pick(forward, before, after);
             }
+            Self::SetParam {
+                param,
+                before,
+                after,
+            } => param.set(project, pick(forward, before, after))?,
         }
         Ok(())
     }
@@ -114,6 +131,7 @@ impl Edit {
             Self::SetTrackMute { after: false, .. } => "Unmute Track",
             Self::SetTrackSolo { after: true, .. } => "Solo Track",
             Self::SetTrackSolo { after: false, .. } => "Unsolo Track",
+            Self::SetParam { param, .. } => param.label(),
         }
     }
 
@@ -129,6 +147,17 @@ impl Edit {
                 *after = *next;
                 true
             }
+            (
+                Self::SetParam { param, after, .. },
+                Self::SetParam {
+                    param: next_param,
+                    after: next,
+                    ..
+                },
+            ) if param == next_param => {
+                *after = *next;
+                true
+            }
             _ => false,
         }
     }
@@ -141,6 +170,7 @@ impl Edit {
             Self::SetTrackMute { before, after, .. } | Self::SetTrackSolo { before, after, .. } => {
                 before == after
             }
+            Self::SetParam { before, after, .. } => before == after,
         }
     }
 }
@@ -259,6 +289,18 @@ impl History {
         let label = edit.label();
         self.undo.push(edit);
         Ok(Some(label))
+    }
+
+    /// The edit [`History::undo`] would revert.
+    #[must_use]
+    pub fn next_undo(&self) -> Option<&Edit> {
+        self.undo.last()
+    }
+
+    /// The edit [`History::redo`] would re-apply.
+    #[must_use]
+    pub fn next_redo(&self) -> Option<&Edit> {
+        self.redo.last()
     }
 
     /// Label of the edit [`History::undo`] would revert.
@@ -519,5 +561,69 @@ mod tests {
         }
         assert_eq!(steps, 3);
         assert_eq!(project.tempo, tempo(101.0));
+    }
+
+    #[test]
+    fn a_parameter_drag_is_one_undo_step() {
+        use crate::{Param, SynthParam};
+        let mut project = project();
+        let mut history = History::default();
+        let cutoff = Param::Synth(project.tracks[0].id, SynthParam::Cutoff);
+        let start = cutoff.get(&project).expect("cutoff");
+        let mut previous = start;
+        for (i, value) in [900.0, 600.0, 400.0].into_iter().enumerate() {
+            let coalesce = if i == 0 {
+                Coalesce::No
+            } else {
+                Coalesce::WithPrevious
+            };
+            let edit = Edit::SetParam {
+                param: cutoff,
+                before: previous,
+                after: value,
+            };
+            history
+                .commit(&mut project, edit, coalesce)
+                .expect("commit");
+            previous = value;
+        }
+        assert_eq!(cutoff.get(&project).expect("cutoff"), 400.0);
+        assert_eq!(
+            history.undo(&mut project).expect("undo"),
+            Some("Set Cutoff")
+        );
+        assert_eq!(cutoff.get(&project).expect("cutoff"), start);
+        assert_eq!(history.undo(&mut project).expect("undo"), None);
+    }
+
+    #[test]
+    fn different_parameters_are_separate_steps() {
+        use crate::{Param, SynthParam};
+        let mut project = project();
+        let mut history = History::default();
+        let track = project.tracks[0].id;
+        let (cutoff, res) = (
+            Param::Synth(track, SynthParam::Cutoff),
+            Param::Synth(track, SynthParam::Resonance),
+        );
+        for (param, value) in [(cutoff, 500.0), (res, 2.0)] {
+            let before = param.get(&project).expect("value");
+            let edit = Edit::SetParam {
+                param,
+                before,
+                after: value,
+            };
+            history
+                .commit(&mut project, edit, Coalesce::WithPrevious)
+                .expect("commit");
+        }
+        assert_eq!(
+            history.undo(&mut project).expect("undo"),
+            Some("Set Resonance")
+        );
+        assert_eq!(
+            history.undo(&mut project).expect("undo"),
+            Some("Set Cutoff")
+        );
     }
 }
