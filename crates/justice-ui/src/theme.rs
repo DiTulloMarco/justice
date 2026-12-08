@@ -155,9 +155,9 @@ impl Theme {
         let red = colors.get("red").unwrap_or(builtin.record);
         let accent = colors.get("accent").unwrap_or(builtin.accent);
 
-        // Matte clip colours: the theme's hues pulled a quarter of the way towards the panel.
+        // Clip colours: the theme's hues, pulled slightly towards the panel so they sit with it.
         let matte =
-            |key: &str, fallback: Rgba| mix(colors.get(key).unwrap_or(fallback), background, 0.25);
+            |key: &str, fallback: Rgba| mix(colors.get(key).unwrap_or(fallback), background, 0.12);
 
         Ok(Self {
             source: Source::File { name: None },

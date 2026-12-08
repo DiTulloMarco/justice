@@ -22,6 +22,10 @@ pub enum Icon {
     Float,
     /// Cross: close.
     Close,
+    /// Triangle: play.
+    Play,
+    /// Square: stop.
+    Stop,
 }
 
 /// An icon of `size` pixels in `color`.
@@ -52,6 +56,26 @@ fn paint(window: &mut Window, icon: Icon, bounds: Bounds<Pixels>, color: Rgba) {
     };
 
     match icon {
+        Icon::Play => {
+            let mut path = gpui::PathBuilder::fill();
+            path.move_to(point(o.x + px(0.24 * s), o.y + px(0.14 * s)));
+            path.line_to(point(o.x + px(0.86 * s), o.y + px(0.5 * s)));
+            path.line_to(point(o.x + px(0.24 * s), o.y + px(0.86 * s)));
+            path.close();
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+        }
+        Icon::Stop => {
+            window.paint_quad(gpui::quad(
+                at(0.2, 0.2, 0.6, 0.6),
+                px(1.5),
+                color,
+                px(0.0),
+                gpui::transparent_black(),
+                Default::default(),
+            ));
+        }
         Icon::Browser => {
             window.paint_quad(outline(at(0.1, 0.15, 0.8, 0.7), color, Default::default()));
             window.paint_quad(fill(at(0.1, 0.15, 0.28, 0.7), color));
@@ -71,7 +95,7 @@ fn paint(window: &mut Window, icon: Icon, bounds: Bounds<Pixels>, color: Rgba) {
         }
         Icon::Search => {
             let center = point(o.x + px(0.42 * s), o.y + px(0.42 * s));
-            stroke_arc(window, center, 0.27 * s, 0.0, 2.0 * PI, color);
+            stroke_arc(window, center, 0.27 * s, 0.0, 2.0 * PI, 1.6, color);
             line(window, (0.62, 0.62), (0.88, 0.88), 1.8);
         }
         Icon::Dock => {

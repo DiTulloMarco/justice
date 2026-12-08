@@ -48,13 +48,12 @@ impl Workspace {
                                     .child(SharedString::from(track.name.clone())),
                             )
                             .child(div().flex_1())
-                            .child(
-                                div()
-                                    .text_size(px(10.0))
-                                    .font_family(theme::mono_font())
-                                    .text_color(t.text_muted)
-                                    .child(format!("{} clips", track.clips.len())),
-                            )
+                            .child(div().text_size(px(11.0)).text_color(t.text_disabled).child(
+                                match track.clips.len() {
+                                    1 => "1 clip".to_owned(),
+                                    count => format!("{count} clips"),
+                                },
+                            ))
                     }),
             )
     }

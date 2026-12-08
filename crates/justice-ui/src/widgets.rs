@@ -4,45 +4,10 @@
 
 use crate::theme::{self, Theme};
 use gpui::{
-    Bounds, Div, ElementId, PathBuilder, Pixels, Rgba, SharedString, Stateful, Window, canvas, div,
-    point, prelude::*, px,
+    Bounds, Div, ElementId, PathBuilder, Pixels, Rgba, Stateful, Window, canvas, div, point,
+    prelude::*, px,
 };
 use std::f32::consts::PI;
-
-/// A transport or toolbar button. `active` shows the latched state.
-pub fn tool_button(
-    id: impl Into<ElementId>,
-    t: &Theme,
-    glyph: impl Into<SharedString>,
-    color: Rgba,
-    active: bool,
-) -> Stateful<Div> {
-    let (bg, fg) = if active {
-        (color, t.on_accent)
-    } else {
-        (t.control, color)
-    };
-    let hover = mix_over(bg, t.text, 0.08);
-    let pressed = mix_over(bg, t.text, 0.16);
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .h(px(28.0))
-        .min_w(px(32.0))
-        .px(px(8.0))
-        .rounded(theme::RADIUS)
-        .bg(bg)
-        .border_1()
-        .border_color(if active { color } else { t.border })
-        .text_sm()
-        .text_color(fg)
-        .cursor_pointer()
-        .hover(move |style| style.bg(hover))
-        .active(move |style| style.bg(pressed))
-        .child(glyph.into())
-}
 
 /// A small latched chip such as mute or solo.
 pub fn chip(
@@ -57,14 +22,16 @@ pub fn chip(
         .flex()
         .items_center()
         .justify_center()
-        .size(px(18.0))
-        .rounded(px(2.0))
-        .text_xs()
-        .font_family(theme::mono_font())
+        .size(px(20.0))
+        .rounded(px(4.0))
+        .text_size(px(10.0))
+        .font_weight(gpui::FontWeight::BOLD)
         .bg(if active { color } else { t.control })
         .text_color(if active { t.on_accent } else { t.text_muted })
-        .border_1()
-        .border_color(if active { color } else { t.border })
+        .when(!active, |chip| {
+            let (bg, fg) = (mix_over(t.control, t.text, 0.08), t.text);
+            chip.hover(move |style| style.bg(bg).text_color(fg))
+        })
         .child(label)
 }
 
@@ -72,7 +39,7 @@ pub fn chip(
 ///
 /// `normalized` is 0..=1. Bipolar knobs draw their value arc from the centre.
 pub fn knob(t: &Theme, label: &'static str, value: String, normalized: f32, bipolar: bool) -> Div {
-    let track = t.border;
+    let track = t.control;
     let fill = t.accent;
     let pointer = t.text;
     let normalized = normalized.clamp(0.0, 1.0);
@@ -96,7 +63,7 @@ pub fn knob(t: &Theme, label: &'static str, value: String, normalized: f32, bipo
                     paint_knob(window, bounds, normalized, bipolar, track, fill, pointer);
                 },
             )
-            .size(px(26.0)),
+            .size(px(32.0)),
         )
         .child(
             div()
@@ -151,7 +118,8 @@ fn paint_knob(
     pointer: Rgba,
 ) {
     let center = bounds.center();
-    let radius = f32::from(bounds.size.width.min(bounds.size.height)) / 2.0 - 2.0;
+    let outer = f32::from(bounds.size.width.min(bounds.size.height)) / 2.0;
+    let ring = outer - 2.0;
     let value_angle = KNOB_START + KNOB_SWEEP * normalized;
     let from = if bipolar {
         KNOB_START + KNOB_SWEEP * 0.5
@@ -159,26 +127,42 @@ fn paint_knob(
         KNOB_START
     };
 
+    // Value ring: a groove with the value arc laid in it.
     stroke_arc(
         window,
         center,
-        radius,
+        ring,
         KNOB_START,
         KNOB_START + KNOB_SWEEP,
+        3.0,
         track,
     );
     stroke_arc(
         window,
         center,
-        radius,
+        ring,
         from.min(value_angle),
         from.max(value_angle),
+        3.0,
         fill,
     );
 
-    let mut line = PathBuilder::stroke(px(1.5));
-    line.move_to(polar(center, radius * 0.25, value_angle));
-    line.line_to(polar(center, radius - 1.0, value_angle));
+    // Cap: a raised disc with a pointer line.
+    let cap = outer - 6.5;
+    window.paint_quad(gpui::quad(
+        Bounds::new(
+            point(center.x - px(cap), center.y - px(cap)),
+            gpui::size(px(cap * 2.0), px(cap * 2.0)),
+        ),
+        px(cap),
+        track,
+        px(0.0),
+        gpui::transparent_black(),
+        gpui::BorderStyle::default(),
+    ));
+    let mut line = PathBuilder::stroke(px(2.0));
+    line.move_to(polar(center, cap * 0.2, value_angle));
+    line.line_to(polar(center, cap - 1.0, value_angle));
     if let Ok(path) = line.build() {
         window.paint_path(path, pointer);
     }
@@ -190,13 +174,14 @@ pub(crate) fn stroke_arc(
     radius: f32,
     from: f32,
     to: f32,
+    width: f32,
     color: Rgba,
 ) {
     if to - from < 0.01 {
         return;
     }
     let segments = ((to - from) / (PI / 24.0)).ceil().max(1.0) as usize;
-    let mut builder = PathBuilder::stroke(px(2.0));
+    let mut builder = PathBuilder::stroke(px(width));
     builder.move_to(polar(center, radius, from));
     for step in 1..=segments {
         let angle = from + (to - from) * step as f32 / segments as f32;
@@ -220,48 +205,75 @@ fn polar(center: gpui::Point<Pixels>, radius: f32, angle: f32) -> gpui::Point<Pi
 pub fn fader(t: &Theme, volume_db: f32, height: Pixels) -> Div {
     let normalized = fader_position(volume_db);
     let well = f32::from(height);
-    let cap_y = (1.0 - normalized) * (well - 8.0);
+    let cap_height = 22.0;
+    let cap_y = (1.0 - normalized) * (well - cap_height);
+    let unity_y = (1.0 - fader_position(0.0)) * (well - cap_height) + cap_height / 2.0;
+    let meter = || div().w(px(4.0)).h_full().rounded(px(2.0)).bg(t.canvas);
 
     div()
         .flex()
-        .gap(px(4.0))
+        .gap(px(6.0))
         .h(height)
         .child(
             div()
                 .relative()
-                .w(px(14.0))
+                .w(px(22.0))
                 .h_full()
+                // Groove, filled from the bottom up to the cap.
                 .child(
                     div()
                         .absolute()
-                        .left(px(6.0))
-                        .top_0()
-                        .bottom_0()
-                        .w(px(2.0))
-                        .bg(t.border),
+                        .left(px(9.0))
+                        .top(px(cap_height / 2.0))
+                        .bottom(px(cap_height / 2.0))
+                        .w(px(4.0))
+                        .rounded(px(2.0))
+                        .bg(t.canvas),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(9.0))
+                        .top(px(cap_y + cap_height / 2.0))
+                        .bottom(px(cap_height / 2.0))
+                        .w(px(4.0))
+                        .rounded(px(2.0))
+                        .bg(mix_over(t.canvas, t.accent, 0.7)),
+                )
+                // 0 dB mark.
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(2.0))
+                        .top(px(unity_y))
+                        .w(px(4.0))
+                        .h(px(1.0))
+                        .bg(t.text_muted),
                 )
                 .child(
                     div()
                         .absolute()
                         .left_0()
                         .top(px(cap_y))
-                        .w(px(14.0))
-                        .h(px(8.0))
-                        .rounded(px(2.0))
-                        .bg(t.text_muted)
+                        .w(px(22.0))
+                        .h(px(cap_height))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(4.0))
+                        .bg(mix_over(t.control, t.text, 0.12))
                         .border_1()
-                        .border_color(t.border),
+                        .border_color(mix_over(t.control, t.text, 0.22))
+                        .child(div().w(px(12.0)).h(px(2.0)).rounded(px(1.0)).bg(t.text)),
                 ),
         )
         .child(
             div()
-                .w(px(6.0))
+                .flex()
+                .gap(px(2.0))
                 .h_full()
-                .rounded(px(1.0))
-                .overflow_hidden()
-                .bg(t.canvas)
-                .border_1()
-                .border_color(t.border),
+                .child(meter())
+                .child(meter()),
         )
 }
 
