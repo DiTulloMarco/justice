@@ -1,5 +1,4 @@
-//! The top bar: identity and the command palette on the left, transport and tempo in the
-//! centre, panel toggles and CPU on the right.
+//! The top bar: transport and tempo in the centre, panel toggles and CPU on the right.
 //!
 //! Tempo and time signature are edited in place, the way both FL and Ableton do it: drag up or
 //! down (Shift for fine steps) or scroll over the value. A drag is one undo step.
@@ -15,7 +14,7 @@ use crate::{
     widgets,
 };
 use gpui::{
-    AnyElement, App, Context, CursorStyle, Div, Entity, FontWeight, MouseButton, MouseDownEvent,
+    AnyElement, App, Context, CursorStyle, Div, Entity, MouseButton, MouseDownEvent,
     MouseMoveEvent, ScrollWheelEvent, SharedString, Stateful, StyleRefinement, Window, div,
     prelude::*, px,
 };
@@ -34,10 +33,10 @@ const CLOCK_WIDTH: f32 = 136.0;
 /// Props of the top bar region.
 #[derive(Clone, PartialEq)]
 pub(crate) struct TopBarProps {
-    pub name: SharedString,
-    pub dirty: bool,
     pub playing: bool,
     pub record_armed: bool,
+    /// Whether playback loops the selection.
+    pub looping: bool,
     pub tempo: SharedString,
     pub numerator: u8,
     pub denominator: u8,
@@ -62,7 +61,7 @@ impl Props for TopBarProps {
             .bg(t.panel)
             .border_b_1()
             .border_color(t.border)
-            .child(self.identity(t, ws))
+            .child(Self::left_section())
             .child(self.transport_section(t, ws))
             .child(self.panel_section(t, ws))
             .into_any_element()
@@ -70,69 +69,10 @@ impl Props for TopBarProps {
 }
 
 impl TopBarProps {
-    fn identity(&self, t: &Theme, ws: &WorkspaceHandle) -> Div {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(10.0))
-            .w(px(SIDE_WIDTH))
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(t.record)
-                    .child("JUSTICE"),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .min_w(px(0.0))
-                    .overflow_hidden()
-                    .text_sm()
-                    .text_color(t.text_muted)
-                    .child(self.name.clone())
-                    .when(self.dirty, |name| {
-                        name.child(div().size(px(6.0)).rounded(px(3.0)).bg(t.text_muted))
-                    }),
-            )
-            .child(
-                div()
-                    .id("command-center-button")
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .h(px(26.0))
-                    .pl(px(8.0))
-                    .pr(px(4.0))
-                    .rounded(px(13.0))
-                    .bg(t.canvas)
-                    .border_1()
-                    .border_color(t.border)
-                    .cursor_pointer()
-                    .hover(|style| style.border_color(t.accent))
-                    .on_click(ws.listener(|this, _, window, cx| {
-                        this.run_command(Command::OpenCommandPalette, window, cx);
-                    }))
-                    .child(icons::icon(Icon::Search, 12.0, t.text_muted))
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(t.text_muted)
-                            .child("Commands"),
-                    )
-                    .child(
-                        div()
-                            .px(px(5.0))
-                            .rounded(px(8.0))
-                            .bg(t.control)
-                            .text_size(px(10.0))
-                            .font_family(theme::mono_font())
-                            .text_color(t.text_muted)
-                            .child("Ctrl P"),
-                    ),
-            )
+    /// Balances the panel section so the transport stays centred. The project's name and
+    /// unsaved state are in the window title; the command palette is Ctrl+P.
+    fn left_section() -> Div {
+        div().w(px(SIDE_WIDTH))
     }
 
     fn transport_section(&self, t: &Theme, ws: &WorkspaceHandle) -> Div {
@@ -195,6 +135,12 @@ impl TopBarProps {
                         .on_click(ws.listener(|this, _, window, cx| {
                             this.run_command(Command::ToggleRecord, window, cx);
                         })),
+                    )
+                    .child(
+                        transport_button("loop", Icon::Loop, self.looping.then_some(t.accent))
+                            .on_click(ws.listener(|this, _, window, cx| {
+                                this.run_command(Command::ToggleLoop, window, cx);
+                            })),
                     ),
             )
             .child(divider())

@@ -5,7 +5,7 @@
 //! cached region (`docs/gpui.md`); the playhead is painted over it by [`playhead`].
 
 use crate::{
-    app::Workspace,
+    app::{Drag, Workspace},
     format,
     region::{ProjectRef, Props, WorkspaceHandle},
     theme::{self, Theme},
@@ -13,9 +13,9 @@ use crate::{
     widgets::{self, Align, paint_text},
 };
 use gpui::{
-    AnyElement, App, Bounds, Canvas, ContentMask, Context, Div, Font, FontWeight, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba, ScrollWheelEvent, SharedString,
-    Window, canvas, div, fill, point, prelude::*, px, quad, size,
+    AnyElement, App, Bounds, Canvas, ClickEvent, ContentMask, Context, Div, Font, FontWeight,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba, ScrollWheelEvent,
+    SharedString, Window, canvas, div, fill, point, prelude::*, px, quad, size,
 };
 use justice_core::{Clip, Project, TICKS_PER_QUARTER, Track, TrackKind};
 use std::{cell::Cell, ops::Range, rc::Rc, sync::Arc};
@@ -131,8 +131,12 @@ impl ArrangementProps {
                                         crate::dock::mute_solo(index, track, t, ws),
                                     )
                                     .on_click(ws.listener(
-                                        move |this, _, _, cx| {
-                                            this.select_track(index, cx);
+                                        move |this, event: &ClickEvent, _, cx| {
+                                            if event.click_count() >= 2 {
+                                                this.open_track_devices(index, cx);
+                                            } else {
+                                                this.select_track(index, cx);
+                                            }
                                         },
                                     ))
                                 }),
@@ -215,24 +219,37 @@ pub(crate) fn visible_rows(scroll: f32, height: f32, tracks: usize) -> Range<usi
     first..last.max(first)
 }
 
-/// The playhead, painted over the cached arrangement where the timeline was last drawn.
+/// The time selection, the loop and the playhead, painted over the cached arrangement where
+/// the timeline was last drawn.
 ///
 /// One element with a few quads: during playback this, the clock and the window chrome are all
-/// that is drawn again on each frame.
-pub(crate) fn playhead(
+/// that is drawn again on each frame, and dragging a selection redraws only this.
+pub(crate) fn overlay(
     t: &Theme,
     timeline: Timeline,
     tick: f64,
+    selection: Option<(f64, f64)>,
+    looping: bool,
     bounds: &BoundsCell,
 ) -> Canvas<()> {
     let cell = bounds.0.clone();
     let color = t.record;
+    // A plain selection is neutral; a looped one takes the accent, as Ableton's loop brace.
+    let range = if looping { t.accent } else { t.text_muted };
     canvas(
         |_, _, _| {},
         move |_, (), window, _| {
             let Some(bounds) = cell.get() else { return };
+            let width = f32::from(bounds.size.width);
+            if let Some((start, end)) = selection {
+                let x0 = timeline.tick_to_x(start).clamp(0.0, width);
+                let x1 = timeline.tick_to_x(end).clamp(0.0, width);
+                if x1 > x0 {
+                    paint_range(window, bounds, x0, x1, range, looping);
+                }
+            }
             let x = timeline.tick_to_x(tick);
-            if !(0.0..=f32::from(bounds.size.width)).contains(&x) {
+            if !(0.0..=width).contains(&x) {
                 return;
             }
             let x = bounds.origin.x + px(x.floor());
@@ -254,7 +271,52 @@ pub(crate) fn playhead(
     )
 }
 
+/// A time range: a band on the ruler, a light tint and edge lines over the lanes.
+fn paint_range(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    x0: f32,
+    x1: f32,
+    color: Rgba,
+    looping: bool,
+) {
+    let alpha = |a: f32| Rgba { a, ..color };
+    let left = bounds.origin.x + px(x0);
+    let width = px(x1 - x0);
+    let lanes_top = bounds.origin.y + theme::STRIP_HEIGHT;
+    let lanes_height = (bounds.size.height - theme::STRIP_HEIGHT).max(px(0.0));
+    window.paint_quad(fill(
+        Bounds::new(
+            point(left, bounds.origin.y),
+            size(width, theme::STRIP_HEIGHT),
+        ),
+        alpha(if looping { 0.55 } else { 0.35 }),
+    ));
+    window.paint_quad(fill(
+        Bounds::new(point(left, lanes_top), size(width, lanes_height)),
+        alpha(0.08),
+    ));
+    for x in [left, left + width - px(1.0)] {
+        window.paint_quad(fill(
+            Bounds::new(point(x, lanes_top), size(px(1.0), lanes_height)),
+            alpha(0.45),
+        ));
+    }
+}
+
 impl Workspace {
+    /// The tick under a timeline x, snapped to the visible grid unless `free` (Alt).
+    pub(crate) fn tick_at(&self, x: f32, free: bool) -> f64 {
+        let tick = self.timeline.x_to_tick(x).max(0.0);
+        if free {
+            return tick;
+        }
+        let step = self
+            .timeline
+            .grid_step(self.ticks_per_beat(), self.ticks_per_bar(), 12.0) as f64;
+        (tick / step).round() * step
+    }
+
     pub(crate) fn on_timeline_scroll(
         &mut self,
         event: &ScrollWheelEvent,
@@ -336,27 +398,75 @@ impl Workspace {
         };
         let x = f32::from(event.position.x - bounds.origin.x);
         let y = event.position.y - bounds.origin.y;
+        let free = event.modifiers.alt;
+        let lane = (y >= theme::STRIP_HEIGHT)
+            .then(|| {
+                (f32::from(y - theme::STRIP_HEIGHT) + self.track_scroll)
+                    / f32::from(theme::TRACK_ROW_HEIGHT)
+            })
+            .map(|lane| lane as usize)
+            .filter(|lane| *lane < self.project.tracks.len());
 
-        if y < theme::STRIP_HEIGHT {
-            // Ruler: place the start marker, snapped to the visible grid (Alt bypasses snapping).
-            let tick = self.timeline.x_to_tick(x);
-            let tick = if event.modifiers.alt {
-                tick
-            } else {
-                let step =
-                    self.timeline
-                        .grid_step(self.ticks_per_beat(), self.ticks_per_bar(), 12.0)
-                        as f64;
-                (tick / step).round() * step
-            };
-            self.locate(tick, cx);
+        if event.click_count >= 2 {
+            // Double-click and drag: select a time range, which Ctrl+L loops. Without a drag,
+            // a double-click on a track opens its devices.
+            self.drag = Some(Drag::Select {
+                anchor: self.tick_at(x, free),
+                lane,
+                moved: false,
+            });
             return;
         }
 
-        let lane = (f32::from(y - theme::STRIP_HEIGHT) + self.track_scroll)
-            / f32::from(theme::TRACK_ROW_HEIGHT);
-        if lane >= 0.0 {
-            self.select_track(lane as usize, cx);
+        if y < theme::STRIP_HEIGHT {
+            // Ruler: place the start marker on the grid (Alt bypasses snapping); keep the
+            // button down to drag it.
+            self.locate(self.tick_at(x, free), cx);
+            self.drag = Some(Drag::Cursor);
+            return;
+        }
+
+        if let Some(lane) = lane {
+            self.select_track(lane, cx);
+        }
+    }
+
+    /// Drags on the timeline: the time cursor along the ruler, or a selection's free end.
+    pub(crate) fn drag_timeline(&mut self, event: &MouseMoveEvent, cx: &mut Context<'_, Self>) {
+        let Some(bounds) = self.timeline_bounds.0.get() else {
+            return;
+        };
+        let x = f32::from(event.position.x - bounds.origin.x);
+        let tick = self.tick_at(x, event.modifiers.alt);
+        match self.drag {
+            Some(Drag::Cursor) if (tick - self.transport.marker_tick).abs() > f64::EPSILON => {
+                self.locate(tick, cx);
+            }
+            Some(Drag::Select { anchor, lane, .. }) => {
+                let moved = (tick - anchor).abs() > f64::EPSILON;
+                self.drag = Some(Drag::Select {
+                    anchor,
+                    lane,
+                    moved,
+                });
+                self.set_selection(moved.then(|| (anchor.min(tick), anchor.max(tick))));
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
+    /// Ends a timeline drag: a double-click that selected nothing opens the track's devices,
+    /// or on the ruler clears the selection.
+    pub(crate) fn end_timeline_drag(&mut self, drag: Drag, cx: &mut Context<'_, Self>) {
+        if let Drag::Select {
+            lane, moved: false, ..
+        } = drag
+        {
+            match lane {
+                Some(lane) => self.open_track_devices(lane, cx),
+                None => self.set_selection(None),
+            }
         }
     }
 }

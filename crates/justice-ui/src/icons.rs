@@ -17,14 +17,14 @@ pub enum Icon {
     Devices,
     /// Faders: the mixer.
     Mixer,
-    /// Magnifier: the command palette.
-    Search,
     /// Window with a docked bottom bar: dock this panel.
     Dock,
     /// Window lifted off a base: float this panel.
     Float,
     /// Cross: close.
     Close,
+    /// Two arrows chasing each other: loop.
+    Loop,
     /// Triangle: play.
     Play,
     /// Square: stop.
@@ -41,10 +41,10 @@ impl Icon {
             Self::Browser => "icons/browser.svg",
             Self::Devices => "icons/devices.svg",
             Self::Mixer => "icons/mixer.svg",
-            Self::Search => "icons/search.svg",
             Self::Dock => "icons/dock.svg",
             Self::Float => "icons/float.svg",
             Self::Close => "icons/close.svg",
+            Self::Loop => "icons/loop.svg",
             Self::Play => "icons/play.svg",
             Self::Stop => "icons/stop.svg",
             Self::Record => "icons/record.svg",
@@ -132,10 +132,6 @@ const ASSETS: &[(&str, &[u8])] = &[
         "icons/mixer.svg",
         include_bytes!("../assets/icons/mixer.svg"),
     ),
-    (
-        "icons/search.svg",
-        include_bytes!("../assets/icons/search.svg"),
-    ),
     ("icons/dock.svg", include_bytes!("../assets/icons/dock.svg")),
     (
         "icons/float.svg",
@@ -145,6 +141,7 @@ const ASSETS: &[(&str, &[u8])] = &[
         "icons/close.svg",
         include_bytes!("../assets/icons/close.svg"),
     ),
+    ("icons/loop.svg", include_bytes!("../assets/icons/loop.svg")),
     ("icons/play.svg", include_bytes!("../assets/icons/play.svg")),
     ("icons/stop.svg", include_bytes!("../assets/icons/stop.svg")),
     (
@@ -184,10 +181,10 @@ mod tests {
         Icon::Browser,
         Icon::Devices,
         Icon::Mixer,
-        Icon::Search,
         Icon::Dock,
         Icon::Float,
         Icon::Close,
+        Icon::Loop,
         Icon::Play,
         Icon::Stop,
         Icon::Record,
