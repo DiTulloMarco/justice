@@ -603,7 +603,8 @@ pub(crate) fn start_cpu_monitor(cx: &mut Context<'_, Workspace>) {
                 // The kernel reports CPU time in clock ticks of 1/100 s on Linux.
                 let percent = (ticks.saturating_sub(last_ticks) as f64 / 100.0) / seconds * 100.0;
                 let updated = this.update(cx, |this, cx| {
-                    this.cpu_percent = Some(percent as f32);
+                    let load = this.poll_audio(cx);
+                    this.cpu_percent = Some(load.unwrap_or(percent as f32));
                     cx.notify();
                 });
                 if updated.is_err() {
@@ -611,7 +612,7 @@ pub(crate) fn start_cpu_monitor(cx: &mut Context<'_, Workspace>) {
                 }
             }
             previous = sample.map(|ticks| (ticks, now));
-            executor.timer(Duration::from_secs(1)).await;
+            executor.timer(Duration::from_millis(500)).await;
         }
     })
     .detach();

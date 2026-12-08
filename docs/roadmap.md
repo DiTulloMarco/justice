@@ -63,13 +63,13 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 
 **Goal:** the engine plays through the system audio device with stable latency.
 
-- [ ] CPAL backend with ALSA/PipeWire/JACK device selection
+- [x] CPAL backend (default device; choosing a device is still to come)
 - [ ] Configurable sample rate and buffer size, persisted per device
-- [ ] Latency presets: recording, balanced, mixing
-- [ ] Fixed internal 64-frame block, device callback splitting
-- [ ] Lock-free UI → engine commands and engine → UI telemetry
-- [ ] Playhead and meters driven by engine telemetry
-- [ ] Xrun and CPU load reporting
+- [x] Latency presets: recording, balanced, mixing
+- [x] Fixed internal 64-frame block, device callback splitting
+- [x] Lock-free UI → engine commands and engine → UI telemetry
+- [ ] Playhead (done) and meters driven by engine telemetry
+- [x] Xrun and CPU load reporting
 - [ ] Device hotplug and graceful fallback
 
 **Exit criterion:** 24-track demo plays for one hour at 48 kHz/128 without xruns; changing buffer size does not change rendered output.

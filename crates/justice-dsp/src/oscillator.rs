@@ -24,6 +24,8 @@ pub struct Oscillator {
     sample_rate: f32,
     phase: f32,
     frequency: f32,
+    /// Phase increment per sample, `frequency / sample_rate`, at most 0.5.
+    dt: f32,
     waveform: Waveform,
     pulse_width: f32,
 }
@@ -36,6 +38,7 @@ impl Oscillator {
             sample_rate: sample_rate.max(1.0),
             phase: 0.0,
             frequency: 0.0,
+            dt: 0.0,
             waveform: Waveform::Sine,
             pulse_width: 0.5,
         }
@@ -44,11 +47,13 @@ impl Oscillator {
     /// Updates the sample rate. Phase is preserved.
     pub fn set_sample_rate(&mut self, sample_rate: f32) {
         self.sample_rate = sample_rate.max(1.0);
+        self.set_frequency(self.frequency);
     }
 
     /// Sets the frequency in hertz, clamped below Nyquist.
     pub fn set_frequency(&mut self, hz: f32) {
         self.frequency = hz.clamp(0.0, self.sample_rate * 0.5);
+        self.dt = self.frequency / self.sample_rate;
     }
 
     /// Returns the current frequency in hertz.
@@ -74,33 +79,63 @@ impl Oscillator {
 
     /// Produces the next sample and advances the phase.
     pub fn next_sample(&mut self) -> f32 {
-        if self.frequency <= 0.0 {
-            return 0.0;
+        let mut sample = [0.0];
+        self.render(&mut sample);
+        sample[0]
+    }
+
+    /// Writes the next `out.len()` samples, advancing the phase. The waveform is chosen once
+    /// per call and the phase wraps by subtraction: this loop runs for every voice of every
+    /// track, so it avoids per-sample branches on the waveform, divisions and `floor`.
+    pub fn render(&mut self, out: &mut [f32]) {
+        let dt = self.dt;
+        if dt <= 0.0 {
+            out.fill(0.0);
+            return;
         }
-
-        let dt = self.frequency / self.sample_rate;
-        let phase = self.phase;
-
-        let sample = match self.waveform {
-            Waveform::Sine => (TAU * phase).sin(),
-            Waveform::Saw => 2.0 * phase - 1.0 - poly_blep(phase, dt),
-            Waveform::Square => {
-                let pulse_width = self.pulse_width;
-                let mut sample = if phase < pulse_width { 1.0 } else { -1.0 };
-                sample += poly_blep(phase, dt);
-                let falling = (phase - pulse_width + 1.0).fract();
-                sample -= poly_blep(falling, dt);
-                sample
+        let mut phase = self.phase;
+        let advance = |phase: &mut f32| {
+            *phase += dt;
+            // dt <= 0.5, so one subtraction always brings the phase back into 0..1.
+            if *phase >= 1.0 {
+                *phase -= 1.0;
             }
-            Waveform::Triangle => 1.0 - 4.0 * (phase - 0.5).abs(),
         };
-
-        self.phase += dt;
-        if self.phase >= 1.0 {
-            self.phase -= self.phase.floor();
+        match self.waveform {
+            Waveform::Sine => {
+                for sample in out.iter_mut() {
+                    *sample = (TAU * phase).sin();
+                    advance(&mut phase);
+                }
+            }
+            Waveform::Saw => {
+                for sample in out.iter_mut() {
+                    *sample = 2.0 * phase - 1.0 - poly_blep(phase, dt);
+                    advance(&mut phase);
+                }
+            }
+            Waveform::Square => {
+                let width = self.pulse_width;
+                for sample in out.iter_mut() {
+                    let mut value = if phase < width { 1.0 } else { -1.0 };
+                    value += poly_blep(phase, dt);
+                    let mut falling = phase - width;
+                    if falling < 0.0 {
+                        falling += 1.0;
+                    }
+                    value -= poly_blep(falling, dt);
+                    *sample = value;
+                    advance(&mut phase);
+                }
+            }
+            Waveform::Triangle => {
+                for sample in out.iter_mut() {
+                    *sample = 1.0 - 4.0 * (phase - 0.5).abs();
+                    advance(&mut phase);
+                }
+            }
         }
-
-        sample
+        self.phase = phase;
     }
 }
 
@@ -183,6 +218,31 @@ mod tests {
         oscillator.set_waveform(Waveform::Saw);
         for _ in 0..100 {
             assert!(oscillator.next_sample().abs() < 1.0e-6);
+        }
+    }
+
+    #[test]
+    fn render_matches_next_sample_for_every_waveform() {
+        for waveform in [
+            Waveform::Sine,
+            Waveform::Saw,
+            Waveform::Square,
+            Waveform::Triangle,
+        ] {
+            let mut a = Oscillator::new(48_000.0);
+            let mut b = Oscillator::new(48_000.0);
+            for osc in [&mut a, &mut b] {
+                osc.set_waveform(waveform);
+                osc.set_pulse_width(0.3);
+                osc.set_frequency(2_345.0);
+            }
+            let mut block = [0.0; 64];
+            for _ in 0..50 {
+                a.render(&mut block);
+                for value in block {
+                    assert_eq!(value, b.next_sample(), "{waveform:?}");
+                }
+            }
         }
     }
 

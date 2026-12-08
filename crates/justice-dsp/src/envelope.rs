@@ -39,6 +39,11 @@ impl Default for AdsrConfig {
     }
 }
 
+/// `ln(0.001)`: an exponential segment covers 60 dB of its distance in its stated time.
+const SIXTY_DB_LN: f32 = -6.907_755;
+/// Level (-80 dB) below which a released voice is silent and its voice is freed.
+const SILENCE: f32 = 1.0e-4;
+
 /// A linear-attack, exponential-decay/release ADSR envelope.
 #[derive(Clone, Debug)]
 pub struct Adsr {
@@ -126,6 +131,32 @@ impl Adsr {
     }
 
     /// Produces the next envelope value.
+    /// Writes the next `out.len()` levels. Idle and sustain, where a voice spends most of
+    /// its time, are a fill instead of a per-sample state machine.
+    pub fn render(&mut self, out: &mut [f32]) {
+        match self.stage {
+            Stage::Idle => out.fill(0.0),
+            Stage::Sustain => out.fill(self.config.sustain),
+            _ => {
+                for level in out.iter_mut() {
+                    *level = self.next_sample();
+                }
+            }
+        }
+    }
+
+    /// Advances by `frames` samples without writing them.
+    pub fn advance(&mut self, frames: usize) {
+        match self.stage {
+            Stage::Idle | Stage::Sustain => {}
+            _ => {
+                for _ in 0..frames {
+                    self.next_sample();
+                }
+            }
+        }
+    }
+
     pub fn next_sample(&mut self) -> f32 {
         match self.stage {
             Stage::Idle => 0.0,
@@ -148,7 +179,7 @@ impl Adsr {
             Stage::Sustain => self.config.sustain,
             Stage::Release => {
                 self.level += (0.0 - self.level) * self.release_coefficient;
-                if self.level.abs() < 1.0e-5 {
+                if self.level.abs() < SILENCE {
                     self.level = 0.0;
                     self.stage = Stage::Idle;
                 }
@@ -161,11 +192,13 @@ impl Adsr {
         let attack_samples = (self.config.attack * self.sample_rate).max(1.0);
         self.attack_increment = 1.0 / attack_samples;
 
+        // Decay and release times are the time to cover 60 dB of the distance, as on most
+        // synths; as plain time constants, a 250 ms release kept a voice alive for 2.7 s.
         let decay_samples = (self.config.decay * self.sample_rate).max(1.0);
-        self.decay_coefficient = 1.0 - (-1.0 / decay_samples).exp();
+        self.decay_coefficient = 1.0 - (SIXTY_DB_LN / decay_samples).exp();
 
         let release_samples = (self.config.release * self.sample_rate).max(1.0);
-        self.release_coefficient = 1.0 - (-1.0 / release_samples).exp();
+        self.release_coefficient = 1.0 - (SIXTY_DB_LN / release_samples).exp();
 
         self.config.sustain = self.config.sustain.clamp(0.0, 1.0);
     }
@@ -229,6 +262,49 @@ mod tests {
         assert_eq!(envelope.level(), 0.0);
         assert_eq!(envelope.stage(), Stage::Idle);
         assert!(!envelope.is_active());
+    }
+
+    #[test]
+    fn release_time_is_the_time_to_fall_sixty_db() {
+        let rate = 48_000.0;
+        let mut envelope = Adsr::new(rate, config(0.001, 0.01, 1.0, 0.25));
+        envelope.note_on();
+        for _ in 0..4_800 {
+            envelope.next_sample();
+        }
+        envelope.note_off();
+        let mut released = Vec::new();
+        while envelope.is_active() {
+            released.push(envelope.next_sample());
+        }
+        let at_release_time = released[(0.25 * rate) as usize];
+        assert!(
+            (at_release_time - 1.0e-3).abs() < 1.0e-4,
+            "-60 dB after the release time, got {at_release_time}"
+        );
+        // The voice is freed at -80 dB: a third longer than the release time, not ten times.
+        let lifetime = released.len() as f32 / rate;
+        assert!((0.3..0.36).contains(&lifetime), "voice lived {lifetime} s");
+    }
+
+    #[test]
+    fn render_matches_next_sample() {
+        let settings = config(0.003, 0.02, 0.6, 0.05);
+        let mut a = Adsr::new(48_000.0, settings);
+        let mut b = Adsr::new(48_000.0, settings);
+        a.note_on();
+        b.note_on();
+        let mut block = [0.0; 64];
+        for round in 0..200 {
+            if round == 100 {
+                a.note_off();
+                b.note_off();
+            }
+            a.render(&mut block);
+            for value in block {
+                assert_eq!(value, b.next_sample());
+            }
+        }
     }
 
     #[test]

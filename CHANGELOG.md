@@ -17,7 +17,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `justice new`, `justice info` and `justice render` CLI commands.
 - Read-only GPUI shell (`justice ui`) with a transport bar, track list and arrangement overview.
 - Workspace layout from `DESIGN.md`: transport bar, browser, track headers with a custom-painted timeline (grid, note previews, playhead), a dock with an Ableton-style device chain and a mixer, and a status bar.
-- Silent UI-clock playback (Space / Shift+Space), start marker on the ruler, zoom, zoom-to-fit, scroll and middle-drag pan.
+- Playback (Space / Shift+Space), start marker on the ruler, zoom, zoom-to-fit, scroll and middle-drag pan.
+- Live audio: a lock-free real-time engine on the default output device (CPAL; ALSA, PipeWire through ALSA). Playback is heard, the playhead follows the audio, and every edit, knobs included, is heard at once without cutting sounding notes. Output is sample-identical to `justice render`. Without a device, playback runs silently on the UI clock and says why.
+- `justice play [project] [--seconds N]` plays a project without the interface, printing position, peak, load and dropouts.
+- The top bar's CPU meter shows the audio thread's load while an engine runs; dropouts are reported.
 - Undoable edits with gesture coalescing and a modified indicator; Ctrl+Z, Ctrl+Shift+Z, Ctrl+S.
 - Command palette (Ctrl+P) in place of menus and a keyboard shortcuts guide (Ctrl+K, as in Omarchy); FL-style panel toggles; panels dock or float inside the window (ADR-0015).
 - Tempo and time signature editable by drag or scroll; clickable mute and solo; process CPU meter.
@@ -31,7 +34,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- Every synth knob and selector, track fader and pan, the master fader and the limiter can be edited: drag, scroll, double-click to reset, all undoable. Values are heard in `justice render` until live audio arrives.
+- Every synth knob and selector, track fader and pan, the master fader and the limiter can be edited: drag, scroll, double-click to reset, all undoable.
+- Envelope decay and release times are the time to fall 60 dB, as on most synths; before, a 250 ms release rang for 2.7 s. Released voices are freed at -80 dB.
+- The synth voice renders in blocks: with 200 tracks, export is about 3× faster (8.5 s of audio in 2.2 s, was 6.2 s) and live playback fits a 256-frame buffer.
 - Scrolling over the arrangement moves through tracks; Shift+Scroll moves in time. Selecting a track scrolls it into view.
 - The browser lists what can be added (instruments), not the project's tracks.
 - Large projects: the arrangement builds and paints only the rows in view, and long clips only the notes in view. With 200 tracks a frame takes about 4.4 ms, not 5.4 ms (with 3 tracks, 2.8 ms).

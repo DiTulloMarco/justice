@@ -15,6 +15,7 @@
 //! toasts and the playhead. Everything else is a cached [`Region`] that it hands props to on
 //! each render, so a frame costs what changed (`docs/gpui.md`, ADR-0016).
 
+use crate::audio::LiveAudio;
 use crate::{
     arrangement::{self, ArrangementProps, BoundsCell},
     browser::BrowserProps,
@@ -34,7 +35,7 @@ use gpui::{
 };
 use justice_core::{Coalesce, Edit, History, Param, Project, TICKS_PER_QUARTER};
 use justice_project::ProjectStore;
-use std::{sync::Arc, time::Duration, time::Instant};
+use std::{cell::Cell, sync::Arc, time::Duration, time::Instant};
 
 actions!(
     justice,
@@ -374,9 +375,7 @@ pub enum Drag {
     },
 }
 
-/// UI-side transport. Until the live engine exists (M3) playback is silent and the playhead is
-/// driven by the UI clock.
-#[derive(Clone, Copy, Debug)]
+/// UI-side transport: play, stop and the playhead, driving the live engine.
 pub struct Transport {
     playing: bool,
     started: Option<Instant>,
@@ -384,16 +383,25 @@ pub struct Transport {
     /// Where Space starts playback from (FL and Ableton both return here on stop).
     pub marker_tick: f64,
     stopped_tick: f64,
+    /// The engine on the audio device; `None` when no device could be opened, in which case
+    /// the playhead runs on the UI clock, silently.
+    audio: Option<LiveAudio>,
+    /// Where the playhead was last placed and when: it moves on the clock from there, and is
+    /// pulled back to the engine's position when they drift apart. The engine reports a new
+    /// position once per device buffer, which would make the playhead step.
+    anchor: Cell<(f64, Instant)>,
 }
 
 impl Transport {
-    fn new() -> Self {
+    fn new(audio: Option<LiveAudio>) -> Self {
         Self {
             playing: false,
             started: None,
             origin_tick: 0.0,
             marker_tick: 0.0,
             stopped_tick: 0.0,
+            audio,
+            anchor: Cell::new((0.0, Instant::now())),
         }
     }
 
@@ -406,24 +414,51 @@ impl Transport {
     /// Current playhead position in ticks.
     #[must_use]
     pub fn position(&self, ticks_per_second: f64) -> f64 {
-        match (self.playing, self.started) {
-            (true, Some(started)) => {
-                self.origin_tick + started.elapsed().as_secs_f64() * ticks_per_second
-            }
-            _ => self.marker_tick,
+        if !self.playing {
+            return self.marker_tick;
         }
+        let Some(audio) = &self.audio else {
+            return match self.started {
+                Some(started) => {
+                    self.origin_tick + started.elapsed().as_secs_f64() * ticks_per_second
+                }
+                None => self.origin_tick,
+            };
+        };
+        let engine = &audio.engine;
+        let reported = engine.position_ticks();
+        if !engine.is_caught_up() {
+            self.anchor.set((reported, Instant::now()));
+            return reported;
+        }
+        let (tick, at) = self.anchor.get();
+        let predicted = tick + at.elapsed().as_secs_f64() * ticks_per_second;
+        // Two device buffers of slack: more means the clocks disagree, so trust the engine.
+        let buffer = f64::from(audio.stream.config.buffer_frames) / engine.frames_per_tick();
+        if (predicted - reported).abs() > 2.0 * buffer {
+            self.anchor.set((reported, Instant::now()));
+            return reported;
+        }
+        predicted
     }
 
     fn play_from(&mut self, tick: f64) {
         self.playing = true;
         self.started = Some(Instant::now());
         self.origin_tick = tick;
+        self.anchor.set((tick, Instant::now()));
+        if let Some(audio) = &mut self.audio {
+            audio.engine.play(tick);
+        }
     }
 
     fn stop(&mut self, ticks_per_second: f64) {
         self.stopped_tick = self.position(ticks_per_second);
         self.playing = false;
         self.started = None;
+        if let Some(audio) = &mut self.audio {
+            audio.engine.stop();
+        }
     }
 
     fn locate(&mut self, tick: f64) {
@@ -431,6 +466,24 @@ impl Transport {
         if self.playing {
             self.play_from(self.marker_tick);
         }
+    }
+
+    /// Sends the edited project to the engine. With no engine, keeps the UI clock's playhead
+    /// where it was when the tempo changes under it; the engine does that itself.
+    fn project_changed(&mut self, project: &Project, position: f64) {
+        match &mut self.audio {
+            Some(audio) => audio.engine.set_project(project),
+            None if self.playing => {
+                self.started = Some(Instant::now());
+                self.origin_tick = position;
+            }
+            None => {}
+        }
+    }
+
+    /// The engine on the audio device, if one could be opened.
+    pub(crate) fn audio_mut(&mut self) -> Option<&mut LiveAudio> {
+        self.audio.as_mut()
     }
 }
 
@@ -466,6 +519,8 @@ pub struct Workspace {
     pub(crate) last_param_wheel: Option<(Param, Instant)>,
     /// Process CPU usage in percent of one core, sampled once a second.
     pub(crate) cpu_percent: Option<f32>,
+    /// Audio dropouts already reported to the user.
+    reported_xruns: u64,
     pub(crate) toast: Option<SharedString>,
     toast_generation: u64,
     /// Bounds of the timeline canvas from the last paint, used for hit-testing.
@@ -489,6 +544,16 @@ impl Workspace {
     pub fn new(project: Project, store: Option<ProjectStore>, cx: &mut Context<'_, Self>) -> Self {
         let selected_track = (!project.tracks.is_empty()).then_some(0);
         crate::topbar::start_cpu_monitor(cx);
+        let (audio, audio_error) = match LiveAudio::start(project.sample_rate) {
+            Ok(mut audio) => {
+                audio.engine.set_project(&project);
+                (Some(audio), None)
+            }
+            Err(error) => (
+                None,
+                Some(format!("No audio output, playback is silent: {error}")),
+            ),
+        };
         // Regions get their new props as soon as the workspace changes, before the next frame
         // is drawn. Props pushed during the workspace's own render arrive after the regions
         // have been drawn from cache for that frame, and nothing asks for another frame until
@@ -500,14 +565,14 @@ impl Workspace {
             }
         })
         .detach();
-        Self {
+        let mut workspace = Self {
             project: Arc::new(project),
             revisions: Revisions::default(),
             store: store.map(Arc::new),
             history: History::default(),
             timeline: Timeline::new(32.0, TICKS_PER_QUARTER),
             track_scroll: 0.0,
-            transport: Transport::new(),
+            transport: Transport::new(audio),
             selected_track,
             record_armed: false,
             panels: Panels::default(),
@@ -516,6 +581,7 @@ impl Workspace {
             last_wheel: None,
             last_param_wheel: None,
             cpu_percent: None,
+            reported_xruns: 0,
             toast: None,
             toast_generation: 0,
             timeline_bounds: BoundsCell::default(),
@@ -528,7 +594,34 @@ impl Workspace {
             focus: cx.focus_handle(),
             handle: WorkspaceHandle::new(cx.weak_entity()),
             regions: None,
+        };
+        if let Some(error) = audio_error {
+            workspace.notify_user(error, cx);
         }
+        workspace
+    }
+
+    /// Periodic audio housekeeping: frees what the engine has finished with, warns about
+    /// dropouts, and returns the audio thread's peak load in percent (the top bar's CPU
+    /// meter), or `None` without an engine.
+    pub(crate) fn poll_audio(&mut self, cx: &mut Context<'_, Self>) -> Option<f32> {
+        let audio = self.transport.audio_mut()?;
+        audio.engine.collect_garbage();
+        let telemetry = audio.engine.telemetry();
+        let load = telemetry.take_load() * 100.0;
+        let xruns = telemetry.xruns();
+        let buffer = audio.stream.config.buffer_frames;
+        if xruns > self.reported_xruns {
+            self.reported_xruns = xruns;
+            self.notify_user(
+                format!(
+                    "Audio dropout ({xruns} so far). The project needs more than a \
+                     {buffer}-frame buffer allows."
+                ),
+                cx,
+            );
+        }
+        Some(load)
     }
 
     pub(crate) fn ticks_per_second(&self) -> f64 {
@@ -602,9 +695,7 @@ impl Workspace {
     /// Keeps the playhead where it was when the tempo changes under it.
     fn after_project_change(&mut self, position: f64, scope: Scope) {
         self.revisions.bump(scope);
-        if self.transport.is_playing() {
-            self.transport.play_from(position);
-        }
+        self.transport.project_changed(&self.project, position);
         if self
             .selected_track
             .is_some_and(|index| index >= self.project.tracks.len())
