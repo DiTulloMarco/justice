@@ -26,6 +26,8 @@ Use a **single main window with dockable/resizable panels**:
 - Bottom edge: status bar.
 
 > **Amended 2026-12-08:** the browser moved from the right to the left, and track headers now sit beside the timeline. Both Ableton Live and FL Studio put the browser on the left, and the device chain needs the full width of the dock (ADR-0012). `DESIGN.md` §4 has the sizes.
+>
+> **Amended again 2026-12-08 by ADR-0015:** every panel except the arrangement can be toggled from the toolbar and can float inside the main window.
 
 Detached windows for the mixer and piano roll may be added later as a power-user feature. The layout is persisted per project or globally (decision deferred).
 

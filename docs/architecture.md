@@ -146,6 +146,8 @@ GPUI is pinned to an exact version because it is pre-1.0 and evolves quickly. Th
 - Center: track headers and the arrangement timeline or clip launcher.
 - Bottom: dock with the selected track's device chain (ADR-0012), the mixer, or the piano roll.
 
+Panels other than the arrangement are toggled from the toolbar and can be docked or float inside the window; commands live in a searchable command center instead of a menu bar (ADR-0015).
+
 The timeline and piano roll are custom-painted on a GPUI canvas, not composed from thousands of widgets. Interaction is handled by a small state machine (idle, drag clip, resize, draw note, select). Hit-testing uses the same geometry as painting (`timeline::Timeline`). Colours come from a `Theme` global that follows the desktop theme (ADR-0014). `DESIGN.md` is the visual and interaction specification.
 
 The UI renders at display refresh rate; the playhead is driven by engine telemetry, not by the UI clock, to avoid drift.

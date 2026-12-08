@@ -44,11 +44,14 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [x] `justice-ui` crate with a single-window layout
 - [x] Dark theme and design tokens
 - [x] Top transport bar (play/stop, tempo, position, CPU/meter placeholders)
-- [~] Track headers with mute/solo/volume/pan (display-only until the command model lands)
+- [~] Track headers with mute/solo/volume/pan (mute and solo editable; volume and pan with M6 faders)
 - [x] Arrangement timeline: ruler, grid, clips with note previews, playhead
 - [x] Custom canvas painting and hit-testing
 - [x] Track selection, zoom, zoom-to-fit, horizontal scroll and middle-drag pan
-- [~] Keyboard shortcuts: transport, zoom and view toggles done; undo/redo/save need ADR-0011 commands
+- [x] Keyboard shortcuts: transport, zoom, panels, undo/redo, save
+- [x] Undoable edit commands with gesture coalescing (ADR-0011): tempo, signature, mute, solo
+- [x] Command center and toggleable docked/floating panels (ADR-0015)
+- [x] Editable tempo and time signature
 - [x] Browser, Ableton-style device chain (read-only) and mixer views (ADR-0012)
 - [x] Theme follows the Omarchy desktop live (ADR-0014)
 - [x] Open a project folder from the CLI (`justice ui <project>`)

@@ -2,15 +2,15 @@
 
 Justice is a native Linux DAW built in Rust and GPUI. The interface combines **FL Studio's speed of use** (immediate playback, fast pattern reuse, step programming) with **Ableton Live's professional structure** (one window, per-track device chains, clear signal flow).
 
-This document describes the interface as built, with planned parts marked **(planned, Mx)** against [`docs/roadmap.md`](docs/roadmap.md). Decisions behind it live in [`docs/adr/`](docs/adr/): ADR-0008 (layout), ADR-0012 (device chain), ADR-0013 (hybrid workflow), ADR-0014 (theme).
+This document describes the interface as built, with planned parts marked **(planned, Mx)** against [`docs/roadmap.md`](docs/roadmap.md). Decisions behind it live in [`docs/adr/`](docs/adr/): ADR-0008 and ADR-0015 (layout, panels, command center), ADR-0012 (device chain), ADR-0013 (hybrid workflow), ADR-0014 (theme).
 
 ---
 
 ## 1. Principles
 
-- **High density, no decoration.** Every pixel conveys musical or technical state. No drop shadows, no gradients, compact padding.
+- **High density, no decoration.** Every pixel conveys musical or technical state. No gradients, compact padding, and shadows only on floating layers (panels, the command center).
 - **Sharp and tactile.** Corner radii are 2–3 px (`theme::RADIUS` = 3 px); structure comes from 1 px hairlines and surface steps, not cards floating on shadows.
-- **Honest controls.** Anything that cannot be used yet is drawn at the disabled text level and is not clickable. Empty browser categories name the milestone that fills them.
+- **Only what works is shown.** Features arrive in the interface when they work; there are no placeholder buttons or empty categories. Commands that exist but cannot run right now (Undo with nothing to undo) are dimmed in the command center.
 - **Native to the desktop.** Colours and the monospace font come from the desktop theme (ADR-0014).
 
 ---
@@ -53,95 +53,123 @@ Surfaces are mixed from `background` towards `foreground` rather than read from 
 
 ---
 
-## 4. Layout
+## 4. Layout and panels
 
-One window (ADR-0008), five fixed zones:
+One window. The arrangement is always visible; every other panel can be opened, closed, docked or floated (ADR-0015).
 
 ```text
-┌──────────────────────────── top bar (44 px) ────────────────────────────┐
-│ JUSTICE  project    ■ ▶ ● LOOP  TEMPO SIG [1.1.1] TIME    48 kHz · CPU  │
-├──────────┬──────────────┬───────────────────────────────────────────────┤
-│ browser  │ track headers│ ruler (28 px)                                 │
-│ (240 px) │ (200 px)     │ arrangement timeline: lanes of 56 px          │
-│          │              │                                               │
-├──────────┴──────────────┴───────────────────────────────────────────────┤
-│ dock (220 px): [Devices | Mixer] tabs (28 px) · selected track          │
-│ device chain of the selected track, or channel strips + pinned master   │
-├──────────────────────────── status bar (24 px) ─────────────────────────┤
+┌─────────────────────────────── top bar (44 px) ───────────────────────────────┐
+│ JUSTICE project • [⌕ Commands Ctrl K]   ■ ▶ │ 120.00 BPM 4/4 │ [1.1.1]   ▯ ▯▯▯ ⫶ │ CPU │
+├──────────┬──────────────┬─────────────────────────────────────────────────────┤
+│ browser  │ track headers│ ruler (28 px)                ┌── floating panel ──┐ │
+│ (240 px) │ (200 px)     │ arrangement: lanes of 56 px  │ title  ⇲ ×         │ │
+│ docked   │              │                              │ content         ◢  │ │
+├──────────┴──────────────┴──────────────────────────────└────────────────────┘─┤
+│ bottom dock (220 px): tabs of docked panels · selected track · ⇱ ×            │
+└───────────────────────────────────────────────────────────────────────────────┘
 ```
 
-1. **Top bar.** Left: wordmark and project name. Centre: stop, play (latched while playing), record and loop (disabled until M5 and M3), tempo, time signature, position display, time. Right: sample-rate and device badge, CPU (placeholder until M3).
-2. **Browser** (toggle Ctrl+Alt+B). Ableton categories: Instruments, Audio Effects, Plug-ins, Current Project. Project tracks are clickable and select the track. Drag and drop and search are **(planned, M4)**.
-3. **Arrangement.** Track headers (colour bar, number, name, kind, volume, pan, mute and solo chips) beside a custom-painted timeline. The clip launcher is **(planned, M7)** and will share this centre zone (Tab switches views).
-4. **Dock** (toggle Ctrl+Alt+L, switch view with Shift+Tab):
-   - **Devices:** the selected track's chain, left to right in signal order: instrument card, audio-effects slot, then the track's channel card (ADR-0012). Scrolls horizontally when wider than the window.
-   - **Mixer:** one 84 px strip per track (colour bar, name, pan, fader, meter well, dB, mute and solo), master pinned on the right with the limiter chip. Meters fill once the engine publishes levels **(planned, M3)**.
-   - **Piano roll and step grid** open here for the selected clip **(planned, M4)**.
-5. **Status bar.** Transport state, key hints, grid resolution, theme name.
+### Top bar
+- **Left:** the wordmark, the project name with a dot while there are unsaved changes, and the **Commands** pill that opens the command center.
+- **Centre:** stop and play; **tempo** and **time signature**, edited in place (see §7); the **time display**, which shows `BAR.BEAT.16TH` or `M:SS.mmm` and switches on click.
+- **Right:** one icon button per panel (Browser, Devices, Mixer), highlighted with the accent while the panel is visible, then the **CPU** meter (process CPU until the engine reports DSP load in M3; green, amber from 60%, red from 85%).
 
----
+### Panels
+| Panel | Toggle | Docked slot | Default |
+| --- | --- | --- | --- |
+| Browser | icon, Alt+F8, Ctrl+Alt+B | left, 240 px | open, docked |
+| Devices | icon, F6 | bottom dock tab | open, docked |
+| Mixer | icon, F9 | bottom dock tab | closed |
+| Piano roll **(planned, M4)** | icon, F7 | bottom dock tab | closed |
+| Plugin editors **(planned, M8)** | from the device card | always floating | closed |
 
-## 5. The device chain
+- **Toggling:** a click opens a closed panel; if the panel is open but hidden behind another (a background dock tab, or a floating panel underneath), the click brings it forward; otherwise it closes it.
+- **Docked:** the browser sits left of the arrangement with a title strip; bottom panels share the 220 px dock as tabs, with the selected track's name and the panel's float and close buttons on the right.
+- **Floating:** drawn inside the window over the workspace, with a 26 px title bar (drag to move), float/dock and close buttons, and a resize grip in the bottom-right corner. The frontmost panel has a brighter border; clicking a panel raises it. Floating panels stay inside the workspace and have a minimum size of 220 × 140 px. They use the only shadow in the interface, to separate the layer.
+- Panel layout is not saved between sessions yet.
 
-The device chain is how instruments, effects and plugins are handled (ADR-0012):
+### Browser
+Ableton-style categories, listing only what exists: Instruments (Subtractive) and Current Project (tracks, clickable to select). Audio Effects and Plug-ins appear with M6 and M8; drag and drop and search arrive with editing (M4).
+
+## 5. Command center
+
+Justice has no File/Edit/View menu bar. Ctrl+K, or the Commands pill, drops a sheet from the top of the window:
+
+- **Search field** with an accent prompt and caret; typing filters every command with fuzzy matching (letters in order, word starts and runs score higher). Group names match too, so "panels" lists every panel command.
+- **Grouped list**: Project, Edit, Transport, Panels, View. Each row shows the label and its shortcut as keycaps; the selected row has an accent tint and a 2 px accent bar. Labels are contextual ("Undo Set Tempo", "Hide Mixer", "Float Devices"). Commands that cannot run now are dimmed and skipped by Enter.
+- **Footer** with ↑↓ / ↵ / Esc hints and the version.
+- The rest of the window is dimmed; clicking outside or Esc closes the sheet.
+
+The command center is the menu and the shortcut reference at once. Every new feature adds its commands here.
+
+## 6. The device chain
+
+The device chain is how instruments, effects and plugins are handled (ADR-0012). It shows the selected track's devices left to right in signal order.
 
 - **Card frame:** 160 px tall, `elevated` surface, 22 px title bar on `control` with a power dot (`accent` when on), name, and kind (`INSTRUMENT`, `AUDIO EFFECT`, `PLUG-IN`, `MIXER`).
 - **Body:** parameter sections separated by hairlines, each with a 9 px caption (`OSC`, `FILTER`, `AMP ENV`, …). Continuous parameters are knobs; discrete ones (waveform, filter type) are selector slots.
 - **Knobs:** 26 px, a 270° track arc in `border`, a value arc in `accent` (bipolar parameters fill from the centre), and a pointer in `text`. Label above, monospace value below. Frequencies and envelope times use logarithmic travel.
 - **Plugins (planned, M8):** the same card with the parameters the user picks; the plugin's own editor opens in a floating window.
-- **Empty slot:** a bordered card saying where the next device goes. Dropping devices from the browser arrives with editing **(planned, M4/M6)**.
+- **Effects slot:** a slim bordered `+` slot after the last device shows where effects go; it becomes a drop target with M6. Volume and pan live in the mixer, not in the chain.
 
 ---
 
-## 6. Timeline
+## 7. Timeline
 
 - **Painting:** one GPUI `canvas`. In paint order: lanes (selected lane tinted with `accent` at 7%), shading after the arrangement end, grid lines (bars in `border`, beats at 55%, subdivisions at 25%), clips, ruler, playhead. Only visible ticks and clips are drawn.
 - **Clips:** body in the track colour mixed 35% towards `canvas`, 1 px border (full colour when the track is selected), 14 px title strip in the track colour with the name in `on_clip`. MIDI clips show a note preview scaled to the clip's own pitch range.
-- **Grid:** the finest of 1/16, 1/8, 1/4, 1 bar, 2, 4, 8, 16 or 32 bars whose lines are at least 12 px apart; shown in the status bar.
+- **Grid:** the finest of 1/16, 1/8, 1/4, 1 bar, 2, 4, 8, 16 or 32 bars whose lines are at least 12 px apart; shown in the arrangement header.
 - **Ruler:** bar numbers spaced at least 36 px apart, tick marks at labelled bars. Clicking places the start marker, snapped to the grid; hold Alt to bypass snapping.
 - **Playhead:** 1 px `record` line with a cap in the ruler. During playback the view pages forward to keep it visible.
 - **Zoom-to-fit:** on open, and on every window resize until the user zooms or scrolls; Ctrl+0 re-enables it.
 
 ---
 
-## 7. Interaction
+## 8. Interaction
 
 ### Implemented
 
 | Input | Action |
 | --- | --- |
+| Ctrl+K | Command center |
 | Space | Play from the start marker / stop and return to it (FL and Ableton default) |
 | Shift+Space | Continue from where playback stopped (Ableton) |
 | Home | Start marker to the beginning |
+| Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y | Undo / redo (a toast names the step) |
+| Ctrl+S | Save to the project folder (the built-in demo cannot be saved) |
+| Alt+F8 or Ctrl+Alt+B, F6, F9 | Toggle browser, devices, mixer |
+| Drag tempo or signature up/down | Change it; Shift for 0.01 BPM steps; one undo step per drag |
+| Scroll over tempo or signature | Step it; Shift for fine tempo steps; quick successive scrolls are one undo step |
+| Click the time display | Switch bars ↔ minutes:seconds |
+| Click M / S | Mute / solo the track (undoable) |
 | Ctrl+Scroll, Ctrl+= / Ctrl+- | Zoom horizontally, anchored at the pointer / view centre |
 | Ctrl+0 | Zoom to fit |
 | Scroll, Shift+Scroll | Scroll the timeline horizontally |
 | Middle-drag | Pan the timeline |
 | Click ruler | Place the start marker (Alt: no snapping) |
-| Click lane, header, strip, browser item; Up / Down | Select a track (shows its device chain) |
-| Shift+Tab | Dock: Devices ↔ Mixer |
-| Ctrl+Alt+B / Ctrl+Alt+L | Toggle browser / dock |
+| Click lane, header, strip, browser item; Up / Down | Select a track |
+| Drag a floating panel's title / corner | Move / resize it |
 | Ctrl+Q | Quit |
 
-Playback is silent and driven by the UI clock until the live engine exists (M3); the engine will then drive the playhead through telemetry.
+Playback is silent and driven by the UI clock until the live engine exists (M3); the engine will then drive the playhead through telemetry. Changing the tempo during playback keeps the playhead where it is.
 
 ### Planned
 
 - **Knobs (M4):** vertical drag (up increases), Shift for 0.1× precision, double-click or Alt+click to reset to the default.
 - **Faders (M6):** logarithmic travel from -inf to +6 dB with a live readout while dragging.
-- **Editing (M4):** B draw tool, Delete, Ctrl+D duplicate (ADR-0013: linked or unique), Ctrl+Z / Ctrl+Shift+Z undo and redo (ADR-0011), Ctrl+S save.
+- **Editing (M4):** B draw tool, Delete, Ctrl+D duplicate (ADR-0013: linked or unique), typing a tempo value after a double-click.
 - **Vertical zoom (M4):** Alt+Scroll; lane height becomes adjustable.
 
 ### States
 
-Every interactive widget defines rest, hover (+8% `text` over the surface), pressed (+16%), selected or latched (`accent` fill with `on_accent` text) and disabled (`text_disabled`, no pointer). Focus rings (1 px `accent`) arrive with keyboard focus traversal inside panels.
+Every interactive widget defines rest, hover (+8% `text` over the surface, or `control`), pressed (+16%), selected or latched (accent tint or fill with an `accent` border) and disabled (`text_disabled`, no pointer). Draggable values show a vertical-resize cursor and an `accent` border while dragged. Focus rings (1 px `accent`) arrive with keyboard focus traversal inside panels.
 
 ---
 
-## 8. GPUI implementation rules
+## 9. GPUI implementation rules
 
 - **Pair `.rounded()` with `.overflow_hidden()`** on panels, clips and meters; GPUI does not clip children to rounded corners.
 - **High-frequency views are painted, not composed.** Timeline, piano roll, waveforms and meters use `canvas` with `paint_quad` and `paint_path`, with viewport culling. Small fixed sets (track headers, strips, device cards) are `div`s.
 - **Painting and hit-testing share geometry.** `timeline::Timeline` maps ticks to pixels for both; the canvas records its bounds during prepaint for mouse handling.
-- **One key context per zone.** The workspace registers actions in the `Workspace` context today; the timeline, piano roll and mixer get their own contexts and focus handles as they gain editing shortcuts, so keys never collide.
+- **One key context per zone.** The workspace registers actions in the `Workspace` context and the command center in `CommandCenter`, whose bindings (Space, arrows, Enter, Esc) win while it is open; the timeline, piano roll and mixer get their own contexts and focus handles as they gain editing shortcuts, so keys never collide.
 - **View state is not project state.** Selection, zoom, scroll and playhead live in the view and are not undoable; project edits are commands (ADR-0011).
