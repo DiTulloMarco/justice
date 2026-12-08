@@ -67,7 +67,7 @@ Before ADR-0016 the whole window was one view: about 350 elements and 8 ms per f
 ### 6. Keep primitive counts proportional to what is visible
 
 - Cull to the viewport, as the timeline does. Overflow clipping does not count: a clipped element is still built, laid out and replayed every frame.
-- Lists that grow with the project use `uniform_list` (the browser) or a computed visible range (`arrangement::visible_rows`, shared by the track headers and the lanes). Give `uniform_list` items `w_full()`: they size to their content otherwise.
+- Lists that grow with the project use `uniform_list` or a computed visible range (`arrangement::visible_rows`, shared by the track headers and the lanes). Give `uniform_list` items `w_full()`: they size to their content otherwise.
 - Test with a large project, not only the demo: 200 tracks must cost at most a millisecond more per frame than 3.
 - Draw one primitive per visual, and skip invisible lines. For example, grid subdivisions closer than 12 px are not drawn.
 - Even a cached region replays its primitives into the frame, so a region with thousands of quads still costs time while it sits unchanged.

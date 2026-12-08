@@ -93,7 +93,7 @@ One window. The arrangement is always visible; every other panel can be opened, 
 - Panel layout is not saved between sessions yet.
 
 ### Browser
-Ableton-style categories, listing only what exists: Instruments (Subtractive) and Current Project (tracks, clickable to select). Audio Effects and Plug-ins appear with M6 and M8; drag and drop and search arrive with editing (M4).
+Ableton-style categories, listing only what exists: Instruments (Subtractive). It lists what can be added, never the project's own tracks, which the arrangement already shows. Audio Effects and Plug-ins appear with M6 and M8; drag and drop and search arrive with editing (M4).
 
 ## 5. Command palette and shortcuts guide
 
@@ -161,7 +161,7 @@ The device chain is how instruments, effects and plugins are handled (ADR-0012).
 | Shift+Scroll | Scroll the timeline horizontally |
 | Middle-drag | Pan the timeline |
 | Click ruler | Place the start marker (Alt: no snapping) |
-| Click lane, header, strip, browser item; Up / Down | Select a track; the arrangement scrolls to keep it in view |
+| Click lane, header, strip; Up / Down | Select a track; the arrangement scrolls to keep it in view |
 | Drag a floating panel's title / corner | Move / resize it |
 | Ctrl+Q | Quit |
 

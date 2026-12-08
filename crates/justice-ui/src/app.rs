@@ -881,10 +881,7 @@ impl Workspace {
         let arrangement = self.arrangement_props();
         let project = self.project_ref();
         let selected = self.selected_track;
-        let browser = BrowserProps {
-            project: project.clone(),
-            selected,
-        };
+        let browser = BrowserProps;
         let devices = DevicesProps {
             project: project.clone(),
             selected,
