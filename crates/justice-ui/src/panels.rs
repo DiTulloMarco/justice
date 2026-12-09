@@ -19,11 +19,13 @@ pub enum PanelId {
     Devices,
     /// Channel strips and the master.
     Mixer,
+    /// The notes of one MIDI clip.
+    PianoRoll,
 }
 
 impl PanelId {
     /// Every panel, in toolbar order.
-    pub const ALL: [Self; 3] = [Self::Browser, Self::Devices, Self::Mixer];
+    pub const ALL: [Self; 4] = [Self::Browser, Self::Devices, Self::Mixer, Self::PianoRoll];
 
     /// Display name.
     #[must_use]
@@ -32,6 +34,7 @@ impl PanelId {
             Self::Browser => "Browser",
             Self::Devices => "Devices",
             Self::Mixer => "Mixer",
+            Self::PianoRoll => "Piano Roll",
         }
     }
 
@@ -40,7 +43,7 @@ impl PanelId {
     pub fn dock_slot(self) -> DockSlot {
         match self {
             Self::Browser => DockSlot::Left,
-            Self::Devices | Self::Mixer => DockSlot::Bottom,
+            Self::Devices | Self::Mixer | Self::PianoRoll => DockSlot::Bottom,
         }
     }
 
@@ -57,6 +60,8 @@ impl PanelId {
     pub fn min_float_size(self) -> Size<Pixels> {
         match self {
             Self::Mixer => size(MIN_FLOAT_SIZE.width, px(190.0)),
+            // Ruler, velocity lane and a few rows of notes.
+            Self::PianoRoll => size(px(320.0), px(200.0)),
             Self::Browser | Self::Devices => MIN_FLOAT_SIZE,
         }
     }
@@ -66,6 +71,7 @@ impl PanelId {
             Self::Browser => size(px(260.0), px(420.0)),
             Self::Devices => size(px(900.0), px(230.0)),
             Self::Mixer => size(px(560.0), px(260.0)),
+            Self::PianoRoll => size(px(900.0), px(420.0)),
         }
     }
 }
@@ -110,7 +116,7 @@ pub const MIN_FLOAT_SIZE: Size<Pixels> = Size {
 /// The layout of every panel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Panels {
-    states: [PanelState; 3],
+    states: [PanelState; 4],
     /// Which bottom-docked panel is in front.
     bottom_tab: PanelId,
     next_z: u32,
@@ -129,6 +135,7 @@ impl Default for Panels {
                 state(PanelId::Browser, true, 40.0),
                 state(PanelId::Devices, true, 80.0),
                 state(PanelId::Mixer, false, 120.0),
+                state(PanelId::PianoRoll, false, 160.0),
             ],
             bottom_tab: PanelId::Devices,
             next_z: 1,
@@ -142,6 +149,7 @@ impl Panels {
             PanelId::Browser => 0,
             PanelId::Devices => 1,
             PanelId::Mixer => 2,
+            PanelId::PianoRoll => 3,
         }
     }
 

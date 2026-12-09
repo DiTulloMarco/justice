@@ -5,7 +5,8 @@
 //! the undo and redo stacks, coalesces continuous gestures (a tempo drag is one undo step, not
 //! one per pixel) and tracks whether the project differs from its last save.
 
-use crate::{Param, Project, Tempo, TimeSignature, TrackId};
+use crate::{ClipId, Note, Param, Project, Tempo, TimeSignature, TrackId};
+use std::sync::Arc;
 
 /// A single, invertible change to a project.
 #[derive(Clone, Debug, PartialEq)]
@@ -51,6 +52,20 @@ pub enum Edit {
         /// Value after the edit.
         after: f64,
     },
+    /// Replace a MIDI clip's notes: drawing, moving, resizing, deleting, velocity. Both lists
+    /// are shared, so a step costs two pointers however many notes the clip holds.
+    SetNotes {
+        /// Track holding the clip.
+        track: TrackId,
+        /// Target clip.
+        clip: ClipId,
+        /// What the change was, for the undo menu ("Move Notes").
+        label: &'static str,
+        /// Notes before the edit.
+        before: Arc<Vec<Note>>,
+        /// Notes after the edit.
+        after: Arc<Vec<Note>>,
+    },
 }
 
 /// An edit could not be applied because its target no longer exists.
@@ -62,6 +77,9 @@ pub enum EditError {
     /// The edit refers to a parameter whose track or instrument is not in the project.
     #[error(transparent)]
     MissingParam(#[from] crate::param::MissingParam),
+    /// The edit refers to a MIDI clip that is not on its track.
+    #[error("MIDI clip {0} does not exist")]
+    MissingClip(ClipId),
 }
 
 impl Edit {
@@ -117,6 +135,18 @@ impl Edit {
                 before,
                 after,
             } => param.set(project, pick(forward, before, after))?,
+            Self::SetNotes {
+                track,
+                clip,
+                ref before,
+                ref after,
+                ..
+            } => {
+                project
+                    .midi_clip_mut(track, clip)
+                    .ok_or(EditError::MissingClip(clip))?
+                    .notes = Arc::clone(pick(forward, before, after));
+            }
         }
         Ok(())
     }
@@ -132,6 +162,7 @@ impl Edit {
             Self::SetTrackSolo { after: true, .. } => "Solo Track",
             Self::SetTrackSolo { after: false, .. } => "Unsolo Track",
             Self::SetParam { param, .. } => param.label(),
+            Self::SetNotes { label, .. } => label,
         }
     }
 
@@ -158,6 +189,20 @@ impl Edit {
                 *after = *next;
                 true
             }
+            (
+                Self::SetNotes {
+                    clip, label, after, ..
+                },
+                Self::SetNotes {
+                    clip: next_clip,
+                    label: next_label,
+                    after: next,
+                    ..
+                },
+            ) if clip == next_clip && label == next_label => {
+                *after = Arc::clone(next);
+                true
+            }
             _ => false,
         }
     }
@@ -171,6 +216,7 @@ impl Edit {
                 before == after
             }
             Self::SetParam { before, after, .. } => before == after,
+            Self::SetNotes { before, after, .. } => Arc::ptr_eq(before, after) || before == after,
         }
     }
 }
@@ -625,5 +671,90 @@ mod tests {
             history.undo(&mut project).expect("undo"),
             Some("Set Cutoff")
         );
+    }
+
+    /// The first MIDI clip of the first track, and a copy of its notes with one moved.
+    fn notes_edit(project: &Project, label: &'static str, shift: u64) -> Edit {
+        let track = &project.tracks[0];
+        let Some(crate::Clip::Midi(clip)) = track.clips.first() else {
+            panic!("the demo's first clip is MIDI");
+        };
+        let mut after = (*clip.notes).clone();
+        after[0].start_tick += shift;
+        Edit::SetNotes {
+            track: track.id,
+            clip: clip.id,
+            label,
+            before: Arc::clone(&clip.notes),
+            after: Arc::new(after),
+        }
+    }
+
+    fn first_note_start(project: &Project) -> u64 {
+        match project.tracks[0].clips.first() {
+            Some(crate::Clip::Midi(clip)) => clip.notes[0].start_tick,
+            _ => panic!("MIDI clip"),
+        }
+    }
+
+    #[test]
+    fn note_edits_undo_and_redo() {
+        let mut project = project();
+        let start = first_note_start(&project);
+        let mut history = History::default();
+        let edit = notes_edit(&project, "Move Notes", 120);
+        history
+            .commit(&mut project, edit, Coalesce::No)
+            .expect("commit");
+        assert_eq!(first_note_start(&project), start + 120);
+        assert_eq!(
+            history.undo(&mut project).expect("undo"),
+            Some("Move Notes")
+        );
+        assert_eq!(first_note_start(&project), start);
+        history.redo(&mut project).expect("redo");
+        assert_eq!(first_note_start(&project), start + 120);
+    }
+
+    #[test]
+    fn a_note_drag_is_one_undo_step() {
+        let mut project = project();
+        let start = first_note_start(&project);
+        let mut history = History::default();
+        for (step, coalesce) in [(60, Coalesce::No), (120, Coalesce::WithPrevious)] {
+            // Each move recomputes from the gesture's start, as the piano roll does.
+            let mut edit = notes_edit(&project, "Move Notes", 0);
+            if let Edit::SetNotes { after, .. } = &mut edit {
+                let mut notes = (**after).clone();
+                notes[0].start_tick = start + step;
+                *after = Arc::new(notes);
+            }
+            history
+                .commit(&mut project, edit, coalesce)
+                .expect("commit");
+        }
+        assert_eq!(first_note_start(&project), start + 120);
+        history.undo(&mut project).expect("undo");
+        assert_eq!(
+            first_note_start(&project),
+            start,
+            "one step back to the start"
+        );
+        assert_eq!(history.undo_label(), None);
+    }
+
+    #[test]
+    fn a_note_edit_on_a_missing_clip_fails_cleanly() {
+        let mut project = project();
+        let mut edit = notes_edit(&project, "Move Notes", 10);
+        if let Edit::SetNotes { clip, .. } = &mut edit {
+            *clip = crate::ClipId::new(999_999);
+        }
+        let before = project.clone();
+        assert_eq!(
+            edit.apply(&mut project),
+            Err(EditError::MissingClip(crate::ClipId::new(999_999)))
+        );
+        assert_eq!(project, before);
     }
 }

@@ -133,6 +133,15 @@ The device chain is how instruments, effects and plugins are handled (ADR-0012).
 - **Plugins (planned, M8):** the same card with the parameters the user picks; the plugin's own editor opens in a floating window.
 - **Effects slot:** a slim bordered `+` slot after the last device shows where effects go; it becomes a drop target with M6. Volume and pan live in the mixer, not in the chain.
 
+### Piano roll
+
+A bottom-dock tab (F7, as in FL Studio; it can also float), opened by double-clicking a MIDI clip in the arrangement. Opening it grows the dock to under half the window; the dock's top edge can be dragged to any height.
+
+- **Layout:** a keyboard column (C labelled, C4 = MIDI 60), the note grid (12 px rows, black-key rows darker, a line under each octave, bar/beat/step lines, the area after the clip's end shaded), a bar ruler counted from the clip's start, and a 64 px velocity lane with a stem per note.
+- **Notes** take the track colour, fainter when softer; selected notes are lighter with a text-colour outline. The playhead runs across the roll during playback.
+- **Editing:** click empty grid to draw a note of the last used length, keep the button down to set its length; drag a note to move the selection (it moves as a block and stops at the clip's edges and the MIDI range); drag a note's right end to resize (column-resize cursor over it); Shift-click to add to the selection; right-click to delete; Delete removes the selection, Ctrl+A selects every note; drag a stem in the velocity lane to set velocity. Moves and resizes snap to the visible grid, Alt for free. Each gesture is one undo step and is heard at once.
+- **View:** Scroll moves through pitches, Shift+Scroll through time, Ctrl+Scroll zooms at the pointer. A clip opens fitted to the width and centred on its notes.
+
 ---
 
 ## 7. Timeline
@@ -185,6 +194,12 @@ The device chain is how instruments, effects and plugins are handled (ADR-0012).
 | Double-click the ruler | Clear the selection (and stop looping) |
 | Click lane, header, strip; Up / Down | Select a track; the arrangement scrolls to keep it in view |
 | Double-click a track header, lane or mixer strip | Open that track's devices |
+| Double-click a MIDI clip | Open it in the piano roll |
+| F7 | Show or hide the piano roll |
+| Drag the bottom dock's top edge | Resize the dock |
+| Piano roll: click, drag, drag the end, right-click | Draw (and lengthen), move, resize, delete notes; Shift-click adds to the selection; Alt: no snapping |
+| Piano roll: Delete or Backspace, Ctrl+A | Delete the selected notes, select every note (only while the piano roll is in view) |
+| Piano roll: drag a velocity stem | Set the velocity of that note, or of the selection it belongs to |
 | Drag a floating panel's title / corner | Move / resize it |
 | Ctrl+Q | Quit |
 

@@ -64,6 +64,12 @@ actions!(
         ToggleDevices,
         /// Show or hide the mixer.
         ToggleMixer,
+        /// Show or hide the piano roll.
+        TogglePianoRoll,
+        /// Delete the selected notes.
+        DeleteNotes,
+        /// Select every note of the edited clip.
+        SelectAllNotes,
         /// Zoom the arrangement in.
         ZoomIn,
         /// Zoom the arrangement out.
@@ -87,6 +93,9 @@ actions!(
 
 const CONTEXT: &str = "Workspace";
 
+/// Room the bottom dock leaves above it for the top bar and some arrangement.
+const DOCK_MIN_ABOVE: f32 = 200.0;
+
 /// Key bindings. Panel keys follow FL Studio (F6, F9, Alt+F8); the rest follow Ableton.
 fn key_bindings() -> Vec<KeyBinding> {
     let mut bindings = vec![
@@ -102,6 +111,10 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-alt-b", ToggleBrowser, Some(CONTEXT)),
         KeyBinding::new("f6", ToggleDevices, Some(CONTEXT)),
         KeyBinding::new("f9", ToggleMixer, Some(CONTEXT)),
+        KeyBinding::new("f7", TogglePianoRoll, Some(CONTEXT)),
+        KeyBinding::new("delete", DeleteNotes, Some(CONTEXT)),
+        KeyBinding::new("backspace", DeleteNotes, Some(CONTEXT)),
+        KeyBinding::new("ctrl-a", SelectAllNotes, Some(CONTEXT)),
         KeyBinding::new("ctrl-=", ZoomIn, Some(CONTEXT)),
         KeyBinding::new("ctrl-+", ZoomIn, Some(CONTEXT)),
         KeyBinding::new("ctrl--", ZoomOut, Some(CONTEXT)),
@@ -255,6 +268,18 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Mixer",
         Some(Command::TogglePanel(PanelId::Mixer)),
     ),
+    shortcut(
+        "Panels",
+        "F7",
+        "Piano roll",
+        Some(Command::TogglePanel(PanelId::PianoRoll)),
+    ),
+    shortcut(
+        "Panels",
+        "Drag the dock's top edge",
+        "Resize the bottom dock",
+        None,
+    ),
     shortcut("Panels", "Drag title", "Move a floating panel", None),
     shortcut("Panels", "Drag corner", "Resize a floating panel", None),
     shortcut("Arrangement", "Ctrl+Scroll", "Zoom at the pointer", None),
@@ -275,6 +300,67 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Arrangement",
         "Double-click track",
         "Open the track's devices",
+        None,
+    ),
+    shortcut(
+        "Arrangement",
+        "Double-click clip",
+        "Open the clip in the piano roll",
+        None,
+    ),
+    shortcut(
+        "Piano Roll",
+        "Click",
+        "Draw a note; drag to set its length",
+        None,
+    ),
+    shortcut("Piano Roll", "Drag note", "Move the selected notes", None),
+    shortcut(
+        "Piano Roll",
+        "Drag note end",
+        "Resize the selected notes",
+        None,
+    ),
+    shortcut(
+        "Piano Roll",
+        "Shift+Click",
+        "Add a note to the selection",
+        None,
+    ),
+    shortcut(
+        "Piano Roll",
+        "Right-click",
+        "Delete a note (or the selection)",
+        None,
+    ),
+    shortcut(
+        "Piano Roll",
+        "Delete",
+        "Delete the selected notes",
+        Some(Command::DeleteNotes),
+    ),
+    shortcut(
+        "Piano Roll",
+        "Ctrl+A",
+        "Select every note",
+        Some(Command::SelectAllNotes),
+    ),
+    shortcut(
+        "Piano Roll",
+        "Drag stem",
+        "Set velocity (velocity lane)",
+        None,
+    ),
+    shortcut(
+        "Piano Roll",
+        "Alt+Drag",
+        "Move or resize without snapping",
+        None,
+    ),
+    shortcut(
+        "Piano Roll",
+        "Scroll / Shift / Ctrl",
+        "Pitches / time / zoom",
         None,
     ),
     shortcut("Values", "Drag", "Change tempo or time signature", None),
@@ -323,6 +409,7 @@ pub(crate) struct Scope {
     arrangement: bool,
     mixer: bool,
     devices: bool,
+    piano: bool,
 }
 
 impl Scope {
@@ -330,6 +417,7 @@ impl Scope {
         arrangement: true,
         mixer: true,
         devices: true,
+        piano: true,
     };
 
     /// A synth knob redraws the device chain only, not the arrangement and mixer: with
@@ -339,6 +427,7 @@ impl Scope {
             arrangement,
             mixer,
             devices,
+            piano: false,
         };
         match edit {
             Edit::SetTempo { .. } | Edit::SetTimeSignature { .. } => Self::ALL,
@@ -351,6 +440,13 @@ impl Scope {
                 }
                 Param::Synth(..) => only(false, false, true),
             },
+            // The arrangement previews the clip's notes.
+            Edit::SetNotes { .. } => Self {
+                arrangement: true,
+                mixer: false,
+                devices: false,
+                piano: true,
+            },
         }
     }
 }
@@ -361,6 +457,7 @@ struct Revisions {
     arrangement: u64,
     mixer: u64,
     devices: u64,
+    piano: u64,
 }
 
 impl Revisions {
@@ -368,6 +465,7 @@ impl Revisions {
         self.arrangement += u64::from(scope.arrangement);
         self.mixer += u64::from(scope.mixer);
         self.devices += u64::from(scope.devices);
+        self.piano += u64::from(scope.piano);
     }
 }
 
@@ -408,6 +506,8 @@ pub enum Drag {
         anchor: f64,
         /// The track double-clicked, if the drag started on a lane.
         lane: Option<usize>,
+        /// The MIDI clip double-clicked, if any: opened in the piano roll without a drag.
+        clip: Option<justice_core::ClipId>,
         /// Whether the pointer has left the anchor.
         moved: bool,
         /// Whether an existing selection's edge is being dragged (shows the resize cursor).
@@ -430,6 +530,30 @@ pub enum Drag {
         start_mouse: Point<Pixels>,
         /// Panel size at the start.
         start_size: gpui::Size<Pixels>,
+    },
+    /// Resizing the bottom dock by its top edge.
+    ResizeDock {
+        /// Pointer y at the start.
+        start_y: Pixels,
+        /// Dock height at the start.
+        start_height: f32,
+    },
+    /// Editing notes in the piano roll (`piano_roll.rs`).
+    Notes {
+        /// What the drag does.
+        mode: crate::piano_roll::NoteDrag,
+        /// Clip tick under the pointer at the start.
+        anchor_tick: f64,
+        /// Pitch under the pointer at the start.
+        anchor_pitch: u8,
+        /// Start of the grabbed note: moves snap it to the grid.
+        grab_start: u64,
+        /// End of the grabbed note: resizes snap it to the grid.
+        grab_end: u64,
+        /// Undo label of the gesture.
+        label: &'static str,
+        /// Whether an edit has been committed during this drag.
+        committed: bool,
     },
 }
 
@@ -605,6 +729,7 @@ pub(crate) struct Regions {
     pub browser: Entity<Region<BrowserProps>>,
     pub devices: Entity<Region<DevicesProps>>,
     pub mixer: Entity<Region<MixerProps>>,
+    pub piano: Entity<Region<crate::piano_roll::PianoProps>>,
 }
 
 /// The root view of the Justice window.
@@ -661,6 +786,12 @@ pub struct Workspace {
     handle: WorkspaceHandle,
     /// Created on the first render, from the workspace's own state.
     regions: Option<Regions>,
+    /// The piano roll's clip, view and note selection.
+    pub(crate) piano: crate::piano_roll::PianoRoll,
+    /// Height of the bottom dock, in pixels; its top edge can be dragged.
+    pub(crate) dock_height: f32,
+    /// Window height at the last render.
+    pub(crate) viewport_height: f32,
 }
 
 impl Workspace {
@@ -733,6 +864,9 @@ impl Workspace {
             focus: cx.focus_handle(),
             handle: WorkspaceHandle::new(cx.weak_entity()),
             regions: None,
+            piano: crate::piano_roll::PianoRoll::default(),
+            dock_height: f32::from(theme::DOCK_HEIGHT),
+            viewport_height: 0.0,
         };
         if let Some(error) = audio_error {
             workspace.notify_device(error, cx);
@@ -1057,6 +1191,8 @@ impl Workspace {
             Command::OpenCommandPalette => self.open_palette(Mode::Commands, window, cx),
             Command::ShowShortcuts => self.open_palette(Mode::Shortcuts, window, cx),
             Command::AudioSettings => self.open_audio_settings(window, cx),
+            Command::DeleteNotes => self.delete_selected_notes(cx),
+            Command::SelectAllNotes => self.select_all_notes(cx),
             Command::ToggleTimeFormat => {
                 self.time_format = match self.time_format {
                     TimeFormat::Bars => TimeFormat::Clock,
@@ -1172,6 +1308,18 @@ impl Workspace {
                 Command::AudioSettings,
                 true,
             ),
+            entry(
+                "Edit",
+                "Delete Notes".into(),
+                Command::DeleteNotes,
+                self.has_selected_notes(),
+            ),
+            entry(
+                "Edit",
+                "Select All Notes".into(),
+                Command::SelectAllNotes,
+                self.piano_clip().is_some() && self.panels.is_visible(PanelId::PianoRoll),
+            ),
             entry("View", "Zoom In".into(), Command::ZoomIn, true),
             entry("View", "Zoom Out".into(), Command::ZoomOut, true),
             entry("View", "Zoom to Fit".into(), Command::ZoomToFit, true),
@@ -1221,6 +1369,16 @@ impl Workspace {
         }
         match drag {
             Drag::Cursor | Drag::Select { .. } => self.drag_timeline(event, cx),
+            Drag::Notes { .. } => self.drag_piano(event, cx),
+            Drag::ResizeDock {
+                start_y,
+                start_height,
+            } => {
+                let max = f32::from(window.viewport_size().height) - DOCK_MIN_ABOVE;
+                self.dock_height = (start_height - f32::from(event.position.y - start_y))
+                    .clamp(f32::from(theme::DOCK_HEIGHT) * 0.7, max.max(160.0));
+                cx.notify();
+            }
             Drag::Value { .. } => self.drag_value(event, cx),
             Drag::Param { .. } => self.drag_param(event.position.y, event.modifiers.shift, cx),
             Drag::MovePanel {
@@ -1313,6 +1471,7 @@ impl Workspace {
             meters: self.meter_slots.clone(),
             scroll: self.mixer_scroll.clone(),
         };
+        let piano = self.piano_props(self.project_ref(self.revisions.piano));
 
         match &self.regions {
             Some(regions) => {
@@ -1323,6 +1482,7 @@ impl Workspace {
                 update_region(&regions.browser, browser, cx);
                 update_region(&regions.devices, devices, cx);
                 update_region(&regions.mixer, mixer, cx);
+                update_region(&regions.piano, piano, cx);
             }
             None => {
                 let ws = &self.handle;
@@ -1335,6 +1495,7 @@ impl Workspace {
                     browser: new_region(browser, ws, cx),
                     devices: new_region(devices, ws, cx),
                     mixer: new_region(mixer, ws, cx),
+                    piano: new_region(piano, ws, cx),
                 });
             }
         }
@@ -1359,6 +1520,7 @@ impl Workspace {
             if event.button == MouseButton::Left
                 && let Some(drag) = this.drag.take()
             {
+                this.piano.base = None;
                 this.end_timeline_drag(drag, cx);
                 cx.notify();
             }
@@ -1432,6 +1594,7 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = theme::active(cx).clone();
         let t = &theme;
+        self.viewport_height = f32::from(window.viewport_size().height);
 
         // The canvas reports its size after it is painted. Until the user zooms or scrolls, keep
         // the whole arrangement in view, including when the tiling compositor resizes us.
@@ -1443,6 +1606,17 @@ impl Render for Workspace {
                 }
                 Some(_) => {}
                 None => window.request_animation_frame(),
+            }
+        }
+
+        // A clip just opened in the piano roll is centred once the roll has been laid out.
+        if self.piano.center_pending && self.panels.is_visible(PanelId::PianoRoll) {
+            self.center_piano_roll();
+            if self.piano.center_pending {
+                window.request_animation_frame();
+            } else {
+                // The new view reaches the cached region through the props, next frame.
+                cx.notify();
             }
         }
 
@@ -1497,6 +1671,12 @@ impl Render for Workspace {
                 ToggleMixer,
                 Command::TogglePanel(PanelId::Mixer)
             )))
+            .on_action(cx.listener(on_command!(
+                TogglePianoRoll,
+                Command::TogglePanel(PanelId::PianoRoll)
+            )))
+            .on_action(cx.listener(on_command!(DeleteNotes, Command::DeleteNotes)))
+            .on_action(cx.listener(on_command!(SelectAllNotes, Command::SelectAllNotes)))
             .on_action(cx.listener(on_command!(ZoomIn, Command::ZoomIn)))
             .on_action(cx.listener(on_command!(ZoomOut, Command::ZoomOut)))
             .on_action(cx.listener(on_command!(ZoomToFit, Command::ZoomToFit)))
