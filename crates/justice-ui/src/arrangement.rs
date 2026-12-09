@@ -450,6 +450,7 @@ impl Workspace {
             self.drag = Some(Drag::Select {
                 anchor,
                 lane: None,
+                clip: None,
                 moved: true,
                 resizing: true,
             });
@@ -459,10 +460,27 @@ impl Workspace {
 
         if event.click_count >= 2 {
             // Double-click and drag: select a time range, which Ctrl+L loops. Without a drag,
-            // a double-click on a track opens its devices.
+            // a double-click opens the MIDI clip under the pointer in the piano roll, or else
+            // the track's devices.
+            let raw = self.timeline.x_to_tick(x).max(0.0) as u64;
+            let clip = lane.and_then(|lane| {
+                self.project.tracks[lane]
+                    .clips
+                    .iter()
+                    .find_map(|clip| match clip {
+                        Clip::Midi(midi)
+                            if (midi.start_tick..midi.start_tick + midi.length_ticks)
+                                .contains(&raw) =>
+                        {
+                            Some(midi.id)
+                        }
+                        _ => None,
+                    })
+            });
             self.drag = Some(Drag::Select {
                 anchor: self.tick_at(x, free),
                 lane,
+                clip,
                 moved: false,
                 resizing: false,
             });
@@ -513,6 +531,7 @@ impl Workspace {
             Some(Drag::Select {
                 anchor,
                 lane,
+                clip,
                 resizing,
                 ..
             }) => {
@@ -520,6 +539,7 @@ impl Workspace {
                 self.drag = Some(Drag::Select {
                     anchor,
                     lane,
+                    clip,
                     moved,
                     resizing,
                 });
@@ -534,12 +554,20 @@ impl Workspace {
     /// or on the ruler clears the selection.
     pub(crate) fn end_timeline_drag(&mut self, drag: Drag, cx: &mut Context<'_, Self>) {
         if let Drag::Select {
-            lane, moved: false, ..
+            lane,
+            clip,
+            moved: false,
+            ..
         } = drag
         {
-            match lane {
-                Some(lane) => self.open_track_devices(lane, cx),
-                None => self.set_selection(None),
+            match (lane, clip) {
+                (Some(lane), Some(clip)) => {
+                    let track = self.project.tracks[lane].id;
+                    self.select_track(lane, cx);
+                    self.open_piano_roll(track, clip, cx);
+                }
+                (Some(lane), None) => self.open_track_devices(lane, cx),
+                (None, _) => self.set_selection(None),
             }
         }
     }

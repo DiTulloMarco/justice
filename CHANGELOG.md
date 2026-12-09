@@ -22,6 +22,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Time selection and loop: double-click and drag on the timeline selects a range (snapped, Alt for free), Ctrl+L or the loop button loops it, sample-accurately; drag either edge to resize it (column-resize cursor over an edge); double-click the ruler to clear it. The selection is not saved with the project.
 - The time cursor (start marker) can be dragged along the ruler.
 - Double-clicking a track header, lane or mixer strip opens that track's devices.
+- Piano roll (F7, or double-click a MIDI clip): draw, move, resize and delete notes, edit velocity in a velocity lane, select with Shift-click or Ctrl+A, delete with right-click or Delete; snapping to the grid (Alt for free), one undo step per gesture, heard at once while playing.
+- The bottom dock can be resized by dragging its top edge.
 - Audio settings (Ctrl+, or the palette): output device, buffer size (64–2048 frames, latency shown) and sample rate, applied at once without stopping playback and remembered per device in `~/.config/justice/audio.json`. A missing chosen device falls back to the default with a notice; a device that goes away while playing moves playback to the default.
 - `justice play --loop --every N` loops the arrangement and reports every N seconds, for long stability runs.
 - `justice devices` lists the output devices with their rates and buffer ranges.

@@ -518,6 +518,31 @@ impl Project {
             .map(Arc::make_mut)
     }
 
+    /// Returns a MIDI clip on a track.
+    #[must_use]
+    pub fn midi_clip(&self, track: TrackId, clip: ClipId) -> Option<&MidiClip> {
+        self.track(track)?
+            .clips
+            .iter()
+            .find_map(|candidate| match candidate {
+                Clip::Midi(midi) if midi.id == clip => Some(midi),
+                _ => None,
+            })
+    }
+
+    /// Returns a mutable MIDI clip on a track, copying the track first if a snapshot shares
+    /// it (the notes stay shared until they are changed).
+    #[must_use]
+    pub fn midi_clip_mut(&mut self, track: TrackId, clip: ClipId) -> Option<&mut MidiClip> {
+        self.track_mut(track)?
+            .clips
+            .iter_mut()
+            .find_map(|candidate| match candidate {
+                Clip::Midi(midi) if midi.id == clip => Some(midi),
+                _ => None,
+            })
+    }
+
     /// Returns the number of ticks in one bar at the project time signature.
     #[must_use]
     pub fn ticks_per_bar(&self) -> u64 {

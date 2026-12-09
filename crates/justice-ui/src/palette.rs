@@ -92,6 +92,10 @@ pub enum Command {
     ShowShortcuts,
     /// Open the audio settings.
     AudioSettings,
+    /// Delete the notes selected in the piano roll.
+    DeleteNotes,
+    /// Select every note in the piano roll.
+    SelectAllNotes,
 }
 
 /// Which list the sheet shows.

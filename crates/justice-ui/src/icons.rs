@@ -17,6 +17,8 @@ pub enum Icon {
     Devices,
     /// Faders: the mixer.
     Mixer,
+    /// Keys: the piano roll.
+    Piano,
     /// Window with a docked bottom bar: dock this panel.
     Dock,
     /// Window lifted off a base: float this panel.
@@ -41,6 +43,7 @@ impl Icon {
             Self::Browser => "icons/browser.svg",
             Self::Devices => "icons/devices.svg",
             Self::Mixer => "icons/mixer.svg",
+            Self::Piano => "icons/piano.svg",
             Self::Dock => "icons/dock.svg",
             Self::Float => "icons/float.svg",
             Self::Close => "icons/close.svg",
@@ -132,6 +135,10 @@ const ASSETS: &[(&str, &[u8])] = &[
         "icons/mixer.svg",
         include_bytes!("../assets/icons/mixer.svg"),
     ),
+    (
+        "icons/piano.svg",
+        include_bytes!("../assets/icons/piano.svg"),
+    ),
     ("icons/dock.svg", include_bytes!("../assets/icons/dock.svg")),
     (
         "icons/float.svg",
@@ -177,10 +184,11 @@ impl AssetSource for Assets {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 10] = [
+    const ALL: [Icon; 11] = [
         Icon::Browser,
         Icon::Devices,
         Icon::Mixer,
+        Icon::Piano,
         Icon::Dock,
         Icon::Float,
         Icon::Close,

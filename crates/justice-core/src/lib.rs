@@ -7,6 +7,7 @@ pub mod demo;
 pub mod edit;
 pub mod ids;
 pub mod model;
+pub mod notes;
 pub mod param;
 pub mod time;
 pub mod validation;

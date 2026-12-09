@@ -1,0 +1,222 @@
+//! Note editing as plain functions over a clip's notes: the piano roll's operations.
+//!
+//! Each takes the notes as they were when a gesture started and returns the new list, so a
+//! drag recomputes from its starting point on every pointer move and never accumulates
+//! rounding. Notes stay inside the clip (`0..length`) and the MIDI range, and the list stays
+//! sorted by start, then pitch, which is the order the engine schedules them in.
+
+use crate::{Note, NoteId};
+use std::collections::BTreeSet;
+
+/// Highest MIDI pitch.
+pub const MAX_PITCH: u8 = 127;
+/// Velocity of a newly drawn note.
+pub const DEFAULT_VELOCITY: u8 = 100;
+
+/// The note under a point, if any: the one drawn last (on top) wins.
+#[must_use]
+pub fn note_at(notes: &[Note], tick: u64, pitch: u8) -> Option<&Note> {
+    notes.iter().rev().find(|note| {
+        note.pitch == pitch
+            && (note.start_tick..note.start_tick + note.duration_ticks).contains(&tick)
+    })
+}
+
+/// Sorts notes into schedule order.
+fn sorted(mut notes: Vec<Note>) -> Vec<Note> {
+    notes.sort_by_key(|note| (note.start_tick, note.pitch, note.id));
+    notes
+}
+
+/// Adds a note, kept inside the clip.
+#[must_use]
+pub fn add(notes: &[Note], note: Note, clip_length: u64) -> Vec<Note> {
+    let mut note = note;
+    note.start_tick = note.start_tick.min(clip_length.saturating_sub(1));
+    note.duration_ticks = note
+        .duration_ticks
+        .clamp(1, clip_length.saturating_sub(note.start_tick).max(1));
+    let mut out = notes.to_vec();
+    out.push(note);
+    sorted(out)
+}
+
+/// Moves the selected notes by `ticks` and `semitones`. The selection moves as a block: the
+/// offsets are limited so that no selected note leaves the clip or the MIDI range, which keeps
+/// the shape of a chord or phrase intact at the edges.
+#[must_use]
+pub fn shift(
+    notes: &[Note],
+    selected: &BTreeSet<NoteId>,
+    ticks: i64,
+    semitones: i32,
+    clip_length: u64,
+) -> Vec<Note> {
+    let moving = || notes.iter().filter(|note| selected.contains(&note.id));
+    let Some(earliest) = moving().map(|note| note.start_tick).min() else {
+        return notes.to_vec();
+    };
+    let latest_end = moving()
+        .map(|note| note.start_tick + note.duration_ticks)
+        .max()
+        .unwrap_or(0);
+    let lowest = moving().map(|note| note.pitch).min().unwrap_or(0);
+    let highest = moving().map(|note| note.pitch).max().unwrap_or(0);
+    let room_after = clip_length.saturating_sub(latest_end);
+    let ticks = ticks.clamp(
+        -i64::try_from(earliest).unwrap_or(i64::MAX),
+        i64::try_from(room_after).unwrap_or(i64::MAX),
+    );
+    let semitones = semitones.clamp(-i32::from(lowest), i32::from(MAX_PITCH - highest));
+    sorted(
+        notes
+            .iter()
+            .map(|note| {
+                let mut note = note.clone();
+                if selected.contains(&note.id) {
+                    note.start_tick = note.start_tick.saturating_add_signed(ticks);
+                    note.pitch = (i32::from(note.pitch) + semitones) as u8;
+                }
+                note
+            })
+            .collect(),
+    )
+}
+
+/// Lengthens or shortens the selected notes by `ticks`, each at least `min_length` long and
+/// none past the clip's end.
+#[must_use]
+pub fn resize(
+    notes: &[Note],
+    selected: &BTreeSet<NoteId>,
+    ticks: i64,
+    min_length: u64,
+    clip_length: u64,
+) -> Vec<Note> {
+    notes
+        .iter()
+        .map(|note| {
+            let mut note = note.clone();
+            if selected.contains(&note.id) {
+                let room = clip_length.saturating_sub(note.start_tick).max(1);
+                note.duration_ticks = note
+                    .duration_ticks
+                    .saturating_add_signed(ticks)
+                    .clamp(min_length.clamp(1, room), room);
+            }
+            note
+        })
+        .collect()
+}
+
+/// Removes the selected notes.
+#[must_use]
+pub fn remove(notes: &[Note], selected: &BTreeSet<NoteId>) -> Vec<Note> {
+    notes
+        .iter()
+        .filter(|note| !selected.contains(&note.id))
+        .cloned()
+        .collect()
+}
+
+/// Sets the velocity of the selected notes, kept in `1..=127`.
+#[must_use]
+pub fn set_velocity(notes: &[Note], selected: &BTreeSet<NoteId>, velocity: u8) -> Vec<Note> {
+    let velocity = velocity.clamp(1, 127);
+    notes
+        .iter()
+        .map(|note| {
+            let mut note = note.clone();
+            if selected.contains(&note.id) {
+                note.velocity = velocity;
+            }
+            note
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BAR: u64 = 3_840;
+
+    fn note(id: u64, pitch: u8, start: u64, length: u64) -> Note {
+        Note::new(NoteId::new(id), pitch, 90, start, length)
+    }
+
+    fn ids(list: &[u64]) -> BTreeSet<NoteId> {
+        list.iter().copied().map(NoteId::new).collect()
+    }
+
+    #[test]
+    fn the_note_under_a_point_is_found_and_the_top_one_wins() {
+        let notes = [note(1, 60, 0, 960), note(2, 60, 480, 960)];
+        assert_eq!(note_at(&notes, 100, 60).map(|n| n.id), Some(NoteId::new(1)));
+        assert_eq!(note_at(&notes, 600, 60).map(|n| n.id), Some(NoteId::new(2)));
+        assert_eq!(note_at(&notes, 600, 61), None);
+        assert_eq!(note_at(&notes, 1_440, 60), None, "the end is exclusive");
+    }
+
+    #[test]
+    fn added_notes_stay_inside_the_clip_and_in_order() {
+        let notes = [note(1, 60, 960, 480)];
+        let out = add(&notes, note(2, 64, 0, 480), BAR);
+        assert_eq!(out.iter().map(|n| n.id.get()).collect::<Vec<_>>(), [2, 1]);
+        let out = add(&notes, note(3, 64, 3_600, 960), BAR);
+        assert_eq!(out[1].duration_ticks, 240, "cut at the clip's end");
+    }
+
+    #[test]
+    fn a_selection_moves_as_a_block_and_stops_at_the_edges() {
+        let notes = [
+            note(1, 60, 0, 480),
+            note(2, 72, 960, 480),
+            note(3, 50, 1_920, 480),
+        ];
+        let out = shift(&notes, &ids(&[1, 2]), 480, 2, BAR);
+        assert_eq!((out[0].start_tick, out[0].pitch), (480, 62));
+        assert_eq!((out[1].start_tick, out[1].pitch), (1_440, 74));
+        // Earlier than the clip start: stops with the first note at 0, chord shape kept.
+        let out = shift(&notes, &ids(&[1, 2]), -10_000, 0, BAR);
+        assert_eq!(
+            out.iter().map(|n| n.start_tick).collect::<Vec<_>>(),
+            [0, 960, 1_920]
+        );
+        // Past the top of the MIDI range: stops with the highest note at 127.
+        let out = shift(&notes, &ids(&[1, 2]), 0, 100, BAR);
+        let pitches: Vec<_> = out.iter().map(|n| n.pitch).collect();
+        assert_eq!(pitches, [115, 127, 50]);
+        // Past the clip's end.
+        let out = shift(&notes, &ids(&[3]), 10_000, 0, BAR);
+        assert_eq!(out[2].start_tick + out[2].duration_ticks, BAR);
+    }
+
+    #[test]
+    fn moving_keeps_schedule_order() {
+        let notes = [note(1, 60, 0, 480), note(2, 62, 960, 480)];
+        let out = shift(&notes, &ids(&[1]), 1_440, 0, BAR);
+        assert_eq!(out.iter().map(|n| n.id.get()).collect::<Vec<_>>(), [2, 1]);
+    }
+
+    #[test]
+    fn resizing_respects_the_minimum_and_the_clip_end() {
+        let notes = [note(1, 60, 0, 480), note(2, 62, 3_360, 240)];
+        let out = resize(&notes, &ids(&[1, 2]), -1_000, 120, BAR);
+        assert_eq!(out[0].duration_ticks, 120);
+        assert_eq!(out[1].duration_ticks, 120);
+        let out = resize(&notes, &ids(&[1, 2]), 1_000, 120, BAR);
+        assert_eq!(out[0].duration_ticks, 1_480);
+        assert_eq!(out[1].duration_ticks, 480, "stops at the clip's end");
+    }
+
+    #[test]
+    fn removing_and_velocity_touch_only_the_selection() {
+        let notes = [note(1, 60, 0, 480), note(2, 62, 480, 480)];
+        assert_eq!(remove(&notes, &ids(&[1])).len(), 1);
+        let out = set_velocity(&notes, &ids(&[2]), 0);
+        assert_eq!((out[0].velocity, out[1].velocity), (90, 1));
+        let out = set_velocity(&notes, &ids(&[2]), 200);
+        assert_eq!(out[1].velocity, 127);
+    }
+}

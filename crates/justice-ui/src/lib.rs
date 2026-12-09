@@ -12,6 +12,7 @@ mod icons;
 mod meters;
 mod palette;
 pub mod panels;
+mod piano_roll;
 mod region;
 pub mod theme;
 pub mod timeline;

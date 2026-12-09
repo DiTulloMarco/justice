@@ -1,0 +1,1105 @@
+//! The piano roll (M4): one MIDI clip's notes, drawn and edited with the pointer.
+//!
+//! Layout, left to right: a keyboard column, then the note grid; top to bottom: a bar ruler,
+//! the grid, and a velocity lane. Everything is one painted canvas inside a cached region
+//! (`docs/gpui.md`): the region redraws when the notes, the view or the selection change,
+//! and the playhead is painted over it by [`overlay`], like the arrangement's.
+//!
+//! Editing:
+//! - click empty grid: draw a note (last used length), keep the button down to set its length
+//! - drag a note: move it, and every selected note with it; Shift-click adds to the selection
+//! - drag a note's right edge: resize (column-resize cursor over the edge)
+//! - right-click a note: delete it (the whole selection if it is selected); Delete removes the
+//!   selection; Ctrl+A selects every note
+//! - drag a stem in the velocity lane: set velocity (the selection's, if the note is in it)
+//! - Alt: no snapping; Scroll: pitches; Shift+Scroll: time; Ctrl+Scroll: zoom
+//!
+//! Every gesture is one undo step ([`Edit::SetNotes`]) and is heard at once while playing.
+
+use crate::{
+    app::{Drag, Workspace},
+    arrangement::BoundsCell,
+    region::{ProjectRef, Props, WorkspaceHandle},
+    theme::{self, Theme},
+    timeline::Timeline,
+    widgets::{self, Align, paint_text},
+};
+use gpui::{
+    AnyElement, App, Bounds, Canvas, ContentMask, Context, CursorStyle, Font, Hitbox,
+    HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Rgba,
+    ScrollWheelEvent, Window, canvas, div, fill, point, prelude::*, px, quad, size,
+};
+use justice_core::{
+    ClipId, Coalesce, Edit, MidiClip, Note, NoteId, TICKS_PER_QUARTER, TrackId,
+    notes::{self, DEFAULT_VELOCITY, MAX_PITCH},
+};
+use std::{collections::BTreeSet, rc::Rc, sync::Arc};
+
+/// Width of the keyboard column.
+pub(crate) const KEYS_WIDTH: f32 = 44.0;
+/// Height of the bar ruler.
+pub(crate) const RULER_HEIGHT: f32 = 20.0;
+/// Height of the velocity lane.
+pub(crate) const VELOCITY_HEIGHT: f32 = 64.0;
+/// Height of one pitch row.
+pub(crate) const ROW_HEIGHT: f32 = 12.0;
+/// Half the width of the zone around a note's end that grabs it for resizing.
+const EDGE_GRAB: f32 = 5.0;
+/// How close to a velocity stem the pointer must be to grab it.
+const STEM_GRAB: f32 = 6.0;
+/// Room above the tallest velocity stem.
+const VELOCITY_PAD: f32 = 8.0;
+/// Initial zoom: pixels per quarter note.
+const DEFAULT_PX_PER_QUARTER: f32 = 64.0;
+
+/// The clip being edited.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Target {
+    pub track: TrackId,
+    pub clip: ClipId,
+}
+
+/// Piano roll state kept by the workspace.
+pub(crate) struct PianoRoll {
+    pub target: Option<Target>,
+    /// Horizontal view, in ticks from the clip's start.
+    pub view: Timeline,
+    /// Vertical scroll: pixels from the top of pitch 127's row.
+    pub scroll_y: f32,
+    pub selection: Arc<BTreeSet<NoteId>>,
+    /// Length of the last note drawn or resized: the next note drawn gets it.
+    pub last_length: u64,
+    /// Where the canvas was last painted, for hit-testing and the playhead.
+    pub bounds: BoundsCell,
+    /// The notes when the current gesture started; each pointer move recomputes from them.
+    pub base: Option<Arc<Vec<Note>>>,
+    /// Set when a clip is opened: centre the view on its notes once the size is known.
+    pub center_pending: bool,
+}
+
+impl Default for PianoRoll {
+    fn default() -> Self {
+        Self {
+            target: None,
+            view: Timeline::new(DEFAULT_PX_PER_QUARTER, TICKS_PER_QUARTER),
+            scroll_y: 0.0,
+            selection: Arc::default(),
+            last_length: TICKS_PER_QUARTER,
+            bounds: BoundsCell::default(),
+            base: None,
+            center_pending: false,
+        }
+    }
+}
+
+/// What a piano roll drag is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteDrag {
+    /// Moving the selection.
+    Move,
+    /// Changing the selection's length by the grabbed note's end.
+    Resize,
+    /// Setting velocity in the velocity lane.
+    Velocity,
+}
+
+/// The part of the piano roll under a point.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Area {
+    Keys,
+    Ruler,
+    Grid,
+    Velocity,
+}
+
+/// Mapping between the piano roll's pixels (relative to its top-left corner) and notes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Geometry {
+    pub width: f32,
+    pub height: f32,
+    pub view: Timeline,
+    pub scroll_y: f32,
+}
+
+impl Geometry {
+    pub fn grid_bottom(&self) -> f32 {
+        (self.height - VELOCITY_HEIGHT).max(RULER_HEIGHT)
+    }
+
+    pub fn grid_height(&self) -> f32 {
+        self.grid_bottom() - RULER_HEIGHT
+    }
+
+    pub fn area(&self, x: f32, y: f32) -> Area {
+        if y >= self.grid_bottom() {
+            Area::Velocity
+        } else if y < RULER_HEIGHT {
+            Area::Ruler
+        } else if x < KEYS_WIDTH {
+            Area::Keys
+        } else {
+            Area::Grid
+        }
+    }
+
+    pub fn x_of(&self, tick: f64) -> f32 {
+        KEYS_WIDTH + self.view.tick_to_x(tick)
+    }
+
+    pub fn tick_at(&self, x: f32) -> f64 {
+        self.view.x_to_tick(x - KEYS_WIDTH)
+    }
+
+    /// Top of a pitch's row.
+    pub fn y_of(&self, pitch: u8) -> f32 {
+        RULER_HEIGHT + f32::from(MAX_PITCH - pitch) * ROW_HEIGHT - self.scroll_y
+    }
+
+    /// Pitch under a y, clamped to the MIDI range.
+    pub fn pitch_at(&self, y: f32) -> u8 {
+        let row = ((y - RULER_HEIGHT + self.scroll_y) / ROW_HEIGHT).floor();
+        (f32::from(MAX_PITCH) - row).clamp(0.0, f32::from(MAX_PITCH)) as u8
+    }
+
+    /// Largest vertical scroll: pitch 0 at the bottom of the grid.
+    pub fn max_scroll_y(&self) -> f32 {
+        (f32::from(MAX_PITCH + 1) * ROW_HEIGHT - self.grid_height()).max(0.0)
+    }
+
+    /// Velocity for a y in the velocity lane.
+    pub fn velocity_at(&self, y: f32) -> u8 {
+        let span = VELOCITY_HEIGHT - VELOCITY_PAD;
+        let fraction = (self.height - y) / span;
+        (fraction * 127.0).round().clamp(1.0, 127.0) as u8
+    }
+
+    /// Height of a velocity stem.
+    pub fn stem_height(velocity: u8) -> f32 {
+        f32::from(velocity) / 127.0 * (VELOCITY_HEIGHT - VELOCITY_PAD)
+    }
+}
+
+fn is_black_key(pitch: u8) -> bool {
+    matches!(pitch % 12, 1 | 3 | 6 | 8 | 10)
+}
+
+/// Props of the piano roll region.
+#[derive(Clone, PartialEq)]
+pub(crate) struct PianoProps {
+    pub project: ProjectRef,
+    pub target: Option<Target>,
+    pub view: Timeline,
+    pub scroll_y: f32,
+    pub selection: Arc<BTreeSet<NoteId>>,
+    pub bounds: BoundsCell,
+}
+
+/// Everything the paint closure needs, captured by value.
+struct Scene {
+    clip: MidiClip,
+    color: Rgba,
+    view: Timeline,
+    scroll_y: f32,
+    selection: Arc<BTreeSet<NoteId>>,
+    ticks_per_beat: u64,
+    ticks_per_bar: u64,
+    theme: Theme,
+}
+
+impl Props for PianoProps {
+    fn render(&self, t: &Theme, ws: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
+        let found = self.target.and_then(|target| {
+            let index = self
+                .project
+                .tracks
+                .iter()
+                .position(|track| track.id == target.track)?;
+            let clip = self.project.midi_clip(target.track, target.clip)?;
+            Some((index, clip.clone()))
+        });
+        let Some((index, clip)) = found else {
+            return div()
+                .flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .text_size(px(12.0))
+                .text_color(t.text_muted)
+                .child("Double-click a MIDI clip to edit its notes.")
+                .into_any_element();
+        };
+        let scene = Scene {
+            clip,
+            color: t.clip_color(index),
+            view: self.view,
+            scroll_y: self.scroll_y,
+            selection: self.selection.clone(),
+            ticks_per_beat: self.project.ticks_per_beat(),
+            ticks_per_bar: self.project.ticks_per_bar(),
+            theme: t.clone(),
+        };
+        let cell = self.bounds.0.clone();
+        let scene = Rc::new(scene);
+        let hit_scene = Rc::clone(&scene);
+        div()
+            .id("piano-roll")
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .on_mouse_down(MouseButton::Left, ws.listener(Workspace::on_piano_down))
+            .on_mouse_down(
+                MouseButton::Right,
+                ws.listener(Workspace::on_piano_right_down),
+            )
+            .on_scroll_wheel(ws.listener(Workspace::on_piano_scroll))
+            .child(
+                canvas(
+                    move |bounds, window, _| {
+                        cell.set(Some(bounds));
+                        edge_hitboxes(&hit_scene, bounds, window)
+                    },
+                    move |bounds, edges, window, cx| {
+                        for edge in &edges {
+                            window.set_cursor_style(CursorStyle::ResizeColumn, edge);
+                        }
+                        paint(&scene, bounds, window, cx);
+                    },
+                )
+                .size_full(),
+            )
+            .into_any_element()
+    }
+}
+
+impl Scene {
+    fn geometry(&self, bounds: Bounds<Pixels>) -> Geometry {
+        Geometry {
+            width: f32::from(bounds.size.width),
+            height: f32::from(bounds.size.height),
+            view: self.view,
+            scroll_y: self.scroll_y,
+        }
+    }
+}
+
+/// A thin hitbox over the right end of each visible note: the pointer shows it can be resized.
+fn edge_hitboxes(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window) -> Vec<Hitbox> {
+    let g = scene.geometry(bounds);
+    let grid = Bounds::new(
+        point(
+            bounds.origin.x + px(KEYS_WIDTH),
+            bounds.origin.y + px(RULER_HEIGHT),
+        ),
+        size(bounds.size.width - px(KEYS_WIDTH), px(g.grid_height())),
+    );
+    window.with_content_mask(Some(ContentMask { bounds: grid }), |window| {
+        scene
+            .clip
+            .notes
+            .iter()
+            .filter_map(|note| {
+                let end = g.x_of((note.start_tick + note.duration_ticks) as f64);
+                let start = g.x_of(note.start_tick as f64);
+                let y = g.y_of(note.pitch);
+                let visible = end >= KEYS_WIDTH
+                    && start <= g.width
+                    && y + ROW_HEIGHT >= RULER_HEIGHT
+                    && y <= g.grid_bottom();
+                (visible && end - start > 2.0 * EDGE_GRAB).then(|| {
+                    window.insert_hitbox(
+                        Bounds::new(
+                            point(
+                                bounds.origin.x + px(end - EDGE_GRAB),
+                                bounds.origin.y + px(y),
+                            ),
+                            size(px(2.0 * EDGE_GRAB), px(ROW_HEIGHT)),
+                        ),
+                        HitboxBehavior::Normal,
+                    )
+                })
+            })
+            .collect()
+    })
+}
+
+fn rect(origin: Point<Pixels>, x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+    Bounds::new(
+        point(origin.x + px(x), origin.y + px(y)),
+        size(px(w.max(0.0)), px(h.max(0.0))),
+    )
+}
+
+fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    let t = &scene.theme;
+    let g = scene.geometry(bounds);
+    let o = bounds.origin;
+    let clip_end = g.x_of(scene.clip.length_ticks as f64);
+    let ui_font = window.text_style().font();
+    let mono = Font {
+        family: theme::mono_font(),
+        ..ui_font
+    };
+    let grid_area = rect(
+        o,
+        KEYS_WIDTH,
+        RULER_HEIGHT,
+        g.width - KEYS_WIDTH,
+        g.grid_height(),
+    );
+    let lane_area = rect(
+        o,
+        KEYS_WIDTH,
+        g.grid_bottom(),
+        g.width - KEYS_WIDTH,
+        VELOCITY_HEIGHT,
+    );
+    let (first_pitch, last_pitch) = (g.pitch_at(g.grid_bottom()), g.pitch_at(RULER_HEIGHT));
+    let (first_tick, last_tick) = scene.view.visible_range(g.width - KEYS_WIDTH);
+    let step = scene
+        .view
+        .grid_step(scene.ticks_per_beat, scene.ticks_per_bar, 14.0)
+        .max(1);
+
+    window.with_content_mask(Some(ContentMask { bounds }), |window| {
+        window.paint_quad(fill(bounds, t.canvas));
+
+        // Rows: black-key rows a shade darker, a line under each B (octave boundary).
+        window.with_content_mask(Some(ContentMask { bounds: grid_area }), |window| {
+            let light = widgets::mix_over(t.canvas, t.text, 0.035);
+            for pitch in first_pitch..=last_pitch {
+                let y = g.y_of(pitch);
+                if !is_black_key(pitch) {
+                    window.paint_quad(fill(rect(o, KEYS_WIDTH, y, g.width, ROW_HEIGHT), light));
+                }
+                if pitch % 12 == 0 {
+                    window.paint_quad(fill(
+                        rect(o, KEYS_WIDTH, y + ROW_HEIGHT - 1.0, g.width, 1.0),
+                        t.border,
+                    ));
+                }
+            }
+            // After the clip's end: shaded, notes cannot go there.
+            if clip_end < g.width {
+                window.paint_quad(fill(
+                    rect(
+                        o,
+                        clip_end.max(KEYS_WIDTH),
+                        RULER_HEIGHT,
+                        g.width,
+                        g.grid_height(),
+                    ),
+                    Rgba {
+                        a: 0.45,
+                        ..t.canvas
+                    },
+                ));
+            }
+            // Time grid: bars strongest, beats, then the finer step.
+            let mut tick = (first_tick as u64 / step) * step;
+            while (tick as f64) <= last_tick {
+                let x = g.x_of(tick as f64).floor();
+                let color = if tick.is_multiple_of(scene.ticks_per_bar) {
+                    widgets::mix_over(t.canvas, t.text, 0.22)
+                } else if tick.is_multiple_of(scene.ticks_per_beat) {
+                    widgets::mix_over(t.canvas, t.text, 0.12)
+                } else {
+                    widgets::mix_over(t.canvas, t.text, 0.06)
+                };
+                window.paint_quad(fill(rect(o, x, RULER_HEIGHT, 1.0, g.grid_height()), color));
+                tick += step;
+            }
+
+            // Notes: the track colour, fainter for softer notes; the selection outlined.
+            for note in scene.clip.notes.iter() {
+                if note.pitch < first_pitch || note.pitch > last_pitch {
+                    continue;
+                }
+                let x0 = g.x_of(note.start_tick as f64);
+                let x1 = g.x_of((note.start_tick + note.duration_ticks) as f64);
+                if x1 < KEYS_WIDTH || x0 > g.width {
+                    continue;
+                }
+                let selected = scene.selection.contains(&note.id);
+                let strength = 0.45 + 0.55 * f32::from(note.velocity) / 127.0;
+                let body = widgets::mix_over(t.canvas, scene.color, strength);
+                window.paint_quad(quad(
+                    rect(
+                        o,
+                        x0,
+                        g.y_of(note.pitch) + 1.0,
+                        (x1 - x0 - 1.0).max(2.0),
+                        ROW_HEIGHT - 2.0,
+                    ),
+                    px(2.0),
+                    if selected {
+                        widgets::mix_over(body, t.text, 0.3)
+                    } else {
+                        body
+                    },
+                    px(1.0),
+                    if selected {
+                        t.text
+                    } else {
+                        widgets::mix_over(body, t.canvas, 0.35)
+                    },
+                    gpui::BorderStyle::default(),
+                ));
+            }
+        });
+
+        // Keyboard: white and black keys, with C labelled (C4 is middle C, MIDI 60).
+        let keys = rect(o, 0.0, RULER_HEIGHT, KEYS_WIDTH, g.grid_height());
+        window.with_content_mask(Some(ContentMask { bounds: keys }), |window| {
+            window.paint_quad(fill(keys, widgets::mix_over(t.panel, t.text, 0.75)));
+            for pitch in first_pitch..=last_pitch {
+                let y = g.y_of(pitch);
+                if is_black_key(pitch) {
+                    window.paint_quad(fill(
+                        rect(o, 0.0, y, KEYS_WIDTH * 0.62, ROW_HEIGHT),
+                        widgets::mix_over(t.canvas, t.text, 0.08),
+                    ));
+                } else {
+                    window.paint_quad(fill(
+                        rect(o, 0.0, y + ROW_HEIGHT - 1.0, KEYS_WIDTH, 1.0),
+                        widgets::mix_over(t.panel, t.text, 0.55),
+                    ));
+                }
+                if pitch % 12 == 0 {
+                    paint_text(
+                        window,
+                        cx,
+                        &format!("C{}", i32::from(pitch / 12) - 1),
+                        &mono,
+                        px(9.0),
+                        t.canvas,
+                        point(o.x + px(KEYS_WIDTH - 20.0), o.y + px(y)),
+                        Align::Left,
+                    );
+                }
+            }
+            window.paint_quad(fill(
+                rect(o, KEYS_WIDTH - 1.0, RULER_HEIGHT, 1.0, g.grid_height()),
+                t.border,
+            ));
+        });
+
+        // Ruler: bar numbers, counted from the clip's start.
+        let ruler = rect(o, 0.0, 0.0, g.width, RULER_HEIGHT);
+        window.paint_quad(fill(ruler, t.panel));
+        window.with_content_mask(
+            Some(ContentMask {
+                bounds: rect(o, KEYS_WIDTH, 0.0, g.width - KEYS_WIDTH, RULER_HEIGHT),
+            }),
+            |window| {
+                let bar = scene.ticks_per_bar.max(1);
+                let bar_step = scene
+                    .view
+                    .grid_step(scene.ticks_per_beat, scene.ticks_per_bar, 40.0)
+                    .max(bar);
+                let mut tick = (first_tick as u64 / bar_step) * bar_step;
+                while (tick as f64) <= last_tick {
+                    let x = g.x_of(tick as f64).floor();
+                    window.paint_quad(fill(rect(o, x, 8.0, 1.0, RULER_HEIGHT - 8.0), t.text_muted));
+                    paint_text(
+                        window,
+                        cx,
+                        &format!("{}", tick / bar + 1),
+                        &mono,
+                        px(10.0),
+                        t.text_muted,
+                        point(o.x + px(x + 3.0), o.y + px(3.0)),
+                        Align::Left,
+                    );
+                    tick += bar_step;
+                }
+            },
+        );
+        window.paint_quad(fill(
+            rect(o, 0.0, RULER_HEIGHT - 1.0, g.width, 1.0),
+            t.border,
+        ));
+
+        // Velocity lane: a stem per note, at its start.
+        window.paint_quad(fill(
+            rect(o, 0.0, g.grid_bottom(), g.width, VELOCITY_HEIGHT),
+            t.panel,
+        ));
+        window.paint_quad(fill(rect(o, 0.0, g.grid_bottom(), g.width, 1.0), t.border));
+        paint_text(
+            window,
+            cx,
+            "VEL",
+            &mono,
+            px(9.0),
+            t.text_muted,
+            point(o.x + px(6.0), o.y + px(g.grid_bottom() + 4.0)),
+            Align::Left,
+        );
+        window.with_content_mask(Some(ContentMask { bounds: lane_area }), |window| {
+            for note in scene.clip.notes.iter() {
+                let x = g.x_of(note.start_tick as f64).floor();
+                if x < KEYS_WIDTH - STEM_GRAB || x > g.width {
+                    continue;
+                }
+                let selected = scene.selection.contains(&note.id);
+                let color = if selected {
+                    widgets::mix_over(scene.color, t.text, 0.3)
+                } else {
+                    scene.color
+                };
+                let h = Geometry::stem_height(note.velocity);
+                window.paint_quad(fill(rect(o, x, g.height - h, 2.0, h), color));
+                window.paint_quad(quad(
+                    rect(o, x - 2.0, g.height - h - 2.0, 6.0, 4.0),
+                    px(1.0),
+                    color,
+                    px(0.0),
+                    gpui::transparent_black(),
+                    gpui::BorderStyle::default(),
+                ));
+            }
+        });
+    });
+}
+
+/// The playhead over the cached piano roll, at `tick` in the arrangement.
+pub(crate) fn overlay(
+    t: &Theme,
+    view: Timeline,
+    tick: f64,
+    clip_start: Option<u64>,
+    bounds: &BoundsCell,
+) -> Canvas<()> {
+    let cell = bounds.0.clone();
+    let color = t.record;
+    canvas(
+        |_, _, _| {},
+        move |_, (), window, _| {
+            let (Some(bounds), Some(start)) = (cell.get(), clip_start) else {
+                return;
+            };
+            let x = KEYS_WIDTH + view.tick_to_x(tick - start as f64);
+            if x < KEYS_WIDTH || x > f32::from(bounds.size.width) {
+                return;
+            }
+            window.paint_quad(fill(
+                Bounds::new(
+                    point(bounds.origin.x + px(x.floor()), bounds.origin.y),
+                    size(px(1.0), bounds.size.height),
+                ),
+                color,
+            ));
+        },
+    )
+}
+
+impl Workspace {
+    /// Opens a MIDI clip in the piano roll, centred on its notes.
+    pub(crate) fn open_piano_roll(
+        &mut self,
+        track: TrackId,
+        clip: ClipId,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(midi) = self.project.midi_clip(track, clip) else {
+            return;
+        };
+        let target = Target { track, clip };
+        if self.piano.target != Some(target) {
+            self.piano.selection = Arc::default();
+            self.piano.center_pending = true;
+            // Fit the clip's length to the view once its width is known; until then, a
+            // comfortable default.
+            self.piano.view = Timeline::new(DEFAULT_PX_PER_QUARTER, TICKS_PER_QUARTER);
+            if let Some(longest) = midi.notes.iter().map(|note| note.duration_ticks).max() {
+                self.piano.last_length = longest.min(TICKS_PER_QUARTER);
+            }
+        }
+        self.piano.target = Some(target);
+        // Notes need room: a docked piano roll grows the dock to under half the window.
+        let roomy = (self.viewport_height * 0.45).min(self.viewport_height - 200.0);
+        self.dock_height = self.dock_height.max(roomy);
+        self.panels.show(crate::panels::PanelId::PianoRoll);
+        cx.notify();
+    }
+
+    /// The edited clip and its track's index.
+    pub(crate) fn piano_clip(&self) -> Option<(usize, &MidiClip)> {
+        let target = self.piano.target?;
+        let index = self
+            .project
+            .tracks
+            .iter()
+            .position(|track| track.id == target.track)?;
+        Some((index, self.project.midi_clip(target.track, target.clip)?))
+    }
+
+    fn piano_geometry(&self) -> Option<(Bounds<Pixels>, Geometry)> {
+        let bounds = self.piano.bounds.0.get()?;
+        Some((
+            bounds,
+            Geometry {
+                width: f32::from(bounds.size.width),
+                height: f32::from(bounds.size.height),
+                view: self.piano.view,
+                scroll_y: self.piano.scroll_y,
+            },
+        ))
+    }
+
+    /// Centres a newly opened clip: its length fills the width, its notes are mid-height.
+    pub(crate) fn center_piano_roll(&mut self) {
+        if !self.piano.center_pending {
+            return;
+        }
+        let Some((_, g)) = self.piano_geometry() else {
+            return;
+        };
+        let Some((_, clip)) = self.piano_clip() else {
+            return;
+        };
+        let width = g.width - KEYS_WIDTH;
+        if width <= 0.0 || g.grid_height() <= 0.0 {
+            return;
+        }
+        let length = clip.length_ticks.max(1) as f32;
+        let mut view = Timeline::new(DEFAULT_PX_PER_QUARTER, TICKS_PER_QUARTER);
+        view.zoom_at(
+            width * 0.96 / length / view.px_per_tick,
+            0.0,
+            TICKS_PER_QUARTER,
+        );
+        view.scroll_tick = 0.0;
+        let middle = if clip.notes.is_empty() {
+            60.0
+        } else {
+            let (low, high) = clip.notes.iter().fold((MAX_PITCH, 0), |(lo, hi), note| {
+                (lo.min(note.pitch), hi.max(note.pitch))
+            });
+            (f32::from(low) + f32::from(high)) / 2.0
+        };
+        let max = g.max_scroll_y();
+        self.piano.view = view;
+        self.piano.scroll_y = ((f32::from(MAX_PITCH) - middle + 0.5) * ROW_HEIGHT
+            - g.grid_height() / 2.0)
+            .clamp(0.0, max);
+        self.piano.center_pending = false;
+    }
+
+    /// Snaps a clip tick to the piano roll's grid, unless `free`.
+    fn piano_snap(&self, tick: f64, free: bool) -> f64 {
+        if free {
+            return tick.max(0.0);
+        }
+        let step = self.piano_step() as f64;
+        ((tick / step).round() * step).max(0.0)
+    }
+
+    fn piano_step(&self) -> u64 {
+        self.piano
+            .view
+            .grid_step(self.ticks_per_beat(), self.ticks_per_bar(), 14.0)
+            .max(1)
+    }
+
+    /// Replaces the edited clip's notes as one step of the current gesture.
+    fn set_piano_notes(
+        &mut self,
+        after: Vec<Note>,
+        label: &'static str,
+        coalesce: Coalesce,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        let (Some(target), Some((_, clip))) = (self.piano.target, self.piano_clip()) else {
+            return false;
+        };
+        if *clip.notes == after {
+            return false;
+        }
+        let before = Arc::clone(&clip.notes);
+        self.commit(
+            Edit::SetNotes {
+                track: target.track,
+                clip: target.clip,
+                label,
+                before,
+                after: Arc::new(after),
+            },
+            coalesce,
+            cx,
+        );
+        true
+    }
+
+    pub(crate) fn on_piano_down(
+        &mut self,
+        event: &MouseDownEvent,
+        _: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let (Some((bounds, g)), Some((_, clip))) = (self.piano_geometry(), self.piano_clip())
+        else {
+            return;
+        };
+        let x = f32::from(event.position.x - bounds.origin.x);
+        let y = f32::from(event.position.y - bounds.origin.y);
+        let free = event.modifiers.alt;
+        let notes = Arc::clone(&clip.notes);
+        let clip_length = clip.length_ticks;
+        let clip_start = clip.start_tick;
+        match g.area(x, y) {
+            Area::Grid => {
+                let tick = g.tick_at(x);
+                let pitch = g.pitch_at(y);
+                if let Some(note) = notes::note_at(&notes, tick as u64, pitch).cloned() {
+                    let mut selection = (*self.piano.selection).clone();
+                    if event.modifiers.shift {
+                        if !selection.remove(&note.id) {
+                            selection.insert(note.id);
+                        }
+                    } else if !selection.contains(&note.id) {
+                        selection = BTreeSet::from([note.id]);
+                    }
+                    self.piano.selection = Arc::new(selection);
+                    let end = note.start_tick + note.duration_ticks;
+                    let on_edge = (g.x_of(end as f64) - x).abs() <= EDGE_GRAB
+                        && g.x_of(end as f64) - g.x_of(note.start_tick as f64) > 2.0 * EDGE_GRAB;
+                    self.piano.base = Some(notes);
+                    self.drag = Some(Drag::Notes {
+                        mode: if on_edge {
+                            NoteDrag::Resize
+                        } else {
+                            NoteDrag::Move
+                        },
+                        anchor_tick: tick,
+                        anchor_pitch: pitch,
+                        grab_start: note.start_tick,
+                        grab_end: end,
+                        label: if on_edge {
+                            "Resize Notes"
+                        } else {
+                            "Move Notes"
+                        },
+                        committed: false,
+                    });
+                } else if event.modifiers.shift {
+                    // Shift on empty grid keeps the selection.
+                } else if tick < clip_length as f64 {
+                    // Draw a note at the grid step under the pointer and keep resizing it
+                    // while the button is down: the draw and its length are one undo step.
+                    let start = if free {
+                        tick.floor()
+                    } else {
+                        let step = self.piano_step() as f64;
+                        (tick / step).floor() * step
+                    } as u64;
+                    let id = NoteId::new(Arc::make_mut(&mut self.project).alloc_id());
+                    let length = self.piano.last_length.max(1);
+                    let drawn = Note::new(id, pitch, DEFAULT_VELOCITY, start, length);
+                    let after = notes::add(&notes, drawn, clip_length);
+                    let grab_end = after
+                        .iter()
+                        .find(|note| note.id == id)
+                        .map_or(start + length, |note| note.start_tick + note.duration_ticks);
+                    self.set_piano_notes(after.clone(), "Draw Note", Coalesce::No, cx);
+                    self.piano.selection = Arc::new(BTreeSet::from([id]));
+                    self.piano.base = Some(Arc::new(after));
+                    self.drag = Some(Drag::Notes {
+                        mode: NoteDrag::Resize,
+                        anchor_tick: tick,
+                        anchor_pitch: pitch,
+                        grab_start: start,
+                        grab_end,
+                        label: "Draw Note",
+                        committed: true,
+                    });
+                } else {
+                    self.piano.selection = Arc::default();
+                }
+                cx.notify();
+            }
+            Area::Velocity => {
+                // The stem nearest the pointer, preferring selected notes when stems overlap.
+                let nearest = notes
+                    .iter()
+                    .map(|note| (note, (g.x_of(note.start_tick as f64) - x).abs()))
+                    .filter(|(_, distance)| *distance <= STEM_GRAB)
+                    .min_by(|(a, da), (b, db)| {
+                        let selected = |note: &Note| !self.piano.selection.contains(&note.id);
+                        (selected(a), da)
+                            .partial_cmp(&(selected(b), db))
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                    .map(|(note, _)| note.clone());
+                let Some(note) = nearest else {
+                    self.piano.selection = Arc::default();
+                    cx.notify();
+                    return;
+                };
+                if !self.piano.selection.contains(&note.id) {
+                    self.piano.selection = Arc::new(BTreeSet::from([note.id]));
+                }
+                self.piano.base = Some(notes);
+                self.drag = Some(Drag::Notes {
+                    mode: NoteDrag::Velocity,
+                    anchor_tick: 0.0,
+                    anchor_pitch: 0,
+                    grab_start: note.start_tick,
+                    grab_end: note.start_tick,
+                    label: "Set Velocity",
+                    committed: false,
+                });
+                self.drag_piano_to(event.position, free, cx);
+            }
+            Area::Ruler => {
+                // Place the start marker, as on the arrangement's ruler.
+                let tick = self.piano_snap(g.tick_at(x), free);
+                self.locate(clip_start as f64 + tick, cx);
+            }
+            Area::Keys => {}
+        }
+    }
+
+    /// Right-click deletes the note under the pointer, or the selection if it is in it.
+    pub(crate) fn on_piano_right_down(
+        &mut self,
+        event: &MouseDownEvent,
+        _: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let (Some((bounds, g)), Some((_, clip))) = (self.piano_geometry(), self.piano_clip())
+        else {
+            return;
+        };
+        let x = f32::from(event.position.x - bounds.origin.x);
+        let y = f32::from(event.position.y - bounds.origin.y);
+        if g.area(x, y) != Area::Grid {
+            return;
+        }
+        let Some(id) =
+            notes::note_at(&clip.notes, g.tick_at(x) as u64, g.pitch_at(y)).map(|n| n.id)
+        else {
+            return;
+        };
+        let doomed = if self.piano.selection.contains(&id) {
+            (*self.piano.selection).clone()
+        } else {
+            BTreeSet::from([id])
+        };
+        let after = notes::remove(&clip.notes, &doomed);
+        self.set_piano_notes(after, "Delete Notes", Coalesce::No, cx);
+        let remaining: BTreeSet<_> = self.piano.selection.difference(&doomed).copied().collect();
+        self.piano.selection = Arc::new(remaining);
+        cx.notify();
+    }
+
+    /// Deletes the selected notes (Delete, Backspace), when the piano roll is in view: keys
+    /// must not change notes the user cannot see.
+    pub(crate) fn delete_selected_notes(&mut self, cx: &mut Context<'_, Self>) {
+        if !self.has_selected_notes() {
+            return;
+        }
+        let Some((_, clip)) = self.piano_clip() else {
+            return;
+        };
+        let after = notes::remove(&clip.notes, &self.piano.selection);
+        self.set_piano_notes(after, "Delete Notes", Coalesce::No, cx);
+        self.piano.selection = Arc::default();
+        cx.notify();
+    }
+
+    /// Selects every note of the edited clip (Ctrl+A).
+    pub(crate) fn select_all_notes(&mut self, cx: &mut Context<'_, Self>) {
+        if !self.panels.is_visible(crate::panels::PanelId::PianoRoll) {
+            return;
+        }
+        if let Some((_, clip)) = self.piano_clip() {
+            self.piano.selection = Arc::new(clip.notes.iter().map(|note| note.id).collect());
+            cx.notify();
+        }
+    }
+
+    /// Whether the piano roll has notes selected.
+    pub(crate) fn has_selected_notes(&self) -> bool {
+        self.panels.is_visible(crate::panels::PanelId::PianoRoll)
+            && self.piano_clip().is_some()
+            && !self.piano.selection.is_empty()
+    }
+
+    pub(crate) fn drag_piano(&mut self, event: &MouseMoveEvent, cx: &mut Context<'_, Self>) {
+        self.drag_piano_to(event.position, event.modifiers.alt, cx);
+    }
+
+    fn drag_piano_to(&mut self, position: Point<Pixels>, free: bool, cx: &mut Context<'_, Self>) {
+        let Some(Drag::Notes {
+            mode,
+            anchor_tick,
+            anchor_pitch,
+            grab_start,
+            grab_end,
+            label,
+            committed,
+        }) = self.drag
+        else {
+            return;
+        };
+        let (Some((bounds, g)), Some((_, clip)), Some(base)) = (
+            self.piano_geometry(),
+            self.piano_clip(),
+            self.piano.base.clone(),
+        ) else {
+            return;
+        };
+        let clip_length = clip.length_ticks;
+        let x = f32::from(position.x - bounds.origin.x);
+        let y = f32::from(position.y - bounds.origin.y);
+        let selection = Arc::clone(&self.piano.selection);
+        let after = match mode {
+            NoteDrag::Move => {
+                let target = self.piano_snap(grab_start as f64 + g.tick_at(x) - anchor_tick, free);
+                let ticks = target as i64 - grab_start as i64;
+                let semitones = i32::from(g.pitch_at(y)) - i32::from(anchor_pitch);
+                notes::shift(&base, &selection, ticks, semitones, clip_length)
+            }
+            NoteDrag::Resize => {
+                let target = self.piano_snap(grab_end as f64 + g.tick_at(x) - anchor_tick, free);
+                let ticks = target as i64 - grab_end as i64;
+                let min = if free { 1 } else { self.piano_step() };
+                let after = notes::resize(&base, &selection, ticks, min, clip_length);
+                if let Some(grabbed) = after
+                    .iter()
+                    .find(|note| note.start_tick == grab_start && selection.contains(&note.id))
+                {
+                    self.piano.last_length = grabbed.duration_ticks;
+                }
+                after
+            }
+            NoteDrag::Velocity => notes::set_velocity(&base, &selection, g.velocity_at(y)),
+        };
+        let coalesce = if committed {
+            Coalesce::WithPrevious
+        } else {
+            Coalesce::No
+        };
+        if self.set_piano_notes(after, label, coalesce, cx) {
+            self.drag = Some(Drag::Notes {
+                mode,
+                anchor_tick,
+                anchor_pitch,
+                grab_start,
+                grab_end,
+                label,
+                committed: true,
+            });
+        }
+    }
+
+    pub(crate) fn on_piano_scroll(
+        &mut self,
+        event: &ScrollWheelEvent,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some((bounds, g)) = self.piano_geometry() else {
+            return;
+        };
+        let delta = event.delta.pixel_delta(window.line_height());
+        let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
+        if event.modifiers.control {
+            let anchor = f32::from(event.position.x - bounds.origin.x) - KEYS_WIDTH;
+            self.piano
+                .view
+                .zoom_at((dy * 0.01).exp(), anchor.max(0.0), TICKS_PER_QUARTER);
+        } else if event.modifiers.shift {
+            self.piano.view.scroll_by(-(dx + dy));
+        } else {
+            if dx != 0.0 {
+                self.piano.view.scroll_by(-dx);
+            }
+            self.piano.scroll_y = (self.piano.scroll_y - dy).clamp(0.0, g.max_scroll_y());
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn piano_props(&self, project: ProjectRef) -> PianoProps {
+        PianoProps {
+            project,
+            target: self.piano.target,
+            view: self.piano.view,
+            scroll_y: self.piano.scroll_y,
+            selection: self.piano.selection.clone(),
+            bounds: self.piano.bounds.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn geometry() -> Geometry {
+        Geometry {
+            width: 800.0,
+            height: 400.0,
+            view: Timeline::new(96.0, TICKS_PER_QUARTER),
+            scroll_y: 600.0,
+        }
+    }
+
+    #[test]
+    fn pitches_and_rows_round_trip() {
+        let g = geometry();
+        for pitch in [0, 47, 60, 127] {
+            let y = g.y_of(pitch) + ROW_HEIGHT / 2.0;
+            assert_eq!(g.pitch_at(y), pitch);
+        }
+        assert_eq!(g.pitch_at(-10_000.0), MAX_PITCH, "clamped at the top");
+        assert_eq!(g.pitch_at(10_000.0), 0, "clamped at the bottom");
+    }
+
+    #[test]
+    fn areas_split_the_view() {
+        let g = geometry();
+        assert_eq!(g.area(10.0, 100.0), Area::Keys);
+        assert_eq!(g.area(100.0, 5.0), Area::Ruler);
+        assert_eq!(g.area(100.0, 100.0), Area::Grid);
+        assert_eq!(g.area(100.0, 390.0), Area::Velocity);
+    }
+
+    #[test]
+    fn ticks_start_after_the_keyboard() {
+        let g = geometry();
+        assert!((g.tick_at(KEYS_WIDTH) - 0.0).abs() < 1e-9);
+        assert!((g.tick_at(KEYS_WIDTH + 96.0) - TICKS_PER_QUARTER as f64).abs() < 1e-3);
+        assert!((g.x_of(TICKS_PER_QUARTER as f64) - (KEYS_WIDTH + 96.0)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn velocity_follows_the_lane_height() {
+        let g = geometry();
+        assert_eq!(g.velocity_at(g.height), 1, "the bottom is the softest");
+        assert_eq!(
+            g.velocity_at(g.height - (VELOCITY_HEIGHT - VELOCITY_PAD)),
+            127
+        );
+        assert_eq!(g.velocity_at(g.grid_bottom()), 127, "clamped above");
+        let stem = Geometry::stem_height(127);
+        assert!((stem - (VELOCITY_HEIGHT - VELOCITY_PAD)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_scroll_range_ends_at_pitch_zero() {
+        let g = geometry();
+        let bottom = Geometry {
+            scroll_y: g.max_scroll_y(),
+            ..g
+        };
+        assert!((bottom.y_of(0) + ROW_HEIGHT - bottom.grid_bottom()).abs() < 1e-3);
+    }
+
+    #[test]
+    fn black_keys_are_the_sharps() {
+        let black: Vec<u8> = (60..72).filter(|pitch| is_black_key(*pitch)).collect();
+        assert_eq!(black, [61, 63, 66, 68, 70]);
+    }
+}

@@ -35,6 +35,28 @@ impl Workspace {
             PanelId::Browser => region::cached(&regions.browser, style()),
             PanelId::Devices => region::cached(&regions.devices, style()),
             // Meters change every frame: painted over the cached mixer, not inside it.
+            PanelId::PianoRoll => {
+                let position = self.transport.position(self.ticks_per_second());
+                let clip_start = self.piano_clip().map(|(_, clip)| clip.start_tick);
+                div()
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .size_full()
+                    .child(region::cached(&regions.piano, style()))
+                    .child(
+                        crate::piano_roll::overlay(
+                            t,
+                            self.piano.view,
+                            position,
+                            clip_start,
+                            &self.piano.bounds,
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                    .into_any_element()
+            }
             PanelId::Mixer => div()
                 .relative()
                 .flex()
@@ -146,7 +168,8 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .flex_none()
-                .h(theme::DOCK_HEIGHT)
+                .relative()
+                .h(px(self.dock_height))
                 .bg(t.panel)
                 .border_t_1()
                 .border_color(t.border)
@@ -179,6 +202,27 @@ impl Workspace {
                         .min_h(px(0.0))
                         .overflow_hidden()
                         .child(self.panel_content(active, t)),
+                )
+                // The top edge resizes the dock: a thin strip with the row-resize cursor.
+                .child(
+                    div()
+                        .id("dock-resize")
+                        .absolute()
+                        .top(px(-3.0))
+                        .left_0()
+                        .right_0()
+                        .h(px(6.0))
+                        .cursor(gpui::CursorStyle::ResizeRow)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.drag = Some(Drag::ResizeDock {
+                                    start_y: event.position.y,
+                                    start_height: this.dock_height,
+                                });
+                            }),
+                        ),
                 ),
         )
     }
