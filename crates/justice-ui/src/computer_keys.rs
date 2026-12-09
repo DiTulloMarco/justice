@@ -65,6 +65,16 @@ impl Default for ComputerKeys {
     }
 }
 
+impl ComputerKeys {
+    /// Pitches held down on a track, one bit each.
+    pub(crate) fn pressed_on(&self, track: usize) -> u128 {
+        self.held
+            .values()
+            .filter(|held| held.track == track)
+            .fold(0, |bits, held| bits | 1 << held.pitch)
+    }
+}
+
 /// Semitones above the base for a key, if it plays a note.
 #[must_use]
 pub(crate) fn key_offset(key: &str) -> Option<u8> {
@@ -204,6 +214,7 @@ impl Workspace {
                 },
             );
             self.live_note(track, pitch, self.keys.velocity);
+            cx.notify();
             return;
         }
         if event.is_held {
@@ -250,7 +261,7 @@ impl Workspace {
         held.releasing = Some(release);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(RELEASE_GRACE).await;
-            this.update(cx, |this, _| {
+            this.update(cx, |this, cx| {
                 if this
                     .keys
                     .held
@@ -259,11 +270,27 @@ impl Workspace {
                     && let Some(held) = this.keys.held.remove(&key)
                 {
                     this.live_note(held.track, held.pitch, 0);
+                    cx.notify();
                 }
             })
             .ok();
         })
         .detach();
+    }
+
+    /// Pitches sounding live on the piano roll's track, as a bit set: the computer keyboard's
+    /// and the one the pointer holds.
+    pub(crate) fn pressed_pitches(&self) -> u128 {
+        let Some((track, _)) = self.piano_clip() else {
+            return 0;
+        };
+        let mut pressed = self.keys.pressed_on(track);
+        if let Some((on, pitch)) = self.piano.audition
+            && on == track
+        {
+            pressed |= 1 << pitch;
+        }
+        pressed
     }
 
     /// Plays one note of the piano roll's track while the pointer holds it: a key of the
