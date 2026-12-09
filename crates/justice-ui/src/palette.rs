@@ -108,6 +108,8 @@ pub enum Command {
     DeleteClips,
     /// Clear the note or clip selection.
     ClearSelection,
+    /// Quantize note starts to the grid.
+    Quantize,
 }
 
 /// Which list the sheet shows.

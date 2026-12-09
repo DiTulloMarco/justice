@@ -24,6 +24,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Double-clicking a track header, lane or mixer strip opens that track's devices.
 - Piano roll (F7, or double-click a MIDI clip): draw, move, resize and delete notes, edit velocity in a velocity lane, select with Shift-click or Ctrl+A, delete with right-click or Delete; snapping to the grid (Alt for free), one undo step per gesture, heard at once while playing.
 - Arrangement editing: add tracks (Ctrl+T, or "Add track" under the headers), delete them (Ctrl+Delete); double-click an empty lane to create a clip and edit it; click, Shift-click, move (across tracks too), resize, duplicate (Shift-drag, Ctrl+D) and delete clips. Every gesture is one undo step.
+- Piano roll: arrow keys transpose (Shift: an octave) and move the selected notes, Ctrl+D duplicates them into the next bar, Ctrl+U quantizes; drawing or moving notes past the clip's end grows the clip; with notes selected, a click on empty grid only deselects; taller rows, pitch names on notes and neutral piano keys.
+- Each bottom dock tab keeps its own height: going back from the piano roll to the device chain no longer leaves it oversized.
 - Track colours follow the track: adding a track no longer recolours the ones below it.
 - A clip plays only the notes inside its length; a note crossing its end stops there.
 - Piano roll: hold Shift while dragging notes to duplicate them (one undo step); Shift-click on a selected note deselects it only if it is not dragged.

@@ -76,6 +76,16 @@ actions!(
         DeleteTrack,
         /// Clear the selection.
         ClearSelection,
+        /// Move the selected notes an octave up.
+        OctaveUp,
+        /// Move the selected notes an octave down.
+        OctaveDown,
+        /// Move the selected notes a grid step earlier.
+        NudgeLeft,
+        /// Move the selected notes a grid step later.
+        NudgeRight,
+        /// Quantize note starts to the grid.
+        Quantize,
         /// Select every note of the edited clip.
         SelectAllNotes,
         /// Play the selected track from the computer keyboard, or stop.
@@ -129,6 +139,11 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-t", AddTrack, Some(CONTEXT)),
         KeyBinding::new("ctrl-delete", DeleteTrack, Some(CONTEXT)),
         KeyBinding::new("escape", ClearSelection, Some(CONTEXT)),
+        KeyBinding::new("shift-up", OctaveUp, Some(CONTEXT)),
+        KeyBinding::new("shift-down", OctaveDown, Some(CONTEXT)),
+        KeyBinding::new("left", NudgeLeft, Some(CONTEXT)),
+        KeyBinding::new("right", NudgeRight, Some(CONTEXT)),
+        KeyBinding::new("ctrl-u", Quantize, Some(CONTEXT)),
         KeyBinding::new("ctrl-m", ToggleComputerKeyboard, Some(CONTEXT)),
         KeyBinding::new("ctrl-=", ZoomIn, Some(CONTEXT)),
         KeyBinding::new("ctrl-+", ZoomIn, Some(CONTEXT)),
@@ -384,6 +399,30 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Esc",
         "Clear the selection",
         Some(Command::ClearSelection),
+    ),
+    shortcut(
+        "Piano Roll",
+        "Up / Down",
+        "Transpose the selected notes a semitone (Shift: an octave)",
+        None,
+    ),
+    shortcut(
+        "Piano Roll",
+        "Left / Right",
+        "Move the selected notes a grid step",
+        None,
+    ),
+    shortcut(
+        "Piano Roll",
+        "Ctrl+D",
+        "Duplicate the selected notes into the next bar",
+        None,
+    ),
+    shortcut(
+        "Piano Roll",
+        "Ctrl+U",
+        "Quantize the selected notes (or all) to the grid",
+        Some(Command::Quantize),
     ),
     shortcut(
         "Piano Roll",
@@ -895,7 +934,8 @@ pub struct Workspace {
     /// Clip selection and the state of a clip drag.
     pub(crate) clips: crate::clips::ClipEdit,
     /// Height of the bottom dock, in pixels; its top edge can be dragged.
-    pub(crate) dock_height: f32,
+    /// Each bottom tab keeps its own height: the device chain is short, the piano roll tall.
+    pub(crate) dock_heights: std::collections::HashMap<PanelId, f32>,
     /// Window height at the last render.
     pub(crate) viewport_height: f32,
     /// The computer keyboard as a MIDI keyboard.
@@ -974,7 +1014,7 @@ impl Workspace {
             regions: None,
             piano: crate::piano_roll::PianoRoll::default(),
             clips: crate::clips::ClipEdit::default(),
-            dock_height: f32::from(theme::DOCK_HEIGHT),
+            dock_heights: std::collections::HashMap::new(),
             viewport_height: 0.0,
             keys: crate::computer_keys::ComputerKeys::default(),
         };
@@ -1055,6 +1095,14 @@ impl Workspace {
     pub(crate) fn content_ticks(&self) -> u64 {
         let bar = self.ticks_per_bar().max(1);
         (self.project.duration_ticks() + bar).max(bar * 4)
+    }
+
+    /// Height of the bottom dock: the shown tab's own, or the default.
+    pub(crate) fn dock_height(&self) -> f32 {
+        self.panels
+            .bottom_tab()
+            .and_then(|tab| self.dock_heights.get(&tab).copied())
+            .unwrap_or(f32::from(theme::DOCK_HEIGHT))
     }
 
     pub(crate) fn select_track(&mut self, index: usize, cx: &mut Context<'_, Self>) {
@@ -1309,7 +1357,12 @@ impl Workspace {
                 }
             }
             Command::DeleteClips => self.delete_selected_clips(cx),
-            Command::Duplicate => self.duplicate_selected_clips(cx),
+            Command::Duplicate => {
+                if !self.duplicate_selected_notes(cx) {
+                    self.duplicate_selected_clips(cx);
+                }
+            }
+            Command::Quantize => self.quantize_notes(cx),
             Command::AddTrack => self.add_track(cx),
             Command::DeleteTrack => self.delete_selected_track(cx),
             Command::ClearSelection => self.clear_selection(cx),
@@ -1456,7 +1509,17 @@ impl Workspace {
                 "Edit",
                 "Duplicate".into(),
                 Command::Duplicate,
-                !self.clips.selection.is_empty(),
+                self.has_selected_notes() || !self.clips.selection.is_empty(),
+            ),
+            entry(
+                "Edit",
+                if self.has_selected_notes() {
+                    "Quantize Selected Notes".into()
+                } else {
+                    "Quantize Notes".into()
+                },
+                Command::Quantize,
+                self.piano_clip().is_some() && self.panels.is_visible(PanelId::PianoRoll),
             ),
             entry(
                 "Edit",
@@ -1538,8 +1601,11 @@ impl Workspace {
                 start_height,
             } => {
                 let max = f32::from(window.viewport_size().height) - DOCK_MIN_ABOVE;
-                self.dock_height = (start_height - f32::from(event.position.y - start_y))
+                let height = (start_height - f32::from(event.position.y - start_y))
                     .clamp(f32::from(theme::DOCK_HEIGHT) * 0.7, max.max(160.0));
+                if let Some(tab) = self.panels.bottom_tab() {
+                    self.dock_heights.insert(tab, height);
+                }
                 cx.notify();
             }
             Drag::Value { .. } => self.drag_value(event, cx),
@@ -1875,13 +1941,33 @@ impl Render for Workspace {
             .on_action(cx.listener(on_command!(OpenCommandPalette, Command::OpenCommandPalette)))
             .on_action(cx.listener(on_command!(ShowShortcuts, Command::ShowShortcuts)))
             .on_action(cx.listener(on_command!(OpenAudioSettings, Command::AudioSettings)))
+            .on_action(cx.listener(|this, _: &OctaveUp, _, cx| {
+                this.move_selected_notes(0, 12, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OctaveDown, _, cx| {
+                this.move_selected_notes(0, -12, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NudgeLeft, _, cx| {
+                this.move_selected_notes(-1, 0, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NudgeRight, _, cx| {
+                this.move_selected_notes(1, 0, cx);
+            }))
+            .on_action(cx.listener(on_command!(Quantize, Command::Quantize)))
             .on_action(cx.listener(|this, _: &SelectPreviousTrack, _, cx| {
+                // With notes selected in the piano roll, Up and Down transpose them.
+                if this.move_selected_notes(0, 1, cx) {
+                    return;
+                }
                 let index = this
                     .selected_track
                     .map_or(0, |index| index.saturating_sub(1));
                 this.select_track(index, cx);
             }))
             .on_action(cx.listener(|this, _: &SelectNextTrack, _, cx| {
+                if this.move_selected_notes(0, -1, cx) {
+                    return;
+                }
                 let last = this.project.tracks.len().saturating_sub(1);
                 let index = this.selected_track.map_or(0, |index| (index + 1).min(last));
                 this.select_track(index, cx);

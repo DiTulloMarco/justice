@@ -65,6 +65,8 @@ pub enum Edit {
         before: Arc<Vec<Note>>,
         /// Notes after the edit.
         after: Arc<Vec<Note>>,
+        /// The clip's length before and after: drawing or moving notes past its end grows it.
+        length: (u64, u64),
     },
     /// Replaces the track list: adding, removing or reordering tracks, and adding, moving,
     /// resizing or removing clips. Tracks are shared, so both lists cost a pointer per track.
@@ -150,12 +152,14 @@ impl Edit {
                 clip,
                 ref before,
                 ref after,
+                length,
                 ..
             } => {
-                project
+                let clip = project
                     .midi_clip_mut(track, clip)
-                    .ok_or(EditError::MissingClip(clip))?
-                    .notes = Arc::clone(pick(forward, before, after));
+                    .ok_or(EditError::MissingClip(clip))?;
+                clip.notes = Arc::clone(pick(forward, before, after));
+                clip.length_ticks = pick(forward, length.0, length.1);
             }
             Self::SetTracks {
                 ref before,
@@ -206,16 +210,22 @@ impl Edit {
             }
             (
                 Self::SetNotes {
-                    clip, label, after, ..
+                    clip,
+                    label,
+                    after,
+                    length,
+                    ..
                 },
                 Self::SetNotes {
                     clip: next_clip,
                     label: next_label,
                     after: next,
+                    length: next_length,
                     ..
                 },
             ) if clip == next_clip && label == next_label => {
                 *after = Arc::clone(next);
+                length.1 = next_length.1;
                 true
             }
             (
@@ -242,7 +252,12 @@ impl Edit {
                 before == after
             }
             Self::SetParam { before, after, .. } => before == after,
-            Self::SetNotes { before, after, .. } => Arc::ptr_eq(before, after) || before == after,
+            Self::SetNotes {
+                before,
+                after,
+                length,
+                ..
+            } => length.0 == length.1 && (Arc::ptr_eq(before, after) || before == after),
             Self::SetTracks { before, after, .. } => {
                 before.len() == after.len()
                     && before
@@ -720,6 +735,7 @@ mod tests {
             label,
             before: Arc::clone(&clip.notes),
             after: Arc::new(after),
+            length: (clip.length_ticks, clip.length_ticks),
         }
     }
 
