@@ -7,6 +7,23 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, ErrorKind, SampleFormat, StreamConfig, SupportedBufferSize};
 use justice_core::SampleRate;
 
+/// Prefix of the ids of devices on PipeWire.
+const PIPEWIRE: &str = "pipewire:";
+
+/// Whether the id is one of PipeWire's stand-ins for "whatever the default is"
+/// (`output_default`, `sink_default`). Playing on one follows the system's default output.
+fn is_pipewire_default(id: &str) -> bool {
+    id.strip_prefix(PIPEWIRE)
+        .is_some_and(|node| node.ends_with("_default"))
+}
+
+/// Whether a device belongs in a list of outputs to choose from. Under PipeWire, cpal also
+/// lists the default stand-ins (the "System default" choice covers them) and other apps'
+/// playback streams, which are output-only; real sinks are listed as duplex.
+fn is_choosable(id: &str, device: &cpal::Device) -> bool {
+    !id.starts_with(PIPEWIRE) || (!is_pipewire_default(id) && device.supports_input())
+}
+
 /// Sample rates offered in the settings, when the device supports them.
 pub const COMMON_SAMPLE_RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
 
@@ -47,9 +64,13 @@ impl CpalBackend {
 
     fn info(&self, device: &cpal::Device, default: Option<&str>) -> Option<AudioDeviceInfo> {
         let id = device.id().ok()?.to_string();
-        let name = device
-            .description()
-            .map_or_else(|_| id.clone(), |d| d.name().to_owned());
+        let name = if is_pipewire_default(&id) {
+            "System output".to_owned()
+        } else {
+            device
+                .description()
+                .map_or_else(|_| id.clone(), |d| d.name().to_owned())
+        };
         let ranges: Vec<_> = device.supported_output_configs().ok()?.collect();
         let max_output_channels = ranges.iter().map(|range| range.channels()).max()?;
         let usable: Vec<_> = ranges
@@ -102,6 +123,11 @@ impl AudioBackend for CpalBackend {
             .host
             .output_devices()
             .map_err(|e| AudioError::Unavailable(e.to_string()))?
+            .filter(|device| {
+                device
+                    .id()
+                    .is_ok_and(|id| is_choosable(&id.to_string(), device))
+            })
             .filter_map(|device| self.info(&device, default.as_deref()))
             .collect())
     }
