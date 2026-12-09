@@ -18,11 +18,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Read-only GPUI shell (`justice ui`) with a transport bar, track list and arrangement overview.
 - Workspace layout from `DESIGN.md`: transport bar, browser, track headers with a custom-painted timeline (grid, note previews, playhead), a dock with an Ableton-style device chain and a mixer, and a status bar.
 - Playback (Space / Shift+Space), start marker on the ruler, zoom, zoom-to-fit, scroll and middle-drag pan.
-- Live audio: a lock-free real-time engine on the default output device (CPAL; ALSA, PipeWire through ALSA). Playback is heard, the playhead follows the audio, and every edit, knobs included, is heard at once without cutting sounding notes. Output is sample-identical to `justice render`. Without a device, playback runs silently on the UI clock and says why.
+- Live audio: a lock-free real-time engine on the default output device (CPAL: PipeWire natively where it runs, so the audio callback runs in PipeWire's real-time thread; ALSA otherwise, with the audio thread made real-time through rtkit on hardware devices). Playback is heard, the playhead follows the audio, and every edit, knobs included, is heard at once without cutting sounding notes. Output is sample-identical to `justice render`. Without a device, playback runs silently on the UI clock and says why.
 - Time selection and loop: double-click and drag on the timeline selects a range (snapped, Alt for free), Ctrl+L or the loop button loops it, sample-accurately; drag either edge to resize it (column-resize cursor over an edge); double-click the ruler to clear it. The selection is not saved with the project.
 - The time cursor (start marker) can be dragged along the ruler.
 - Double-clicking a track header, lane or mixer strip opens that track's devices.
 - Audio settings (Ctrl+, or the palette): output device, buffer size (64–2048 frames, latency shown) and sample rate, applied at once without stopping playback and remembered per device in `~/.config/justice/audio.json`. A missing chosen device falls back to the default with a notice; a device that goes away while playing moves playback to the default.
+- `justice play --loop --every N` loops the arrangement and reports every N seconds, for long stability runs.
 - `justice devices` lists the output devices with their rates and buffer ranges.
 - Starting playback, looping or reopening the device in the middle of held notes sounds them, as if playback had run through them.
 - `justice play [project] [--seconds N]` plays a project through the chosen device without the interface, printing position, peak, load and dropouts.

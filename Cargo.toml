@@ -39,7 +39,7 @@ justice-testkit = { path = "crates/justice-testkit" }
 anyhow = "1.0.105"
 assert_cmd = "2.2.2"
 clap = { version = "4.6.10", features = ["derive"] }
-cpal = "0.18.2"
+cpal = { version = "0.18.2", features = ["pipewire", "realtime-dbus"] }
 gpui = "=0.2.2"
 hound = "3.5.1"
 midir = "0.11.2"

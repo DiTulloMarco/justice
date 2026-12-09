@@ -89,19 +89,18 @@ impl Workspace {
     pub(crate) fn audio_sheet_view(&self, t: &Theme, cx: &Context<'_, Self>) -> Option<Div> {
         let sheet = self.audio_sheet.as_ref()?;
         let running = self.transport.audio();
-        let running_id = running.map(|audio| audio.stream.device.id.clone());
         let config = running.map(|audio| audio.stream.config);
         let devices: &[AudioDeviceInfo] = match &sheet.devices {
             Some(Ok(devices)) => devices,
             _ => &[],
         };
-        let running_info = devices
-            .iter()
-            .find(|device| Some(&device.id) == running_id.as_ref());
-        let default_name = devices
-            .iter()
-            .find(|device| device.is_default)
-            .map_or_else(|| "none found".to_owned(), |device| device.name.clone());
+        // What the running device supports, as found when it was opened: it may be one the
+        // list leaves out, such as PipeWire's stand-in for the default output.
+        let running_info = running.map(|audio| &audio.stream.device);
+        let default_name = devices.iter().find(|device| device.is_default).map_or_else(
+            || "Follows the system output".to_owned(),
+            |device| device.name.clone(),
+        );
 
         // Output device: follow the system default, or a fixed device.
         let mut device_rows = vec![

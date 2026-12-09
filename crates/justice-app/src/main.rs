@@ -60,6 +60,12 @@ enum Command {
         /// Seconds to play. Defaults to the project's length plus one second of tail.
         #[arg(long)]
         seconds: Option<f64>,
+        /// Loop the whole arrangement (for long stability runs with `--seconds`).
+        #[arg(long = "loop")]
+        looped: bool,
+        /// Seconds between status lines; load is the peak over each interval.
+        #[arg(long, default_value_t = 0.25)]
+        every: f64,
     },
     /// Open the graphical interface.
     Ui {
@@ -93,7 +99,12 @@ fn main() -> Result<()> {
         } => render_project(project, output, tail),
         Command::Info { project } => info_project(project),
         Command::Devices => devices(),
-        Command::Play { project, seconds } => play(project, seconds),
+        Command::Play {
+            project,
+            seconds,
+            looped,
+            every,
+        } => play(project, seconds, looped, every),
         Command::Ui { project } => ui(project),
     }
 }
@@ -171,7 +182,7 @@ fn render_project(project: PathBuf, output: Option<PathBuf>, tail: f64) -> Resul
     Ok(())
 }
 
-fn play(path: Option<PathBuf>, seconds: Option<f64>) -> Result<()> {
+fn play(path: Option<PathBuf>, seconds: Option<f64>, looped: bool, every: f64) -> Result<()> {
     let project = match path {
         Some(path) => {
             ProjectStore::open(&path)
@@ -196,26 +207,46 @@ fn play(path: Option<PathBuf>, seconds: Option<f64>) -> Result<()> {
         config.buffer_millis()
     );
     audio.engine.set_project(&project);
+    if looped {
+        audio
+            .engine
+            .set_loop(Some((0.0, project.duration_ticks() as f64)));
+    }
     audio.engine.play(0.0);
     let seconds = seconds.unwrap_or(project.duration_seconds() + 1.0);
     let start = std::time::Instant::now();
+    let tick = std::time::Duration::from_millis(250);
+    let mut next_report = every;
+    let (mut peak, mut load, mut max_load) = (0.0_f32, 0.0_f32, 0.0_f32);
     while start.elapsed().as_secs_f64() < seconds {
-        std::thread::sleep(std::time::Duration::from_millis(250));
+        std::thread::sleep(tick);
         let telemetry = audio.engine.telemetry();
-        println!(
-            "  {:6.2} s  peak {:5.3}  load {:4.1}%  xruns {}",
-            telemetry.position() as f64 / f64::from(config.sample_rate.get()),
-            {
-                let [l, r] = telemetry.take_master_peak();
-                l.max(r)
-            },
-            telemetry.take_load() * 100.0,
-            telemetry.xruns()
-        );
+        let [l, r] = telemetry.take_master_peak();
+        peak = peak.max(l.max(r));
+        load = load.max(telemetry.take_load());
+        let (position, xruns) = (telemetry.position(), telemetry.xruns());
         audio.engine.collect_garbage();
+        let elapsed = start.elapsed().as_secs_f64();
+        if elapsed >= next_report {
+            next_report += every;
+            max_load = max_load.max(load);
+            println!(
+                "  {elapsed:8.2} s  position {:6.2} s  peak {peak:5.3}  load {:4.1}%  xruns {}",
+                position as f64 / f64::from(config.sample_rate.get()),
+                load * 100.0,
+                xruns
+            );
+            (peak, load) = (0.0, 0.0);
+        }
     }
+    let xruns = audio.engine.telemetry().xruns();
     audio.engine.stop();
     std::thread::sleep(std::time::Duration::from_millis(300));
+    println!(
+        "played {:.0} s: {xruns} xruns, peak load {:.1}%",
+        start.elapsed().as_secs_f64(),
+        max_load * 100.0
+    );
     Ok(())
 }
 
