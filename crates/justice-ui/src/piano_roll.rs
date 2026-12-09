@@ -8,7 +8,8 @@
 //! Editing:
 //! - click empty grid: draw a note (last used length), keep the button down to set its length
 //! - drag a note: move it, and every selected note with it; Shift-click adds to the selection;
-//!   Ctrl-drag on empty grid selects the notes in a box, Shift-drag adds them
+//!   Ctrl-drag on empty grid selects the notes in a box, Shift-drag adds them; Shift while
+//!   dragging notes duplicates them: the originals stay, the copies move
 //! - drag a note's right edge: resize (column-resize cursor over the edge)
 //! - right-click a note: delete it (the whole selection if it is selected); Delete removes the
 //!   selection; Ctrl+A selects every note
@@ -81,6 +82,11 @@ pub(crate) struct PianoRoll {
     /// The box being dragged to select notes, and the selection it adds to.
     pub marquee: Option<Marquee>,
     pub marquee_base: Arc<BTreeSet<NoteId>>,
+    /// While a move duplicates (Shift held at some point of the drag): each moved note's
+    /// original and the id of its copy.
+    pub copies: Vec<(NoteId, NoteId)>,
+    /// A Shift-click on a selected note: deselect it on release, unless it was dragged.
+    pub deselect_on_release: Option<NoteId>,
 }
 
 /// A selection box, between two corners in ticks and pitches.
@@ -123,6 +129,8 @@ impl Default for PianoRoll {
             audition: None,
             marquee: None,
             marquee_base: Arc::default(),
+            copies: Vec::new(),
+            deselect_on_release: None,
         }
     }
 }
@@ -819,8 +827,10 @@ impl Workspace {
                 if let Some(note) = notes::note_at(&notes, tick as u64, pitch).cloned() {
                     let mut selection = (*self.piano.selection).clone();
                     if event.modifiers.shift {
-                        if !selection.remove(&note.id) {
-                            selection.insert(note.id);
+                        // Shift-click toggles the note, but Shift-drag duplicates the
+                        // selection with it: a selected note leaves only if it is not dragged.
+                        if !selection.insert(note.id) {
+                            self.piano.deselect_on_release = Some(note.id);
                         }
                     } else if !selection.contains(&note.id) {
                         selection = BTreeSet::from([note.id]);
@@ -938,7 +948,7 @@ impl Workspace {
                     label: "Set Velocity",
                     committed: false,
                 });
-                self.drag_piano_to(event.position, free, cx);
+                self.drag_piano_to(event.position, free, false, cx);
             }
             Area::Ruler => {
                 // Place the start marker, as on the arrangement's ruler.
@@ -1027,10 +1037,45 @@ impl Workspace {
     }
 
     pub(crate) fn drag_piano(&mut self, event: &MouseMoveEvent, cx: &mut Context<'_, Self>) {
-        self.drag_piano_to(event.position, event.modifiers.alt, cx);
+        self.drag_piano_to(
+            event.position,
+            event.modifiers.alt,
+            event.modifiers.shift,
+            cx,
+        );
     }
 
-    fn drag_piano_to(&mut self, position: Point<Pixels>, free: bool, cx: &mut Context<'_, Self>) {
+    /// Ends a piano roll gesture on mouse up.
+    pub(crate) fn finish_piano_drag(&mut self, drag: &Drag) {
+        let deselect = self.piano.deselect_on_release.take();
+        if let (
+            Some(id),
+            Drag::Notes {
+                mode: NoteDrag::Move,
+                committed: false,
+                ..
+            },
+        ) = (deselect, drag)
+        {
+            let mut selection = (*self.piano.selection).clone();
+            selection.remove(&id);
+            self.piano.selection = Arc::new(selection);
+        }
+        self.piano.base = None;
+        self.piano.marquee = None;
+        self.piano.copies.clear();
+        self.audition(None);
+    }
+
+    /// `duplicate`: Shift is down. Once it is, the move leaves the selection in place and
+    /// moves copies of it, until the button is released.
+    fn drag_piano_to(
+        &mut self,
+        position: Point<Pixels>,
+        free: bool,
+        duplicate: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
         let Some(Drag::Notes {
             mode,
             anchor_tick,
@@ -1088,13 +1133,50 @@ impl Workspace {
                 let target = self.piano_snap(grab_start as f64 + g.tick_at(x) - anchor_tick, free);
                 let ticks = target as i64 - grab_start as i64;
                 let semitones = i32::from(g.pitch_at(y)) - i32::from(anchor_pitch);
-                let after = notes::shift(&base, &selection, ticks, semitones, clip_length);
+                if duplicate && self.piano.copies.is_empty() {
+                    let originals: Vec<NoteId> = base
+                        .iter()
+                        .filter(|note| selection.contains(&note.id))
+                        .map(|note| note.id)
+                        .collect();
+                    let project = Arc::make_mut(&mut self.project);
+                    self.piano.copies = originals
+                        .into_iter()
+                        .map(|id| (id, NoteId::new(project.alloc_id())))
+                        .collect();
+                }
+                let copy_of = |id: NoteId| {
+                    self.piano
+                        .copies
+                        .iter()
+                        .find(|(original, _)| *original == id)
+                        .map_or(id, |(_, copy)| *copy)
+                };
+                let after = if self.piano.copies.is_empty() {
+                    notes::shift(&base, &selection, ticks, semitones, clip_length)
+                } else {
+                    // The originals stay; their copies, selected, are what moves.
+                    let mut with_copies = (*base).clone();
+                    for &(original, copy) in &self.piano.copies {
+                        if let Some(note) = base.iter().find(|note| note.id == original) {
+                            with_copies.push(Note {
+                                id: copy,
+                                ..note.clone()
+                            });
+                        }
+                    }
+                    let copies: BTreeSet<NoteId> =
+                        self.piano.copies.iter().map(|(_, copy)| *copy).collect();
+                    let after = notes::shift(&with_copies, &copies, ticks, semitones, clip_length);
+                    self.piano.selection = Arc::new(copies);
+                    after
+                };
                 // Hear the grabbed note at its new pitch (the block may have stopped at the
                 // edge of the MIDI range).
                 let grabbed = base
                     .iter()
                     .find(|old| old.start_tick == grab_start && old.pitch == anchor_pitch)
-                    .map(|old| old.id);
+                    .map(|old| copy_of(old.id));
                 if let Some(pitch) = grabbed
                     .and_then(|id| after.iter().find(|note| note.id == id))
                     .map(|note| note.pitch)
@@ -1123,6 +1205,11 @@ impl Workspace {
             Coalesce::WithPrevious
         } else {
             Coalesce::No
+        };
+        let label = if self.piano.copies.is_empty() {
+            label
+        } else {
+            "Duplicate Notes"
         };
         if self.set_piano_notes(after, label, coalesce, cx) {
             self.drag = Some(Drag::Notes {

@@ -378,6 +378,12 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "White keys from C; S D G H J L ; the black keys",
         None,
     ),
+    shortcut(
+        "Keyboard",
+        "Q W E R T Y U I O P",
+        "White keys from the C above; 2 3 5 6 7 9 0 the black keys",
+        None,
+    ),
     shortcut("Keyboard", "- / =", "Octave down / up", None),
     shortcut("Keyboard", "[ / ]", "Velocity down / up", None),
     shortcut(
@@ -1476,7 +1482,12 @@ impl Workspace {
                 format!(
                     "{}–{} · {}",
                     crate::computer_keys::pitch_name(self.keys.base),
-                    crate::computer_keys::pitch_name(self.keys.base.saturating_add(16).min(127)),
+                    crate::computer_keys::pitch_name(
+                        self.keys
+                            .base
+                            .saturating_add(crate::computer_keys::SPAN)
+                            .min(127),
+                    ),
                     self.keys.velocity
                 )
                 .into()
@@ -1572,9 +1583,7 @@ impl Workspace {
             if event.button == MouseButton::Left
                 && let Some(drag) = this.drag.take()
             {
-                this.piano.base = None;
-                this.audition(None);
-                this.piano.marquee = None;
+                this.finish_piano_drag(&drag);
                 this.end_timeline_drag(drag, cx);
                 cx.notify();
             }
