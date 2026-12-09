@@ -135,9 +135,103 @@ pub fn set_velocity(notes: &[Note], selected: &BTreeSet<NoteId>, velocity: u8) -
         .collect()
 }
 
+/// Duplicates the selected notes after themselves (Ctrl+D): the block, from the bar its first
+/// note starts in to the bar its last note ends in, is copied right after itself, with new
+/// ids. Returns the notes and the copies' ids.
+#[must_use]
+pub fn duplicate_after(
+    notes: &[Note],
+    selected: &BTreeSet<NoteId>,
+    bar: u64,
+    mut alloc: impl FnMut() -> u64,
+) -> (Vec<Note>, BTreeSet<NoteId>) {
+    let bar = bar.max(1);
+    let chosen = || notes.iter().filter(|note| selected.contains(&note.id));
+    let (Some(first), Some(last)) = (
+        chosen().map(|note| note.start_tick).min(),
+        chosen()
+            .map(|note| note.start_tick + note.duration_ticks)
+            .max(),
+    ) else {
+        return (notes.to_vec(), BTreeSet::new());
+    };
+    let offset = last.div_ceil(bar) * bar - (first / bar) * bar;
+    let mut copies = BTreeSet::new();
+    let mut all = notes.to_vec();
+    for note in chosen() {
+        let id = NoteId::new(alloc());
+        copies.insert(id);
+        all.push(Note {
+            id,
+            start_tick: note.start_tick + offset,
+            ..note.clone()
+        });
+    }
+    (sorted(all), copies)
+}
+
+/// Moves note starts to the nearest step (Ctrl+U): the selected notes, or all when none is.
+#[must_use]
+pub fn quantize(notes: &[Note], selected: &BTreeSet<NoteId>, step: u64) -> Vec<Note> {
+    let step = step.max(1);
+    sorted(
+        notes
+            .iter()
+            .map(|note| {
+                let mut note = note.clone();
+                if selected.is_empty() || selected.contains(&note.id) {
+                    note.start_tick = (note.start_tick + step / 2) / step * step;
+                }
+                note
+            })
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duplicating_copies_the_block_to_the_next_bar_with_new_ids() {
+        let notes = vec![
+            Note::new(NoteId::new(1), 60, 100, 960, 480),
+            Note::new(NoteId::new(2), 64, 100, 2_880, 480),
+        ];
+        let mut next = 10;
+        let (after, copies) = duplicate_after(
+            &notes,
+            &[NoteId::new(1), NoteId::new(2)].into(),
+            BAR,
+            || {
+                next += 1;
+                next
+            },
+        );
+        assert_eq!(copies.len(), 2);
+        let starts: Vec<u64> = after.iter().map(|note| note.start_tick).collect();
+        assert_eq!(starts, [960, 2_880, 960 + BAR, 2_880 + BAR], "one bar on");
+    }
+
+    #[test]
+    fn quantizing_rounds_starts_to_the_step_and_leaves_lengths() {
+        let notes = vec![
+            Note::new(NoteId::new(1), 60, 100, 230, 100),
+            Note::new(NoteId::new(2), 62, 100, 250, 100),
+        ];
+        let all = quantize(&notes, &BTreeSet::new(), 240);
+        assert_eq!(
+            all.iter().map(|note| note.start_tick).collect::<Vec<_>>(),
+            [240, 240]
+        );
+        let one = quantize(&notes, &[NoteId::new(1)].into(), 240);
+        assert_eq!(one[0].start_tick, 240);
+        assert_eq!(
+            one[1].start_tick, 250,
+            "only the selection when there is one"
+        );
+        assert!(one.iter().all(|note| note.duration_ticks == 100));
+    }
 
     const BAR: u64 = 3_840;
 

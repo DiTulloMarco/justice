@@ -323,6 +323,19 @@ pub fn mix_over(base: Rgba, over: Rgba, amount: f32) -> Rgba {
     }
 }
 
+/// A colour's grey of the same lightness: theme colours tinted by the desktop theme (a warm
+/// foreground, say) read as neutral where a neutral is meant, like piano keys.
+#[must_use]
+pub fn neutral(color: Rgba) -> Rgba {
+    let luma = 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
+    Rgba {
+        r: luma,
+        g: luma,
+        b: luma,
+        a: color.a,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

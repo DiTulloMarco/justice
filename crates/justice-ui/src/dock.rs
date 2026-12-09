@@ -169,7 +169,7 @@ impl Workspace {
                 .flex_col()
                 .flex_none()
                 .relative()
-                .h(px(self.dock_height))
+                .h(px(self.dock_height()))
                 .bg(t.panel)
                 .border_t_1()
                 .border_color(t.border)
@@ -217,7 +217,7 @@ impl Workspace {
                                 cx.stop_propagation();
                                 this.drag = Some(Drag::ResizeDock {
                                     start_y: event.position.y,
-                                    start_height: this.dock_height,
+                                    start_height: this.dock_height(),
                                 });
                             }),
                         ),

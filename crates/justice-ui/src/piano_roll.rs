@@ -44,7 +44,7 @@ pub(crate) const RULER_HEIGHT: f32 = 20.0;
 /// Height of the velocity lane.
 pub(crate) const VELOCITY_HEIGHT: f32 = 64.0;
 /// Height of one pitch row.
-pub(crate) const ROW_HEIGHT: f32 = 12.0;
+pub(crate) const ROW_HEIGHT: f32 = 15.0;
 /// Half the width of the zone around a note's end that grabs it for resizing.
 const EDGE_GRAB: f32 = 5.0;
 /// How close to a velocity stem the pointer must be to grab it.
@@ -87,7 +87,13 @@ pub(crate) struct PianoRoll {
     pub copies: Vec<(NoteId, NoteId)>,
     /// A Shift-click on a selected note: deselect it on release, unless it was dragged.
     pub deselect_on_release: Option<NoteId>,
+    /// The clip's length when the current gesture started: it grows to fit the notes and
+    /// shrinks back, within the gesture, to no less than this.
+    pub base_length: Option<u64>,
 }
+
+/// No end for note edits: a clip grows to fit its notes.
+const NO_END: u64 = u64::MAX / 4;
 
 /// A selection box, between two corners in ticks and pitches.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -131,6 +137,7 @@ impl Default for PianoRoll {
             marquee_base: Arc::default(),
             copies: Vec::new(),
             deselect_on_release: None,
+            base_length: None,
         }
     }
 }
@@ -518,6 +525,22 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                     },
                     gpui::BorderStyle::default(),
                 ));
+                // Its pitch, where the note is wide enough to hold it.
+                if x1 - x0 >= 30.0 {
+                    paint_text(
+                        window,
+                        cx,
+                        &crate::computer_keys::pitch_name(note.pitch),
+                        &mono,
+                        px(9.0),
+                        widgets::mix_over(t.canvas, scene.color, 0.15),
+                        point(
+                            o.x + px(x0.max(KEYS_WIDTH) + 4.0),
+                            o.y + px(g.y_of(note.pitch) + 2.0),
+                        ),
+                        Align::Left,
+                    );
+                }
             }
 
             if let Some(marquee) = scene.marquee {
@@ -546,18 +569,29 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
         // Keyboard: white and black keys, with C labelled (C4 is middle C, MIDI 60).
         let keys = rect(o, 0.0, RULER_HEIGHT, KEYS_WIDTH, g.grid_height());
         window.with_content_mask(Some(ContentMask { bounds: keys }), |window| {
-            window.paint_quad(fill(keys, widgets::mix_over(t.panel, t.text, 0.75)));
+            let ivory = widgets::neutral(widgets::mix_over(t.panel, t.text, 0.82));
+            window.paint_quad(fill(keys, ivory));
             for pitch in first_pitch..=last_pitch {
                 let y = g.y_of(pitch);
                 if is_black_key(pitch) {
-                    window.paint_quad(fill(
-                        rect(o, 0.0, y, KEYS_WIDTH * 0.62, ROW_HEIGHT),
-                        widgets::mix_over(t.canvas, t.text, 0.08),
+                    window.paint_quad(quad(
+                        rect(o, 0.0, y + 1.0, KEYS_WIDTH * 0.6, ROW_HEIGHT - 2.0),
+                        gpui::Corners {
+                            top_left: px(0.0),
+                            bottom_left: px(0.0),
+                            top_right: px(2.0),
+                            bottom_right: px(2.0),
+                        },
+                        widgets::neutral(t.canvas),
+                        px(0.0),
+                        gpui::transparent_black(),
+                        gpui::BorderStyle::default(),
                     ));
-                } else {
+                } else if matches!(pitch % 12, 4 | 11) {
+                    // E–F and B–C: the only places white keys meet without a black key.
                     window.paint_quad(fill(
-                        rect(o, 0.0, y + ROW_HEIGHT - 1.0, KEYS_WIDTH, 1.0),
-                        widgets::mix_over(t.panel, t.text, 0.55),
+                        rect(o, 0.0, y - 0.5, KEYS_WIDTH, 1.0),
+                        widgets::mix_over(ivory, t.canvas, 0.35),
                     ));
                 }
                 if scene.pressed & (1 << pitch) != 0 {
@@ -726,7 +760,14 @@ impl Workspace {
         self.piano.target = Some(target);
         // Notes need room: a docked piano roll grows the dock to under half the window.
         let roomy = (self.viewport_height * 0.45).min(self.viewport_height - 200.0);
-        self.dock_height = self.dock_height.max(roomy);
+        let tab = crate::panels::PanelId::PianoRoll;
+        let height = self
+            .dock_heights
+            .get(&tab)
+            .copied()
+            .unwrap_or(0.0)
+            .max(roomy);
+        self.dock_heights.insert(tab, height);
         self.panels.show(crate::panels::PanelId::PianoRoll);
         cx.notify();
     }
@@ -824,7 +865,20 @@ impl Workspace {
         if *clip.notes == after {
             return false;
         }
-        let before = Arc::clone(&clip.notes);
+        // The clip grows to the bar that holds its last note, as an FL pattern does.
+        let (current, before) = (clip.length_ticks, Arc::clone(&clip.notes));
+        let start_length = if self.piano.base.is_some() {
+            *self.piano.base_length.get_or_insert(current)
+        } else {
+            current
+        };
+        let bar = self.ticks_per_bar().max(1);
+        let last_end = after
+            .iter()
+            .map(|note| note.start_tick + note.duration_ticks)
+            .max()
+            .unwrap_or(0);
+        let length = start_length.max(last_end.div_ceil(bar) * bar);
         self.commit(
             Edit::SetNotes {
                 track: target.track,
@@ -832,6 +886,7 @@ impl Workspace {
                 label,
                 before,
                 after: Arc::new(after),
+                length: (current, length),
             },
             coalesce,
             cx,
@@ -853,7 +908,6 @@ impl Workspace {
         let y = f32::from(event.position.y - bounds.origin.y);
         let free = event.modifiers.alt;
         let notes = Arc::clone(&clip.notes);
-        let clip_length = clip.length_ticks;
         let clip_start = clip.start_tick;
         match g.area(x, y) {
             Area::Grid => {
@@ -917,7 +971,11 @@ impl Workspace {
                         label: "",
                         committed: false,
                     });
-                } else if tick < clip_length as f64 {
+                } else if !self.piano.selection.is_empty() {
+                    // With notes selected, a click on empty grid only deselects them: a
+                    // stray click must not leave a note behind.
+                    self.piano.selection = Arc::default();
+                } else {
                     // Draw a note at the grid step under the pointer and keep resizing it
                     // while the button is down: the draw and its length are one undo step.
                     let start = if free {
@@ -929,7 +987,7 @@ impl Workspace {
                     let id = NoteId::new(Arc::make_mut(&mut self.project).alloc_id());
                     let length = self.piano.last_length.max(1);
                     let drawn = Note::new(id, pitch, DEFAULT_VELOCITY, start, length);
-                    let after = notes::add(&notes, drawn, clip_length);
+                    let after = notes::add(&notes, drawn, NO_END);
                     let grab_end = after
                         .iter()
                         .find(|note| note.id == id)
@@ -947,8 +1005,6 @@ impl Workspace {
                         label: "Draw Note",
                         committed: true,
                     });
-                } else {
-                    self.piano.selection = Arc::default();
                 }
                 cx.notify();
             }
@@ -1064,6 +1120,67 @@ impl Workspace {
         }
     }
 
+    /// Moves the selected notes by grid steps and semitones (arrow keys); false, doing
+    /// nothing, when no note is selected in a visible piano roll.
+    pub(crate) fn move_selected_notes(
+        &mut self,
+        steps: i64,
+        semitones: i32,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        if !self.has_selected_notes() {
+            return false;
+        }
+        let Some((_, clip)) = self.piano_clip() else {
+            return false;
+        };
+        let ticks = steps * self.piano_step() as i64;
+        let after = notes::shift(&clip.notes, &self.piano.selection, ticks, semitones, NO_END);
+        let label = if semitones == 0 {
+            "Move Notes"
+        } else {
+            "Transpose Notes"
+        };
+        self.set_piano_notes(after, label, Coalesce::No, cx);
+        true
+    }
+
+    /// Duplicates the selected notes into the next bar (Ctrl+D); false when none is selected.
+    pub(crate) fn duplicate_selected_notes(&mut self, cx: &mut Context<'_, Self>) -> bool {
+        if !self.has_selected_notes() {
+            return false;
+        }
+        let Some((_, clip)) = self.piano_clip() else {
+            return false;
+        };
+        let notes = Arc::clone(&clip.notes);
+        let bar = self.ticks_per_bar();
+        let mut next = self.project.next_id;
+        let (after, copies) = notes::duplicate_after(&notes, &self.piano.selection, bar, || {
+            next += 1;
+            next - 1
+        });
+        Arc::make_mut(&mut self.project).next_id = next;
+        if self.set_piano_notes(after, "Duplicate Notes", Coalesce::No, cx) {
+            self.piano.selection = Arc::new(copies);
+        }
+        true
+    }
+
+    /// Quantizes note starts to the piano roll's grid (Ctrl+U): the selection, or every note.
+    pub(crate) fn quantize_notes(&mut self, cx: &mut Context<'_, Self>) {
+        if !self.panels.is_visible(crate::panels::PanelId::PianoRoll) {
+            return;
+        }
+        let Some((_, clip)) = self.piano_clip() else {
+            return;
+        };
+        let after = notes::quantize(&clip.notes, &self.piano.selection, self.piano_step());
+        if !self.set_piano_notes(after, "Quantize Notes", Coalesce::No, cx) {
+            self.notify_user("Already on the grid", cx);
+        }
+    }
+
     /// Whether the piano roll has notes selected.
     pub(crate) fn has_selected_notes(&self) -> bool {
         self.panels.is_visible(crate::panels::PanelId::PianoRoll)
@@ -1097,6 +1214,7 @@ impl Workspace {
             self.piano.selection = Arc::new(selection);
         }
         self.piano.base = None;
+        self.piano.base_length = None;
         self.piano.marquee = None;
         self.piano.copies.clear();
         self.audition(None);
@@ -1152,14 +1270,13 @@ impl Workspace {
             }
             return;
         }
-        let (Some((bounds, g)), Some((_, clip)), Some(base)) = (
+        let (Some((bounds, g)), Some(_), Some(base)) = (
             self.piano_geometry(),
             self.piano_clip(),
             self.piano.base.clone(),
         ) else {
             return;
         };
-        let clip_length = clip.length_ticks;
         let x = f32::from(position.x - bounds.origin.x);
         let y = f32::from(position.y - bounds.origin.y);
         let selection = Arc::clone(&self.piano.selection);
@@ -1188,7 +1305,7 @@ impl Workspace {
                         .map_or(id, |(_, copy)| *copy)
                 };
                 let after = if self.piano.copies.is_empty() {
-                    notes::shift(&base, &selection, ticks, semitones, clip_length)
+                    notes::shift(&base, &selection, ticks, semitones, NO_END)
                 } else {
                     // The originals stay; their copies, selected, are what moves.
                     let mut with_copies = (*base).clone();
@@ -1202,7 +1319,7 @@ impl Workspace {
                     }
                     let copies: BTreeSet<NoteId> =
                         self.piano.copies.iter().map(|(_, copy)| *copy).collect();
-                    let after = notes::shift(&with_copies, &copies, ticks, semitones, clip_length);
+                    let after = notes::shift(&with_copies, &copies, ticks, semitones, NO_END);
                     self.piano.selection = Arc::new(copies);
                     after
                 };
@@ -1224,7 +1341,7 @@ impl Workspace {
                 let target = self.piano_snap(grab_end as f64 + g.tick_at(x) - anchor_tick, free);
                 let ticks = target as i64 - grab_end as i64;
                 let min = if free { 1 } else { self.piano_step() };
-                let after = notes::resize(&base, &selection, ticks, min, clip_length);
+                let after = notes::resize(&base, &selection, ticks, min, NO_END);
                 if let Some(grabbed) = after
                     .iter()
                     .find(|note| note.start_tick == grab_start && selection.contains(&note.id))
