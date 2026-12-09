@@ -54,6 +54,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Mixer strips kept a fixed 92 px fader when the mixer was resized or docked taller: faders and their meters now take the strip's full height, and the drag distance follows. A floating mixer cannot be made shorter than its strips need.
 - Build against `libc` 0.2.180+ by forwarding the `xattr` 0.2 API to the maintained 1.x implementation.
 - Floating panels jumped while dragged: the drag listened on the root element and missed every pointer move while the cursor was over the panel. Drags now use window-wide listeners.
 - Frame cost on large, high-refresh displays: about 8 ms to 3.5 ms of CPU and 6.3 ms to 4.7 ms of GPU per frame at 3440 × 1440.

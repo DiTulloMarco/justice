@@ -767,9 +767,6 @@ fn strip_name(t: &Theme, name: impl Into<SharedString>, pan: Div) -> Div {
         )
 }
 
-/// Height of the strip faders and their meters.
-const FADER_HEIGHT: f32 = 92.0;
-
 fn strip_fader(
     t: &Theme,
     ws: &WorkspaceHandle,
@@ -778,16 +775,20 @@ fn strip_fader(
     meter: impl IntoElement,
 ) -> Div {
     let volume = param.get(project).unwrap_or(param.spec().default);
+    // The fader takes whatever height the strip has left, so it grows with the mixer.
     div()
         .flex()
         .flex_col()
         .flex_1()
+        .min_h(px(0.0))
         .items_center()
         .gap(px(4.0))
         .child(
             div()
                 .relative()
-                .child(controls::fader(t, ws, project, param, px(FADER_HEIGHT)))
+                .flex_1()
+                .min_h(px(0.0))
+                .child(controls::fader(t, ws, project, param))
                 .child(meter),
         )
         .child(

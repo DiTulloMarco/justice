@@ -51,6 +51,16 @@ impl PanelId {
         self != Self::Devices
     }
 
+    /// Smallest size the panel can be resized to while floating. The mixer keeps room for
+    /// its strips' fixed parts (title, name, value, mute and solo) and a usable fader.
+    #[must_use]
+    pub fn min_float_size(self) -> Size<Pixels> {
+        match self {
+            Self::Mixer => size(MIN_FLOAT_SIZE.width, px(190.0)),
+            Self::Browser | Self::Devices => MIN_FLOAT_SIZE,
+        }
+    }
+
     fn default_float_size(self) -> Size<Pixels> {
         match self {
             Self::Browser => size(px(260.0), px(420.0)),
@@ -91,7 +101,7 @@ pub struct PanelState {
     pub z: u32,
 }
 
-/// Smallest size a floating panel can be resized to.
+/// Smallest size any floating panel can be resized to; see [`PanelId::min_float_size`].
 pub const MIN_FLOAT_SIZE: Size<Pixels> = Size {
     width: px(220.0),
     height: px(140.0),
@@ -258,10 +268,11 @@ impl Panels {
 
     /// Resizes a floating panel, respecting the minimum size and the area.
     pub fn resize_to(&mut self, id: PanelId, new_size: Size<Pixels>, area: Size<Pixels>) {
+        let min = id.min_float_size();
         let state = self.get_mut(id);
         state.float_bounds.size = size(
-            new_size.width.max(MIN_FLOAT_SIZE.width),
-            new_size.height.max(MIN_FLOAT_SIZE.height),
+            new_size.width.max(min.width),
+            new_size.height.max(min.height),
         );
         state.float_bounds = clamp_into(state.float_bounds, area);
     }
@@ -353,7 +364,15 @@ mod tests {
         assert_eq!(bounds.origin.y, area.height - bounds.size.height);
 
         panels.resize_to(PanelId::Mixer, size(px(10.0), px(10.0)), area);
-        assert_eq!(panels.get(PanelId::Mixer).float_bounds.size, MIN_FLOAT_SIZE);
+        assert_eq!(
+            panels.get(PanelId::Mixer).float_bounds.size,
+            PanelId::Mixer.min_float_size()
+        );
+        panels.resize_to(PanelId::Browser, size(px(10.0), px(10.0)), area);
+        assert_eq!(
+            panels.get(PanelId::Browser).float_bounds.size,
+            MIN_FLOAT_SIZE
+        );
     }
 
     #[test]
