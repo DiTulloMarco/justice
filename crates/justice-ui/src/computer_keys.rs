@@ -1,23 +1,35 @@
 //! The computer keyboard as a MIDI keyboard (M4), and auditioning notes from the piano roll.
 //!
-//! Toggled with Ctrl+M. The bottom row plays the white keys from C, the home row above it
-//! the black keys between them:
+//! Toggled with Ctrl+M. Two keyboards, an octave apart: the bottom row plays white keys
+//! from C with the black keys on the home row, the Q row plays white keys from the C above
+//! with the black keys on the number row:
 //!
 //! ```text
-//!    S D   G H J   L ;        C#  D#    F#  G#  A#    C#  D#
-//!   \ Z X C V B N M , .      C  D  E  F  G  A  B  C  D  E
+//!    2 3   5 6 7   9 0            C# D#  F# G# A#  C# D#    (octave up)
+//!   Q W E R T Y U I O P          C D E F G A B C D E
+//!    S D   G H J   L ;            C# D#  F# G# A#  C# D#
+//!   \ Z X C V B N M , .          C D E F G A B C D E
 //! ```
 //!
 //! The key left of Z is `\` on some layouts and `<` on others; both play C. Minus and
 //! equals move an octave down and up, the brackets change velocity. Notes play the selected
 //! track's instrument, whether or not the transport is running.
+//!
+//! Auto-repeat arrives as a key-up and a key-down a fraction of a millisecond apart. A
+//! key-up only releases its note after [`RELEASE_GRACE`]: a key-down within it is a repeat,
+//! and the note goes on sounding instead of restarting with a click.
 
 use crate::app::Workspace;
 use gpui::{Context, KeyDownEvent, KeyUpEvent, Window};
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
+
+/// How long a released key waits before its note stops, in case it was auto-repeat.
+const RELEASE_GRACE: Duration = Duration::from_millis(20);
 
 /// Highest first note of the keyboard's octave; the lowest is C-1 (MIDI 0).
-const HIGHEST_BASE: u8 = 108;
+const HIGHEST_BASE: u8 = 96;
+/// Semitones from the lowest key to the highest (the E above the upper keyboard's C).
+pub(crate) const SPAN: u8 = 28;
 /// Velocity step for C and V.
 const VELOCITY_STEP: u8 = 20;
 
@@ -29,7 +41,16 @@ pub(crate) struct ComputerKeys {
     pub velocity: u8,
     /// Keys down and the note each started, so the right note stops even if the octave
     /// changed while the key was held.
-    held: HashMap<String, (usize, u8)>,
+    held: HashMap<String, Held>,
+    /// Counts key-ups, so a release that waited knows whether its key came back.
+    releases: u64,
+}
+
+struct Held {
+    track: usize,
+    pitch: u8,
+    /// Set by a key-up: the note stops unless the key comes back first.
+    releasing: Option<u64>,
 }
 
 impl Default for ComputerKeys {
@@ -39,6 +60,7 @@ impl Default for ComputerKeys {
             base: 60,
             velocity: 100,
             held: HashMap::new(),
+            releases: 0,
         }
     }
 }
@@ -47,6 +69,7 @@ impl Default for ComputerKeys {
 #[must_use]
 pub(crate) fn key_offset(key: &str) -> Option<u8> {
     Some(match key {
+        // Lower keyboard.
         "\\" | "<" => 0,
         "s" => 1,
         "z" => 2,
@@ -64,6 +87,24 @@ pub(crate) fn key_offset(key: &str) -> Option<u8> {
         "," => 14,
         ";" => 15,
         "." => 16,
+        // Upper keyboard, an octave up.
+        "q" => 12,
+        "2" => 13,
+        "w" => 14,
+        "3" => 15,
+        "e" => 16,
+        "r" => 17,
+        "5" => 18,
+        "t" => 19,
+        "6" => 20,
+        "y" => 21,
+        "7" => 22,
+        "u" => 23,
+        "i" => 24,
+        "9" => 25,
+        "o" => 26,
+        "0" => 27,
+        "p" => 28,
         _ => return None,
     })
 }
@@ -101,7 +142,7 @@ impl Workspace {
         }
         let message = if self.keys.enabled {
             format!(
-                "Computer keyboard on: \\ Z X C… play from {}, S D G H J the black keys, − = octave, [ ] velocity. Ctrl+M turns it off.",
+                "Computer keyboard on from {}: \\ to . and Q to P the white keys, S to ; and 2 to 0 the black, − = octave, [ ] velocity. Ctrl+M turns it off.",
                 pitch_name(self.keys.base)
             )
         } else {
@@ -112,7 +153,12 @@ impl Workspace {
     }
 
     fn release_computer_keys(&mut self) {
-        let held: Vec<_> = self.keys.held.drain().map(|(_, note)| note).collect();
+        let held: Vec<_> = self
+            .keys
+            .held
+            .drain()
+            .map(|(_, held)| (held.track, held.pitch))
+            .collect();
         for (track, pitch) in held {
             self.live_note(track, pitch, 0);
         }
@@ -137,14 +183,26 @@ impl Workspace {
         let key = event.keystroke.key.as_str();
         if let Some(offset) = key_offset(key) {
             cx.stop_propagation();
-            if event.is_held || self.keys.held.contains_key(key) {
+            if let Some(held) = self.keys.held.get_mut(key) {
+                // Auto-repeat: the key never really went up.
+                held.releasing = None;
+                return;
+            }
+            if event.is_held {
                 return;
             }
             let Some(track) = self.selected_track else {
                 return;
             };
             let pitch = self.keys.base.saturating_add(offset).min(127);
-            self.keys.held.insert(key.to_owned(), (track, pitch));
+            self.keys.held.insert(
+                key.to_owned(),
+                Held {
+                    track,
+                    pitch,
+                    releasing: None,
+                },
+            );
             self.live_note(track, pitch, self.keys.velocity);
             return;
         }
@@ -181,11 +239,31 @@ impl Workspace {
         &mut self,
         event: &KeyUpEvent,
         _: &mut Window,
-        _: &mut Context<'_, Self>,
+        cx: &mut Context<'_, Self>,
     ) {
-        if let Some((track, pitch)) = self.keys.held.remove(event.keystroke.key.as_str()) {
-            self.live_note(track, pitch, 0);
-        }
+        let key = event.keystroke.key.clone();
+        let Some(held) = self.keys.held.get_mut(&key) else {
+            return;
+        };
+        self.keys.releases += 1;
+        let release = self.keys.releases;
+        held.releasing = Some(release);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(RELEASE_GRACE).await;
+            this.update(cx, |this, _| {
+                if this
+                    .keys
+                    .held
+                    .get(&key)
+                    .is_some_and(|held| held.releasing == Some(release))
+                    && let Some(held) = this.keys.held.remove(&key)
+                {
+                    this.live_note(held.track, held.pitch, 0);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Plays one note of the piano roll's track while the pointer holds it: a key of the
@@ -237,6 +315,39 @@ mod tests {
             "F and K sit over E–F and B–C, where there is no black key"
         );
         assert_eq!(key_offset("<"), Some(0), "the ISO key left of Z");
+        let upper: Vec<u8> = ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"]
+            .iter()
+            .filter_map(|key| key_offset(key))
+            .collect();
+        assert_eq!(
+            upper,
+            [12, 14, 16, 17, 19, 21, 23, 24, 26, 28],
+            "an octave up"
+        );
+        let numbers: Vec<Option<u8>> = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]
+            .iter()
+            .map(|key| key_offset(key))
+            .collect();
+        assert_eq!(
+            numbers,
+            [
+                None,
+                Some(13),
+                Some(15),
+                None,
+                Some(18),
+                Some(20),
+                Some(22),
+                None,
+                Some(25),
+                Some(27)
+            ]
+        );
+        assert_eq!(
+            [Some(SPAN), None],
+            [key_offset("p"), key_offset("-")],
+            "P is the top note; minus is the octave key"
+        );
         assert_eq!(key_offset("a"), None);
     }
 
