@@ -1275,6 +1275,17 @@ impl Workspace {
         let tps = self.ticks_per_second();
         if self.transport.is_playing() {
             self.transport.stop(tps);
+            // The playhead goes back to the start marker: if following playback scrolled
+            // that off screen, bring it back, a bar in from the left edge when possible.
+            let marker = self.transport.marker_tick;
+            if let Some(width) = self.timeline_width() {
+                let visible = f64::from(width / self.timeline.px_per_tick);
+                let scroll = self.timeline.scroll_tick;
+                if marker < scroll || marker > scroll + visible {
+                    let bar = self.project.ticks_per_bar() as f64;
+                    self.timeline.scroll_tick = (marker - bar).max(0.0);
+                }
+            }
         } else {
             self.transport.play_from(self.transport.marker_tick);
         }
@@ -1704,7 +1715,11 @@ impl Workspace {
         let clock = self.clock_props(position);
         let arrangement = self.arrangement_props();
         let selected = self.selected_track;
-        let browser = BrowserProps;
+        let browser = BrowserProps {
+            target: selected
+                .and_then(|index| self.project.tracks.get(index))
+                .map(|track| SharedString::from(track.name.clone())),
+        };
         let devices = DevicesProps {
             project: self.project_ref(self.revisions.devices),
             selected,

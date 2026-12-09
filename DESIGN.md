@@ -93,7 +93,13 @@ One window. The arrangement is always visible; every other panel can be opened a
 - Panel layout is not saved between sessions yet.
 
 ### Browser
-Ableton-style categories, listing only what exists: Instruments (Subtractive). It lists what can be added, never the project's own tracks, which the arrangement already shows. Audio Effects and Plug-ins appear with M6 and M8; drag and drop and search arrive with editing (M4).
+Ableton-style categories, listing only what exists: the Subtractive synth's factory presets (`justice_core::presets`: Init, basses, a pad, keys, a pluck, leads, a texture), each with what it is for on the right. It lists what can be added, never the project's own tracks, which the arrangement already shows.
+
+- **Click** a preset: loads it on the selected track (one undo step, "Load Preset"), or adds a track playing it when none is selected. A track still named automatically ("Synth 2", "Pluck 1") takes the preset's name; a name the user chose is kept.
+- **+** (on hover, right of the row): adds a new track playing the preset, after the selected one.
+- A hint under the list says which track a click loads onto.
+
+Audio Effects and Plug-ins appear with M6 and M8; drag and drop and search come later.
 
 ## 5. Command palette and shortcuts guide
 

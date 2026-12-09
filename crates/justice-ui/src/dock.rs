@@ -503,7 +503,7 @@ impl Props for MixerProps {
                 strip_frame(t, false)
                     .border_l_1()
                     .child(div().flex_none().h(px(3.0)).w_full().bg(t.text_muted))
-                    .child(strip_name(t, "Master", div().child("--")))
+                    .child(strip_name(t, "Master", div().child("Out")))
                     .child(strip_fader(
                         t,
                         ws,

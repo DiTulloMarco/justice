@@ -12,7 +12,9 @@
 
 use crate::app::{Drag, Workspace};
 use gpui::{Context, MouseMoveEvent, Pixels};
-use justice_core::{Clip, ClipId, Coalesce, Edit, Instrument, MidiClip, Track, TrackId, arrange};
+use justice_core::{
+    Clip, ClipId, Coalesce, Edit, Instrument, MidiClip, Track, TrackId, TrackKind, arrange,
+};
 use std::{collections::BTreeSet, sync::Arc};
 
 /// Pixels either side of a clip's right end that grab it for resizing.
@@ -321,21 +323,70 @@ impl Workspace {
 
     /// Adds an instrument track after the selected one (Ctrl+T), selected and ready to play.
     pub(crate) fn add_track(&mut self, cx: &mut Context<'_, Self>) {
+        self.add_track_with("Synth", Instrument::default(), cx);
+    }
+
+    /// Adds a track after the selected one, named after `base` ("Synth 2" if "Synth" exists).
+    fn add_track_with(&mut self, base: &str, instrument: Instrument, cx: &mut Context<'_, Self>) {
         let index = self
             .selected_track
             .map_or(self.project.tracks.len(), |index| index + 1);
-        let number = (1..)
-            .find(|n| {
-                let name = format!("Synth {n}");
-                !self.project.tracks.iter().any(|track| track.name == name)
-            })
-            .unwrap_or(1);
+        let taken = |name: &str| self.project.tracks.iter().any(|track| track.name == name);
+        let name = (1..)
+            .map(|n| format!("{base} {n}"))
+            .find(|name| !taken(name))
+            .unwrap_or_else(|| base.to_owned());
         let id = TrackId::new(self.alloc_id());
-        let track = Track::instrument(id, format!("Synth {number}"), Instrument::default());
+        let track = Track::instrument(id, name, instrument);
         let after = arrange::insert_track(&self.project.tracks, index, track);
         if self.set_tracks(after, "Add Track", Coalesce::No, cx) {
             self.select_track(index, cx);
         }
+    }
+
+    /// Loads factory preset `index` onto the selected track, or adds a track playing it when
+    /// `new_track` or none is selected. A track still named automatically ("Synth 2", "Acid 1")
+    /// takes the preset's name.
+    pub(crate) fn load_preset(
+        &mut self,
+        index: usize,
+        new_track: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let all = justice_core::presets::presets();
+        let Some(preset) = all.get(index).cloned() else {
+            return;
+        };
+        let instrument = Instrument::Subtractive(preset.settings);
+        let Some(selected) = self.selected_track.filter(|_| !new_track) else {
+            self.add_track_with(preset.name, instrument, cx);
+            return;
+        };
+        let automatic = |name: &str| {
+            name.rsplit_once(' ').is_some_and(|(base, n)| {
+                n.parse::<u32>().is_ok()
+                    && (base == "Synth" || all.iter().any(|preset| preset.name == base))
+            })
+        };
+        let mut after = self.project.tracks.clone();
+        let Some(track) = after.get_mut(selected) else {
+            return;
+        };
+        if track.kind != TrackKind::Instrument {
+            return;
+        }
+        let current = track.name.clone();
+        Arc::make_mut(track).instrument = Some(instrument);
+        if automatic(&current) {
+            let taken = |name: &str| self.project.tracks.iter().any(|t| t.name == name);
+            if let Some(name) = (1..)
+                .map(|n| format!("{} {n}", preset.name))
+                .find(|name| *name == current || !taken(name))
+            {
+                Arc::make_mut(track).name = name;
+            }
+        }
+        self.set_tracks(after, "Load Preset", Coalesce::No, cx);
     }
 
     /// Deletes the selected track.
