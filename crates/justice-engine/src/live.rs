@@ -239,6 +239,10 @@ fn live_note_id(pitch: u8) -> NoteId {
     NoteId::new(LIVE_NOTE_BASE + u64::from(pitch))
 }
 
+fn is_live_note(id: NoteId) -> bool {
+    id.get() >= LIVE_NOTE_BASE
+}
+
 /// What the previous program looked like, to decide what the next one can reuse.
 #[derive(Clone, Debug, PartialEq)]
 struct TrackSummary {
@@ -616,6 +620,17 @@ impl LivePlayer {
     }
 
     fn swap(&mut self, mut next: Box<State>) {
+        // Keep the playhead and the loop on the same beats when the tempo changes.
+        let ratio = next.frames_per_tick / self.state.frames_per_tick;
+        let remap = |frame: u64| {
+            if (ratio - 1.0).abs() > f64::EPSILON && self.state.frames_per_tick > 0.0 {
+                (frame as f64 * ratio).round() as u64
+            } else {
+                frame
+            }
+        };
+        let position = remap(self.position);
+        let playing = self.playing;
         for (index, track) in next.tracks.iter().enumerate() {
             if let Source::Keep {
                 index: from,
@@ -628,22 +643,26 @@ impl LivePlayer {
                         synth.set_settings(settings);
                     }
                     if release {
-                        synth.all_notes_off();
+                        // A note that still sounds here in the new schedule, at the same
+                        // pitch, keeps playing: releasing and restarting it would click.
+                        // Notes played live are not the schedule's to release.
+                        let spans = &next.spans;
+                        let started = spans.partition_point(|span| span.on < position);
+                        synth.release_unless(|id, pitch| {
+                            is_live_note(id)
+                                || (playing
+                                    && spans[..started].iter().any(|span| {
+                                        span.track_index == index
+                                            && span.note_id == id
+                                            && span.pitch == pitch
+                                            && span.off > position
+                                    }))
+                        });
                     }
                 }
                 next.synths[index] = synth;
             }
         }
-        // Keep the playhead and the loop on the same beats when the tempo changes.
-        let ratio = next.frames_per_tick / self.state.frames_per_tick;
-        let remap = |frame: u64| {
-            if (ratio - 1.0).abs() > f64::EPSILON && self.state.frames_per_tick > 0.0 {
-                (frame as f64 * ratio).round() as u64
-            } else {
-                frame
-            }
-        };
-        let position = remap(self.position);
         self.loop_range = self
             .loop_range
             .map(|(start, end)| (remap(start), remap(end)))
@@ -696,15 +715,18 @@ impl LivePlayer {
             {
                 continue;
             }
-            if let Some(Some(synth)) = synths.get_mut(span.track_index) {
+            if let Some(Some(synth)) = synths.get_mut(span.track_index)
+                && !synth.is_held(span.note_id)
+            {
                 synth.note_on(span.note_id, span.pitch, span.velocity);
             }
         }
     }
 
+    /// Releases the schedule's notes; notes played live sound until their key is let go.
     fn release_all(&mut self) {
         for synth in self.state.synths.iter_mut().flatten() {
-            synth.all_notes_off();
+            synth.release_unless(|id, _| is_live_note(id));
         }
     }
 
@@ -1054,6 +1076,66 @@ mod tests {
         player.process(&mut out, 2);
         let [left, right] = handle.meters().take(0);
         assert!(left.max(right) < 1.0e-4, "released: {left} {right}");
+    }
+
+    #[test]
+    fn a_held_key_survives_an_edit_to_its_track() {
+        let mut project = demo();
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        let mut out = vec![0.0; 9_600];
+        handle.note_on(0, 60, 100);
+        player.process(&mut out, 2);
+        // Change the lead's notes: the schedule is new, the key is still down.
+        edit_lead(&mut project, |notes| {
+            notes.pop();
+        });
+        handle.set_project(&project);
+        let mut later = vec![0.0; 96_000];
+        player.process(&mut later, 2);
+        handle.meters().take(0);
+        player.process(&mut out, 2);
+        let [left, right] = handle.meters().take(0);
+        assert!(left.max(right) > 1.0e-2, "still sounding: {left} {right}");
+    }
+
+    #[test]
+    fn editing_a_later_note_does_not_restart_the_sounding_ones() {
+        let render = |edit: bool| {
+            let mut project = demo();
+            let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+            handle.set_project(&project);
+            // Into the first lead note, which is held when the edit lands.
+            handle.play(120.0);
+            let mut out = vec![0.0; 2 * 2_048];
+            player.process(&mut out, 2);
+            if edit {
+                // The last lead note, bars away, an octave up.
+                edit_lead(&mut project, |notes| {
+                    notes.last_mut().expect("lead notes").pitch += 12;
+                });
+                handle.set_project(&project);
+            }
+            let mut after = vec![0.0; 2 * 4_800];
+            player.process(&mut after, 2);
+            after
+        };
+        assert_eq!(
+            render(true),
+            render(false),
+            "the edit is inaudible until the note it moved"
+        );
+    }
+
+    /// Edits the lead's first clip as the UI does: a new note list, so a new pointer.
+    fn edit_lead(project: &mut Project, edit: impl FnOnce(&mut Vec<justice_core::Note>)) {
+        let track = std::sync::Arc::make_mut(&mut project.tracks[0]);
+        let justice_core::Clip::Midi(clip) = &mut track.clips[0] else {
+            panic!("the lead's first clip is MIDI");
+        };
+        let mut notes = clip.notes.as_ref().clone();
+        edit(&mut notes);
+        clip.notes = std::sync::Arc::new(notes);
     }
 
     #[test]

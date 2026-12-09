@@ -138,8 +138,8 @@ The device chain is how instruments, effects and plugins are handled (ADR-0012).
 A bottom-dock tab (F7, as in FL Studio; it can also float), opened by double-clicking a MIDI clip in the arrangement. Opening it grows the dock to under half the window; the dock's top edge can be dragged to any height.
 
 - **Layout:** a keyboard column (C labelled, C4 = MIDI 60), the note grid (12 px rows, black-key rows darker, a line under each octave, bar/beat/step lines, the area after the clip's end shaded), a bar ruler counted from the clip's start, and a 64 px velocity lane with a stem per note.
-- **Notes** take the track colour, fainter when softer; selected notes are lighter with a text-colour outline. The playhead runs across the roll during playback.
-- **Editing:** click empty grid to draw a note of the last used length, keep the button down to set its length; drag a note to move the selection (it moves as a block and stops at the clip's edges and the MIDI range); drag a note's right end to resize (column-resize cursor over it); Shift-click to add to the selection; right-click to delete; Delete removes the selection, Ctrl+A selects every note; drag a stem in the velocity lane to set velocity. Moves and resizes snap to the visible grid, Alt for free. Each gesture is one undo step and is heard at once.
+- **Notes** take the track colour, fainter when softer; selected notes are lit close to the text colour with a text-colour outline. The selection box is an accent outline over a faint accent fill. The playhead runs across the roll during playback.
+- **Editing:** click empty grid to draw a note of the last used length, keep the button down to set its length; drag a note to move the selection (it moves as a block and stops at the clip's edges and the MIDI range); drag a note's right end to resize (column-resize cursor over it); Shift-click to add to the selection; Ctrl-drag on empty grid selects the notes in a box (Shift-drag adds them); right-click to delete; Delete removes the selection, Ctrl+A selects every note; drag a stem in the velocity lane to set velocity. Moves and resizes snap to the visible grid, Alt for free. Each gesture is one undo step and is heard at once.
 - **Hearing:** clicking the keyboard column plays that pitch on the track's instrument, sliding plays the next; a note sounds while it is drawn or moved (at its new pitch).
 - **View:** Scroll moves through pitches, Shift+Scroll through time, Ctrl+Scroll zooms at the pointer. A clip opens fitted to the width and centred on its notes.
 
@@ -200,10 +200,11 @@ A bottom-dock tab (F7, as in FL Studio; it can also float), opened by double-cli
 | Drag the bottom dock's top edge | Resize the dock |
 | Piano roll: click, drag, drag the end, right-click | Draw (and lengthen), move, resize, delete notes; Shift-click adds to the selection; Alt: no snapping |
 | Piano roll: Delete or Backspace, Ctrl+A | Delete the selected notes, select every note (only while the piano roll is in view) |
+| Piano roll: Ctrl-drag, Shift-drag on empty grid | Select the notes in a box, add them to the selection |
 | Piano roll: drag a velocity stem | Set the velocity of that note, or of the selection it belongs to |
-| M | Play the selected track from the computer keyboard, or stop (a "KEYS" chip in the top bar shows range and velocity) |
-| Keyboard on: A S D F G H J K L ; / W E T Y U O P | White keys from C / black keys |
-| Keyboard on: Z / X, C / V | Octave down / up, velocity down / up (steps of 20) |
+| Ctrl+M | Play the selected track from the computer keyboard, or stop (a "KEYS" chip in the top bar shows range and velocity) |
+| Keyboard on: \ Z X C V B N M , . / S D G H J L ; | White keys from C to E an octave up / the black keys between them (the key left of Z is `\` or `<` by layout) |
+| Keyboard on: - / =, [ / ] | Octave down / up, velocity down / up (steps of 20) |
 | Drag a floating panel's title / corner | Move / resize it |
 | Ctrl+Q | Quit |
 

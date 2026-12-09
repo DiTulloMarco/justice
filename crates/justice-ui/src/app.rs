@@ -117,7 +117,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("delete", DeleteNotes, Some(CONTEXT)),
         KeyBinding::new("backspace", DeleteNotes, Some(CONTEXT)),
         KeyBinding::new("ctrl-a", SelectAllNotes, Some(CONTEXT)),
-        KeyBinding::new("m", ToggleComputerKeyboard, Some(CONTEXT)),
+        KeyBinding::new("ctrl-m", ToggleComputerKeyboard, Some(CONTEXT)),
         KeyBinding::new("ctrl-=", ZoomIn, Some(CONTEXT)),
         KeyBinding::new("ctrl-+", ZoomIn, Some(CONTEXT)),
         KeyBinding::new("ctrl--", ZoomOut, Some(CONTEXT)),
@@ -356,24 +356,30 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     ),
     shortcut(
         "Piano Roll",
+        "Ctrl-drag",
+        "Select notes in a box (Shift-drag adds)",
+        None,
+    ),
+    shortcut(
+        "Piano Roll",
         "Click keyboard",
         "Hear a pitch; slide to hear others",
         None,
     ),
     shortcut(
         "Keyboard",
-        "M",
+        "Ctrl+M",
         "Play the selected track from the computer keyboard",
         Some(Command::ToggleComputerKeys),
     ),
     shortcut(
         "Keyboard",
-        "A W S E D F T G Y H U J K",
-        "Notes from C (white and black keys)",
+        "\\ Z X C V B N M , .",
+        "White keys from C; S D G H J L ; the black keys",
         None,
     ),
-    shortcut("Keyboard", "Z / X", "Octave down / up", None),
-    shortcut("Keyboard", "C / V", "Velocity down / up", None),
+    shortcut("Keyboard", "- / =", "Octave down / up", None),
+    shortcut("Keyboard", "[ / ]", "Velocity down / up", None),
     shortcut(
         "Piano Roll",
         "Alt+Drag",
@@ -1568,6 +1574,7 @@ impl Workspace {
             {
                 this.piano.base = None;
                 this.audition(None);
+                this.piano.marquee = None;
                 this.end_timeline_drag(drag, cx);
                 cx.notify();
             }

@@ -7,7 +7,8 @@
 //!
 //! Editing:
 //! - click empty grid: draw a note (last used length), keep the button down to set its length
-//! - drag a note: move it, and every selected note with it; Shift-click adds to the selection
+//! - drag a note: move it, and every selected note with it; Shift-click adds to the selection;
+//!   Ctrl-drag on empty grid selects the notes in a box, Shift-drag adds them
 //! - drag a note's right edge: resize (column-resize cursor over the edge)
 //! - right-click a note: delete it (the whole selection if it is selected); Delete removes the
 //!   selection; Ctrl+A selects every note
@@ -77,6 +78,35 @@ pub(crate) struct PianoRoll {
     pub center_pending: bool,
     /// The note sounding while the pointer holds a key, or a note being drawn or moved.
     pub audition: Option<(usize, u8)>,
+    /// The box being dragged to select notes, and the selection it adds to.
+    pub marquee: Option<Marquee>,
+    pub marquee_base: Arc<BTreeSet<NoteId>>,
+}
+
+/// A selection box, between two corners in ticks and pitches.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Marquee {
+    pub from: (f64, u8),
+    pub to: (f64, u8),
+}
+
+impl Marquee {
+    /// Ticks and pitches the box covers: (first tick, last tick, lowest pitch, highest pitch).
+    fn span(self) -> (f64, f64, u8, u8) {
+        (
+            self.from.0.min(self.to.0),
+            self.from.0.max(self.to.0),
+            self.from.1.min(self.to.1),
+            self.from.1.max(self.to.1),
+        )
+    }
+
+    /// Whether a note is touched by the box.
+    fn touches(self, note: &Note) -> bool {
+        let (start, end, low, high) = self.span();
+        let note_end = (note.start_tick + note.duration_ticks) as f64;
+        (low..=high).contains(&note.pitch) && (note.start_tick as f64) <= end && note_end > start
+    }
 }
 
 impl Default for PianoRoll {
@@ -91,6 +121,8 @@ impl Default for PianoRoll {
             base: None,
             center_pending: false,
             audition: None,
+            marquee: None,
+            marquee_base: Arc::default(),
         }
     }
 }
@@ -106,6 +138,8 @@ pub enum NoteDrag {
     Velocity,
     /// Playing the roll's keyboard: the held key sounds, sliding plays the next one.
     Audition,
+    /// Dragging a box over notes to select them.
+    Select,
 }
 
 /// The part of the piano roll under a point.
@@ -196,6 +230,7 @@ pub(crate) struct PianoProps {
     pub view: Timeline,
     pub scroll_y: f32,
     pub selection: Arc<BTreeSet<NoteId>>,
+    pub marquee: Option<Marquee>,
     pub bounds: BoundsCell,
 }
 
@@ -206,6 +241,7 @@ struct Scene {
     view: Timeline,
     scroll_y: f32,
     selection: Arc<BTreeSet<NoteId>>,
+    marquee: Option<Marquee>,
     ticks_per_beat: u64,
     ticks_per_bar: u64,
     theme: Theme,
@@ -239,6 +275,7 @@ impl Props for PianoProps {
             view: self.view,
             scroll_y: self.scroll_y,
             selection: self.selection.clone(),
+            marquee: self.marquee,
             ticks_per_beat: self.project.ticks_per_beat(),
             ticks_per_bar: self.project.ticks_per_bar(),
             theme: t.clone(),
@@ -414,7 +451,8 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                 tick += step;
             }
 
-            // Notes: the track colour, fainter for softer notes; the selection outlined.
+            // Notes: the track colour, fainter for softer notes; selected notes lit up near the
+            // text colour, so a selection reads at a glance.
             for note in scene.clip.notes.iter() {
                 if note.pitch < first_pitch || note.pitch > last_pitch {
                     continue;
@@ -437,7 +475,7 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                     ),
                     px(2.0),
                     if selected {
-                        widgets::mix_over(body, t.text, 0.3)
+                        widgets::mix_over(scene.color, t.text, 0.65)
                     } else {
                         body
                     },
@@ -447,6 +485,28 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                     } else {
                         widgets::mix_over(body, t.canvas, 0.35)
                     },
+                    gpui::BorderStyle::default(),
+                ));
+            }
+
+            if let Some(marquee) = scene.marquee {
+                let (start, end, low, high) = marquee.span();
+                let x0 = g.x_of(start);
+                let y0 = g.y_of(high);
+                let mut tint = t.accent;
+                tint.a = 0.12;
+                window.paint_quad(quad(
+                    rect(
+                        o,
+                        x0,
+                        y0,
+                        (g.x_of(end) - x0).max(1.0),
+                        g.y_of(low) + ROW_HEIGHT - y0,
+                    ),
+                    px(0.0),
+                    tint,
+                    px(1.0),
+                    t.accent,
                     gpui::BorderStyle::default(),
                 ));
             }
@@ -548,7 +608,7 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                 }
                 let selected = scene.selection.contains(&note.id);
                 let color = if selected {
-                    widgets::mix_over(scene.color, t.text, 0.3)
+                    widgets::mix_over(scene.color, t.text, 0.65)
                 } else {
                     scene.color
                 };
@@ -790,8 +850,28 @@ impl Workspace {
                         },
                         committed: false,
                     });
-                } else if event.modifiers.shift {
-                    // Shift on empty grid keeps the selection.
+                } else if event.modifiers.shift || event.modifiers.control {
+                    // Ctrl-drag selects the notes in a box; Shift-drag adds them to the
+                    // selection.
+                    self.piano.marquee_base = if event.modifiers.shift {
+                        Arc::clone(&self.piano.selection)
+                    } else {
+                        Arc::default()
+                    };
+                    self.piano.selection = Arc::clone(&self.piano.marquee_base);
+                    self.piano.marquee = Some(Marquee {
+                        from: (tick, pitch),
+                        to: (tick, pitch),
+                    });
+                    self.drag = Some(Drag::Notes {
+                        mode: NoteDrag::Select,
+                        anchor_tick: tick,
+                        anchor_pitch: pitch,
+                        grab_start: 0,
+                        grab_end: 0,
+                        label: "",
+                        committed: false,
+                    });
                 } else if tick < clip_length as f64 {
                     // Draw a note at the grid step under the pointer and keep resizing it
                     // while the button is down: the draw and its length are one undo step.
@@ -963,6 +1043,29 @@ impl Workspace {
         else {
             return;
         };
+        if mode == NoteDrag::Select {
+            if let (Some((bounds, g)), Some((_, clip)), Some(marquee)) =
+                (self.piano_geometry(), self.piano_clip(), self.piano.marquee)
+            {
+                let x = f32::from(position.x - bounds.origin.x);
+                let y = f32::from(position.y - bounds.origin.y);
+                let marquee = Marquee {
+                    to: (g.tick_at(x).max(0.0), g.pitch_at(y)),
+                    ..marquee
+                };
+                let mut selection = (*self.piano.marquee_base).clone();
+                selection.extend(
+                    clip.notes
+                        .iter()
+                        .filter(|note| marquee.touches(note))
+                        .map(|note| note.id),
+                );
+                self.piano.marquee = Some(marquee);
+                self.piano.selection = Arc::new(selection);
+                cx.notify();
+            }
+            return;
+        }
         if mode == NoteDrag::Audition {
             if let Some((bounds, g)) = self.piano_geometry() {
                 self.audition(Some(g.pitch_at(f32::from(position.y - bounds.origin.y))));
@@ -1014,7 +1117,7 @@ impl Workspace {
                 after
             }
             NoteDrag::Velocity => notes::set_velocity(&base, &selection, g.velocity_at(y)),
-            NoteDrag::Audition => return,
+            NoteDrag::Audition | NoteDrag::Select => return,
         };
         let coalesce = if committed {
             Coalesce::WithPrevious
@@ -1068,6 +1171,7 @@ impl Workspace {
             view: self.piano.view,
             scroll_y: self.piano.scroll_y,
             selection: self.piano.selection.clone(),
+            marquee: self.piano.marquee,
             bounds: self.piano.bounds.clone(),
         }
     }
@@ -1104,6 +1208,26 @@ mod tests {
         assert_eq!(g.area(100.0, 5.0), Area::Ruler);
         assert_eq!(g.area(100.0, 100.0), Area::Grid);
         assert_eq!(g.area(100.0, 390.0), Area::Velocity);
+    }
+
+    #[test]
+    fn a_box_selects_the_notes_it_touches_whichever_way_it_was_dragged() {
+        let note = |start, pitch| Note::new(NoteId::new(1), pitch, 100, start, 480);
+        let marquee = Marquee {
+            from: (1_000.0, 64),
+            to: (200.0, 60),
+        };
+        assert!(
+            marquee.touches(&note(0, 62)),
+            "overlaps the box's left edge"
+        );
+        assert!(
+            marquee.touches(&note(1_000, 60)),
+            "starts on its right edge"
+        );
+        assert!(!marquee.touches(&note(0, 59)), "below the box");
+        assert!(!marquee.touches(&note(1_001, 62)), "after the box");
+        assert!(!marquee.touches(&note(0, 65)), "above the box");
     }
 
     #[test]
