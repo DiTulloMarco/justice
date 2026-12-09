@@ -848,6 +848,31 @@ impl Workspace {
         self.piano.center_pending = false;
     }
 
+    /// Scrolls the piano roll so that the selected notes' pitches are in view.
+    fn reveal_selected_notes(&mut self) {
+        let (Some((_, g)), Some((_, clip))) = (self.piano_geometry(), self.piano_clip()) else {
+            return;
+        };
+        let pitches = clip
+            .notes
+            .iter()
+            .filter(|note| self.piano.selection.contains(&note.id))
+            .map(|note| note.pitch);
+        let (Some(low), Some(high)) = (pitches.clone().min(), pitches.max()) else {
+            return;
+        };
+        // Row tops in scroll space: pitch 127 is at 0.
+        let top = f32::from(MAX_PITCH - high) * ROW_HEIGHT;
+        let bottom = f32::from(MAX_PITCH - low + 1) * ROW_HEIGHT;
+        let margin = 2.0 * ROW_HEIGHT;
+        let visible = g.grid_height();
+        if top - margin < self.piano.scroll_y {
+            self.piano.scroll_y = (top - margin).max(0.0);
+        } else if bottom + margin > self.piano.scroll_y + visible {
+            self.piano.scroll_y = (bottom + margin - visible).min(g.max_scroll_y());
+        }
+    }
+
     /// Snaps a clip tick to the piano roll's grid, unless `free`.
     fn piano_snap(&self, tick: f64, free: bool) -> f64 {
         if free {
@@ -1009,9 +1034,11 @@ impl Workspace {
                     self.audition(Some(pitch));
                     self.piano.selection = Arc::new(BTreeSet::from([id]));
                     self.piano.base = Some(Arc::new(after));
+                    // Anchored as if the note's end were grabbed under the pointer: once it
+                    // moves, the end follows the pointer, whatever length the note began with.
                     self.drag = Some(Drag::Notes {
                         mode: NoteDrag::Resize,
-                        anchor_tick: tick,
+                        anchor_tick: grab_end as f64,
                         anchor_pitch: pitch,
                         grab_start: start,
                         grab_end,
@@ -1155,6 +1182,7 @@ impl Workspace {
             "Transpose Notes"
         };
         self.set_piano_notes(after, label, Coalesce::No, cx);
+        self.reveal_selected_notes();
         true
     }
 
@@ -1225,6 +1253,14 @@ impl Workspace {
             let mut selection = (*self.piano.selection).clone();
             selection.remove(&id);
             self.piano.selection = Arc::new(selection);
+        }
+        if let Drag::Notes {
+            label: "Draw Note", ..
+        } = drag
+        {
+            // A drawn note is selected only while its length is dragged: the next click on
+            // empty grid must draw again, not deselect it.
+            self.piano.selection = Arc::default();
         }
         self.piano.base = None;
         self.piano.base_length = None;

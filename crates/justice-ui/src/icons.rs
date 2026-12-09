@@ -25,6 +25,8 @@ pub enum Icon {
     Float,
     /// Cross: close.
     Close,
+    /// Plus: add.
+    Plus,
     /// Two arrows chasing each other: loop.
     Loop,
     /// Triangle: play.
@@ -47,6 +49,7 @@ impl Icon {
             Self::Dock => "icons/dock.svg",
             Self::Float => "icons/float.svg",
             Self::Close => "icons/close.svg",
+            Self::Plus => "icons/plus.svg",
             Self::Loop => "icons/loop.svg",
             Self::Play => "icons/play.svg",
             Self::Stop => "icons/stop.svg",
@@ -130,6 +133,7 @@ fn knob_arc_svg(path: &str) -> Option<String> {
 const ASSETS: &[(&str, &[u8])] = &[
     (KNOB_TRACK, include_bytes!("../assets/icons/knob-track.svg")),
     (PLAYHEAD, include_bytes!("../assets/icons/playhead.svg")),
+    ("icons/plus.svg", include_bytes!("../assets/icons/plus.svg")),
     (
         "icons/browser.svg",
         include_bytes!("../assets/icons/browser.svg"),

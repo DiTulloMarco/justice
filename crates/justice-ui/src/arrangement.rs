@@ -650,8 +650,12 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
         .text_color(t.text_muted)
         .cursor_pointer()
         .hover(|style| style.bg(t.elevated).text_color(t.text))
-        .child(div().text_size(px(15.0)).child("+"))
-        .child("Add track")
+        .child(crate::icons::icon(
+            crate::icons::Icon::Plus,
+            14.0,
+            t.text_muted,
+        ))
+        .child(div().child("Add track"))
         .child(
             div()
                 .ml_auto()
