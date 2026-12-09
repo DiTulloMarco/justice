@@ -148,7 +148,7 @@ The device chain is how instruments, effects and plugins are handled (ADR-0012).
 | Shift+Space | Continue from where playback stopped (Ableton) |
 | Home | Start marker to the beginning |
 | Ctrl+R | Arm / disarm recording (capture arrives with M5) |
-| Ctrl+L or the loop button | Loop the selection / stop looping; the loop is sample-accurate in the engine, and playback started after its end plays on |
+| Ctrl+L or the loop button | Loop the selection / stop looping; the loop is sample-accurate in the engine, and playback started after its end plays on. The selection is not saved with the project |
 | Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y | Undo / redo (a toast names the step) |
 | Ctrl+S | Save to the project folder (the built-in demo cannot be saved) |
 | Alt+F8 or Ctrl+Alt+B, F6, F9 | Toggle browser, devices, mixer |
@@ -169,6 +169,7 @@ The device chain is how instruments, effects and plugins are handled (ADR-0012).
 | Click ruler | Place the start marker (Alt: no snapping) |
 | Drag ruler | Move the start marker (time cursor) along the grid; during playback, playback follows it |
 | Double-click, then drag (ruler or lanes) | Select a time range, snapped to the grid (Alt: free); a looped selection is drawn in the accent colour |
+| Drag an edge of the selection (ruler or lanes) | Resize it; the pointer shows the column-resize cursor over an edge, and a loop follows the new range |
 | Double-click the ruler | Clear the selection (and stop looping) |
 | Click lane, header, strip; Up / Down | Select a track; the arrangement scrolls to keep it in view |
 | Double-click a track header, lane or mixer strip | Open that track's devices |

@@ -13,9 +13,10 @@ use crate::{
     widgets::{self, Align, paint_text},
 };
 use gpui::{
-    AnyElement, App, Bounds, Canvas, ClickEvent, ContentMask, Context, Div, Font, FontWeight,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba, ScrollWheelEvent,
-    SharedString, Window, canvas, div, fill, point, prelude::*, px, quad, size,
+    AnyElement, App, Bounds, Canvas, ClickEvent, ContentMask, Context, CursorStyle, Div, Font,
+    FontWeight, Hitbox, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Rgba, ScrollWheelEvent, SharedString, Window, canvas, div, fill, point, prelude::*, px,
+    quad, size,
 };
 use justice_core::{Clip, Project, TICKS_PER_QUARTER, Track, TrackKind};
 use std::{cell::Cell, ops::Range, rc::Rc, sync::Arc};
@@ -230,15 +231,47 @@ pub(crate) fn overlay(
     tick: f64,
     selection: Option<(f64, f64)>,
     looping: bool,
+    resizing: bool,
     bounds: &BoundsCell,
-) -> Canvas<()> {
+) -> Canvas<Vec<Hitbox>> {
     let cell = bounds.0.clone();
+    let prepaint_cell = bounds.0.clone();
     let color = t.record;
     // A plain selection is neutral; a looped one takes the accent, as Ableton's loop brace.
     let range = if looping { t.accent } else { t.text_muted };
     canvas(
-        |_, _, _| {},
-        move |_, (), window, _| {
+        // The selection's edges can be dragged: a thin hitbox over each shows the resize
+        // cursor. They do not block the timeline's own mouse handling underneath.
+        move |_, window, _| {
+            let (Some(bounds), Some((start, end))) = (prepaint_cell.get(), selection) else {
+                return Vec::new();
+            };
+            let width = f32::from(bounds.size.width);
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                [start, end]
+                    .into_iter()
+                    .map(|tick| timeline.tick_to_x(tick))
+                    .filter(|x| (0.0..=width).contains(x))
+                    .map(|x| {
+                        window.insert_hitbox(
+                            Bounds::new(
+                                point(bounds.origin.x + px(x - EDGE_GRAB), bounds.origin.y),
+                                size(px(2.0 * EDGE_GRAB), bounds.size.height),
+                            ),
+                            HitboxBehavior::Normal,
+                        )
+                    })
+                    .collect()
+            })
+        },
+        move |_, edges, window, _| {
+            for edge in &edges {
+                window.set_cursor_style(CursorStyle::ResizeColumn, edge);
+            }
+            if resizing {
+                // Keep the cursor while the pointer runs ahead of the edge.
+                window.set_window_cursor_style(CursorStyle::ResizeColumn);
+            }
             let Some(bounds) = cell.get() else { return };
             let width = f32::from(bounds.size.width);
             if let Some((start, end)) = selection {
@@ -270,6 +303,9 @@ pub(crate) fn overlay(
         },
     )
 }
+
+/// Half the width, in pixels, of the zone around a selection edge that grabs it.
+const EDGE_GRAB: f32 = 5.0;
 
 /// A time range: a band on the ruler, a light tint and edge lines over the lanes.
 fn paint_range(
@@ -407,6 +443,20 @@ impl Workspace {
             .map(|lane| lane as usize)
             .filter(|lane| *lane < self.project.tracks.len());
 
+        if event.click_count == 1
+            && let Some(anchor) = self.selection_edge_at(x)
+        {
+            // An edge of the selection: drag it, the other edge stays.
+            self.drag = Some(Drag::Select {
+                anchor,
+                lane: None,
+                moved: true,
+                resizing: true,
+            });
+            cx.notify();
+            return;
+        }
+
         if event.click_count >= 2 {
             // Double-click and drag: select a time range, which Ctrl+L loops. Without a drag,
             // a double-click on a track opens its devices.
@@ -414,6 +464,7 @@ impl Workspace {
                 anchor: self.tick_at(x, free),
                 lane,
                 moved: false,
+                resizing: false,
             });
             return;
         }
@@ -431,6 +482,23 @@ impl Workspace {
         }
     }
 
+    /// If `x` (timeline pixels) is on an edge of the selection, the opposite edge: the one
+    /// that stays while this one is dragged.
+    fn selection_edge_at(&self, x: f32) -> Option<f64> {
+        let (start, end) = self.selection?;
+        let near = |tick: f64| (self.timeline.tick_to_x(tick) - x).abs() <= EDGE_GRAB;
+        // Both edges in reach (a very short selection): take the nearer one.
+        match (near(start), near(end)) {
+            (true, true) => {
+                let to = |tick: f64| (self.timeline.tick_to_x(tick) - x).abs();
+                Some(if to(start) < to(end) { end } else { start })
+            }
+            (true, false) => Some(end),
+            (false, true) => Some(start),
+            (false, false) => None,
+        }
+    }
+
     /// Drags on the timeline: the time cursor along the ruler, or a selection's free end.
     pub(crate) fn drag_timeline(&mut self, event: &MouseMoveEvent, cx: &mut Context<'_, Self>) {
         let Some(bounds) = self.timeline_bounds.0.get() else {
@@ -442,12 +510,18 @@ impl Workspace {
             Some(Drag::Cursor) if (tick - self.transport.marker_tick).abs() > f64::EPSILON => {
                 self.locate(tick, cx);
             }
-            Some(Drag::Select { anchor, lane, .. }) => {
+            Some(Drag::Select {
+                anchor,
+                lane,
+                resizing,
+                ..
+            }) => {
                 let moved = (tick - anchor).abs() > f64::EPSILON;
                 self.drag = Some(Drag::Select {
                     anchor,
                     lane,
                     moved,
+                    resizing,
                 });
                 self.set_selection(moved.then(|| (anchor.min(tick), anchor.max(tick))));
                 cx.notify();

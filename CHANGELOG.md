@@ -19,7 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Workspace layout from `DESIGN.md`: transport bar, browser, track headers with a custom-painted timeline (grid, note previews, playhead), a dock with an Ableton-style device chain and a mixer, and a status bar.
 - Playback (Space / Shift+Space), start marker on the ruler, zoom, zoom-to-fit, scroll and middle-drag pan.
 - Live audio: a lock-free real-time engine on the default output device (CPAL; ALSA, PipeWire through ALSA). Playback is heard, the playhead follows the audio, and every edit, knobs included, is heard at once without cutting sounding notes. Output is sample-identical to `justice render`. Without a device, playback runs silently on the UI clock and says why.
-- Time selection and loop: double-click and drag on the timeline selects a range (snapped, Alt for free), Ctrl+L or the loop button loops it, sample-accurately; double-click the ruler to clear it.
+- Time selection and loop: double-click and drag on the timeline selects a range (snapped, Alt for free), Ctrl+L or the loop button loops it, sample-accurately; drag either edge to resize it (column-resize cursor over an edge); double-click the ruler to clear it. The selection is not saved with the project.
 - The time cursor (start marker) can be dragged along the ruler.
 - Double-clicking a track header, lane or mixer strip opens that track's devices.
 - `justice play [project] [--seconds N]` plays a project without the interface, printing position, peak, load and dropouts.

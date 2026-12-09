@@ -205,6 +205,12 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     ),
     shortcut(
         "Transport",
+        "Drag selection edge",
+        "Resize the selection",
+        None,
+    ),
+    shortcut(
+        "Transport",
         "Double-click ruler",
         "Clear the selection",
         None,
@@ -394,6 +400,8 @@ pub enum Drag {
         lane: Option<usize>,
         /// Whether the pointer has left the anchor.
         moved: bool,
+        /// Whether an existing selection's edge is being dragged (shows the resize cursor).
+        resizing: bool,
     },
     /// Moving a floating panel by its title bar.
     MovePanel {
@@ -1440,6 +1448,7 @@ impl Render for Workspace {
                             position,
                             self.selection,
                             self.looping,
+                            matches!(self.drag, Some(Drag::Select { resizing: true, .. })),
                             &self.timeline_bounds,
                         )
                         .absolute()
