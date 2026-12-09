@@ -3,6 +3,7 @@
 //! This crate is deliberately free of audio, UI and filesystem dependencies so it can be
 //! used by the engine, the project store and the interface without pulling in platform code.
 
+pub mod arrange;
 pub mod demo;
 pub mod edit;
 pub mod ids;

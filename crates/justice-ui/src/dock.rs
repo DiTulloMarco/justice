@@ -189,9 +189,7 @@ impl Workspace {
                                 .flex()
                                 .items_center()
                                 .gap(px(10.0))
-                                .children(
-                                    selected.map(|(index, track)| track_badge(t, index, track)),
-                                )
+                                .children(selected.map(|(_, track)| track_badge(t, track)))
                                 .child(self.panel_controls(active, t, cx)),
                         ),
                 )
@@ -550,14 +548,19 @@ fn frame_button(t: &Theme, id: SharedString, icon: Icon) -> Stateful<Div> {
         .child(icons::icon(icon, 12.0, t.text_muted))
 }
 
-fn track_badge(t: &Theme, index: usize, track: &Track) -> Div {
+fn track_badge(t: &Theme, track: &Track) -> Div {
     div()
         .flex()
         .items_center()
         .gap(px(6.0))
         .text_size(px(11.0))
         .text_color(t.text_muted)
-        .child(div().size(px(8.0)).rounded(px(2.0)).bg(t.clip_color(index)))
+        .child(
+            div()
+                .size(px(8.0))
+                .rounded(px(2.0))
+                .bg(t.track_color(track)),
+        )
         .child(SharedString::from(track.name.clone()))
 }
 
@@ -861,7 +864,7 @@ fn channel_strip(
                 .flex_none()
                 .h(px(3.0))
                 .w_full()
-                .bg(t.clip_color(index)),
+                .bg(t.track_color(track)),
         )
         .child(strip_name(
             t,

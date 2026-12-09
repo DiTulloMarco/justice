@@ -193,6 +193,19 @@ impl Theme {
         self.clips[index % self.clips.len()]
     }
 
+    /// A track's colour. It follows the track, not its row: adding or moving tracks leaves
+    /// every other track its colour.
+    #[must_use]
+    pub fn track_color(&self, track: &justice_core::Track) -> Rgba {
+        self.clip_color(color_slot(track))
+    }
+
+    /// Text drawn on a clip of a track.
+    #[must_use]
+    pub fn on_track(&self, track: &justice_core::Track) -> Rgba {
+        self.on_clip(color_slot(track))
+    }
+
     /// Text drawn on a clip of the given track.
     #[must_use]
     pub fn on_clip(&self, index: usize) -> Rgba {
@@ -491,6 +504,12 @@ pub const DOCK_HEIGHT: Pixels = px(220.0);
 pub const TRACK_HEADER_WIDTH: Pixels = px(200.0);
 /// Height of a single track lane.
 pub const TRACK_ROW_HEIGHT: Pixels = px(56.0);
+
+/// The palette slot of a track's colour: by id, so it never changes (the demo's first
+/// tracks, ids 1–3, take the first three colours).
+fn color_slot(track: &justice_core::Track) -> usize {
+    track.id.get().saturating_sub(1) as usize
+}
 
 #[cfg(test)]
 mod tests {
