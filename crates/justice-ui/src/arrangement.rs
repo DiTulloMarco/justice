@@ -18,8 +18,8 @@ use gpui::{
     Pixels, Rgba, ScrollWheelEvent, SharedString, Window, canvas, div, fill, point, prelude::*, px,
     quad, size,
 };
-use justice_core::{Clip, Project, TICKS_PER_QUARTER, Track, TrackKind};
-use std::{cell::Cell, ops::Range, rc::Rc, sync::Arc};
+use justice_core::{Clip, ClipId, Project, TICKS_PER_QUARTER, Track, TrackKind};
+use std::{cell::Cell, collections::BTreeSet, ops::Range, rc::Rc, sync::Arc};
 
 /// Props of the arrangement region. The playhead is not one of them: it moves on every frame
 /// during playback and is painted by [`playhead`] over the cached arrangement.
@@ -30,6 +30,7 @@ pub(crate) struct ArrangementProps {
     /// Vertical scroll of the track lanes, in pixels.
     pub track_scroll: f32,
     pub selected: Option<usize>,
+    pub selected_clips: Arc<BTreeSet<ClipId>>,
     /// Where the timeline canvas reports its bounds for hit-testing and the playhead.
     pub bounds: BoundsCell,
 }
@@ -78,6 +79,7 @@ impl ArrangementProps {
         let offset = rows.start as f32 * row - self.track_scroll;
         let project = &self.project;
         let (beat, bar) = (project.ticks_per_beat(), project.ticks_per_bar());
+        let rows_end = rows.end;
         div()
             .flex()
             .flex_col()
@@ -119,11 +121,13 @@ impl ArrangementProps {
                     .overflow_hidden()
                     .on_scroll_wheel(ws.listener(Workspace::on_track_scroll))
                     .child(
-                        div().flex().flex_col().flex_none().mt(px(offset)).children(
-                            project.tracks[rows.clone()]
-                                .iter()
-                                .zip(rows)
-                                .map(|(track, index)| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_none()
+                            .mt(px(offset))
+                            .children(project.tracks[rows.clone()].iter().zip(rows).map(
+                                |(track, index)| {
                                     track_header(
                                         t,
                                         index,
@@ -140,8 +144,11 @@ impl ArrangementProps {
                                             }
                                         },
                                     ))
-                                }),
-                        ),
+                                },
+                            ))
+                            .when(rows_end == project.tracks.len(), |column| {
+                                column.child(add_track_row(t, ws))
+                            }),
                     ),
             )
     }
@@ -152,11 +159,14 @@ impl ArrangementProps {
             timeline: self.timeline,
             track_scroll: self.track_scroll,
             selected: self.selected,
+            selected_clips: self.selected_clips.clone(),
             ticks_per_beat: self.project.ticks_per_beat(),
             ticks_per_bar: self.project.ticks_per_bar(),
             theme: t.clone(),
         };
         let bounds_cell = self.bounds.0.clone();
+        let scene = Rc::new(scene);
+        let hit_scene = Rc::clone(&scene);
 
         div()
             .id("timeline")
@@ -192,8 +202,16 @@ impl ArrangementProps {
             }))
             .child(
                 canvas(
-                    move |bounds, _, _| bounds_cell.set(Some(bounds)),
-                    move |bounds, (), window, cx| paint_timeline(&scene, bounds, window, cx),
+                    move |bounds, window, _| {
+                        bounds_cell.set(Some(bounds));
+                        clip_edge_hitboxes(&hit_scene, bounds, window)
+                    },
+                    move |bounds, edges, window, cx| {
+                        for edge in &edges {
+                            window.set_cursor_style(CursorStyle::ResizeColumn, edge);
+                        }
+                        paint_timeline(&scene, bounds, window, cx);
+                    },
                 )
                 .size_full(),
             )
@@ -206,9 +224,48 @@ struct Scene {
     timeline: Timeline,
     track_scroll: f32,
     selected: Option<usize>,
+    selected_clips: Arc<BTreeSet<ClipId>>,
     ticks_per_beat: u64,
     ticks_per_bar: u64,
     theme: Theme,
+}
+
+/// A thin hitbox over the right end of each visible clip: the pointer shows it can be resized.
+fn clip_edge_hitboxes(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window) -> Vec<Hitbox> {
+    let ruler = theme::STRIP_HEIGHT;
+    let row = theme::TRACK_ROW_HEIGHT;
+    let lanes = Bounds::from_corners(
+        point(bounds.origin.x, bounds.origin.y + ruler),
+        bounds.bottom_right(),
+    );
+    let rows = visible_rows(
+        scene.track_scroll,
+        f32::from(bounds.size.height - ruler),
+        scene.project.tracks.len(),
+    );
+    let grab = crate::clips::EDGE_GRAB;
+    window.with_content_mask(Some(ContentMask { bounds: lanes }), |window| {
+        let mut edges = Vec::new();
+        for (track, index) in scene.project.tracks[rows.clone()].iter().zip(rows) {
+            let top =
+                bounds.origin.y + ruler + px(index as f32 * f32::from(row) - scene.track_scroll);
+            for clip in &track.clips {
+                let x0 = scene.timeline.tick_to_x(clip.start_tick() as f64);
+                let x1 = scene.timeline.tick_to_x(clip.end_tick() as f64);
+                if x1 < 0.0 || x1 > f32::from(bounds.size.width) || x1 - x0 <= 3.0 * grab {
+                    continue;
+                }
+                edges.push(window.insert_hitbox(
+                    Bounds::new(
+                        point(bounds.origin.x + px(x1 - grab), top + px(4.0)),
+                        size(px(2.0 * grab), row - px(9.0)),
+                    ),
+                    HitboxBehavior::Normal,
+                ));
+            }
+        }
+        edges
+    })
 }
 
 /// Indices of the tracks whose rows intersect a lane area `height` pixels tall, scrolled by
@@ -495,7 +552,13 @@ impl Workspace {
             return;
         }
 
-        if let Some(lane) = lane {
+        if let Some(lane) = lane
+            && !self.press_clip(lane, x, event.modifiers.shift, cx)
+        {
+            // Empty lane: select the track, and clear the clips unless Shift adds to them.
+            if !event.modifiers.shift {
+                self.clips.selection = Arc::default();
+            }
             self.select_track(lane, cx);
         }
     }
@@ -550,8 +613,8 @@ impl Workspace {
         }
     }
 
-    /// Ends a timeline drag: a double-click that selected nothing opens the track's devices,
-    /// or on the ruler clears the selection.
+    /// Ends a timeline drag: a double-click that selected nothing opens the clip under it in
+    /// the piano roll or creates one on an empty lane, or on the ruler clears the selection.
     pub(crate) fn end_timeline_drag(&mut self, drag: Drag, cx: &mut Context<'_, Self>) {
         if let Drag::Select {
             lane,
@@ -566,11 +629,41 @@ impl Workspace {
                     self.select_track(lane, cx);
                     self.open_piano_roll(track, clip, cx);
                 }
-                (Some(lane), None) => self.open_track_devices(lane, cx),
+                (Some(lane), None) => {
+                    if let Drag::Select { anchor, .. } = drag {
+                        self.create_clip(lane, anchor, cx);
+                    }
+                }
                 (None, _) => self.set_selection(None),
             }
         }
     }
+}
+
+/// Below the last track: a quiet row that adds an instrument track (Ctrl+T).
+fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
+    div()
+        .id("add-track")
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(8.0))
+        .h(px(36.0))
+        .px(px(12.0))
+        .text_size(px(12.0))
+        .text_color(t.text_muted)
+        .cursor_pointer()
+        .hover(|style| style.bg(t.elevated).text_color(t.text))
+        .child(div().text_size(px(15.0)).child("+"))
+        .child("Add track")
+        .child(
+            div()
+                .ml_auto()
+                .text_size(px(10.0))
+                .text_color(t.text_disabled)
+                .child("Ctrl+T"),
+        )
+        .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.add_track(cx)))
 }
 
 fn track_header(
@@ -585,7 +678,7 @@ fn track_header(
         TrackKind::Audio => "Audio",
         TrackKind::Bus => "Bus",
     };
-    let color = t.clip_color(index);
+    let color = t.track_color(track);
     let dimmed = track.mute;
 
     div()
@@ -760,12 +853,12 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                     t,
                     &ui_font,
                     clip,
-                    index,
+                    track,
                     Bounds::from_corners(
                         point(origin.x + px(x0 + 1.0), top + px(4.0)),
                         point(origin.x + px(x1 - 1.0), top + row - px(5.0)),
                     ),
-                    scene.selected == Some(index),
+                    scene.selected_clips.contains(&clip.id()),
                 );
             }
         }
@@ -818,15 +911,15 @@ fn paint_clip(
     t: &Theme,
     font: &Font,
     clip: &Clip,
-    index: usize,
+    track: &Track,
     bounds: Bounds<Pixels>,
     selected: bool,
 ) {
     if bounds.size.width <= px(1.0) {
         return;
     }
-    let color = t.clip_color(index);
-    let ink = t.on_clip(index);
+    let color = t.track_color(track);
+    let ink = t.on_track(track);
     let title_height = px(15.0);
     let radius = px(4.0);
 

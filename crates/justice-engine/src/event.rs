@@ -67,6 +67,12 @@ pub fn build_events(project: &Project, total_frames: u64) -> Vec<ScheduledEvent>
             let clip_start = ticks_to_frames(clip.start_tick, project.sample_rate, project.tempo);
 
             for note in clip.notes.iter() {
+                // A clip plays what lies inside its length: shortening it hides the rest, and
+                // a note that crosses its end stops there.
+                if note.start_tick >= clip.length_ticks {
+                    continue;
+                }
+                let duration = note.duration_ticks.min(clip.length_ticks - note.start_tick);
                 let start = clip_start.saturating_add(ticks_to_frames(
                     note.start_tick,
                     project.sample_rate,
@@ -77,7 +83,7 @@ pub fn build_events(project: &Project, total_frames: u64) -> Vec<ScheduledEvent>
                 }
 
                 let end = start.saturating_add(ticks_to_frames(
-                    note.duration_ticks,
+                    duration,
                     project.sample_rate,
                     project.tempo,
                 ));
@@ -161,5 +167,42 @@ mod tests {
         );
         let events = build_events(&project, 0);
         assert!(events.is_empty());
+    }
+
+    #[test]
+    fn a_clip_plays_only_what_lies_inside_its_length() {
+        let mut project = demo_project(
+            "Demo",
+            SampleRate::new(48_000).expect("sample rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        let track = std::sync::Arc::make_mut(&mut project.tracks[0]);
+        track.clips.truncate(1);
+        let justice_core::Clip::Midi(clip) = &mut track.clips[0] else {
+            panic!("the lead's clip is MIDI");
+        };
+        // Half a beat: the first note (0, a sixteenth long at most) stays, the rest go.
+        clip.length_ticks = 480;
+        let notes: Vec<_> = clip
+            .notes
+            .iter()
+            .filter(|note| note.start_tick < 480)
+            .collect();
+        let crossing = notes
+            .iter()
+            .any(|note| note.start_tick + note.duration_ticks > 480);
+        let expected = notes.len();
+        project.tracks.truncate(1);
+        let events = build_events(&project, 48_000 * 60);
+        let ons = events
+            .iter()
+            .filter(|event| matches!(event.kind, EventKind::NoteOn { .. }))
+            .count();
+        assert_eq!(ons, expected);
+        // At 120 BPM half a beat is 12 000 frames: nothing ends after the clip.
+        assert!(
+            events.iter().all(|event| event.frame <= 12_000),
+            "crossing: {crossing}"
+        );
     }
 }

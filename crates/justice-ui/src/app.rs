@@ -66,8 +66,16 @@ actions!(
         ToggleMixer,
         /// Show or hide the piano roll.
         TogglePianoRoll,
-        /// Delete the selected notes.
+        /// Delete the selected notes, or else the selected clips.
         DeleteNotes,
+        /// Duplicate the selection after itself.
+        Duplicate,
+        /// Add an instrument track.
+        AddTrack,
+        /// Delete the selected track.
+        DeleteTrack,
+        /// Clear the selection.
+        ClearSelection,
         /// Select every note of the edited clip.
         SelectAllNotes,
         /// Play the selected track from the computer keyboard, or stop.
@@ -117,6 +125,10 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("delete", DeleteNotes, Some(CONTEXT)),
         KeyBinding::new("backspace", DeleteNotes, Some(CONTEXT)),
         KeyBinding::new("ctrl-a", SelectAllNotes, Some(CONTEXT)),
+        KeyBinding::new("ctrl-d", Duplicate, Some(CONTEXT)),
+        KeyBinding::new("ctrl-t", AddTrack, Some(CONTEXT)),
+        KeyBinding::new("ctrl-delete", DeleteTrack, Some(CONTEXT)),
+        KeyBinding::new("escape", ClearSelection, Some(CONTEXT)),
         KeyBinding::new("ctrl-m", ToggleComputerKeyboard, Some(CONTEXT)),
         KeyBinding::new("ctrl-=", ZoomIn, Some(CONTEXT)),
         KeyBinding::new("ctrl-+", ZoomIn, Some(CONTEXT)),
@@ -331,6 +343,49 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         None,
     ),
     shortcut(
+        "Arrangement",
+        "Ctrl+T",
+        "Add an instrument track",
+        Some(Command::AddTrack),
+    ),
+    shortcut(
+        "Arrangement",
+        "Ctrl+Delete",
+        "Delete the selected track",
+        Some(Command::DeleteTrack),
+    ),
+    shortcut(
+        "Arrangement",
+        "Double-click empty lane",
+        "Create a one-bar clip and edit it",
+        None,
+    ),
+    shortcut(
+        "Arrangement",
+        "Drag a clip",
+        "Move it (Shift duplicates, Alt: no snapping)",
+        None,
+    ),
+    shortcut("Arrangement", "Drag a clip's end", "Resize it", None),
+    shortcut(
+        "Arrangement",
+        "Ctrl+D",
+        "Duplicate the selected clips (or notes) after themselves",
+        Some(Command::Duplicate),
+    ),
+    shortcut(
+        "Arrangement",
+        "Delete",
+        "Delete the selected clips",
+        Some(Command::DeleteClips),
+    ),
+    shortcut(
+        "Arrangement",
+        "Esc",
+        "Clear the selection",
+        Some(Command::ClearSelection),
+    ),
+    shortcut(
         "Piano Roll",
         "Right-click",
         "Delete a note (or the selection)",
@@ -475,6 +530,7 @@ impl Scope {
                 }
                 Param::Synth(..) => only(false, false, true),
             },
+            Edit::SetTracks { .. } => Self::ALL,
             // The arrangement previews the clip's notes.
             Edit::SetNotes { .. } => Self {
                 arrangement: true,
@@ -565,6 +621,19 @@ pub enum Drag {
         start_mouse: Point<Pixels>,
         /// Panel size at the start.
         start_size: gpui::Size<Pixels>,
+    },
+    /// Moving or resizing clips in the arrangement.
+    Clips {
+        mode: crate::clips::ClipDrag,
+        /// Tick under the pointer at the start.
+        anchor_tick: f64,
+        /// Lane under the pointer at the start.
+        anchor_lane: usize,
+        /// The grabbed clip's start and end.
+        grab_start: u64,
+        grab_end: u64,
+        /// Whether an edit has been committed during this drag.
+        committed: bool,
     },
     /// Resizing the bottom dock by its top edge.
     ResizeDock {
@@ -823,6 +892,8 @@ pub struct Workspace {
     regions: Option<Regions>,
     /// The piano roll's clip, view and note selection.
     pub(crate) piano: crate::piano_roll::PianoRoll,
+    /// Clip selection and the state of a clip drag.
+    pub(crate) clips: crate::clips::ClipEdit,
     /// Height of the bottom dock, in pixels; its top edge can be dragged.
     pub(crate) dock_height: f32,
     /// Window height at the last render.
@@ -902,6 +973,7 @@ impl Workspace {
             handle: WorkspaceHandle::new(cx.weak_entity()),
             regions: None,
             piano: crate::piano_roll::PianoRoll::default(),
+            clips: crate::clips::ClipEdit::default(),
             dock_height: f32::from(theme::DOCK_HEIGHT),
             viewport_height: 0.0,
             keys: crate::computer_keys::ComputerKeys::default(),
@@ -1229,7 +1301,18 @@ impl Workspace {
             Command::OpenCommandPalette => self.open_palette(Mode::Commands, window, cx),
             Command::ShowShortcuts => self.open_palette(Mode::Shortcuts, window, cx),
             Command::AudioSettings => self.open_audio_settings(window, cx),
-            Command::DeleteNotes => self.delete_selected_notes(cx),
+            Command::DeleteNotes => {
+                if self.has_selected_notes() {
+                    self.delete_selected_notes(cx);
+                } else {
+                    self.delete_selected_clips(cx);
+                }
+            }
+            Command::DeleteClips => self.delete_selected_clips(cx),
+            Command::Duplicate => self.duplicate_selected_clips(cx),
+            Command::AddTrack => self.add_track(cx),
+            Command::DeleteTrack => self.delete_selected_track(cx),
+            Command::ClearSelection => self.clear_selection(cx),
             Command::SelectAllNotes => self.select_all_notes(cx),
             Command::ToggleComputerKeys => self.toggle_computer_keys(cx),
             Command::ToggleTimeFormat => {
@@ -1365,6 +1448,36 @@ impl Workspace {
             ),
             entry(
                 "Edit",
+                "Delete Clips".into(),
+                Command::DeleteClips,
+                !self.clips.selection.is_empty(),
+            ),
+            entry(
+                "Edit",
+                "Duplicate".into(),
+                Command::Duplicate,
+                !self.clips.selection.is_empty(),
+            ),
+            entry(
+                "Edit",
+                "Clear Selection".into(),
+                Command::ClearSelection,
+                true,
+            ),
+            entry(
+                "Track",
+                "Add Instrument Track".into(),
+                Command::AddTrack,
+                true,
+            ),
+            entry(
+                "Track",
+                "Delete Track".into(),
+                Command::DeleteTrack,
+                self.selected_track.is_some(),
+            ),
+            entry(
+                "Edit",
                 "Select All Notes".into(),
                 Command::SelectAllNotes,
                 self.piano_clip().is_some() && self.panels.is_visible(PanelId::PianoRoll),
@@ -1419,6 +1532,7 @@ impl Workspace {
         match drag {
             Drag::Cursor | Drag::Select { .. } => self.drag_timeline(event, cx),
             Drag::Notes { .. } => self.drag_piano(event, cx),
+            Drag::Clips { .. } => self.drag_clips(event, cx),
             Drag::ResizeDock {
                 start_y,
                 start_height,
@@ -1514,6 +1628,7 @@ impl Workspace {
             timeline: self.timeline,
             track_scroll: self.track_scroll,
             selected: self.selected_track,
+            selected_clips: self.clips.selection.clone(),
             bounds: self.timeline_bounds.clone(),
         }
     }
@@ -1584,6 +1699,7 @@ impl Workspace {
                 && let Some(drag) = this.drag.take()
             {
                 this.finish_piano_drag(&drag);
+                this.finish_clip_drag(&drag);
                 this.end_timeline_drag(drag, cx);
                 cx.notify();
             }
@@ -1739,6 +1855,10 @@ impl Render for Workspace {
                 Command::TogglePanel(PanelId::PianoRoll)
             )))
             .on_action(cx.listener(on_command!(DeleteNotes, Command::DeleteNotes)))
+            .on_action(cx.listener(on_command!(Duplicate, Command::Duplicate)))
+            .on_action(cx.listener(on_command!(AddTrack, Command::AddTrack)))
+            .on_action(cx.listener(on_command!(DeleteTrack, Command::DeleteTrack)))
+            .on_action(cx.listener(on_command!(ClearSelection, Command::ClearSelection)))
             .on_action(cx.listener(on_command!(SelectAllNotes, Command::SelectAllNotes)))
             .on_action(cx.listener(on_command!(
                 ToggleComputerKeyboard,

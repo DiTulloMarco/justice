@@ -5,7 +5,7 @@
 //! the undo and redo stacks, coalesces continuous gestures (a tempo drag is one undo step, not
 //! one per pixel) and tracks whether the project differs from its last save.
 
-use crate::{ClipId, Note, Param, Project, Tempo, TimeSignature, TrackId};
+use crate::{ClipId, Note, Param, Project, Tempo, TimeSignature, Track, TrackId};
 use std::sync::Arc;
 
 /// A single, invertible change to a project.
@@ -65,6 +65,16 @@ pub enum Edit {
         before: Arc<Vec<Note>>,
         /// Notes after the edit.
         after: Arc<Vec<Note>>,
+    },
+    /// Replaces the track list: adding, removing or reordering tracks, and adding, moving,
+    /// resizing or removing clips. Tracks are shared, so both lists cost a pointer per track.
+    SetTracks {
+        /// What the change was, for the undo menu ("Move Clip").
+        label: &'static str,
+        /// Tracks before the edit.
+        before: Vec<Arc<Track>>,
+        /// Tracks after the edit.
+        after: Vec<Arc<Track>>,
     },
 }
 
@@ -147,6 +157,11 @@ impl Edit {
                     .ok_or(EditError::MissingClip(clip))?
                     .notes = Arc::clone(pick(forward, before, after));
             }
+            Self::SetTracks {
+                ref before,
+                ref after,
+                ..
+            } => project.tracks.clone_from(pick(forward, before, after)),
         }
         Ok(())
     }
@@ -162,7 +177,7 @@ impl Edit {
             Self::SetTrackSolo { after: true, .. } => "Solo Track",
             Self::SetTrackSolo { after: false, .. } => "Unsolo Track",
             Self::SetParam { param, .. } => param.label(),
-            Self::SetNotes { label, .. } => label,
+            Self::SetNotes { label, .. } | Self::SetTracks { label, .. } => label,
         }
     }
 
@@ -203,6 +218,17 @@ impl Edit {
                 *after = Arc::clone(next);
                 true
             }
+            (
+                Self::SetTracks { label, after, .. },
+                Self::SetTracks {
+                    label: next_label,
+                    after: next,
+                    ..
+                },
+            ) if label == next_label => {
+                after.clone_from(next);
+                true
+            }
             _ => false,
         }
     }
@@ -217,6 +243,13 @@ impl Edit {
             }
             Self::SetParam { before, after, .. } => before == after,
             Self::SetNotes { before, after, .. } => Arc::ptr_eq(before, after) || before == after,
+            Self::SetTracks { before, after, .. } => {
+                before.len() == after.len()
+                    && before
+                        .iter()
+                        .zip(after)
+                        .all(|(a, b)| Arc::ptr_eq(a, b) || a == b)
+            }
         }
     }
 }
@@ -714,6 +747,56 @@ mod tests {
         assert_eq!(first_note_start(&project), start);
         history.redo(&mut project).expect("redo");
         assert_eq!(first_note_start(&project), start + 120);
+    }
+
+    #[test]
+    fn track_list_edits_undo_redo_and_coalesce() {
+        let mut project = Project::new("t", SampleRate::default(), Tempo::default());
+        let mut history = History::default();
+        let before = project.tracks.clone();
+        let id = TrackId::new(project.alloc_id());
+        let mut added = before.clone();
+        added.push(Arc::new(Track::new(
+            id,
+            "Synth 1",
+            crate::TrackKind::Instrument,
+        )));
+        history
+            .commit(
+                &mut project,
+                Edit::SetTracks {
+                    label: "Add Track",
+                    before: before.clone(),
+                    after: added.clone(),
+                },
+                Coalesce::No,
+            )
+            .expect("commit");
+        assert_eq!(project.tracks.len(), 1);
+        // A drag commits on every move: one undo step.
+        let mut renamed = added.clone();
+        Arc::make_mut(&mut renamed[0]).name = "Bass".into();
+        for _ in 0..3 {
+            let before = project.tracks.clone();
+            history
+                .commit(
+                    &mut project,
+                    Edit::SetTracks {
+                        label: "Rename",
+                        before,
+                        after: renamed.clone(),
+                    },
+                    Coalesce::WithPrevious,
+                )
+                .expect("commit");
+        }
+        assert_eq!(project.tracks[0].name, "Bass");
+        history.undo(&mut project).expect("undo rename");
+        assert_eq!(project.tracks[0].name, "Synth 1");
+        history.undo(&mut project).expect("undo add");
+        assert!(project.tracks.is_empty());
+        history.redo(&mut project).expect("redo add");
+        assert_eq!(project.tracks.len(), 1);
     }
 
     #[test]

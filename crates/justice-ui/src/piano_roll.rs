@@ -283,7 +283,7 @@ impl Props for PianoProps {
         };
         let scene = Scene {
             clip,
-            color: t.clip_color(index),
+            color: t.track_color(&self.project.tracks[index]),
             view: self.view,
             scroll_y: self.scroll_y,
             selection: self.selection.clone(),

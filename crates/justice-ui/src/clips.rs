@@ -1,0 +1,363 @@
+//! Editing the arrangement: tracks and clips.
+//!
+//! - click a clip: select it (Shift adds or removes); drag it: move the selection in time and
+//!   across tracks, snapped to the grid (Alt for free); hold Shift while dragging to duplicate
+//! - drag a clip's right end: resize the selection
+//! - double-click an empty lane: a one-bar clip, opened in the piano roll
+//! - Ctrl+D duplicates the selection after itself, Delete removes it, Esc clears it
+//! - Ctrl+T adds an instrument track after the selected one; the palette deletes a track
+//!
+//! Every gesture is one undo step: an [`Edit::SetTracks`] built by `justice_core::arrange`
+//! from the tracks as they were when the gesture started.
+
+use crate::app::{Drag, Workspace};
+use gpui::{Context, MouseMoveEvent, Pixels};
+use justice_core::{Clip, ClipId, Coalesce, Edit, Instrument, MidiClip, Track, TrackId, arrange};
+use std::{collections::BTreeSet, sync::Arc};
+
+/// Pixels either side of a clip's right end that grab it for resizing.
+pub(crate) const EDGE_GRAB: f32 = 5.0;
+
+/// What a clip drag is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipDrag {
+    Move,
+    Resize,
+}
+
+/// Arrangement editing state kept by the workspace.
+#[derive(Default)]
+pub(crate) struct ClipEdit {
+    pub selection: Arc<BTreeSet<ClipId>>,
+    /// The tracks when the current gesture started; each pointer move recomputes from them.
+    pub base: Option<Vec<Arc<Track>>>,
+    /// Set once a drag duplicates (Shift): the selection then holds the copies.
+    pub copying: bool,
+    /// A Shift-click on a selected clip: deselect it on release, unless it was dragged.
+    pub deselect_on_release: Option<ClipId>,
+}
+
+impl Workspace {
+    /// Commits a new track list; false if nothing changed.
+    pub(crate) fn set_tracks(
+        &mut self,
+        after: Vec<Arc<Track>>,
+        label: &'static str,
+        coalesce: Coalesce,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        let before = &self.project.tracks;
+        if before.len() == after.len()
+            && before
+                .iter()
+                .zip(&after)
+                .all(|(a, b)| Arc::ptr_eq(a, b) || a == b)
+        {
+            return false;
+        }
+        let before = before.clone();
+        self.commit(
+            Edit::SetTracks {
+                label,
+                before,
+                after,
+            },
+            coalesce,
+            cx,
+        );
+        true
+    }
+
+    fn alloc_id(&mut self) -> u64 {
+        Arc::make_mut(&mut self.project).alloc_id()
+    }
+
+    /// The lane under a y in timeline pixels (below the ruler), clamped to the tracks.
+    pub(crate) fn lane_at(&self, y: Pixels) -> usize {
+        let row = f32::from(crate::theme::TRACK_ROW_HEIGHT);
+        let lane = ((f32::from(y - crate::theme::STRIP_HEIGHT) + self.track_scroll) / row)
+            .floor()
+            .max(0.0) as usize;
+        lane.min(self.project.tracks.len().saturating_sub(1))
+    }
+
+    /// Snaps a tick to the visible grid unless `free`.
+    fn snap_tick(&self, tick: f64, free: bool) -> f64 {
+        if free {
+            return tick.max(0.0);
+        }
+        let step = self.grid_step() as f64;
+        ((tick / step).round() * step).max(0.0)
+    }
+
+    fn grid_step(&self) -> u64 {
+        self.timeline
+            .grid_step(self.ticks_per_beat(), self.ticks_per_bar(), 12.0)
+            .max(1)
+    }
+
+    /// A press on a lane: on a clip, select it and start moving or resizing it. Returns false
+    /// when there is no clip under the pointer.
+    pub(crate) fn press_clip(
+        &mut self,
+        lane: usize,
+        x: f32,
+        shift: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        let tick = self.timeline.x_to_tick(x).max(0.0);
+        let Some(clip) = arrange::clip_at(&self.project.tracks, lane, tick as u64) else {
+            return false;
+        };
+        let (id, start, end) = (clip.id(), clip.start_tick(), clip.end_tick());
+        let mut selection = (*self.clips.selection).clone();
+        if shift {
+            if !selection.insert(id) {
+                self.clips.deselect_on_release = Some(id);
+            }
+        } else if !selection.contains(&id) {
+            selection = BTreeSet::from([id]);
+        }
+        self.clips.selection = Arc::new(selection);
+        let (x0, x1) = (
+            self.timeline.tick_to_x(start as f64),
+            self.timeline.tick_to_x(end as f64),
+        );
+        let resize = (x1 - x).abs() <= EDGE_GRAB && x1 - x0 > 3.0 * EDGE_GRAB;
+        self.clips.base = Some(self.project.tracks.clone());
+        self.clips.copying = false;
+        self.drag = Some(Drag::Clips {
+            mode: if resize {
+                ClipDrag::Resize
+            } else {
+                ClipDrag::Move
+            },
+            anchor_tick: tick,
+            anchor_lane: lane,
+            grab_start: start,
+            grab_end: end,
+            committed: false,
+        });
+        self.select_track(lane, cx);
+        cx.notify();
+        true
+    }
+
+    /// Drags clips: moves (Shift duplicates) or resizes the selection.
+    pub(crate) fn drag_clips(&mut self, event: &MouseMoveEvent, cx: &mut Context<'_, Self>) {
+        let Some(Drag::Clips {
+            mode,
+            anchor_tick,
+            anchor_lane,
+            grab_start,
+            grab_end,
+            committed,
+        }) = self.drag
+        else {
+            return;
+        };
+        let (Some(bounds), Some(mut base)) =
+            (self.timeline_bounds.0.get(), self.clips.base.clone())
+        else {
+            return;
+        };
+        let x = f32::from(event.position.x - bounds.origin.x);
+        let free = event.modifiers.alt;
+        let delta = self.timeline.x_to_tick(x).max(0.0) - anchor_tick;
+        let (after, label) = match mode {
+            ClipDrag::Move => {
+                let target = self.snap_tick(grab_start as f64 + delta, free);
+                let ticks = target as i64 - grab_start as i64;
+                let lanes =
+                    self.lane_at(event.position.y - bounds.origin.y) as i32 - anchor_lane as i32;
+                if event.modifiers.shift && !self.clips.copying && (ticks != 0 || lanes != 0) {
+                    // Duplicate: copies over the originals become what moves.
+                    let selection = Arc::clone(&self.clips.selection);
+                    let mut next = self.project.next_id;
+                    let (copied, pairs) = arrange::copy_in_place(&base, &selection, || {
+                        next += 1;
+                        next - 1
+                    });
+                    Arc::make_mut(&mut self.project).next_id = next;
+                    base = copied;
+                    self.clips.base = Some(base.clone());
+                    self.clips.selection = Arc::new(pairs.iter().map(|(_, copy)| *copy).collect());
+                    self.clips.copying = true;
+                }
+                let label = if self.clips.copying {
+                    "Duplicate Clips"
+                } else {
+                    "Move Clips"
+                };
+                (
+                    arrange::move_clips(&base, &self.clips.selection, ticks, lanes),
+                    label,
+                )
+            }
+            ClipDrag::Resize => {
+                let target = self.snap_tick(grab_end as f64 + delta, free);
+                let ticks = target as i64 - grab_end as i64;
+                let min = if free { 1 } else { self.grid_step() };
+                (
+                    arrange::resize_clips(&base, &self.clips.selection, ticks, min),
+                    "Resize Clips",
+                )
+            }
+        };
+        let coalesce = if committed {
+            Coalesce::WithPrevious
+        } else {
+            Coalesce::No
+        };
+        if self.set_tracks(after, label, coalesce, cx) {
+            self.drag = Some(Drag::Clips {
+                mode,
+                anchor_tick,
+                anchor_lane,
+                grab_start,
+                grab_end,
+                committed: true,
+            });
+        }
+    }
+
+    /// Ends a clip drag on mouse up.
+    pub(crate) fn finish_clip_drag(&mut self, drag: &Drag) {
+        let deselect = self.clips.deselect_on_release.take();
+        if let (
+            Some(id),
+            Drag::Clips {
+                committed: false, ..
+            },
+        ) = (deselect, drag)
+        {
+            let mut selection = (*self.clips.selection).clone();
+            selection.remove(&id);
+            self.clips.selection = Arc::new(selection);
+        }
+        self.clips.base = None;
+        self.clips.copying = false;
+    }
+
+    /// A one-bar MIDI clip on a lane at the bar under `tick`, opened in the piano roll.
+    pub(crate) fn create_clip(&mut self, lane: usize, tick: f64, cx: &mut Context<'_, Self>) {
+        let Some(track) = self.project.tracks.get(lane).cloned() else {
+            return;
+        };
+        if track.instrument.is_none() {
+            return;
+        }
+        let bar = self.ticks_per_bar().max(1);
+        let mut start = (tick.max(0.0) as u64 / bar) * bar;
+        // Not over the clip before it, nor past the one after.
+        for clip in &track.clips {
+            if (clip.start_tick()..clip.end_tick()).contains(&start) {
+                start = clip.end_tick();
+            }
+        }
+        let next = track
+            .clips
+            .iter()
+            .map(Clip::start_tick)
+            .filter(|&clip_start| clip_start > start)
+            .min();
+        let length = next.map_or(bar, |next| (next - start).min(bar));
+        if length == 0 {
+            return;
+        }
+        let id = ClipId::new(self.alloc_id());
+        let clip = Clip::Midi(MidiClip {
+            id,
+            name: track.name.clone(),
+            start_tick: start,
+            length_ticks: length,
+            notes: Arc::default(),
+        });
+        let after = arrange::add_clip(&self.project.tracks, lane, clip);
+        if self.set_tracks(after, "Create Clip", Coalesce::No, cx) {
+            self.clips.selection = Arc::new(BTreeSet::from([id]));
+            self.select_track(lane, cx);
+            self.open_piano_roll(track.id, id, cx);
+        }
+    }
+
+    /// Deletes the selected clips.
+    pub(crate) fn delete_selected_clips(&mut self, cx: &mut Context<'_, Self>) {
+        if self.clips.selection.is_empty() {
+            return;
+        }
+        let after = arrange::remove_clips(&self.project.tracks, &self.clips.selection);
+        let count = self.clips.selection.len();
+        if self.set_tracks(
+            after,
+            if count == 1 {
+                "Delete Clip"
+            } else {
+                "Delete Clips"
+            },
+            Coalesce::No,
+            cx,
+        ) {
+            self.clips.selection = Arc::default();
+        }
+    }
+
+    /// Duplicates the selected clips after themselves (Ctrl+D); the copies are selected.
+    pub(crate) fn duplicate_selected_clips(&mut self, cx: &mut Context<'_, Self>) {
+        if self.clips.selection.is_empty() {
+            return;
+        }
+        let mut next = self.project.next_id;
+        let (after, copies) =
+            arrange::duplicate_after(&self.project.tracks, &self.clips.selection, || {
+                next += 1;
+                next - 1
+            });
+        Arc::make_mut(&mut self.project).next_id = next;
+        if self.set_tracks(after, "Duplicate Clips", Coalesce::No, cx) {
+            self.clips.selection = Arc::new(copies);
+        }
+    }
+
+    /// Adds an instrument track after the selected one (Ctrl+T), selected and ready to play.
+    pub(crate) fn add_track(&mut self, cx: &mut Context<'_, Self>) {
+        let index = self
+            .selected_track
+            .map_or(self.project.tracks.len(), |index| index + 1);
+        let number = (1..)
+            .find(|n| {
+                let name = format!("Synth {n}");
+                !self.project.tracks.iter().any(|track| track.name == name)
+            })
+            .unwrap_or(1);
+        let id = TrackId::new(self.alloc_id());
+        let track = Track::instrument(id, format!("Synth {number}"), Instrument::default());
+        let after = arrange::insert_track(&self.project.tracks, index, track);
+        if self.set_tracks(after, "Add Track", Coalesce::No, cx) {
+            self.select_track(index, cx);
+        }
+    }
+
+    /// Deletes the selected track.
+    pub(crate) fn delete_selected_track(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(track) = self
+            .selected_track
+            .and_then(|index| self.project.tracks.get(index))
+            .map(|track| track.id)
+        else {
+            return;
+        };
+        let after = arrange::remove_track(&self.project.tracks, track);
+        self.set_tracks(after, "Delete Track", Coalesce::No, cx);
+    }
+
+    /// Esc: clears the note selection if the piano roll has one, else the clip selection.
+    pub(crate) fn clear_selection(&mut self, cx: &mut Context<'_, Self>) {
+        if self.has_selected_notes() {
+            self.piano.selection = Arc::default();
+        } else {
+            self.clips.selection = Arc::default();
+        }
+        cx.notify();
+    }
+}

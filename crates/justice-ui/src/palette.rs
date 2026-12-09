@@ -98,6 +98,16 @@ pub enum Command {
     SelectAllNotes,
     /// Play the selected track from the computer keyboard, or stop.
     ToggleComputerKeys,
+    /// Add an instrument track after the selected one.
+    AddTrack,
+    /// Delete the selected track.
+    DeleteTrack,
+    /// Duplicate the selected notes, or else clips, after themselves.
+    Duplicate,
+    /// Delete the selected clips.
+    DeleteClips,
+    /// Clear the note or clip selection.
+    ClearSelection,
 }
 
 /// Which list the sheet shows.

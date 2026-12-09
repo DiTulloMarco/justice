@@ -195,8 +195,14 @@ A bottom-dock tab (F7, as in FL Studio; it can also float), opened by double-cli
 | Drag an edge of the selection (ruler or lanes) | Resize it; the pointer shows the column-resize cursor over an edge, and a loop follows the new range |
 | Double-click the ruler | Clear the selection (and stop looping) |
 | Click lane, header, strip; Up / Down | Select a track; the arrangement scrolls to keep it in view |
-| Double-click a track header, lane or mixer strip | Open that track's devices |
+| Double-click a track header or mixer strip | Open that track's devices |
 | Double-click a MIDI clip | Open it in the piano roll |
+| Double-click an empty lane | Create a one-bar clip at that bar and open it in the piano roll |
+| Click a clip, Shift-click | Select it, add it to the selection (or remove it, if not dragged) |
+| Drag a clip, its right end | Move the selection in time and across tracks / resize it, on the grid (Alt: free); Shift while moving duplicates |
+| Ctrl+D, Delete, Esc | Duplicate the selected clips after themselves, delete them, clear the selection (notes first, when the piano roll has some selected) |
+| Ctrl+T, "Add track" under the headers | Add an instrument track (a Subtractive synth) after the selected one |
+| Ctrl+Delete | Delete the selected track |
 | F7 | Show or hide the piano roll |
 | Drag the bottom dock's top edge | Resize the dock |
 | Piano roll: click, drag, drag the end, right-click | Draw (and lengthen), move, resize, delete notes; Shift-click adds to the selection; Alt: no snapping |
@@ -232,6 +238,10 @@ Every interactive widget defines rest, hover (+8% `text` over the surface, or `c
 - **Follow `docs/gpui.md`.** It sets the frame budget (3 ms of UI-thread time at 3440 × 1440, measured at 144 Hz) and the rules that keep frames within it (ADR-0016).
 - **Every region is a cached view.** The top bar, clock, arrangement, browser, devices panel and mixer each re-render only when their props change. The workspace draws only the chrome and the playhead.
 - **High-frequency views are painted, not composed.** Timeline, piano roll, waveforms and meters use a `canvas` with quads, SVG sprites and text, with viewport culling. Repeated controls (knobs, faders) are one painted element each. Curves are SVG (static, or generated and quantised like the knob arc), never paths. Small fixed sets (track headers, strip frames, device cards) are `div`s.
+- **What is an SVG and what GPUI draws.** The rule is the shape, not the place:
+  - **SVG** (a file in `assets/icons/`, drawn with `svg()` as a mask in a theme colour) for every *fixed drawn shape* that is not a rectangle: icons and glyphs (toolbar, transport, panel frames, tabs, menus, device markers), and curves of a fixed form, such as the knob arc (generated and quantised, `controls.rs`). An SVG carries no colour, text or size that means anything: the theme colours it, the caller sizes it.
+  - **GPUI directly** (`div`s, or quads and text in a `canvas`) for everything made of rectangles, everything sized by content or by a value, and all text: surfaces, borders and hairlines, grids, rulers, clips, notes, piano keys, meters, faders and fader caps, selection boxes, the playhead, highlights; and every label or number in the theme's UI or monospace font.
+  - **Never:** text baked into an SVG; colours that matter inside an SVG; raster images for interface parts; an SVG stretched to a value (a meter, a fader, a clip); GPUI paths for curves.
 - **Painting and hit-testing share geometry.** `timeline::Timeline` maps ticks to pixels for both; the canvas records its bounds during prepaint for mouse handling.
 - **One key context per zone.** The workspace registers actions in the `Workspace` context and the palette in `CommandCenter`, whose bindings (Space, arrows, Enter, Esc) win while it is open; the timeline, piano roll and mixer get their own contexts and focus handles as they gain editing shortcuts, so keys never collide.
 - **View state is not project state.** Selection, zoom, scroll and playhead live in the view and are not undoable; project edits are commands (ADR-0011).

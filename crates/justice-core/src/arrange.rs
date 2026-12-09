@@ -1,0 +1,346 @@
+//! Arrangement editing as plain functions over a track list: the arrangement view builds an
+//! [`crate::Edit::SetTracks`] from their result. Each takes the tracks as they were when the
+//! gesture started, so a drag recomputes from the same base on every pointer move.
+
+use crate::{Clip, ClipId, MidiClip, NoteId, Track, TrackId};
+use std::{collections::BTreeSet, sync::Arc};
+
+/// The lane holding a clip, and the clip.
+#[must_use]
+pub fn find(tracks: &[Arc<Track>], id: ClipId) -> Option<(usize, &Clip)> {
+    tracks.iter().enumerate().find_map(|(lane, track)| {
+        track
+            .clips
+            .iter()
+            .find(|clip| clip.id() == id)
+            .map(|clip| (lane, clip))
+    })
+}
+
+/// The clip on a lane under a tick, the last drawn (topmost) first.
+#[must_use]
+pub fn clip_at(tracks: &[Arc<Track>], lane: usize, tick: u64) -> Option<&Clip> {
+    tracks
+        .get(lane)?
+        .clips
+        .iter()
+        .rev()
+        .find(|clip| (clip.start_tick()..clip.end_tick()).contains(&tick))
+}
+
+fn set_start(clip: &mut Clip, tick: u64) {
+    match clip {
+        Clip::Midi(clip) => clip.start_tick = tick,
+        Clip::Audio(clip) => clip.start_tick = tick,
+    }
+}
+
+fn set_length(clip: &mut Clip, ticks: u64) {
+    match clip {
+        Clip::Midi(clip) => clip.length_ticks = ticks,
+        Clip::Audio(clip) => clip.length_ticks = ticks,
+    }
+}
+
+fn sort(track: &mut Track) {
+    track
+        .clips
+        .sort_by_key(|clip| (clip.start_tick(), clip.id()));
+}
+
+/// A copy of a clip with a new id, and new ids for its notes: ids are unique in a project.
+#[must_use]
+pub fn copy_clip(clip: &Clip, mut alloc: impl FnMut() -> u64) -> Clip {
+    match clip {
+        Clip::Midi(midi) => {
+            let notes = midi
+                .notes
+                .iter()
+                .map(|note| crate::Note {
+                    id: NoteId::new(alloc()),
+                    ..note.clone()
+                })
+                .collect();
+            Clip::Midi(MidiClip {
+                id: ClipId::new(alloc()),
+                notes: Arc::new(notes),
+                ..midi.clone()
+            })
+        }
+        Clip::Audio(audio) => Clip::Audio(crate::AudioClip {
+            id: ClipId::new(alloc()),
+            ..audio.clone()
+        }),
+    }
+}
+
+/// Adds a clip to a lane.
+#[must_use]
+pub fn add_clip(base: &[Arc<Track>], lane: usize, clip: Clip) -> Vec<Arc<Track>> {
+    let mut tracks = base.to_vec();
+    if let Some(track) = tracks.get_mut(lane) {
+        let track = Arc::make_mut(track);
+        track.clips.push(clip);
+        sort(track);
+    }
+    tracks
+}
+
+/// Removes clips.
+#[must_use]
+pub fn remove_clips(base: &[Arc<Track>], selected: &BTreeSet<ClipId>) -> Vec<Arc<Track>> {
+    let mut tracks = base.to_vec();
+    for track in &mut tracks {
+        if track.clips.iter().any(|clip| selected.contains(&clip.id())) {
+            Arc::make_mut(track)
+                .clips
+                .retain(|clip| !selected.contains(&clip.id()));
+        }
+    }
+    tracks
+}
+
+/// Moves clips as a block by `ticks` and `lanes`, clamped so that none starts before zero or
+/// leaves the track list.
+#[must_use]
+pub fn move_clips(
+    base: &[Arc<Track>],
+    selected: &BTreeSet<ClipId>,
+    ticks: i64,
+    lanes: i32,
+) -> Vec<Arc<Track>> {
+    let moving: Vec<(usize, &Clip)> = base
+        .iter()
+        .enumerate()
+        .flat_map(|(lane, track)| track.clips.iter().map(move |clip| (lane, clip)))
+        .filter(|(_, clip)| selected.contains(&clip.id()))
+        .collect();
+    let Some(earliest) = moving.iter().map(|(_, clip)| clip.start_tick()).min() else {
+        return base.to_vec();
+    };
+    let ticks = ticks.max(-(earliest as i64));
+    let (top, bottom) = moving
+        .iter()
+        .fold((usize::MAX, 0), |(top, bottom), (lane, _)| {
+            (top.min(*lane), bottom.max(*lane))
+        });
+    let last = base.len().saturating_sub(1) as i64;
+    let lanes = i64::from(lanes).clamp(-(top as i64), last - bottom as i64);
+
+    let mut tracks = remove_clips(base, selected);
+    for (lane, clip) in moving {
+        let mut clip = clip.clone();
+        let start = (clip.start_tick() as i64 + ticks) as u64;
+        set_start(&mut clip, start);
+        let track = Arc::make_mut(&mut tracks[(lane as i64 + lanes) as usize]);
+        track.clips.push(clip);
+    }
+    for track in &mut tracks {
+        if track
+            .clips
+            .windows(2)
+            .any(|pair| (pair[0].start_tick(), pair[0].id()) > (pair[1].start_tick(), pair[1].id()))
+        {
+            sort(Arc::make_mut(track));
+        }
+    }
+    tracks
+}
+
+/// Changes the length of clips by `ticks`, each at least `min_length` long.
+#[must_use]
+pub fn resize_clips(
+    base: &[Arc<Track>],
+    selected: &BTreeSet<ClipId>,
+    ticks: i64,
+    min_length: u64,
+) -> Vec<Arc<Track>> {
+    let mut tracks = base.to_vec();
+    for track in &mut tracks {
+        if !track.clips.iter().any(|clip| selected.contains(&clip.id())) {
+            continue;
+        }
+        for clip in &mut Arc::make_mut(track).clips {
+            if selected.contains(&clip.id()) {
+                let length = (clip.length_ticks() as i64 + ticks).max(min_length as i64);
+                set_length(clip, length as u64);
+            }
+        }
+    }
+    tracks
+}
+
+/// Copies of clips, in place over their originals: the copies are what a duplicating drag
+/// then moves. Returns the tracks and each original with its copy's id.
+#[must_use]
+pub fn copy_in_place(
+    base: &[Arc<Track>],
+    selected: &BTreeSet<ClipId>,
+    mut alloc: impl FnMut() -> u64,
+) -> (Vec<Arc<Track>>, Vec<(ClipId, ClipId)>) {
+    let mut tracks = base.to_vec();
+    let mut pairs = Vec::new();
+    for track in &mut tracks {
+        let copies: Vec<Clip> = track
+            .clips
+            .iter()
+            .filter(|clip| selected.contains(&clip.id()))
+            .map(|clip| {
+                let copy = copy_clip(clip, &mut alloc);
+                pairs.push((clip.id(), copy.id()));
+                copy
+            })
+            .collect();
+        if !copies.is_empty() {
+            let track = Arc::make_mut(track);
+            track.clips.extend(copies);
+            sort(track);
+        }
+    }
+    (tracks, pairs)
+}
+
+/// Duplicates clips right after themselves (Ctrl+D): the copies, as a block, start where the
+/// block ends. Returns the tracks and the copies' ids.
+#[must_use]
+pub fn duplicate_after(
+    base: &[Arc<Track>],
+    selected: &BTreeSet<ClipId>,
+    alloc: impl FnMut() -> u64,
+) -> (Vec<Arc<Track>>, BTreeSet<ClipId>) {
+    let chosen = || {
+        base.iter()
+            .flat_map(|track| track.clips.iter())
+            .filter(|clip| selected.contains(&clip.id()))
+    };
+    let (Some(start), Some(end)) = (
+        chosen().map(Clip::start_tick).min(),
+        chosen().map(Clip::end_tick).max(),
+    ) else {
+        return (base.to_vec(), BTreeSet::new());
+    };
+    let (tracks, pairs) = copy_in_place(base, selected, alloc);
+    let copies: BTreeSet<ClipId> = pairs.iter().map(|(_, copy)| *copy).collect();
+    (
+        move_clips(&tracks, &copies, (end - start) as i64, 0),
+        copies,
+    )
+}
+
+/// Inserts a track at `index` (or at the end).
+#[must_use]
+pub fn insert_track(base: &[Arc<Track>], index: usize, track: Track) -> Vec<Arc<Track>> {
+    let mut tracks = base.to_vec();
+    tracks.insert(index.min(tracks.len()), Arc::new(track));
+    tracks
+}
+
+/// Removes a track.
+#[must_use]
+pub fn remove_track(base: &[Arc<Track>], id: TrackId) -> Vec<Arc<Track>> {
+    base.iter()
+        .filter(|track| track.id != id)
+        .cloned()
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Note, TrackKind};
+
+    fn clip(id: u64, start: u64, notes: &[u64]) -> Clip {
+        Clip::Midi(MidiClip {
+            id: ClipId::new(id),
+            name: format!("c{id}"),
+            start_tick: start,
+            length_ticks: 960,
+            notes: Arc::new(
+                notes
+                    .iter()
+                    .map(|&note| Note::new(NoteId::new(note), 60, 100, 0, 240))
+                    .collect(),
+            ),
+        })
+    }
+
+    fn tracks() -> Vec<Arc<Track>> {
+        let mut a = Track::new(TrackId::new(1), "a", TrackKind::Instrument);
+        a.clips = vec![clip(10, 0, &[11]), clip(20, 960, &[21])];
+        let mut b = Track::new(TrackId::new(2), "b", TrackKind::Instrument);
+        b.clips = vec![clip(30, 0, &[31])];
+        vec![Arc::new(a), Arc::new(b)]
+    }
+
+    fn ids(set: &[u64]) -> BTreeSet<ClipId> {
+        set.iter().map(|&id| ClipId::new(id)).collect()
+    }
+
+    fn starts(tracks: &[Arc<Track>]) -> Vec<Vec<(u64, u64)>> {
+        tracks
+            .iter()
+            .map(|track| {
+                track
+                    .clips
+                    .iter()
+                    .map(|clip| (clip.id().get(), clip.start_tick()))
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_block_moves_in_time_and_across_lanes_without_leaving_the_arrangement() {
+        let base = tracks();
+        let moved = move_clips(&base, &ids(&[10]), 480, 1);
+        assert_eq!(starts(&moved), [vec![(20, 960)], vec![(30, 0), (10, 480)]]);
+        // Before zero and past the last lane: the block stops at the edge.
+        let clamped = move_clips(&base, &ids(&[20]), -5_000, 3);
+        assert_eq!(starts(&clamped), [vec![(10, 0)], vec![(20, 0), (30, 0)]]);
+        let stuck = move_clips(&base, &ids(&[20, 30]), -5_000, 3);
+        assert_eq!(
+            starts(&stuck),
+            starts(&base),
+            "a block on both lanes cannot go down"
+        );
+        assert!(
+            Arc::ptr_eq(&base[0], &move_clips(&base, &ids(&[30]), 10, 0)[0]),
+            "untouched tracks are shared"
+        );
+    }
+
+    #[test]
+    fn duplicating_after_places_the_copies_where_the_block_ends_with_new_ids() {
+        let base = tracks();
+        let mut next = 100;
+        let (after, copies) = duplicate_after(&base, &ids(&[10, 20]), || {
+            next += 1;
+            next
+        });
+        assert_eq!(copies.len(), 2);
+        let lane: Vec<u64> = after[0].clips.iter().map(Clip::start_tick).collect();
+        assert_eq!(lane, [0, 960, 1_920, 2_880]);
+        let mut seen = BTreeSet::new();
+        for clip in after.iter().flat_map(|track| track.clips.iter()) {
+            assert!(seen.insert(clip.id().get()), "clip ids are unique");
+            for note in clip.notes().unwrap_or_default() {
+                assert!(seen.insert(note.id.get()), "note ids are unique");
+            }
+        }
+    }
+
+    #[test]
+    fn resizing_keeps_a_minimum_length_and_removing_leaves_the_rest() {
+        let base = tracks();
+        let shorter = resize_clips(&base, &ids(&[10]), -2_000, 240);
+        assert_eq!(shorter[0].clips[0].length_ticks(), 240);
+        let removed = remove_clips(&base, &ids(&[20, 30]));
+        assert_eq!(starts(&removed), [vec![(10, 0)], vec![]]);
+        let found = find(&base, ClipId::new(30)).map(|(lane, _)| lane);
+        assert_eq!(found, Some(1));
+        assert_eq!(
+            clip_at(&base, 0, 1_000).map(Clip::id),
+            Some(ClipId::new(20))
+        );
+    }
+}
