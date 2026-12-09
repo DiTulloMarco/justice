@@ -96,6 +96,8 @@ pub enum Command {
     DeleteNotes,
     /// Select every note in the piano roll.
     SelectAllNotes,
+    /// Play the selected track from the computer keyboard, or stop.
+    ToggleComputerKeys,
 }
 
 /// Which list the sheet shows.

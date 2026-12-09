@@ -33,6 +33,8 @@ const CLOCK_WIDTH: f32 = 136.0;
 /// Props of the top bar region.
 #[derive(Clone, PartialEq)]
 pub(crate) struct TopBarProps {
+    /// The computer keyboard's range and velocity while it plays notes ("C4 · 100").
+    pub keyboard: Option<SharedString>,
     pub playing: bool,
     pub record_armed: bool,
     /// Whether playback loops the selection.
@@ -61,7 +63,7 @@ impl Props for TopBarProps {
             .bg(t.panel)
             .border_b_1()
             .border_color(t.border)
-            .child(Self::left_section())
+            .child(self.left_section(t))
             .child(self.transport_section(t, ws))
             .child(self.panel_section(t, ws))
             .into_any_element()
@@ -71,8 +73,38 @@ impl Props for TopBarProps {
 impl TopBarProps {
     /// Balances the panel section so the transport stays centred. The project's name and
     /// unsaved state are in the window title; the command palette is Ctrl+P.
-    fn left_section() -> Div {
-        div().w(px(SIDE_WIDTH))
+    ///
+    /// While the computer keyboard plays notes, a chip says so, with its range and velocity.
+    fn left_section(&self, t: &Theme) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .w(px(SIDE_WIDTH))
+            .children(self.keyboard.clone().map(|label| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .h(px(22.0))
+                    .px(px(8.0))
+                    .rounded(px(4.0))
+                    .bg(widgets::mix_over(t.canvas, t.accent, 0.18))
+                    .border_1()
+                    .border_color(t.accent)
+                    .text_size(px(10.0))
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(t.accent)
+                            .child("KEYS"),
+                    )
+                    .child(
+                        div()
+                            .font_family(theme::mono_font())
+                            .text_color(t.text)
+                            .child(label),
+                    )
+            }))
     }
 
     fn transport_section(&self, t: &Theme, ws: &WorkspaceHandle) -> Div {

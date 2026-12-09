@@ -70,6 +70,8 @@ actions!(
         DeleteNotes,
         /// Select every note of the edited clip.
         SelectAllNotes,
+        /// Play the selected track from the computer keyboard, or stop.
+        ToggleComputerKeyboard,
         /// Zoom the arrangement in.
         ZoomIn,
         /// Zoom the arrangement out.
@@ -115,6 +117,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("delete", DeleteNotes, Some(CONTEXT)),
         KeyBinding::new("backspace", DeleteNotes, Some(CONTEXT)),
         KeyBinding::new("ctrl-a", SelectAllNotes, Some(CONTEXT)),
+        KeyBinding::new("m", ToggleComputerKeyboard, Some(CONTEXT)),
         KeyBinding::new("ctrl-=", ZoomIn, Some(CONTEXT)),
         KeyBinding::new("ctrl-+", ZoomIn, Some(CONTEXT)),
         KeyBinding::new("ctrl--", ZoomOut, Some(CONTEXT)),
@@ -351,6 +354,26 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Set velocity (velocity lane)",
         None,
     ),
+    shortcut(
+        "Piano Roll",
+        "Click keyboard",
+        "Hear a pitch; slide to hear others",
+        None,
+    ),
+    shortcut(
+        "Keyboard",
+        "M",
+        "Play the selected track from the computer keyboard",
+        Some(Command::ToggleComputerKeys),
+    ),
+    shortcut(
+        "Keyboard",
+        "A W S E D F T G Y H U J K",
+        "Notes from C (white and black keys)",
+        None,
+    ),
+    shortcut("Keyboard", "Z / X", "Octave down / up", None),
+    shortcut("Keyboard", "C / V", "Velocity down / up", None),
     shortcut(
         "Piano Roll",
         "Alt+Drag",
@@ -792,6 +815,8 @@ pub struct Workspace {
     pub(crate) dock_height: f32,
     /// Window height at the last render.
     pub(crate) viewport_height: f32,
+    /// The computer keyboard as a MIDI keyboard.
+    pub(crate) keys: crate::computer_keys::ComputerKeys,
 }
 
 impl Workspace {
@@ -867,6 +892,7 @@ impl Workspace {
             piano: crate::piano_roll::PianoRoll::default(),
             dock_height: f32::from(theme::DOCK_HEIGHT),
             viewport_height: 0.0,
+            keys: crate::computer_keys::ComputerKeys::default(),
         };
         if let Some(error) = audio_error {
             workspace.notify_device(error, cx);
@@ -1193,6 +1219,7 @@ impl Workspace {
             Command::AudioSettings => self.open_audio_settings(window, cx),
             Command::DeleteNotes => self.delete_selected_notes(cx),
             Command::SelectAllNotes => self.select_all_notes(cx),
+            Command::ToggleComputerKeys => self.toggle_computer_keys(cx),
             Command::ToggleTimeFormat => {
                 self.time_format = match self.time_format {
                     TimeFormat::Bars => TimeFormat::Clock,
@@ -1306,6 +1333,16 @@ impl Workspace {
                 "Settings",
                 "Audio Settings".into(),
                 Command::AudioSettings,
+                true,
+            ),
+            entry(
+                "Transport",
+                if self.keys.enabled {
+                    "Stop Computer Keyboard".into()
+                } else {
+                    "Play from Computer Keyboard".into()
+                },
+                Command::ToggleComputerKeys,
                 true,
             ),
             entry(
@@ -1429,6 +1466,15 @@ impl Workspace {
     fn top_bar_props(&self, clock: Entity<Region<ClockProps>>) -> TopBarProps {
         let signature = self.project.time_signature;
         TopBarProps {
+            keyboard: self.keys.enabled.then(|| {
+                format!(
+                    "{}–{} · {}",
+                    crate::computer_keys::pitch_name(self.keys.base),
+                    crate::computer_keys::pitch_name(self.keys.base.saturating_add(16).min(127)),
+                    self.keys.velocity
+                )
+                .into()
+            }),
             playing: self.transport.is_playing(),
             looping: self.looping,
             record_armed: self.record_armed,
@@ -1521,6 +1567,7 @@ impl Workspace {
                 && let Some(drag) = this.drag.take()
             {
                 this.piano.base = None;
+                this.audition(None);
                 this.end_timeline_drag(drag, cx);
                 cx.notify();
             }
@@ -1677,6 +1724,12 @@ impl Render for Workspace {
             )))
             .on_action(cx.listener(on_command!(DeleteNotes, Command::DeleteNotes)))
             .on_action(cx.listener(on_command!(SelectAllNotes, Command::SelectAllNotes)))
+            .on_action(cx.listener(on_command!(
+                ToggleComputerKeyboard,
+                Command::ToggleComputerKeys
+            )))
+            .on_key_down(cx.listener(Self::on_key_down))
+            .on_key_up(cx.listener(Self::on_key_up))
             .on_action(cx.listener(on_command!(ZoomIn, Command::ZoomIn)))
             .on_action(cx.listener(on_command!(ZoomOut, Command::ZoomOut)))
             .on_action(cx.listener(on_command!(ZoomToFit, Command::ZoomToFit)))

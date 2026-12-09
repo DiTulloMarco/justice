@@ -223,6 +223,20 @@ enum Command {
     /// Loop between two frames, or stop looping.
     Loop(Option<(u64, u64)>),
     Swap(Box<State>),
+    /// A note played live (computer keyboard, piano roll keys): on with a velocity, off
+    /// with velocity 0.
+    Live {
+        track: usize,
+        pitch: u8,
+        velocity: u8,
+    },
+}
+
+/// Note ids for live notes, one per pitch, above any id a project allocates.
+const LIVE_NOTE_BASE: u64 = u64::MAX - 256;
+
+fn live_note_id(pitch: u8) -> NoteId {
+    NoteId::new(LIVE_NOTE_BASE + u64::from(pitch))
 }
 
 /// What the previous program looked like, to decide what the next one can reuse.
@@ -366,6 +380,24 @@ impl EngineHandle {
         self.send(Command::Play {
             from,
             seq: self.sent,
+        });
+    }
+
+    /// Starts a note on a track's instrument now, playing or not, as a keyboard would.
+    pub fn note_on(&mut self, track: usize, pitch: u8, velocity: u8) {
+        self.send(Command::Live {
+            track,
+            pitch: pitch.min(127),
+            velocity: velocity.clamp(1, 127),
+        });
+    }
+
+    /// Releases a note started with [`EngineHandle::note_on`].
+    pub fn note_off(&mut self, track: usize, pitch: u8) {
+        self.send(Command::Live {
+            track,
+            pitch: pitch.min(127),
+            velocity: 0,
         });
     }
 
@@ -563,6 +595,19 @@ impl LivePlayer {
                 }
                 Command::Swap(next) => self.swap(next),
                 Command::Loop(range) => self.loop_range = range,
+                Command::Live {
+                    track,
+                    pitch,
+                    velocity,
+                } => {
+                    if let Some(Some(synth)) = self.state.synths.get_mut(track) {
+                        if velocity == 0 {
+                            synth.note_off(live_note_id(pitch));
+                        } else {
+                            synth.note_on(live_note_id(pitch), pitch, velocity);
+                        }
+                    }
+                }
             }
         }
         self.telemetry
@@ -983,6 +1028,32 @@ mod tests {
         player.process(&mut later, 2);
         let [left, right] = handle.meters().take(PAD);
         assert!(left.max(right) > 1.0e-3, "{left} {right}");
+    }
+
+    #[test]
+    fn live_notes_sound_while_stopped_and_release_on_note_off() {
+        let project = demo();
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        let mut out = vec![0.0; 9_600];
+        player.process(&mut out, 2);
+        handle.meters().take(0);
+        handle.note_on(0, 60, 100);
+        player.process(&mut out, 2);
+        let [left, right] = handle.meters().take(0);
+        assert!(left.max(right) > 1.0e-2, "the lead sounds: {left} {right}");
+        assert!(
+            !handle.telemetry().is_playing(),
+            "without starting playback"
+        );
+        handle.note_off(0, 60);
+        // The lead's release is 220 ms to -60 dB: a second later it is silent.
+        let mut later = vec![0.0; 96_000];
+        player.process(&mut later, 2);
+        handle.meters().take(0);
+        player.process(&mut out, 2);
+        let [left, right] = handle.meters().take(0);
+        assert!(left.max(right) < 1.0e-4, "released: {left} {right}");
     }
 
     #[test]

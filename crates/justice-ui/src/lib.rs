@@ -5,6 +5,7 @@ mod arrangement;
 pub mod audio;
 mod audio_sheet;
 mod browser;
+mod computer_keys;
 mod controls;
 mod dock;
 pub mod format;
