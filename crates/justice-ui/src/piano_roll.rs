@@ -511,7 +511,7 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                         (x1 - x0 - 1.0).max(2.0),
                         ROW_HEIGHT - 2.0,
                     ),
-                    px(2.0),
+                    theme::RADIUS_SMALL,
                     if selected {
                         widgets::mix_over(scene.color, t.text, 0.65)
                     } else {
@@ -557,7 +557,7 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                         (g.x_of(end) - x0).max(1.0),
                         g.y_of(low) + ROW_HEIGHT - y0,
                     ),
-                    px(0.0),
+                    px(3.0),
                     tint,
                     px(1.0),
                     t.accent,
@@ -579,8 +579,8 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                         gpui::Corners {
                             top_left: px(0.0),
                             bottom_left: px(0.0),
-                            top_right: px(2.0),
-                            bottom_right: px(2.0),
+                            top_right: px(3.0),
+                            bottom_right: px(3.0),
                         },
                         widgets::neutral(t.canvas),
                         px(0.0),
@@ -690,13 +690,25 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                     scene.color
                 };
                 let h = Geometry::stem_height(note.velocity);
-                window.paint_quad(fill(rect(o, x, g.height - h, 2.0, h), color));
+                // A rounded stem with a round head, like a lollipop: its top is the velocity.
                 window.paint_quad(quad(
-                    rect(o, x - 2.0, g.height - h - 2.0, 6.0, 4.0),
+                    rect(o, x, g.height - h + 3.0, 2.0, h - 3.0),
                     px(1.0),
                     color,
                     px(0.0),
                     gpui::transparent_black(),
+                    gpui::BorderStyle::default(),
+                ));
+                window.paint_quad(quad(
+                    rect(o, x - 3.0, g.height - h - 3.0, 8.0, 8.0),
+                    px(4.0),
+                    if selected {
+                        color
+                    } else {
+                        widgets::mix_over(t.panel, color, 0.35)
+                    },
+                    px(1.5),
+                    color,
                     gpui::BorderStyle::default(),
                 ));
             }
@@ -716,7 +728,7 @@ pub(crate) fn overlay(
     let color = t.record;
     canvas(
         |_, _, _| {},
-        move |_, (), window, _| {
+        move |_, (), window, cx| {
             let (Some(bounds), Some(start)) = (cell.get(), clip_start) else {
                 return;
             };
@@ -724,13 +736,14 @@ pub(crate) fn overlay(
             if x < KEYS_WIDTH || x > f32::from(bounds.size.width) {
                 return;
             }
-            window.paint_quad(fill(
-                Bounds::new(
-                    point(bounds.origin.x + px(x.floor()), bounds.origin.y),
-                    size(px(1.0), bounds.size.height),
-                ),
+            widgets::paint_playhead(
+                window,
+                cx,
+                bounds.origin.x + px(x.floor()),
+                bounds.origin.y + px(3.0),
+                bounds.size.height - px(3.0),
                 color,
-            ));
+            );
         },
     )
 }

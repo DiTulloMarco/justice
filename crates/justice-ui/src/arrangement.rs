@@ -321,7 +321,7 @@ pub(crate) fn overlay(
                     .collect()
             })
         },
-        move |_, edges, window, _| {
+        move |_, edges, window, cx| {
             for edge in &edges {
                 window.set_cursor_style(CursorStyle::ResizeColumn, edge);
             }
@@ -344,18 +344,14 @@ pub(crate) fn overlay(
             }
             let x = bounds.origin.x + px(x.floor());
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                window.paint_quad(fill(
-                    Bounds::new(point(x, bounds.origin.y), size(px(1.0), bounds.size.height)),
+                widgets::paint_playhead(
+                    window,
+                    cx,
+                    x,
+                    bounds.origin.y + px(3.0),
+                    bounds.size.height - px(3.0),
                     color,
-                ));
-                window.paint_quad(quad(
-                    Bounds::new(point(x - px(4.0), bounds.origin.y), size(px(9.0), px(6.0))),
-                    px(1.0),
-                    color,
-                    px(0.0),
-                    gpui::transparent_black(),
-                    gpui::BorderStyle::default(),
-                ));
+                );
             });
         },
     )
@@ -921,7 +917,7 @@ fn paint_clip(
     let color = t.track_color(track);
     let ink = t.on_track(track);
     let title_height = px(15.0);
-    let radius = px(4.0);
+    let radius = theme::RADIUS;
 
     // Body: the clip colour deepened towards the canvas, so notes in full colour stand out.
     window.paint_quad(quad(

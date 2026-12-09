@@ -488,8 +488,11 @@ pub fn mono_font() -> SharedString {
 pub const GAP: Pixels = px(8.0);
 /// Standard panel padding.
 pub const PADDING: Pixels = px(10.0);
-/// Corner radius for controls and clips (`DESIGN.md`: 2–4 px).
-pub const RADIUS: Pixels = px(3.0);
+/// Corner radii (`DESIGN.md` §1): small for chips, meters and notes, standard for buttons,
+/// controls and clips, large for cards, strips and floating layers.
+pub const RADIUS_SMALL: Pixels = px(4.0);
+pub const RADIUS: Pixels = px(6.0);
+pub const RADIUS_LARGE: Pixels = px(9.0);
 /// Height of the top transport bar.
 pub const TOP_BAR_HEIGHT: Pixels = px(44.0);
 /// Height of the status bar.

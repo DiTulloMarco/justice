@@ -64,6 +64,12 @@ pub fn icon(icon: Icon, size_px: f32, color: Rgba) -> impl IntoElement {
         .text_color(color)
 }
 
+/// The playhead's head: a rounded pointer over the ruler, tinted with the record colour.
+pub const PLAYHEAD: &str = "icons/playhead.svg";
+
+/// Width and height of the playhead's head, in pixels (the SVG's own size).
+pub const PLAYHEAD_SIZE: (f32, f32) = (11.0, 13.0);
+
 /// The groove of a knob: a 270° ring, tinted and drawn under the value arc.
 pub const KNOB_TRACK: &str = "icons/knob-track.svg";
 
@@ -123,6 +129,7 @@ fn knob_arc_svg(path: &str) -> Option<String> {
 /// Every embedded asset, by path.
 const ASSETS: &[(&str, &[u8])] = &[
     (KNOB_TRACK, include_bytes!("../assets/icons/knob-track.svg")),
+    (PLAYHEAD, include_bytes!("../assets/icons/playhead.svg")),
     (
         "icons/browser.svg",
         include_bytes!("../assets/icons/browser.svg"),
