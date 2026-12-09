@@ -17,7 +17,7 @@ use crate::event::{EventKind, ScheduledEvent, build_events};
 use crate::render::INTERNAL_BLOCK_FRAMES;
 use crate::synth::Synth;
 use justice_core::{
-    Clip, Instrument, Project, SampleRate, SubtractiveSettings, TICKS_PER_QUARTER, TrackId,
+    Clip, Instrument, NoteId, Project, SampleRate, SubtractiveSettings, TICKS_PER_QUARTER, TrackId,
     TrackKind, ticks_to_frames,
 };
 use justice_dsp::limiter::SoftLimiter;
@@ -152,10 +152,64 @@ struct State {
     tracks: Vec<TrackProgram>,
     synths: Vec<Option<Box<Synth>>>,
     events: Vec<ScheduledEvent>,
+    /// Every note as one span, by start frame: what sounds at a given position.
+    spans: Vec<NoteSpan>,
     frames_per_tick: f64,
     master_gain: f32,
     limiter_enabled: bool,
     meters: Arc<TrackMeters>,
+}
+
+/// Which tracks [`LivePlayer::chase`] restarts notes on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Chase {
+    /// Every track: playback starts or jumps.
+    All,
+    /// Tracks whose notes a new program released, and new tracks.
+    Restarted,
+}
+
+/// A note from its note-on to its note-off, for chasing notes that started earlier.
+#[derive(Clone, Copy, Debug)]
+struct NoteSpan {
+    on: u64,
+    off: u64,
+    track_index: usize,
+    note_id: NoteId,
+    pitch: u8,
+    velocity: u8,
+}
+
+/// Pairs each note-on with its note-off. Runs on the UI thread with each new program.
+fn note_spans(events: &[ScheduledEvent]) -> Vec<NoteSpan> {
+    let mut open = std::collections::HashMap::new();
+    let mut spans = Vec::new();
+    for event in events {
+        match event.kind {
+            EventKind::NoteOn {
+                note_id,
+                pitch,
+                velocity,
+            } => {
+                open.insert((event.track_index, note_id), spans.len());
+                spans.push(NoteSpan {
+                    on: event.frame,
+                    off: u64::MAX,
+                    track_index: event.track_index,
+                    note_id,
+                    pitch,
+                    velocity,
+                });
+            }
+            EventKind::NoteOff { note_id, .. } => {
+                if let Some(index) = open.remove(&(event.track_index, note_id)) {
+                    spans[index].off = event.frame;
+                }
+            }
+        }
+    }
+    // Events are sorted by frame, so the spans are sorted by start already.
+    spans
 }
 
 enum Command {
@@ -214,6 +268,7 @@ impl EngineHandle {
             tracks: Vec::new(),
             synths: Vec::new(),
             events: Vec::new(),
+            spans: Vec::new(),
             frames_per_tick: 1.0,
             master_gain: 1.0,
             limiter_enabled: false,
@@ -384,6 +439,7 @@ impl EngineHandle {
         let mut timed = project.clone();
         timed.sample_rate = rate;
         let events = build_events(&timed, u64::MAX);
+        let spans = note_spans(&events);
 
         if summaries.len() != self.previous.len() {
             self.meters = Arc::new(TrackMeters::new(summaries.len()));
@@ -394,6 +450,7 @@ impl EngineHandle {
             tracks,
             synths,
             events,
+            spans,
             frames_per_tick,
             master_gain: db_to_linear(project.master.volume_db),
             limiter_enabled: project.master.limiter_enabled,
@@ -495,6 +552,7 @@ impl LivePlayer {
                 Command::Play { from, seq } => {
                     self.release_all();
                     self.seek(from);
+                    self.chase(from, Chase::All);
                     self.playing = true;
                     self.telemetry.applied.store(seq, Ordering::Release);
                 }
@@ -547,6 +605,11 @@ impl LivePlayer {
             .filter(|(start, end)| end > start);
         std::mem::swap(&mut self.state, &mut next);
         self.seek(position);
+        if self.playing {
+            // Tracks whose notes were released for the new schedule, and new tracks, pick up
+            // the notes that sound now.
+            self.chase(position, Chase::Restarted);
+        }
         // The old program is freed on the UI thread. If its ring is full the UI has stopped
         // draining it; leaking one program is better than freeing on the audio thread.
         if let Err(rtrb::PushError::Full(old)) = self.garbage.push(next) {
@@ -561,6 +624,37 @@ impl LivePlayer {
             .events
             .partition_point(|event| event.frame < position);
         self.telemetry.position.store(position, Ordering::Release);
+    }
+
+    /// Starts the notes that began before `position` and are still held there, as if
+    /// playback had run through them. Allocation-free: one pass over the spans that start
+    /// before `position`.
+    fn chase(&mut self, position: u64, which: Chase) {
+        let State {
+            spans,
+            synths,
+            tracks,
+            ..
+        } = &mut *self.state;
+        let started = spans.partition_point(|span| span.on < position);
+        for span in &spans[..started] {
+            if span.off <= position {
+                continue;
+            }
+            if which == Chase::Restarted
+                && !tracks.get(span.track_index).is_some_and(|track| {
+                    matches!(
+                        track.source,
+                        Source::Keep { release: true, .. } | Source::New
+                    )
+                })
+            {
+                continue;
+            }
+            if let Some(Some(synth)) = synths.get_mut(span.track_index) {
+                synth.note_on(span.note_id, span.pitch, span.velocity);
+            }
+        }
     }
 
     fn release_all(&mut self) {
@@ -593,6 +687,7 @@ impl LivePlayer {
             {
                 self.release_all();
                 self.seek(start);
+                self.chase(start, Chase::All);
             }
         }
 
@@ -840,6 +935,54 @@ mod tests {
         let mut out = vec![0.0; 9_600];
         player.process(&mut out, 2);
         assert!(handle.position_ticks() > 2.0 * bar);
+    }
+
+    /// Index of the demo's pad track, whose one long chord starts at tick 0.
+    const PAD: usize = 2;
+
+    #[test]
+    fn playing_from_inside_a_held_note_sounds_it() {
+        let project = demo();
+        assert_eq!(project.tracks[PAD].name, "Pad");
+        // The pad's attack is 600 ms: listen for half a second from each start.
+        let pad_peak = |from: f64| {
+            let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+            handle.set_project(&project);
+            handle.play(from);
+            let mut out = vec![0.0; 48_000];
+            player.process(&mut out, 2);
+            let [left, right] = handle.meters().take(PAD);
+            left.max(right)
+        };
+        let from_start = pad_peak(0.0);
+        let mid_note = pad_peak(project.ticks_per_bar() as f64);
+        assert!(from_start > 1.0e-2, "{from_start}");
+        assert!(
+            mid_note > 0.8 * from_start,
+            "the held chord is chased: {mid_note} vs {from_start}"
+        );
+    }
+
+    #[test]
+    fn an_edit_that_releases_notes_chases_them_back() {
+        let mut project = demo();
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        handle.play(0.0);
+        let mut out = vec![0.0; 48_000];
+        player.process(&mut out, 2);
+        // A tempo change releases every note and remaps the playhead.
+        project.tempo = Tempo::new(100.0).expect("tempo");
+        handle.set_project(&project);
+        player.process(&mut out, 2);
+        handle.meters().take(PAD);
+        // A second later the released chord has faded well down; a chased one is back.
+        let mut later = vec![0.0; 48_000];
+        player.process(&mut later, 2);
+        handle.meters().take(PAD);
+        player.process(&mut later, 2);
+        let [left, right] = handle.meters().take(PAD);
+        assert!(left.max(right) > 1.0e-3, "{left} {right}");
     }
 
     #[test]
