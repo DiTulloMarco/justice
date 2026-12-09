@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+use justice_audio::AudioSettings;
 use justice_core::{Project, SampleRate, Tempo, demo_project};
 use justice_engine::{render_offline, write_wav};
 use justice_project::ProjectStore;
@@ -50,7 +51,9 @@ enum Command {
         /// Project folder or `.jstc` document.
         project: PathBuf,
     },
-    /// Play a project through the default audio device, without the interface.
+    /// List the audio output devices and what each supports.
+    Devices,
+    /// Play a project through the audio device chosen in the settings, without the interface.
     Play {
         /// Project folder or `.jstc` document. Defaults to the demo arrangement.
         project: Option<PathBuf>,
@@ -89,6 +92,7 @@ fn main() -> Result<()> {
             tail,
         } => render_project(project, output, tail),
         Command::Info { project } => info_project(project),
+        Command::Devices => devices(),
         Command::Play { project, seconds } => play(project, seconds),
         Command::Ui { project } => ui(project),
     }
@@ -176,8 +180,12 @@ fn play(path: Option<PathBuf>, seconds: Option<f64>) -> Result<()> {
         }
         None => demo_project("Demo", SampleRate::default(), Tempo::new(120.0)?),
     };
-    let mut audio = justice_ui::audio::LiveAudio::start(project.sample_rate)
+    let started = justice_ui::audio::LiveAudio::start(&AudioSettings::load(), project.sample_rate)
         .context("could not start audio output")?;
+    if let Some(missing) = &started.missing {
+        println!("chosen device {missing} is missing; using the default");
+    }
+    let mut audio = started.audio;
     let config = audio.stream.config;
     println!(
         "playing {} on {} ({} Hz, {} frames, {:.1} ms)",
@@ -208,6 +216,37 @@ fn play(path: Option<PathBuf>, seconds: Option<f64>) -> Result<()> {
     }
     audio.engine.stop();
     std::thread::sleep(std::time::Duration::from_millis(300));
+    Ok(())
+}
+
+fn devices() -> Result<()> {
+    let settings = AudioSettings::load();
+    let devices = justice_ui::audio::devices().context("could not list audio devices")?;
+    if let Some(path) = AudioSettings::path() {
+        println!("settings: {}", path.display());
+    }
+    for device in devices {
+        let chosen = settings.device.as_deref() == Some(device.id.as_str());
+        let remembered = settings.for_device(&device.id);
+        let rates: Vec<String> = device
+            .sample_rates
+            .iter()
+            .map(|hz| format!("{}", f64::from(*hz) / 1_000.0))
+            .collect();
+        println!(
+            "{} {}{}\n    id: {}\n    rates (kHz): {}\n    buffer: {}, using {} frames",
+            if chosen { "*" } else { "-" },
+            device.name,
+            if device.is_default { " (default)" } else { "" },
+            device.id,
+            rates.join(", "),
+            device.buffer_range.map_or_else(
+                || "any".to_owned(),
+                |(min, max)| format!("{min}..{max} frames")
+            ),
+            remembered.buffer_frames,
+        );
+    }
     Ok(())
 }
 

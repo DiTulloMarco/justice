@@ -22,7 +22,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Time selection and loop: double-click and drag on the timeline selects a range (snapped, Alt for free), Ctrl+L or the loop button loops it, sample-accurately; drag either edge to resize it (column-resize cursor over an edge); double-click the ruler to clear it. The selection is not saved with the project.
 - The time cursor (start marker) can be dragged along the ruler.
 - Double-clicking a track header, lane or mixer strip opens that track's devices.
-- `justice play [project] [--seconds N]` plays a project without the interface, printing position, peak, load and dropouts.
+- Audio settings (Ctrl+, or the palette): output device, buffer size (64–2048 frames, latency shown) and sample rate, applied at once without stopping playback and remembered per device in `~/.config/justice/audio.json`. A missing chosen device falls back to the default with a notice; a device that goes away while playing moves playback to the default.
+- `justice devices` lists the output devices with their rates and buffer ranges.
+- Starting playback, looping or reopening the device in the middle of held notes sounds them, as if playback had run through them.
+- `justice play [project] [--seconds N]` plays a project through the chosen device without the interface, printing position, peak, load and dropouts.
 - The top bar's CPU meter shows the audio thread's load while an engine runs; dropouts are reported.
 - Stereo peak meters on every mixer strip and the master, after fader and pan, green to -12 dBFS, yellow to 0, red above, falling at 24 dB/s.
 - Undoable edits with gesture coalescing and a modified indicator; Ctrl+Z, Ctrl+Shift+Z, Ctrl+S.
