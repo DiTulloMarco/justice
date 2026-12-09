@@ -1,14 +1,15 @@
 //! The computer keyboard as a MIDI keyboard (M4), and auditioning notes from the piano roll.
 //!
-//! Toggled with M (as in Ableton). The home row plays white keys from C, the row above plays
-//! the black keys, in the layout most DAWs share:
+//! Toggled with Ctrl+M. The bottom row plays the white keys from C, the home row above it
+//! the black keys between them:
 //!
 //! ```text
-//!  W E   T Y U   O P        C#  D#    F#  G#  A#    C#  D#
-//! A S D F G H J K L ;      C  D  E  F  G  A  B  C  D  E
+//!    S D   G H J   L ;        C#  D#    F#  G#  A#    C#  D#
+//!   \ Z X C V B N M , .      C  D  E  F  G  A  B  C  D  E
 //! ```
 //!
-//! Z and X move an octave down and up, C and V change velocity. Notes play the selected
+//! The key left of Z is `\` on some layouts and `<` on others; both play C. Minus and
+//! equals move an octave down and up, the brackets change velocity. Notes play the selected
 //! track's instrument, whether or not the transport is running.
 
 use crate::app::Workspace;
@@ -46,23 +47,23 @@ impl Default for ComputerKeys {
 #[must_use]
 pub(crate) fn key_offset(key: &str) -> Option<u8> {
     Some(match key {
-        "a" => 0,
-        "w" => 1,
-        "s" => 2,
-        "e" => 3,
-        "d" => 4,
-        "f" => 5,
-        "t" => 6,
-        "g" => 7,
-        "y" => 8,
-        "h" => 9,
-        "u" => 10,
-        "j" => 11,
-        "k" => 12,
-        "o" => 13,
-        "l" => 14,
-        "p" => 15,
-        ";" => 16,
+        "\\" | "<" => 0,
+        "s" => 1,
+        "z" => 2,
+        "d" => 3,
+        "x" => 4,
+        "c" => 5,
+        "g" => 6,
+        "v" => 7,
+        "h" => 8,
+        "b" => 9,
+        "j" => 10,
+        "n" => 11,
+        "m" => 12,
+        "l" => 13,
+        "," => 14,
+        ";" => 15,
+        "." => 16,
         _ => return None,
     })
 }
@@ -100,7 +101,7 @@ impl Workspace {
         }
         let message = if self.keys.enabled {
             format!(
-                "Computer keyboard on: A–K play from {}, Z/X octave, C/V velocity. M turns it off.",
+                "Computer keyboard on: \\ Z X C… play from {}, S D G H J the black keys, − = octave, [ ] velocity. Ctrl+M turns it off.",
                 pitch_name(self.keys.base)
             )
         } else {
@@ -151,9 +152,9 @@ impl Workspace {
             return;
         }
         match key {
-            "z" | "x" => {
+            "-" | "=" => {
                 cx.stop_propagation();
-                self.keys.base = if key == "z" {
+                self.keys.base = if key == "-" {
                     self.keys.base.saturating_sub(12)
                 } else {
                     (self.keys.base + 12).min(HIGHEST_BASE)
@@ -161,9 +162,9 @@ impl Workspace {
                 let base = self.keys.base;
                 self.notify_user(format!("Keyboard from {}", pitch_name(base)), cx);
             }
-            "c" | "v" => {
+            "[" | "]" => {
                 cx.stop_propagation();
-                self.keys.velocity = if key == "c" {
+                self.keys.velocity = if key == "[" {
                     self.keys.velocity.saturating_sub(VELOCITY_STEP).max(1)
                 } else {
                     self.keys.velocity.saturating_add(VELOCITY_STEP).min(127)
@@ -210,16 +211,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_home_row_plays_a_chromatic_octave_and_a_bit() {
-        let row: Vec<u8> = [
-            "a", "w", "s", "e", "d", "f", "t", "g", "y", "h", "u", "j", "k",
-        ]
-        .iter()
-        .filter_map(|key| key_offset(key))
-        .collect();
-        assert_eq!(row, (0..=12).collect::<Vec<u8>>());
-        assert_eq!(key_offset("z"), None, "octave keys do not play");
-        assert_eq!(key_offset("q"), None);
+    fn the_bottom_row_plays_white_keys_and_the_home_row_black_keys() {
+        let white: Vec<u8> = ["\\", "z", "x", "c", "v", "b", "n", "m", ",", "."]
+            .iter()
+            .filter_map(|key| key_offset(key))
+            .collect();
+        assert_eq!(white, [0, 2, 4, 5, 7, 9, 11, 12, 14, 16]);
+        let black: Vec<Option<u8>> = ["s", "d", "f", "g", "h", "j", "k", "l", ";"]
+            .iter()
+            .map(|key| key_offset(key))
+            .collect();
+        assert_eq!(
+            black,
+            [
+                Some(1),
+                Some(3),
+                None,
+                Some(6),
+                Some(8),
+                Some(10),
+                None,
+                Some(13),
+                Some(15)
+            ],
+            "F and K sit over E–F and B–C, where there is no black key"
+        );
+        assert_eq!(key_offset("<"), Some(0), "the ISO key left of Z");
+        assert_eq!(key_offset("a"), None);
     }
 
     #[test]

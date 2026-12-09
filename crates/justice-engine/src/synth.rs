@@ -7,7 +7,7 @@ use justice_core::{
     EnvelopeSettings, FilterKind, NoteId, SubtractiveSettings, Waveform as CoreWaveform,
 };
 use justice_dsp::{
-    envelope::{Adsr, AdsrConfig},
+    envelope::{Adsr, AdsrConfig, Stage},
     filter::{FilterMode, StateVariableFilter},
     math::{db_to_linear, midi_to_hz},
     oscillator::{Oscillator, Waveform},
@@ -245,6 +245,25 @@ impl Synth {
     }
 
     /// Releases every active voice.
+    /// Whether a note is held: its voice is sounding and not yet released.
+    #[must_use]
+    pub fn is_held(&self, note_id: NoteId) -> bool {
+        self.voices.iter().any(|voice| {
+            voice.active
+                && voice.note_id == Some(note_id)
+                && !matches!(voice.amp_envelope.stage(), Stage::Release | Stage::Idle)
+        })
+    }
+
+    /// Releases every held note except those `keep` accepts, given the note's id and pitch.
+    pub fn release_unless(&mut self, keep: impl Fn(NoteId, u8) -> bool) {
+        for voice in &mut self.voices {
+            if voice.active && !voice.note_id.is_some_and(|id| keep(id, voice.pitch)) {
+                voice.note_off();
+            }
+        }
+    }
+
     pub fn all_notes_off(&mut self) {
         for voice in &mut self.voices {
             if voice.active {

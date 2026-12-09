@@ -23,8 +23,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The time cursor (start marker) can be dragged along the ruler.
 - Double-clicking a track header, lane or mixer strip opens that track's devices.
 - Piano roll (F7, or double-click a MIDI clip): draw, move, resize and delete notes, edit velocity in a velocity lane, select with Shift-click or Ctrl+A, delete with right-click or Delete; snapping to the grid (Alt for free), one undo step per gesture, heard at once while playing.
+- Piano roll box selection: Ctrl-drag on empty grid selects the notes in a box, Shift-drag adds them; selected notes now stand out clearly.
+- Editing notes while they play no longer cuts and restarts the notes still sounding (an audible click), and no longer cuts notes held on the computer keyboard.
 - The bottom dock can be resized by dragging its top edge.
-- Computer keyboard as a MIDI keyboard (M, or the palette): A–; play the white keys from C, W E T Y U O P the black keys, Z/X shift the octave, C/V the velocity; notes play the selected track's instrument, stopped or playing. A chip in the top bar shows the range and velocity.
+- Computer keyboard as a MIDI keyboard (Ctrl+M, or the palette): the bottom row from `\` to `.` plays the white keys from C, S to ; the black keys, - and = shift the octave, [ and ] the velocity; notes play the selected track's instrument, stopped or playing. A chip in the top bar shows the range and velocity.
 - The piano roll is heard as you edit: clicking its keyboard plays a pitch (slide for others), and a note sounds while it is drawn or moved.
 - Audio settings (Ctrl+, or the palette): output device, buffer size (64–2048 frames, latency shown) and sample rate, applied at once without stopping playback and remembered per device in `~/.config/justice/audio.json`. A missing chosen device falls back to the default with a notice; a device that goes away while playing moves playback to the default.
 - `justice play --loop --every N` loops the arrangement and reports every N seconds, for long stability runs.
