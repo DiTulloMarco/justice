@@ -81,7 +81,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [x] Piano roll: draw, move, resize, delete, velocity editing
 - [ ] Quantize, transpose, duplicate, legato
 - [ ] MIDI input and MIDI Learn
-- [ ] Computer keyboard as MIDI input
+- [x] Computer keyboard as MIDI input
 - [~] Synth parameter UI and presets (every parameter editable and undoable; presets to do)
 - [ ] Drum machine step sequencer
 - [ ] Sampler mapping and slicing

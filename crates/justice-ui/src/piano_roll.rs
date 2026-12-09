@@ -75,6 +75,8 @@ pub(crate) struct PianoRoll {
     pub base: Option<Arc<Vec<Note>>>,
     /// Set when a clip is opened: centre the view on its notes once the size is known.
     pub center_pending: bool,
+    /// The note sounding while the pointer holds a key, or a note being drawn or moved.
+    pub audition: Option<(usize, u8)>,
 }
 
 impl Default for PianoRoll {
@@ -88,6 +90,7 @@ impl Default for PianoRoll {
             bounds: BoundsCell::default(),
             base: None,
             center_pending: false,
+            audition: None,
         }
     }
 }
@@ -101,6 +104,8 @@ pub enum NoteDrag {
     Resize,
     /// Setting velocity in the velocity lane.
     Velocity,
+    /// Playing the roll's keyboard: the held key sounds, sliding plays the next one.
+    Audition,
 }
 
 /// The part of the piano roll under a point.
@@ -765,6 +770,9 @@ impl Workspace {
                     let on_edge = (g.x_of(end as f64) - x).abs() <= EDGE_GRAB
                         && g.x_of(end as f64) - g.x_of(note.start_tick as f64) > 2.0 * EDGE_GRAB;
                     self.piano.base = Some(notes);
+                    if !on_edge {
+                        self.audition(Some(note.pitch));
+                    }
                     self.drag = Some(Drag::Notes {
                         mode: if on_edge {
                             NoteDrag::Resize
@@ -802,6 +810,7 @@ impl Workspace {
                         .find(|note| note.id == id)
                         .map_or(start + length, |note| note.start_tick + note.duration_ticks);
                     self.set_piano_notes(after.clone(), "Draw Note", Coalesce::No, cx);
+                    self.audition(Some(pitch));
                     self.piano.selection = Arc::new(BTreeSet::from([id]));
                     self.piano.base = Some(Arc::new(after));
                     self.drag = Some(Drag::Notes {
@@ -856,7 +865,18 @@ impl Workspace {
                 let tick = self.piano_snap(g.tick_at(x), free);
                 self.locate(clip_start as f64 + tick, cx);
             }
-            Area::Keys => {}
+            Area::Keys => {
+                self.audition(Some(g.pitch_at(y)));
+                self.drag = Some(Drag::Notes {
+                    mode: NoteDrag::Audition,
+                    anchor_tick: 0.0,
+                    anchor_pitch: g.pitch_at(y),
+                    grab_start: 0,
+                    grab_end: 0,
+                    label: "",
+                    committed: false,
+                });
+            }
         }
     }
 
@@ -943,6 +963,12 @@ impl Workspace {
         else {
             return;
         };
+        if mode == NoteDrag::Audition {
+            if let Some((bounds, g)) = self.piano_geometry() {
+                self.audition(Some(g.pitch_at(f32::from(position.y - bounds.origin.y))));
+            }
+            return;
+        }
         let (Some((bounds, g)), Some((_, clip)), Some(base)) = (
             self.piano_geometry(),
             self.piano_clip(),
@@ -959,7 +985,20 @@ impl Workspace {
                 let target = self.piano_snap(grab_start as f64 + g.tick_at(x) - anchor_tick, free);
                 let ticks = target as i64 - grab_start as i64;
                 let semitones = i32::from(g.pitch_at(y)) - i32::from(anchor_pitch);
-                notes::shift(&base, &selection, ticks, semitones, clip_length)
+                let after = notes::shift(&base, &selection, ticks, semitones, clip_length);
+                // Hear the grabbed note at its new pitch (the block may have stopped at the
+                // edge of the MIDI range).
+                let grabbed = base
+                    .iter()
+                    .find(|old| old.start_tick == grab_start && old.pitch == anchor_pitch)
+                    .map(|old| old.id);
+                if let Some(pitch) = grabbed
+                    .and_then(|id| after.iter().find(|note| note.id == id))
+                    .map(|note| note.pitch)
+                {
+                    self.audition(Some(pitch));
+                }
+                after
             }
             NoteDrag::Resize => {
                 let target = self.piano_snap(grab_end as f64 + g.tick_at(x) - anchor_tick, free);
@@ -975,6 +1014,7 @@ impl Workspace {
                 after
             }
             NoteDrag::Velocity => notes::set_velocity(&base, &selection, g.velocity_at(y)),
+            NoteDrag::Audition => return,
         };
         let coalesce = if committed {
             Coalesce::WithPrevious
