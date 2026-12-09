@@ -90,6 +90,8 @@ pub enum Command {
     OpenCommandPalette,
     /// Open the shortcuts guide.
     ShowShortcuts,
+    /// Open the audio settings.
+    AudioSettings,
 }
 
 /// Which list the sheet shows.
@@ -191,6 +193,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        self.audio_sheet = None;
         self.palette = Some(Palette {
             mode,
             ..Palette::default()
@@ -457,7 +460,7 @@ fn child_index(entries: &[Entry], selected: usize, filtering: bool) -> usize {
     selected + headings
 }
 
-fn group_heading(t: &Theme, group: &'static str) -> Div {
+pub(crate) fn group_heading(t: &Theme, group: &'static str) -> Div {
     div()
         .flex_none()
         .px(px(16.0))
@@ -555,7 +558,7 @@ fn split_keys(shortcut: &'static str) -> impl Iterator<Item = &'static str> {
     keys.into_iter()
 }
 
-fn keycap(t: &Theme, key: &str) -> Div {
+pub(crate) fn keycap(t: &Theme, key: &str) -> Div {
     div()
         .flex()
         .items_center()

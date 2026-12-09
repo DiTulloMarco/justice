@@ -112,6 +112,17 @@ Both have:
 
 Both read from one table of shortcuts in `app.rs` (`SHORTCUTS`), so the palette's keycaps and the guide cannot drift apart. Every new feature adds its commands and shortcuts there.
 
+### Audio settings (Ctrl+,)
+
+A third sheet in the same frame (header with Esc keycap, dimmed window, click outside to close), with no search field since it is short:
+
+- **Output device:** "System default" (follows the system; shows which device that is now), then every device that plays 32-bit float stereo at a common rate, as radio rows with a mono id line. Devices are listed each time the sheet opens, on a background thread, so one plugged in since start appears. A chosen device that is unplugged stays chosen, shown as "Not connected", and is used again when it is back.
+- **Buffer size:** 64 to 2048 frames as segmented chips, each with its latency in ms at the running rate; sizes the device refuses are dimmed.
+- **Sample rate:** the common rates the device plays, the project's marked "project".
+- **Footer:** device, rate, buffer and latency, dropouts; red when there is no output.
+
+Each choice applies at once: the device reopens (a gap of about 0.1 s) and playback carries on from the same place, held notes included. Rate and buffer are remembered per device in `~/.config/justice/audio.json` (`$XDG_CONFIG_HOME`, or `JUSTICE_CONFIG_DIR` for the folder), not in the project. If the device goes away while running, playback moves to the default device and a notice says so; device notices stay up 8 s.
+
 ## 6. The device chain
 
 The device chain is how instruments, effects and plugins are handled (ADR-0012). It shows the selected track's devices left to right in signal order.
@@ -144,6 +155,7 @@ The device chain is how instruments, effects and plugins are handled (ADR-0012).
 | --- | --- |
 | Ctrl+P | Command palette |
 | Ctrl+K | Keyboard shortcuts guide |
+| Ctrl+, | Audio settings: output device, buffer size, sample rate |
 | Space | Play from the start marker / stop and return to it (FL and Ableton default) |
 | Shift+Space | Continue from where playback stopped (Ableton) |
 | Home | Start marker to the beginning |

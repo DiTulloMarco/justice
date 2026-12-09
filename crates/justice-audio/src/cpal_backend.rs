@@ -2,10 +2,13 @@
 //! PulseAudio or JACK through their ALSA plugins.
 
 use crate::config::{AudioConfig, MAX_BUFFER_FRAMES, MIN_BUFFER_FRAMES};
-use crate::device::{AudioBackend, AudioDeviceInfo, AudioError, RunningStream};
+use crate::device::{AudioBackend, AudioDeviceInfo, AudioError, RunningStream, StreamEvent};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{BufferSize, SampleFormat, StreamConfig, SupportedBufferSize};
+use cpal::{BufferSize, ErrorKind, SampleFormat, StreamConfig, SupportedBufferSize};
 use justice_core::SampleRate;
+
+/// Sample rates offered in the settings, when the device supports them.
+pub const COMMON_SAMPLE_RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
 
 /// The CPAL backend, on the platform's default host.
 pub struct CpalBackend {
@@ -47,16 +50,33 @@ impl CpalBackend {
         let name = device
             .description()
             .map_or_else(|_| id.clone(), |d| d.name().to_owned());
-        let max_output_channels = device
-            .supported_output_configs()
-            .ok()?
-            .map(|range| range.channels())
-            .max()?;
+        let ranges: Vec<_> = device.supported_output_configs().ok()?.collect();
+        let max_output_channels = ranges.iter().map(|range| range.channels()).max()?;
+        let usable: Vec<_> = ranges
+            .iter()
+            .filter(|range| range.sample_format() == SampleFormat::F32 && range.channels() >= 2)
+            .collect();
+        let sample_rates = COMMON_SAMPLE_RATES
+            .into_iter()
+            .filter(|rate| {
+                usable
+                    .iter()
+                    .any(|range| (range.min_sample_rate()..=range.max_sample_rate()).contains(rate))
+            })
+            .collect();
+        let buffer_range = usable.iter().find_map(|range| match *range.buffer_size() {
+            SupportedBufferSize::Range { min, max } => {
+                Some((min.max(MIN_BUFFER_FRAMES), max.min(MAX_BUFFER_FRAMES)))
+            }
+            SupportedBufferSize::Unknown => None,
+        });
         Some(AudioDeviceInfo {
             is_default: default == Some(id.as_str()),
             id,
             name,
             max_output_channels,
+            sample_rates,
+            buffer_range,
         })
     }
 
@@ -98,12 +118,12 @@ impl AudioBackend for CpalBackend {
         device: Option<&str>,
         request: AudioConfig,
         make_callback: M,
-        mut on_xrun: X,
+        mut on_event: X,
     ) -> Result<RunningStream, AudioError>
     where
         M: FnOnce(AudioConfig) -> F,
         F: FnMut(&mut [f32], usize) + Send + 'static,
-        X: FnMut() + Send + 'static,
+        X: FnMut(StreamEvent) + Send + 'static,
     {
         let handle = self.find(device)?;
         let default = self.default_id();
@@ -166,7 +186,14 @@ impl AudioBackend for CpalBackend {
             .build_output_stream(
                 config,
                 move |data: &mut [f32], _| callback(data, channel_count),
-                move |_error| on_xrun(),
+                move |error: cpal::Error| match error.kind() {
+                    // The stream was moved to the new default device and keeps playing.
+                    ErrorKind::DeviceChanged => {}
+                    ErrorKind::DeviceNotAvailable
+                    | ErrorKind::StreamInvalidated
+                    | ErrorKind::HostUnavailable => on_event(StreamEvent::DeviceLost),
+                    _ => on_event(StreamEvent::Xrun),
+                },
                 None,
             )
             .map_err(|e| AudioError::StreamStart(e.to_string()))?;

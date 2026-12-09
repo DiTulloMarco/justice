@@ -18,6 +18,19 @@ pub struct AudioDeviceInfo {
     pub is_default: bool,
     /// Maximum number of output channels.
     pub max_output_channels: u16,
+    /// Common sample rates the device plays as 32-bit float stereo, ascending.
+    pub sample_rates: Vec<u32>,
+    /// Smallest and largest buffer the device accepts, in frames, when it says.
+    pub buffer_range: Option<(u32, u32)>,
+}
+
+/// Something that happened to a running stream, reported from the audio thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StreamEvent {
+    /// A buffer underrun or a recoverable device error: a dropout was heard.
+    Xrun,
+    /// The device went away (unplugged, or its server stopped); the stream is dead.
+    DeviceLost,
 }
 
 /// Errors produced by an audio backend.
@@ -37,7 +50,6 @@ pub enum AudioError {
     StreamStart(String),
 }
 
-/// A handle to a running stream.
 /// A running output stream. Dropping it stops the audio.
 pub struct RunningStream {
     /// The configuration the device accepted; it can differ from the one requested.
@@ -70,19 +82,19 @@ pub trait AudioBackend {
     /// The device may not accept `config` as is: `make_callback` receives the configuration it
     /// did accept and returns the callback, so the engine is built at the right rate. The
     /// callback runs on the audio thread with interleaved `f32` samples and the channel count,
-    /// and must be real-time safe (ADR-0007). `on_xrun` runs when the device reports an error
-    /// or a buffer underrun.
+    /// and must be real-time safe (ADR-0007). `on_event` runs when the device reports a
+    /// dropout or goes away; it may run on the audio thread, so it must not block either.
     fn start<M, F, X>(
         &mut self,
         device: Option<&str>,
         config: AudioConfig,
         make_callback: M,
-        on_xrun: X,
+        on_event: X,
     ) -> Result<RunningStream, AudioError>
     where
         M: FnOnce(AudioConfig) -> F,
         F: FnMut(&mut [f32], usize) + Send + 'static,
-        X: FnMut() + Send + 'static;
+        X: FnMut(StreamEvent) + Send + 'static;
 }
 
 /// A backend that produces no devices. Useful for tests and offline-only builds.
@@ -105,12 +117,12 @@ impl AudioBackend for NullBackend {
         _device: Option<&str>,
         _config: AudioConfig,
         _make_callback: M,
-        _on_xrun: X,
+        _on_event: X,
     ) -> Result<RunningStream, AudioError>
     where
         M: FnOnce(AudioConfig) -> F,
         F: FnMut(&mut [f32], usize) + Send + 'static,
-        X: FnMut() + Send + 'static,
+        X: FnMut(StreamEvent) + Send + 'static,
     {
         Err(AudioError::Unavailable(
             "no audio backend configured".to_owned(),

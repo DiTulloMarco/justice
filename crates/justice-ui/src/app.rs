@@ -15,7 +15,7 @@
 //! toasts and the playhead. Everything else is a cached [`Region`] that it hands props to on
 //! each render, so a frame costs what changed (`docs/gpui.md`, ADR-0016).
 
-use crate::audio::LiveAudio;
+use crate::audio::{LiveAudio, Started};
 use crate::meters::{self, MeterSlots};
 use crate::{
     arrangement::{self, ArrangementProps, BoundsCell},
@@ -34,6 +34,7 @@ use gpui::{
     StyleRefinement, Window, WindowBounds, WindowOptions, actions, canvas, div, prelude::*, px,
     size,
 };
+use justice_audio::AudioSettings;
 use justice_core::{Coalesce, Edit, History, Param, Project, TICKS_PER_QUARTER};
 use justice_project::ProjectStore;
 use std::{cell::Cell, sync::Arc, time::Duration, time::Instant};
@@ -55,6 +56,8 @@ actions!(
         OpenCommandPalette,
         /// Open the shortcuts guide.
         ShowShortcuts,
+        /// Open the audio settings.
+        OpenAudioSettings,
         /// Show or hide the browser.
         ToggleBrowser,
         /// Show or hide the device chain.
@@ -94,6 +97,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-l", ToggleLoop, Some(CONTEXT)),
         KeyBinding::new("ctrl-p", OpenCommandPalette, None),
         KeyBinding::new("ctrl-k", ShowShortcuts, None),
+        KeyBinding::new("ctrl-,", OpenAudioSettings, None),
         KeyBinding::new("alt-f8", ToggleBrowser, Some(CONTEXT)),
         KeyBinding::new("ctrl-alt-b", ToggleBrowser, Some(CONTEXT)),
         KeyBinding::new("f6", ToggleDevices, Some(CONTEXT)),
@@ -154,6 +158,12 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Ctrl+K",
         "Keyboard shortcuts",
         Some(Command::ShowShortcuts),
+    ),
+    shortcut(
+        "General",
+        "Ctrl+,",
+        "Audio settings",
+        Some(Command::AudioSettings),
     ),
     shortcut("General", "Ctrl+S", "Save project", Some(Command::Save)),
     shortcut("General", "Ctrl+Q", "Quit", Some(Command::Quit)),
@@ -550,6 +560,37 @@ impl Transport {
         }
     }
 
+    /// Puts a new engine in place of the current one (or none), carrying over the project, the
+    /// loop and playback. The old engine must already be gone: some devices open only once.
+    fn replace_audio(&mut self, audio: Option<LiveAudio>, project: &Project, position: f64) {
+        self.audio = audio;
+        let loop_range = self.loop_range;
+        if let Some(audio) = &mut self.audio {
+            audio.engine.set_project(project);
+            audio.engine.set_loop(loop_range);
+            if self.playing {
+                audio.engine.play(position);
+                self.anchor.set((position, Instant::now()));
+            }
+        } else if self.playing {
+            // Silent from here: the UI clock carries the playhead on.
+            self.started = Some(Instant::now());
+            self.origin_tick = position;
+        }
+    }
+
+    /// Stops the engine and closes its device; returns the playhead position.
+    fn close_audio(&mut self, ticks_per_second: f64) -> f64 {
+        let position = self.position(ticks_per_second);
+        self.audio = None;
+        position
+    }
+
+    /// The engine on the audio device, if one could be opened.
+    pub(crate) fn audio(&self) -> Option<&LiveAudio> {
+        self.audio.as_ref()
+    }
+
     /// The engine on the audio device, if one could be opened.
     pub(crate) fn audio_mut(&mut self) -> Option<&mut LiveAudio> {
         self.audio.as_mut()
@@ -595,6 +636,10 @@ pub struct Workspace {
     mixer_scroll: ScrollHandle,
     /// Last title given to the window: project name, unsaved mark.
     window_title: String,
+    /// Device, rate and buffer preferences (machine-wide, not saved with the project).
+    pub(crate) audio_settings: AudioSettings,
+    /// The audio settings sheet, while open.
+    pub(crate) audio_sheet: Option<crate::audio_sheet::AudioSheet>,
     /// Time range selected by double-click and drag, in ticks.
     pub(crate) selection: Option<(f64, f64)>,
     /// Whether playback loops the selection.
@@ -623,10 +668,17 @@ impl Workspace {
     pub fn new(project: Project, store: Option<ProjectStore>, cx: &mut Context<'_, Self>) -> Self {
         let selected_track = (!project.tracks.is_empty()).then_some(0);
         crate::topbar::start_cpu_monitor(cx);
-        let (audio, audio_error) = match LiveAudio::start(project.sample_rate) {
-            Ok(mut audio) => {
+        let audio_settings = AudioSettings::load();
+        let (audio, audio_error) = match LiveAudio::start(&audio_settings, project.sample_rate) {
+            Ok(Started { mut audio, missing }) => {
                 audio.engine.set_project(&project);
-                (Some(audio), None)
+                let notice = missing.map(|id| {
+                    format!(
+                        "Audio device {id} is not connected; playing on {}.",
+                        audio.stream.device.name
+                    )
+                });
+                (Some(audio), notice)
             }
             Err(error) => (
                 None,
@@ -664,6 +716,8 @@ impl Workspace {
             meter_slots: MeterSlots::default(),
             mixer_scroll: ScrollHandle::new(),
             window_title: String::new(),
+            audio_settings,
+            audio_sheet: None,
             selection: None,
             looping: false,
             levels: meters::Levels::default(),
@@ -681,7 +735,7 @@ impl Workspace {
             regions: None,
         };
         if let Some(error) = audio_error {
-            workspace.notify_user(error, cx);
+            workspace.notify_device(error, cx);
         }
         workspace
     }
@@ -690,6 +744,19 @@ impl Workspace {
     /// dropouts, and returns the audio thread's peak load in percent (the top bar's CPU
     /// meter), or `None` without an engine.
     pub(crate) fn poll_audio(&mut self, cx: &mut Context<'_, Self>) -> Option<f32> {
+        if let Some(lost) = self
+            .transport
+            .audio()
+            .filter(|audio| audio.is_lost())
+            .map(|audio| audio.stream.device.name.clone())
+        {
+            // Unplugged: carry on on whatever is there now, the default device included.
+            let notice = match self.restart_audio() {
+                Ok(name) => format!("{lost} was disconnected; playing on {name}."),
+                Err(error) => format!("{lost} was disconnected; playback is silent: {error}"),
+            };
+            self.notify_device(notice, cx);
+        }
         let audio = self.transport.audio_mut()?;
         audio.engine.collect_garbage();
         let telemetry = audio.engine.telemetry();
@@ -707,6 +774,25 @@ impl Workspace {
             );
         }
         Some(load)
+    }
+
+    /// Closes the device and opens the one the settings choose, keeping playback going.
+    /// Returns the name of the device now playing.
+    pub(crate) fn restart_audio(&mut self) -> Result<String, justice_audio::AudioError> {
+        let position = self.transport.close_audio(self.ticks_per_second());
+        match LiveAudio::start(&self.audio_settings, self.project.sample_rate) {
+            Ok(Started { audio, .. }) => {
+                let name = audio.stream.device.name.clone();
+                self.transport
+                    .replace_audio(Some(audio), &self.project, position);
+                self.reported_xruns = 0;
+                Ok(name)
+            }
+            Err(error) => {
+                self.transport.replace_audio(None, &self.project, position);
+                Err(error)
+            }
+        }
     }
 
     pub(crate) fn ticks_per_second(&self) -> f64 {
@@ -780,11 +866,29 @@ impl Workspace {
         message: impl Into<SharedString>,
         cx: &mut Context<'_, Self>,
     ) {
+        self.notify_user_for(message, Duration::from_secs(3), cx);
+    }
+
+    /// Shows a notice for longer: one about the audio device, worth reading in full.
+    pub(crate) fn notify_device(
+        &mut self,
+        message: impl Into<SharedString>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.notify_user_for(message, Duration::from_secs(8), cx);
+    }
+
+    fn notify_user_for(
+        &mut self,
+        message: impl Into<SharedString>,
+        shown: Duration,
+        cx: &mut Context<'_, Self>,
+    ) {
         self.toast = Some(message.into());
         self.toast_generation += 1;
         let generation = self.toast_generation;
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(3)).await;
+            cx.background_executor().timer(shown).await;
             this.update(cx, |this, cx| {
                 if this.toast_generation == generation {
                     this.toast = None;
@@ -952,6 +1056,7 @@ impl Workspace {
             }
             Command::OpenCommandPalette => self.open_palette(Mode::Commands, window, cx),
             Command::ShowShortcuts => self.open_palette(Mode::Shortcuts, window, cx),
+            Command::AudioSettings => self.open_audio_settings(window, cx),
             Command::ToggleTimeFormat => {
                 self.time_format = match self.time_format {
                     TimeFormat::Bars => TimeFormat::Clock,
@@ -960,7 +1065,7 @@ impl Workspace {
             }
         }
         // Keep keyboard focus on the workspace unless a command opened something else.
-        if self.palette.is_none() && !self.focus.is_focused(window) {
+        if self.palette.is_none() && self.audio_sheet.is_none() && !self.focus.is_focused(window) {
             window.focus(&self.focus);
         }
         cx.notify();
@@ -1061,6 +1166,12 @@ impl Workspace {
         }
 
         entries.extend([
+            entry(
+                "Settings",
+                "Audio Settings".into(),
+                Command::AudioSettings,
+                true,
+            ),
             entry("View", "Zoom In".into(), Command::ZoomIn, true),
             entry("View", "Zoom Out".into(), Command::ZoomOut, true),
             entry("View", "Zoom to Fit".into(), Command::ZoomToFit, true),
@@ -1394,6 +1505,7 @@ impl Render for Workspace {
             .on_action(cx.listener(on_command!(Save, Command::Save)))
             .on_action(cx.listener(on_command!(OpenCommandPalette, Command::OpenCommandPalette)))
             .on_action(cx.listener(on_command!(ShowShortcuts, Command::ShowShortcuts)))
+            .on_action(cx.listener(on_command!(OpenAudioSettings, Command::AudioSettings)))
             .on_action(cx.listener(|this, _: &SelectPreviousTrack, _, cx| {
                 let index = this
                     .selected_track
@@ -1459,6 +1571,7 @@ impl Render for Workspace {
                     .children(self.toast_view(t)),
             )
             .children(self.command_center(t, cx))
+            .children(self.audio_sheet_view(t, cx))
     }
 }
 

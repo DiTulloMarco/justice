@@ -3,6 +3,7 @@
 pub mod app;
 mod arrangement;
 pub mod audio;
+mod audio_sheet;
 mod browser;
 mod controls;
 mod dock;
