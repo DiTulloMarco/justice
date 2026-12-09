@@ -248,7 +248,7 @@ impl Workspace {
             .h(bounds.size.height)
             .flex()
             .flex_col()
-            .rounded(px(4.0))
+            .rounded(theme::RADIUS_LARGE)
             .overflow_hidden()
             .bg(t.panel)
             .border_1()
@@ -542,7 +542,7 @@ fn frame_button(t: &Theme, id: SharedString, icon: Icon) -> Stateful<Div> {
         .items_center()
         .justify_center()
         .size(px(20.0))
-        .rounded(px(3.0))
+        .rounded(theme::RADIUS_SMALL)
         .cursor_pointer()
         .hover(|style| style.bg(t.elevated))
         .child(icons::icon(icon, 12.0, t.text_muted))
@@ -606,7 +606,7 @@ fn device_card(t: &Theme, title: &'static str, kind: &'static str, enabled: bool
                 .bg(t.control)
                 .border_b_1()
                 .border_color(t.border)
-                .child(div().size(px(8.0)).rounded(px(4.0)).bg(if enabled {
+                .child(div().size(px(8.0)).rounded(theme::RADIUS).bg(if enabled {
                     t.accent
                 } else {
                     t.text_disabled

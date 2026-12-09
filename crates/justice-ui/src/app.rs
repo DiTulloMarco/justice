@@ -1809,7 +1809,7 @@ impl Workspace {
                     div()
                         .px(px(14.0))
                         .py(px(6.0))
-                        .rounded(px(4.0))
+                        .rounded(theme::RADIUS)
                         .bg(t.control)
                         .border_1()
                         .border_color(t.border)

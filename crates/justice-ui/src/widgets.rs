@@ -11,7 +11,7 @@ use crate::{
 };
 use gpui::{
     AnyElement, App, Bounds, Div, ElementId, Font, PaintQuad, Pixels, Rgba, SharedString, Stateful,
-    TextRun, TransformationMatrix, Window, canvas, div, point, prelude::*, px, size,
+    TextRun, TransformationMatrix, Window, canvas, div, fill, point, prelude::*, px, size,
 };
 use std::f32::consts::PI;
 
@@ -29,7 +29,7 @@ pub fn chip(
         .items_center()
         .justify_center()
         .size(px(20.0))
-        .rounded(px(4.0))
+        .rounded(theme::RADIUS)
         .text_size(px(10.0))
         .font_weight(gpui::FontWeight::BOLD)
         .bg(if active { color } else { t.control })
@@ -144,7 +144,7 @@ pub fn selector(t: &Theme, label: &'static str, value: &'static str) -> AnyEleme
                 .justify_center()
                 .h(px(26.0))
                 .w(px(46.0))
-                .rounded(px(2.0))
+                .rounded(theme::RADIUS_SMALL)
                 .bg(t.control)
                 .border_1()
                 .border_color(t.border)
@@ -321,6 +321,36 @@ pub fn mix_over(base: Rgba, over: Rgba, amount: f32) -> Rgba {
         b: base.b + (over.b - base.b) * amount,
         a: base.a,
     }
+}
+
+/// The playhead: a line under a rounded pointer, its tip at `top` + the pointer's height.
+/// The pointer is an SVG (`DESIGN.md` §9: a fixed drawn shape), the line a quad.
+pub fn paint_playhead(
+    window: &mut Window,
+    cx: &mut App,
+    x: Pixels,
+    top: Pixels,
+    height: Pixels,
+    color: Rgba,
+) {
+    let (w, h) = crate::icons::PLAYHEAD_SIZE;
+    window.paint_quad(fill(
+        Bounds::new(
+            point(x - px(0.5), top + px(h - 2.0)),
+            size(px(2.0), height - px(h - 2.0)),
+        ),
+        color,
+    ));
+    let head = Bounds::new(point(x + px(0.5) - px(w / 2.0), top), size(px(w), px(h)));
+    window
+        .paint_svg(
+            head,
+            crate::icons::PLAYHEAD.into(),
+            gpui::TransformationMatrix::unit(),
+            color.into(),
+            cx,
+        )
+        .ok();
 }
 
 /// A colour's grey of the same lightness: theme colours tinted by the desktop theme (a warm

@@ -261,7 +261,7 @@ impl Workspace {
             .w(px(620.0))
             .max_h(px(560.0))
             .mt(px(56.0))
-            .rounded(px(6.0))
+            .rounded(theme::RADIUS_LARGE)
             .overflow_hidden()
             .bg(t.elevated)
             .border_1()
@@ -351,7 +351,7 @@ fn device_row(
         .mx(px(8.0))
         .px(px(8.0))
         .py(px(6.0))
-        .rounded(px(4.0))
+        .rounded(theme::RADIUS)
         .cursor_pointer()
         .when(selected, |row| {
             row.bg(widgets::mix_over(t.elevated, t.accent, 0.14))
@@ -365,7 +365,7 @@ fn device_row(
                 .items_center()
                 .justify_center()
                 .size(px(12.0))
-                .rounded(px(6.0))
+                .rounded(theme::RADIUS_LARGE)
                 .border_1()
                 .border_color(if selected { t.accent } else { t.text_muted })
                 .when(selected, |ring| {
@@ -425,7 +425,7 @@ fn choice(
         .min_w(px(78.0))
         .px(px(8.0))
         .py(px(5.0))
-        .rounded(px(4.0))
+        .rounded(theme::RADIUS)
         .border_1()
         .border_color(if selected { t.accent } else { t.border })
         .bg(if selected {

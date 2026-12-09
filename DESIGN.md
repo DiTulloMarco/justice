@@ -9,7 +9,7 @@ This document describes the interface as built, with planned parts marked **(pla
 ## 1. Principles
 
 - **High density, no decoration.** Every pixel conveys musical or technical state. No gradients, compact padding, and shadows only on floating layers (panels, the command palette and shortcuts guide).
-- **Sharp and tactile.** Corner radii are 2–3 px (`theme::RADIUS` = 3 px); structure comes from 1 px hairlines and surface steps, not cards floating on shadows.
+- **Soft and tactile.** Nothing is a bare square: corners follow one scale, `theme::RADIUS_SMALL` = 4 px (chips, meters, notes, selection boxes), `theme::RADIUS` = 6 px (buttons, controls, clips), `theme::RADIUS_LARGE` = 9 px (cards, strips, floating panels, the palette); round things are round (velocity heads, status dots), and the playhead is a pointer, not a bar. Structure still comes from 1 px hairlines and surface steps, not cards floating on shadows.
 - **Only what works is shown.** Features arrive in the interface when they work; there are no placeholder buttons or empty categories. Commands that exist but cannot run right now (Undo with nothing to undo) are dimmed in the command palette.
 - **Native to the desktop.** Colours and the monospace font come from the desktop theme (ADR-0014).
 
