@@ -22,6 +22,7 @@ use gpui::{
 };
 use justice_core::{Coalesce, Edit, Param, Project};
 use std::time::{Duration, Instant};
+use std::{cell::Cell, rc::Rc};
 
 /// Pointer travel, in pixels, that sweeps a knob across its whole range.
 const KNOB_TRAVEL: f32 = 200.0;
@@ -53,7 +54,7 @@ pub(crate) fn knob(
         )),
         ws,
         param,
-        KNOB_TRAVEL,
+        || KNOB_TRAVEL,
     )
 }
 
@@ -89,22 +90,24 @@ pub(crate) fn selector(
 }
 
 /// A volume fader for `param`; the cap follows the pointer.
+/// A fader filling the height its parent gives it (`h_full`).
 pub(crate) fn fader(
     t: &Theme,
     ws: &WorkspaceHandle,
     project: &Project,
     param: Param,
-    height: Pixels,
 ) -> AnyElement {
     let value = param.get(project).unwrap_or(param.spec().default);
     // The cap travels the well minus its own height; dragging by that much sweeps the range.
-    let travel = f32::from(height) - widgets::FADER_CAP_HEIGHT;
-    bind(
-        div().child(widgets::fader(t, value as f32, height)),
-        ws,
-        param,
-        travel,
-    )
+    // The well is as tall as the last layout made it.
+    let travel = Rc::new(Cell::new(
+        widgets::FADER_MIN_HEIGHT - widgets::FADER_CAP_HEIGHT,
+    ));
+    let laid_out = travel.clone();
+    let fader = widgets::fader(t, value as f32, move |height| {
+        laid_out.set(height - widgets::FADER_CAP_HEIGHT);
+    });
+    bind(div().h_full().child(fader), ws, param, move || travel.get())
 }
 
 /// A dragged text value, such as a strip's pan.
@@ -115,12 +118,17 @@ pub(crate) fn value_text(
     format: impl Fn(f64) -> String,
 ) -> Div {
     let value = param.get(project).unwrap_or(param.spec().default);
-    let element = bind(div().child(format(value)), ws, param, KNOB_TRAVEL);
+    let element = bind(div().child(format(value)), ws, param, || KNOB_TRAVEL);
     div().child(element)
 }
 
 /// Makes `element` a control for `param`: drag, scroll and double-click reset.
-fn bind(element: Div, ws: &WorkspaceHandle, param: Param, travel: f32) -> AnyElement {
+fn bind(
+    element: Div,
+    ws: &WorkspaceHandle,
+    param: Param,
+    travel: impl Fn() -> f32 + 'static,
+) -> AnyElement {
     element
         .on_mouse_down(
             MouseButton::Left,
@@ -130,7 +138,7 @@ fn bind(element: Div, ws: &WorkspaceHandle, param: Param, travel: f32) -> AnyEle
                 if event.click_count >= 2 {
                     this.reset_param(param, cx);
                 } else {
-                    this.start_param_drag(param, event.position.y, travel);
+                    this.start_param_drag(param, event.position.y, travel());
                 }
             }),
         )

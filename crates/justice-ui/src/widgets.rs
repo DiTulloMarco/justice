@@ -240,13 +240,14 @@ pub const METER_WELL_STEP: f32 = 6.0;
 /// Height of a fader's cap; the cap travels the well minus this.
 pub const FADER_CAP_HEIGHT: f32 = 22.0;
 
+/// Shortest a fader gets when its strip is squeezed.
+pub const FADER_MIN_HEIGHT: f32 = 48.0;
+
 /// A vertical fader showing a gain position, with two meter wells beside it, as one element.
-pub fn fader(t: &Theme, volume_db: f32, height: Pixels) -> AnyElement {
+/// It fills the height its parent gives it; `on_layout` receives that height each frame.
+pub fn fader(t: &Theme, volume_db: f32, on_layout: impl Fn(f32) + 'static) -> AnyElement {
     let normalized = fader_position(volume_db);
-    let well = f32::from(height);
     let cap_height = FADER_CAP_HEIGHT;
-    let cap_y = (1.0 - normalized) * (well - cap_height);
-    let unity_y = (1.0 - fader_position(0.0)) * (well - cap_height) + cap_height / 2.0;
     let groove = t.canvas;
     let level = mix_over(t.canvas, t.accent, 0.7);
     let mark = t.text_muted;
@@ -255,8 +256,11 @@ pub fn fader(t: &Theme, volume_db: f32, height: Pixels) -> AnyElement {
     let grip = t.text;
 
     canvas(
-        |_, _, _| {},
+        move |bounds, _, _| on_layout(f32::from(bounds.size.height)),
         move |bounds, (), window, _| {
+            let well = f32::from(bounds.size.height);
+            let cap_y = (1.0 - normalized) * (well - cap_height);
+            let unity_y = (1.0 - fader_position(0.0)) * (well - cap_height) + cap_height / 2.0;
             let at = |x: f32, y: f32, w: f32, h: f32| {
                 Bounds::new(
                     point(bounds.origin.x + px(x), bounds.origin.y + px(y)),
@@ -296,7 +300,8 @@ pub fn fader(t: &Theme, volume_db: f32, height: Pixels) -> AnyElement {
     )
     .flex_none()
     .w(px(FADER_WIDTH))
-    .h(height)
+    .h_full()
+    .min_h(px(FADER_MIN_HEIGHT))
     .into_any_element()
 }
 
