@@ -239,6 +239,9 @@ pub(crate) struct PianoProps {
     pub scroll_y: f32,
     pub selection: Arc<BTreeSet<NoteId>>,
     pub marquee: Option<Marquee>,
+    /// Pitches sounding from the computer keyboard or the roll's own keys, one bit each:
+    /// their keys light up.
+    pub pressed: u128,
     pub bounds: BoundsCell,
 }
 
@@ -250,6 +253,7 @@ struct Scene {
     scroll_y: f32,
     selection: Arc<BTreeSet<NoteId>>,
     marquee: Option<Marquee>,
+    pressed: u128,
     ticks_per_beat: u64,
     ticks_per_bar: u64,
     theme: Theme,
@@ -284,6 +288,7 @@ impl Props for PianoProps {
             scroll_y: self.scroll_y,
             selection: self.selection.clone(),
             marquee: self.marquee,
+            pressed: self.pressed,
             ticks_per_beat: self.project.ticks_per_beat(),
             ticks_per_bar: self.project.ticks_per_bar(),
             theme: t.clone(),
@@ -459,6 +464,24 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                 tick += step;
             }
 
+            // Rows of pressed keys, faintly lit across the grid.
+            for pitch in first_pitch..=last_pitch {
+                if scene.pressed & (1 << pitch) != 0 {
+                    let mut tint = scene.color;
+                    tint.a = 0.14;
+                    window.paint_quad(fill(
+                        rect(
+                            o,
+                            KEYS_WIDTH,
+                            g.y_of(pitch),
+                            g.width - KEYS_WIDTH,
+                            ROW_HEIGHT,
+                        ),
+                        tint,
+                    ));
+                }
+            }
+
             // Notes: the track colour, fainter for softer notes; selected notes lit up near the
             // text colour, so a selection reads at a glance.
             for note in scene.clip.notes.iter() {
@@ -535,6 +558,18 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                     window.paint_quad(fill(
                         rect(o, 0.0, y + ROW_HEIGHT - 1.0, KEYS_WIDTH, 1.0),
                         widgets::mix_over(t.panel, t.text, 0.55),
+                    ));
+                }
+                if scene.pressed & (1 << pitch) != 0 {
+                    // A pressed key lights up in the track colour.
+                    let width = if is_black_key(pitch) {
+                        KEYS_WIDTH * 0.62
+                    } else {
+                        KEYS_WIDTH - 1.0
+                    };
+                    window.paint_quad(fill(
+                        rect(o, 0.0, y, width, ROW_HEIGHT - 1.0),
+                        widgets::mix_over(scene.color, t.text, 0.25),
                     ));
                 }
                 if pitch % 12 == 0 {
@@ -1259,6 +1294,7 @@ impl Workspace {
             scroll_y: self.piano.scroll_y,
             selection: self.piano.selection.clone(),
             marquee: self.piano.marquee,
+            pressed: self.pressed_pitches(),
             bounds: self.piano.bounds.clone(),
         }
     }

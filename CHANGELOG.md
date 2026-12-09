@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Double-clicking a track header, lane or mixer strip opens that track's devices.
 - Piano roll (F7, or double-click a MIDI clip): draw, move, resize and delete notes, edit velocity in a velocity lane, select with Shift-click or Ctrl+A, delete with right-click or Delete; snapping to the grid (Alt for free), one undo step per gesture, heard at once while playing.
 - Piano roll: hold Shift while dragging notes to duplicate them (one undo step); Shift-click on a selected note deselects it only if it is not dragged.
+- Pressed notes light up in the piano roll: their keys in the track colour, their rows across the grid.
 - A key held on the computer keyboard sounds as one steady note: auto-repeat used to restart it every 25 ms, an audible click.
 - Piano roll box selection: Ctrl-drag on empty grid selects the notes in a box, Shift-drag adds them; selected notes now stand out clearly.
 - Editing notes while they play no longer cuts and restarts the notes still sounding (an audible click), and no longer cuts notes held on the computer keyboard.
