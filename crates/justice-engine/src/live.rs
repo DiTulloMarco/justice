@@ -155,6 +155,9 @@ struct State {
     /// Every note as one span, by start frame: what sounds at a given position.
     spans: Vec<NoteSpan>,
     frames_per_tick: f64,
+    /// Ticks in a beat and in a bar: where the metronome clicks.
+    ticks_per_beat: u64,
+    ticks_per_bar: u64,
     master_gain: f32,
     limiter_enabled: bool,
     meters: Arc<TrackMeters>,
@@ -230,6 +233,46 @@ enum Command {
         pitch: u8,
         velocity: u8,
     },
+    /// The metronome on or off.
+    Metronome(bool),
+}
+
+/// The metronome's click: a short sine burst with a fast exponential decay.
+#[derive(Clone, Copy, Debug, Default)]
+struct Click {
+    phase: f32,
+    step: f32,
+    level: f32,
+    decay: f32,
+}
+
+impl Click {
+    /// Level of a click at its start: clearly audible over a mix, well short of clipping.
+    const LEVEL: f32 = 0.35;
+
+    fn start(&mut self, downbeat: bool, sample_rate: f32) {
+        let hz = if downbeat { 1_760.0 } else { 1_320.0 };
+        self.phase = 0.0;
+        self.step = std::f32::consts::TAU * hz / sample_rate;
+        self.level = if downbeat {
+            Self::LEVEL
+        } else {
+            Self::LEVEL * 0.7
+        };
+        // Down by 60 dB in about 40 ms.
+        self.decay = (-6.9 / (0.040 * sample_rate)).exp();
+    }
+
+    fn is_sounding(&self) -> bool {
+        self.level > 1.0e-4
+    }
+
+    fn next(&mut self) -> f32 {
+        let sample = self.phase.sin() * self.level;
+        self.phase = (self.phase + self.step) % std::f32::consts::TAU;
+        self.level *= self.decay;
+        sample
+    }
 }
 
 /// Note ids for live notes, one per pitch, above any id a project allocates.
@@ -288,6 +331,8 @@ impl EngineHandle {
             events: Vec::new(),
             spans: Vec::new(),
             frames_per_tick: 1.0,
+            ticks_per_beat: TICKS_PER_QUARTER,
+            ticks_per_bar: 4 * TICKS_PER_QUARTER,
             master_gain: 1.0,
             limiter_enabled: false,
             meters: meters.clone(),
@@ -301,6 +346,8 @@ impl EngineHandle {
             position: 0,
             next_event: 0,
             loop_range: None,
+            metronome: false,
+            click: Click::default(),
             limiter: SoftLimiter::new(0.999),
             left: [0.0; INTERNAL_BLOCK_FRAMES],
             right: [0.0; INTERNAL_BLOCK_FRAMES],
@@ -405,6 +452,12 @@ impl EngineHandle {
         });
     }
 
+    /// Turns the metronome on or off: a click on every beat while playing, higher on the
+    /// first beat of a bar. Only live playback clicks; renders never do.
+    pub fn set_metronome(&mut self, on: bool) {
+        self.send(Command::Metronome(on));
+    }
+
     /// Stops; sounding notes are released and ring out.
     pub fn stop(&mut self) {
         self.sent += 1;
@@ -488,6 +541,8 @@ impl EngineHandle {
             events,
             spans,
             frames_per_tick,
+            ticks_per_beat: project.ticks_per_beat().max(1),
+            ticks_per_bar: project.ticks_per_bar().max(1),
             master_gain: db_to_linear(project.master.volume_db),
             limiter_enabled: project.master.limiter_enabled,
             meters: self.meters.clone(),
@@ -533,6 +588,9 @@ pub struct LivePlayer {
     next_event: usize,
     /// Frames playback loops between, if looping.
     loop_range: Option<(u64, u64)>,
+    /// The metronome is on, and its click now sounding.
+    metronome: bool,
+    click: Click,
     limiter: SoftLimiter,
     left: [f32; INTERNAL_BLOCK_FRAMES],
     right: [f32; INTERNAL_BLOCK_FRAMES],
@@ -599,6 +657,7 @@ impl LivePlayer {
                 }
                 Command::Swap(next) => self.swap(next),
                 Command::Loop(range) => self.loop_range = range,
+                Command::Metronome(on) => self.metronome = on,
                 Command::Live {
                     track,
                     pitch,
@@ -736,6 +795,9 @@ impl LivePlayer {
         let mut left = [0.0_f32; INTERNAL_BLOCK_FRAMES];
         let mut right = [0.0_f32; INTERNAL_BLOCK_FRAMES];
         let mut done = 0;
+        // Beats starting in this block, as (offset in the block, first beat of a bar).
+        let mut beats = [(0_usize, false); 4];
+        let mut beat_count = 0;
         while done < INTERNAL_BLOCK_FRAMES {
             let mut frames = INTERNAL_BLOCK_FRAMES - done;
             let loop_end = self
@@ -743,6 +805,25 @@ impl LivePlayer {
                 .filter(|(_, end)| self.playing && self.position < *end);
             if let Some((_, end)) = loop_end {
                 frames = frames.min((end - self.position) as usize);
+            }
+            if self.metronome && self.playing {
+                let state = &self.state;
+                let beat = state.frames_per_tick * state.ticks_per_beat as f64;
+                let from = self.position;
+                let mut index = (from as f64 / beat).ceil() as u64;
+                loop {
+                    let frame = (index as f64 * beat).round() as u64;
+                    if frame >= from + frames as u64 || beat_count == beats.len() {
+                        break;
+                    }
+                    if frame >= from {
+                        let downbeat =
+                            (index * state.ticks_per_beat).is_multiple_of(state.ticks_per_bar);
+                        beats[beat_count] = (done + (frame - from) as usize, downbeat);
+                        beat_count += 1;
+                    }
+                    index += 1;
+                }
             }
             self.render_span(
                 &mut left[done..done + frames],
@@ -768,6 +849,21 @@ impl LivePlayer {
             }
             self.left[index] = if l.is_finite() { l } else { 0.0 };
             self.right[index] = if r.is_finite() { r } else { 0.0 };
+        }
+
+        // The metronome, after the master: its level does not follow the mix.
+        let mut next_beat = 0;
+        for index in 0..INTERNAL_BLOCK_FRAMES {
+            if next_beat < beat_count && beats[next_beat].0 == index {
+                self.click
+                    .start(beats[next_beat].1, self.sample_rate as f32);
+                next_beat += 1;
+            }
+            if self.click.is_sounding() {
+                let sample = self.click.next();
+                self.left[index] += sample;
+                self.right[index] += sample;
+            }
         }
     }
 
@@ -895,6 +991,47 @@ mod tests {
             let live = play(&project, frames, buffer);
             assert_eq!(live, offline, "buffer {buffer}");
         }
+    }
+
+    #[test]
+    fn the_metronome_clicks_on_every_beat_and_only_when_on() {
+        // An empty project at 120 BPM and 48 kHz: a beat is 24 000 frames.
+        let project = Project::new(
+            "click",
+            SampleRate::new(48_000).unwrap(),
+            justice_core::Tempo::new(120.0).unwrap(),
+        );
+        let render = |on: bool| {
+            let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+            handle.set_project(&project);
+            handle.set_metronome(on);
+            handle.play(0.0);
+            let mut out = vec![0.0_f32; 2 * 100_000];
+            for chunk in out.chunks_mut(2 * 256) {
+                player.process(chunk, 2);
+            }
+            out.chunks(2).map(|frame| frame[0]).collect::<Vec<_>>()
+        };
+        assert!(render(false).iter().all(|s| *s == 0.0), "off: silent");
+        let left = render(true);
+        for beat in 0..4 {
+            let at = beat * 24_000;
+            let loud = left[at..at + 400]
+                .iter()
+                .fold(0.0_f32, |m, s| m.max(s.abs()));
+            assert!(loud > 0.1, "beat {beat} clicks");
+            let before = left[at.saturating_sub(4_000)..at]
+                .iter()
+                .fold(0.0_f32, |m, s| m.max(s.abs()));
+            assert!(beat == 0 || before < 1.0e-3, "silence before beat {beat}");
+        }
+        // The first beat of the bar is the louder one.
+        let peak = |at: usize| {
+            left[at..at + 400]
+                .iter()
+                .fold(0.0_f32, |m, s| m.max(s.abs()))
+        };
+        assert!(peak(0) > peak(24_000));
     }
 
     #[test]

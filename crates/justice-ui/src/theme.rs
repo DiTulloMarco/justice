@@ -503,6 +503,8 @@ pub const STRIP_HEIGHT: Pixels = px(28.0);
 pub const BROWSER_WIDTH: Pixels = px(240.0);
 /// Default height of the bottom dock.
 pub const DOCK_HEIGHT: Pixels = px(220.0);
+/// Height of the dock while it shows the device chain: fixed, the devices' own height.
+pub const DEVICES_HEIGHT: Pixels = px(204.0);
 /// Width of the track header column.
 pub const TRACK_HEADER_WIDTH: Pixels = px(200.0);
 /// Height of a single track lane.

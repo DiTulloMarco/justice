@@ -189,6 +189,24 @@ impl Workspace {
                                 .flex()
                                 .items_center()
                                 .gap(px(10.0))
+                                .when(active == PanelId::PianoRoll, |row| {
+                                    let (beat, bar) = (self.ticks_per_beat(), self.ticks_per_bar());
+                                    row.child(crate::arrangement::grid_button(
+                                        t,
+                                        &crate::region::WorkspaceHandle::new(cx.weak_entity()),
+                                        "piano-grid",
+                                        crate::grid::label(
+                                            self.piano_grid,
+                                            &self.piano.view,
+                                            beat,
+                                            bar,
+                                            14.0,
+                                        ),
+                                        self.piano_grid,
+                                        self.snap,
+                                        crate::menu::MenuKind::PianoGrid,
+                                    ))
+                                })
                                 .children(selected.map(|(_, track)| track_badge(t, track)))
                                 .child(self.panel_controls(active, t, cx)),
                         ),
@@ -201,27 +219,30 @@ impl Workspace {
                         .overflow_hidden()
                         .child(self.panel_content(active, t)),
                 )
-                // The top edge resizes the dock: a thin strip with the row-resize cursor.
-                .child(
-                    div()
-                        .id("dock-resize")
-                        .absolute()
-                        .top(px(-3.0))
-                        .left_0()
-                        .right_0()
-                        .h(px(6.0))
-                        .cursor(gpui::CursorStyle::ResizeRow)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                                cx.stop_propagation();
-                                this.drag = Some(Drag::ResizeDock {
-                                    start_y: event.position.y,
-                                    start_height: this.dock_height(),
-                                });
-                            }),
-                        ),
-                ),
+                // The top edge resizes the dock: a thin strip with the row-resize cursor. The
+                // device chain has a fixed height, so it has none.
+                .when(active != PanelId::Devices, |dock| {
+                    dock.child(
+                        div()
+                            .id("dock-resize")
+                            .absolute()
+                            .top(px(-3.0))
+                            .left_0()
+                            .right_0()
+                            .h(px(6.0))
+                            .cursor(gpui::CursorStyle::ResizeRow)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    this.drag = Some(Drag::ResizeDock {
+                                        start_y: event.position.y,
+                                        start_height: this.dock_height(),
+                                    });
+                                }),
+                            ),
+                    )
+                }),
         )
     }
 
@@ -407,7 +428,7 @@ impl PartialEq for MixerProps {
 }
 
 /// Width of a channel strip, border included.
-const STRIP_WIDTH: f32 = 84.0;
+const STRIP_WIDTH: f32 = 96.0;
 
 impl Props for MixerProps {
     fn render(
@@ -503,7 +524,15 @@ impl Props for MixerProps {
                 strip_frame(t, false)
                     .border_l_1()
                     .child(div().flex_none().h(px(3.0)).w_full().bg(t.text_muted))
-                    .child(strip_name(t, "Master", div().child("Out")))
+                    .child(strip_name(
+                        t,
+                        "Master",
+                        div()
+                            .h(px(widgets::PAN_KNOB_SIZE))
+                            .flex()
+                            .items_center()
+                            .child("Out"),
+                    ))
                     .child(strip_fader(
                         t,
                         ws,
@@ -584,7 +613,13 @@ fn signal_arrow(t: &Theme) -> Div {
 }
 
 /// The common frame of every device: title bar with power state, then the body.
-fn device_card(t: &Theme, title: &'static str, kind: &'static str, enabled: bool) -> Div {
+fn device_card(
+    t: &Theme,
+    title: &'static str,
+    kind: &'static str,
+    enabled: bool,
+    preset: Option<AnyElement>,
+) -> Div {
     div()
         .flex()
         .flex_col()
@@ -618,6 +653,7 @@ fn device_card(t: &Theme, title: &'static str, kind: &'static str, enabled: bool
                         .text_color(t.text)
                         .child(title),
                 )
+                .children(preset)
                 .child(div().flex_1())
                 .child(
                     div()
@@ -647,13 +683,62 @@ fn section(t: &Theme, label: &'static str, controls: Vec<AnyElement>) -> Div {
         .child(div().flex().gap(px(2.0)).children(controls))
 }
 
+/// The device's preset, as a dropdown: the factory preset its settings match, or "Custom"
+/// once a knob has moved.
+fn preset_button(t: &Theme, ws: &WorkspaceHandle, project: &Project, track: TrackId) -> AnyElement {
+    let settings = project
+        .tracks
+        .iter()
+        .find(|candidate| candidate.id == track)
+        .and_then(|track| match &track.instrument {
+            Some(justice_core::Instrument::Subtractive(settings)) => Some(settings),
+            _ => None,
+        });
+    let name = settings
+        .and_then(|settings| {
+            justice_core::presets::presets()
+                .into_iter()
+                .find(|preset| preset.settings == *settings)
+        })
+        .map_or("Custom", |preset| preset.name);
+    let hover = t.border;
+    div()
+        .id("preset-button")
+        .flex()
+        .items_center()
+        .gap(px(5.0))
+        .h(px(16.0))
+        .ml(px(4.0))
+        .px(px(6.0))
+        .rounded(theme::RADIUS_SMALL)
+        .bg(t.elevated)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .text_size(px(10.0))
+        .text_color(t.text)
+        .child(name)
+        .child(div().text_size(px(7.0)).text_color(t.text_muted).child("▼"))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(ws.listener(|this, event: &ClickEvent, window, cx| {
+            this.toggle_menu(crate::menu::MenuKind::Presets, event, window, cx);
+        }))
+        .into_any_element()
+}
+
 fn subtractive_card(t: &Theme, ws: &WorkspaceHandle, project: &Project, track: TrackId) -> Div {
     let p = |param| Param::Synth(track, param);
     let knob = |param, label, format: fn(f64) -> String| {
         controls::knob(t, ws, project, p(param), label, format)
     };
 
-    device_card(t, "Subtractive", "INSTRUMENT", true).child(
+    device_card(
+        t,
+        "Subtractive",
+        "INSTRUMENT",
+        true,
+        Some(preset_button(t, ws, project, track)),
+    )
+    .child(
         div()
             .flex()
             .flex_1()
@@ -802,8 +887,11 @@ fn strip_name(t: &Theme, name: impl Into<SharedString>, pan: Div) -> Div {
                 .text_size(px(12.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text)
+                .w_full()
+                .text_center()
                 .whitespace_nowrap()
                 .overflow_hidden()
+                .text_ellipsis()
                 .child(name.into()),
         )
         .child(
@@ -859,19 +947,34 @@ fn channel_strip(
     strip_frame(t, selected)
         .id(("strip", index))
         .cursor_pointer()
-        .child(
-            div()
-                .flex_none()
-                .h(px(3.0))
-                .w_full()
-                .bg(t.track_color(track)),
-        )
+        .child(div().flex_none().h(px(3.0)).w_full().bg({
+            // Out of the mix (muted, or silenced by another track's solo): the colour fades.
+            let color = t.track_color(track);
+            if crate::arrangement::silenced(project, track) {
+                widgets::mix_over(t.panel, color, 0.35)
+            } else {
+                color
+            }
+        }))
         .child(strip_name(
             t,
             SharedString::from(track.name.clone()),
-            controls::value_text(ws, project, Param::TrackPan(track.id), |v| {
-                format::pan(v as f32)
-            }),
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(controls::pan_knob(
+                    t,
+                    ws,
+                    project,
+                    Param::TrackPan(track.id),
+                ))
+                .child(div().w(px(26.0)).child(controls::value_text(
+                    ws,
+                    project,
+                    Param::TrackPan(track.id),
+                    |v| format::pan(v as f32),
+                ))),
         ))
         .child(strip_fader(
             t,

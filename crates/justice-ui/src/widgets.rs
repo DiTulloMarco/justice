@@ -123,6 +123,45 @@ pub fn knob(
     .into_any_element()
 }
 
+/// Size of the mixer's pan knob.
+pub const PAN_KNOB_SIZE: f32 = 22.0;
+
+/// The mixer's pan knob: a small ring whose arc grows from the top towards the side the
+/// sound leans to, in one colour for left and another for right. `pan` is -1 (left) to 1.
+pub fn pan_knob(t: &Theme, pan: f32) -> AnyElement {
+    let pan = pan.clamp(-1.0, 1.0);
+    let normalized = (pan + 1.0) / 2.0;
+    let arc = icons::knob_arc(normalized, true);
+    let groove = t.control;
+    // Left takes the accent, right the meters' amber: both read on every theme.
+    let fill = if pan < 0.0 { t.accent } else { t.meter_warn };
+    let pointer = if pan.abs() < 0.005 {
+        t.text_muted
+    } else {
+        t.text
+    };
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, cx| {
+            let unit = TransformationMatrix::unit();
+            window
+                .paint_svg(bounds, icons::KNOB_TRACK.into(), unit, groove.into(), cx)
+                .ok();
+            if let Some(arc) = arc.clone() {
+                window.paint_svg(bounds, arc, unit, fill.into(), cx).ok();
+            }
+            let center = bounds.center();
+            let cap = PAN_KNOB_SIZE / 2.0 - 5.0;
+            let angle = KNOB_START + KNOB_SWEEP * normalized;
+            window.paint_quad(disc(center, cap, groove));
+            window.paint_quad(disc(polar(center, cap - 2.5, angle), 1.3, pointer));
+        },
+    )
+    .flex_none()
+    .size(px(PAN_KNOB_SIZE))
+    .into_any_element()
+}
+
 /// A labelled discrete value (waveform, filter type) styled like a knob slot.
 pub fn selector(t: &Theme, label: &'static str, value: &'static str) -> AnyElement {
     div()
@@ -268,6 +307,9 @@ pub fn fader(t: &Theme, volume_db: f32, on_layout: impl Fn(f32) + 'static) -> An
                 )
             };
             let half = cap_height / 2.0;
+            // 0 dB: ticks either side of the groove, under it, so it reads as a scale mark
+            // whether the cap is above or below it.
+            window.paint_quad(rect(at(4.0, unity_y, 14.0, 1.0), 0.5, mark));
             // Groove, filled from the bottom up to the cap.
             window.paint_quad(rect(at(9.0, half, 4.0, well - cap_height), 2.0, groove));
             window.paint_quad(rect(
@@ -280,8 +322,6 @@ pub fn fader(t: &Theme, volume_db: f32, on_layout: impl Fn(f32) + 'static) -> An
                 2.0,
                 level,
             ));
-            // 0 dB mark.
-            window.paint_quad(rect(at(2.0, unity_y, 4.0, 1.0), 0.0, mark));
             // Cap with a grip line.
             window.paint_quad(gpui::quad(
                 at(0.0, cap_y, 22.0, cap_height),

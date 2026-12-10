@@ -30,9 +30,9 @@ use crate::{
 };
 use gpui::{
     App, Application, Bounds, Context, DispatchPhase, Entity, FocusHandle, Focusable, KeyBinding,
-    MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle, SharedString,
-    StyleRefinement, Window, WindowBounds, WindowOptions, actions, canvas, div, prelude::*, px,
-    size,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle,
+    SharedString, StyleRefinement, Window, WindowBounds, WindowOptions, actions, canvas, div,
+    prelude::*, px, size,
 };
 use justice_audio::AudioSettings;
 use justice_core::{Coalesce, Edit, History, Param, Project, TICKS_PER_QUARTER};
@@ -52,6 +52,8 @@ actions!(
         ToggleRecord,
         /// Loop the selected range, or stop looping.
         ToggleLoop,
+        /// Turn the metronome on or off.
+        ToggleMetronome,
         /// Open the command palette.
         OpenCommandPalette,
         /// Open the shortcuts guide.
@@ -86,6 +88,10 @@ actions!(
         NudgeRight,
         /// Quantize note starts to the grid.
         Quantize,
+        /// Turn snapping to the grid on or off.
+        ToggleSnap,
+        /// Rename the selected track.
+        RenameTrack,
         /// Select every note of the edited clip.
         SelectAllNotes,
         /// Play the selected track from the computer keyboard, or stop.
@@ -124,6 +130,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("home", ReturnToStart, Some(CONTEXT)),
         KeyBinding::new("ctrl-r", ToggleRecord, Some(CONTEXT)),
         KeyBinding::new("ctrl-l", ToggleLoop, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-m", ToggleMetronome, Some(CONTEXT)),
         KeyBinding::new("ctrl-p", OpenCommandPalette, None),
         KeyBinding::new("ctrl-k", ShowShortcuts, None),
         KeyBinding::new("ctrl-,", OpenAudioSettings, None),
@@ -144,6 +151,8 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("left", NudgeLeft, Some(CONTEXT)),
         KeyBinding::new("right", NudgeRight, Some(CONTEXT)),
         KeyBinding::new("ctrl-u", Quantize, Some(CONTEXT)),
+        KeyBinding::new("ctrl-4", ToggleSnap, Some(CONTEXT)),
+        KeyBinding::new("f2", RenameTrack, Some(CONTEXT)),
         KeyBinding::new("ctrl-m", ToggleComputerKeyboard, Some(CONTEXT)),
         KeyBinding::new("ctrl-=", ZoomIn, Some(CONTEXT)),
         KeyBinding::new("ctrl-+", ZoomIn, Some(CONTEXT)),
@@ -242,6 +251,12 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Ctrl+L",
         "Loop the selection / stop looping",
         Some(Command::ToggleLoop),
+    ),
+    shortcut(
+        "Transport",
+        "Ctrl+Shift+M",
+        "Metronome on / off",
+        Some(Command::ToggleMetronome),
     ),
     shortcut(
         "Transport",
@@ -717,6 +732,11 @@ pub struct Transport {
     anchor: Cell<(f64, Instant)>,
     /// Range playback loops between, in ticks.
     loop_range: Option<(f64, f64)>,
+    /// The metronome clicks while playing.
+    metronome: bool,
+    /// From the start to the end of the last clip (whole bars): with no loop set, playback
+    /// that reaches the end of the song starts again from the top.
+    song: Option<(f64, f64)>,
 }
 
 impl Transport {
@@ -730,21 +750,49 @@ impl Transport {
             audio,
             anchor: Cell::new((0.0, Instant::now())),
             loop_range: None,
+            metronome: false,
+            song: None,
+        }
+    }
+
+    fn set_metronome(&mut self, on: bool) {
+        self.metronome = on;
+        if let Some(audio) = &mut self.audio {
+            audio.engine.set_metronome(on);
+        }
+    }
+
+    /// The range playback wraps in: the loop if one is set, else the whole song.
+    fn wrap_range(&self) -> Option<(f64, f64)> {
+        self.loop_range.or(self.song)
+    }
+
+    /// Follows the song's length as clips come and go.
+    fn set_song(&mut self, project: &Project) {
+        let bar = project.ticks_per_bar().max(1);
+        let end = project.duration_ticks().div_ceil(bar) * bar;
+        let song = (end > 0).then_some((0.0, end as f64));
+        if song != self.song {
+            self.song = song;
+            if let Some(audio) = &mut self.audio {
+                audio.engine.set_loop(self.loop_range.or(self.song));
+            }
         }
     }
 
     /// Loops playback between two ticks, or stops looping.
     fn set_loop(&mut self, range: Option<(f64, f64)>) {
         self.loop_range = range.filter(|(start, end)| end > start);
+        let wrap = self.wrap_range();
         if let Some(audio) = &mut self.audio {
-            audio.engine.set_loop(self.loop_range);
+            audio.engine.set_loop(wrap);
         }
     }
 
     /// Where a playhead that moved from `from` to `tick` really is: back inside the loop if
     /// it crossed the loop's end. The engine wraps the same way.
     fn wrap(&self, from: f64, tick: f64) -> f64 {
-        match self.loop_range {
+        match self.wrap_range() {
             Some((start, end)) if from < end && tick >= end => start + (tick - end) % (end - start),
             _ => tick,
         }
@@ -817,6 +865,7 @@ impl Transport {
     /// Sends the edited project to the engine. With no engine, keeps the UI clock's playhead
     /// where it was when the tempo changes under it; the engine does that itself.
     fn project_changed(&mut self, project: &Project, position: f64) {
+        self.set_song(project);
         match &mut self.audio {
             Some(audio) => audio.engine.set_project(project),
             None if self.playing => {
@@ -831,10 +880,11 @@ impl Transport {
     /// loop and playback. The old engine must already be gone: some devices open only once.
     fn replace_audio(&mut self, audio: Option<LiveAudio>, project: &Project, position: f64) {
         self.audio = audio;
-        let loop_range = self.loop_range;
+        let loop_range = self.wrap_range();
         if let Some(audio) = &mut self.audio {
             audio.engine.set_project(project);
             audio.engine.set_loop(loop_range);
+            audio.engine.set_metronome(self.metronome);
             if self.playing {
                 audio.engine.play(position);
                 self.anchor.set((position, Instant::now()));
@@ -887,6 +937,21 @@ pub struct Workspace {
     pub(crate) track_scroll: f32,
     pub(crate) transport: Transport,
     pub(crate) selected_track: Option<usize>,
+    /// The open dropdown menu, if any.
+    pub(crate) menu: Option<crate::menu::OpenMenu>,
+    /// The text field being edited, if any: it takes keystrokes before key bindings.
+    pub(crate) text_edit: Option<crate::text_input::TextEdit>,
+    /// Where the edited field was painted: a click outside it ends the edit.
+    pub(crate) text_bounds: crate::arrangement::BoundsCell,
+    /// The browser's search text and category filter.
+    pub(crate) browser_query: String,
+    pub(crate) browser_filter: crate::browser::BrowserFilter,
+    /// Sample files found on disk, for the browser.
+    pub(crate) samples: Arc<Vec<crate::samples::SampleFile>>,
+    /// Each view's grid, and whether the pointer snaps to it (Ctrl+4).
+    pub(crate) arrangement_grid: crate::grid::GridMode,
+    pub(crate) piano_grid: crate::grid::GridMode,
+    pub(crate) snap: bool,
     /// Recording is armed: the record button is lit. Capturing input arrives with M5.
     pub(crate) record_armed: bool,
     pub(crate) panels: Panels,
@@ -964,6 +1029,20 @@ impl Workspace {
                 Some(format!("No audio output, playback is silent: {error}")),
             ),
         };
+        // A field being edited takes keystrokes before key bindings: typing a space into the
+        // search must not start playback.
+        let editor = cx.weak_entity();
+        cx.intercept_keystrokes(move |event, _, cx| {
+            let keystroke = event.keystroke.clone();
+            editor
+                .update(cx, |this, cx| {
+                    if this.text_key(&keystroke, cx) {
+                        cx.stop_propagation();
+                    }
+                })
+                .ok();
+        })
+        .detach();
         // Regions get their new props as soon as the workspace changes, before the next frame
         // is drawn. Props pushed during the workspace's own render arrive after the regions
         // have been drawn from cache for that frame, and nothing asks for another frame until
@@ -984,9 +1063,18 @@ impl Workspace {
             track_scroll: 0.0,
             transport: Transport::new(audio),
             selected_track,
+            menu: None,
+            text_edit: None,
+            text_bounds: crate::arrangement::BoundsCell::default(),
+            browser_query: String::new(),
+            browser_filter: crate::browser::BrowserFilter::default(),
+            samples: Arc::new(crate::samples::scan()),
+            arrangement_grid: crate::grid::GridMode::Fixed(crate::grid::Division::Sixteenth),
+            piano_grid: crate::grid::GridMode::default(),
+            snap: true,
             record_armed: false,
             panels: Panels::default(),
-            time_format: TimeFormat::Bars,
+            time_format: TimeFormat::Clock,
             drag: None,
             last_wheel: None,
             last_param_wheel: None,
@@ -1018,6 +1106,7 @@ impl Workspace {
             viewport_height: 0.0,
             keys: crate::computer_keys::ComputerKeys::default(),
         };
+        workspace.transport.set_song(&workspace.project);
         if let Some(error) = audio_error {
             workspace.notify_device(error, cx);
         }
@@ -1099,10 +1188,13 @@ impl Workspace {
 
     /// Height of the bottom dock: the shown tab's own, or the default.
     pub(crate) fn dock_height(&self) -> f32 {
-        self.panels
-            .bottom_tab()
-            .and_then(|tab| self.dock_heights.get(&tab).copied())
-            .unwrap_or(f32::from(theme::DOCK_HEIGHT))
+        match self.panels.bottom_tab() {
+            // The device chain is as tall as its devices, whatever the other tabs were given.
+            Some(PanelId::Devices) => f32::from(theme::DEVICES_HEIGHT),
+            tab => tab
+                .and_then(|tab| self.dock_heights.get(&tab).copied())
+                .unwrap_or(f32::from(theme::DOCK_HEIGHT)),
+        }
     }
 
     pub(crate) fn select_track(&mut self, index: usize, cx: &mut Context<'_, Self>) {
@@ -1341,6 +1433,11 @@ impl Workspace {
                 }
             }
             Command::ToggleLoop => self.toggle_loop(cx),
+            Command::ToggleMetronome => {
+                let on = !self.transport.metronome;
+                self.transport.set_metronome(on);
+                self.notify_user(if on { "Metronome on" } else { "Metronome off" }, cx);
+            }
             Command::TogglePanel(id) => self.panels.toggle(id),
             Command::TogglePlacement(id) => self.panels.toggle_placement(id),
             Command::ZoomIn | Command::ZoomOut => {
@@ -1465,6 +1562,16 @@ impl Workspace {
                 },
                 Command::ToggleLoop,
                 self.looping || self.selection.is_some(),
+            ),
+            entry(
+                "Transport",
+                if self.transport.metronome {
+                    "Metronome Off".into()
+                } else {
+                    "Metronome On".into()
+                },
+                Command::ToggleMetronome,
+                true,
             ),
         ];
 
@@ -1685,6 +1792,7 @@ impl Workspace {
             }),
             playing: self.transport.is_playing(),
             looping: self.looping,
+            metronome: self.transport.metronome,
             record_armed: self.record_armed,
             tempo: format!("{:.2}", self.project.tempo.bpm()).into(),
             numerator: signature.numerator(),
@@ -1706,6 +1814,15 @@ impl Workspace {
             track_scroll: self.track_scroll,
             selected: self.selected_track,
             selected_clips: self.clips.selection.clone(),
+            grid: self.arrangement_grid,
+            snap: self.snap,
+            renaming: self.text_edit.as_ref().and_then(|edit| match edit.target {
+                crate::text_input::TextTarget::TrackName(id) => {
+                    Some((id, SharedString::from(edit.text.clone())))
+                }
+                crate::text_input::TextTarget::BrowserSearch => None,
+            }),
+            field_bounds: self.text_bounds.clone(),
             bounds: self.timeline_bounds.clone(),
         }
     }
@@ -1719,6 +1836,14 @@ impl Workspace {
             target: selected
                 .and_then(|index| self.project.tracks.get(index))
                 .map(|track| SharedString::from(track.name.clone())),
+            filter: self.browser_filter,
+            query: SharedString::from(self.browser_query.clone()),
+            searching: self
+                .text_edit
+                .as_ref()
+                .is_some_and(|edit| edit.target == crate::text_input::TextTarget::BrowserSearch),
+            samples: self.samples.clone(),
+            field_bounds: self.text_bounds.clone(),
         };
         let devices = DevicesProps {
             project: self.project_ref(self.revisions.devices),
@@ -1775,6 +1900,19 @@ impl Workspace {
     /// see every pointer event in the window, whatever is under it.
     fn drag_listener(&self) -> impl IntoElement {
         let on_move = self.handle.listener(Self::on_mouse_move);
+        let text_bounds = self.text_bounds.clone();
+        let on_down = self
+            .handle
+            .listener(move |this, event: &MouseDownEvent, _, cx| {
+                if this.text_edit.is_some()
+                    && !text_bounds
+                        .0
+                        .get()
+                        .is_some_and(|bounds| bounds.contains(&event.position))
+                {
+                    this.finish_text(true, cx);
+                }
+            });
         let on_up = self.handle.listener(|this, event: &MouseUpEvent, _, cx| {
             if event.button == MouseButton::Left
                 && let Some(drag) = this.drag.take()
@@ -1791,6 +1929,11 @@ impl Workspace {
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture {
                         on_move(event, window, cx);
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        on_down(event, window, cx);
                     }
                 });
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
@@ -1919,6 +2062,7 @@ impl Render for Workspace {
             .on_action(cx.listener(on_command!(ReturnToStart, Command::ReturnToStart)))
             .on_action(cx.listener(on_command!(ToggleRecord, Command::ToggleRecord)))
             .on_action(cx.listener(on_command!(ToggleLoop, Command::ToggleLoop)))
+            .on_action(cx.listener(on_command!(ToggleMetronome, Command::ToggleMetronome)))
             .on_action(cx.listener(on_command!(
                 ToggleBrowser,
                 Command::TogglePanel(PanelId::Browser)
@@ -1969,6 +2113,12 @@ impl Render for Workspace {
                 this.move_selected_notes(1, 0, cx);
             }))
             .on_action(cx.listener(on_command!(Quantize, Command::Quantize)))
+            .on_action(cx.listener(|this, _: &ToggleSnap, _, cx| this.toggle_snap(cx)))
+            .on_action(cx.listener(|this, _: &RenameTrack, _, cx| {
+                if let Some(index) = this.selected_track {
+                    this.rename_track(index, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &SelectPreviousTrack, _, cx| {
                 // With notes selected in the piano roll, Up and Down transpose them.
                 if this.move_selected_notes(0, 1, cx) {
@@ -2042,6 +2192,7 @@ impl Render for Workspace {
             )
             .children(self.command_center(t, cx))
             .children(self.audio_sheet_view(t, cx))
+            .children(self.menu_view(t, cx))
     }
 }
 

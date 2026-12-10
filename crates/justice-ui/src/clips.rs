@@ -85,7 +85,7 @@ impl Workspace {
 
     /// Snaps a tick to the visible grid unless `free`.
     fn snap_tick(&self, tick: f64, free: bool) -> f64 {
-        if free {
+        if free == self.snap {
             return tick.max(0.0);
         }
         let step = self.grid_step() as f64;
@@ -93,9 +93,13 @@ impl Workspace {
     }
 
     fn grid_step(&self) -> u64 {
-        self.timeline
-            .grid_step(self.ticks_per_beat(), self.ticks_per_bar(), 12.0)
-            .max(1)
+        crate::grid::snap_step(
+            self.arrangement_grid,
+            &self.timeline,
+            self.ticks_per_beat(),
+            self.ticks_per_bar(),
+            12.0,
+        )
     }
 
     /// A press on a lane: on a clip, select it and start moving or resizing it. Returns false
@@ -206,6 +210,10 @@ impl Workspace {
                 )
             }
         };
+        // What the clips now cover is cleared, live: moving on gives it back, since every
+        // move starts again from the tracks as they were when the drag began.
+        let selection = Arc::clone(&self.clips.selection);
+        let after = self.clear_under(&after, &selection);
         let coalesce = if committed {
             Coalesce::WithPrevious
         } else {
@@ -304,6 +312,21 @@ impl Workspace {
         }
     }
 
+    /// `arrange::clear_under` with ids from the project.
+    fn clear_under(
+        &mut self,
+        tracks: &[Arc<Track>],
+        winners: &BTreeSet<ClipId>,
+    ) -> Vec<Arc<Track>> {
+        let mut next = self.project.next_id;
+        let after = arrange::clear_under(tracks, winners, || {
+            next += 1;
+            next - 1
+        });
+        Arc::make_mut(&mut self.project).next_id = next;
+        after
+    }
+
     /// Duplicates the selected clips after themselves (Ctrl+D); the copies are selected.
     pub(crate) fn duplicate_selected_clips(&mut self, cx: &mut Context<'_, Self>) {
         if self.clips.selection.is_empty() {
@@ -316,6 +339,7 @@ impl Workspace {
                 next - 1
             });
         Arc::make_mut(&mut self.project).next_id = next;
+        let after = self.clear_under(&after, &copies);
         if self.set_tracks(after, "Duplicate Clips", Coalesce::No, cx) {
             self.clips.selection = Arc::new(copies);
         }
@@ -358,8 +382,10 @@ impl Workspace {
             return;
         };
         let instrument = Instrument::Subtractive(preset.settings);
+        // The plain plug-in (Init) names tracks "Synth"; a preset names them after itself.
+        let base = if index == 0 { "Synth" } else { preset.name };
         let Some(selected) = self.selected_track.filter(|_| !new_track) else {
-            self.add_track_with(preset.name, instrument, cx);
+            self.add_track_with(base, instrument, cx);
             return;
         };
         let automatic = |name: &str| {
@@ -380,13 +406,24 @@ impl Workspace {
         if automatic(&current) {
             let taken = |name: &str| self.project.tracks.iter().any(|t| t.name == name);
             if let Some(name) = (1..)
-                .map(|n| format!("{} {n}", preset.name))
+                .map(|n| format!("{base} {n}"))
                 .find(|name| *name == current || !taken(name))
             {
                 Arc::make_mut(track).name = name;
             }
         }
         self.set_tracks(after, "Load Preset", Coalesce::No, cx);
+    }
+
+    /// The factory preset the selected track's instrument matches exactly, if any.
+    pub(crate) fn selected_preset(&self) -> Option<usize> {
+        let track = self.project.tracks.get(self.selected_track?)?;
+        let Some(Instrument::Subtractive(settings)) = &track.instrument else {
+            return None;
+        };
+        justice_core::presets::presets()
+            .iter()
+            .position(|preset| preset.settings == *settings)
     }
 
     /// Deletes the selected track.
@@ -404,7 +441,9 @@ impl Workspace {
 
     /// Esc: clears the note selection if the piano roll has one, else the clip selection.
     pub(crate) fn clear_selection(&mut self, cx: &mut Context<'_, Self>) {
-        if self.has_selected_notes() {
+        if self.menu.take().is_some() {
+            // Escape closes an open menu first.
+        } else if self.has_selected_notes() {
             self.piano.selection = Arc::default();
         } else {
             self.clips.selection = Arc::default();

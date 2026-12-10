@@ -227,6 +227,108 @@ pub fn duplicate_after(
     )
 }
 
+/// The part of a MIDI clip from `cut` ticks into it onwards, as a clip of its own starting
+/// there: notes that began before the cut are left out, the rest move with it.
+fn tail(clip: &MidiClip, cut: u64) -> MidiClip {
+    let notes = clip
+        .notes
+        .iter()
+        .filter(|note| note.start_tick >= cut)
+        .map(|note| crate::Note {
+            start_tick: note.start_tick - cut,
+            ..note.clone()
+        })
+        .collect();
+    MidiClip {
+        start_tick: clip.start_tick + cut,
+        length_ticks: clip.length_ticks.saturating_sub(cut),
+        notes: Arc::new(notes),
+        ..clip.clone()
+    }
+}
+
+/// Clears the space under the clips in `winners` on their own tracks, as Ableton does when
+/// a clip is dropped over others: a clip they cover entirely goes, one they overlap is cut
+/// back to where they start or made to begin where they end, and one they sit inside is
+/// split around them (the part after them is a new clip, with ids from `alloc`).
+#[must_use]
+pub fn clear_under(
+    base: &[Arc<Track>],
+    winners: &BTreeSet<ClipId>,
+    mut alloc: impl FnMut() -> u64,
+) -> Vec<Arc<Track>> {
+    let mut tracks = base.to_vec();
+    for track in &mut tracks {
+        let spans: Vec<(u64, u64)> = track
+            .clips
+            .iter()
+            .filter(|clip| winners.contains(&clip.id()))
+            .map(|clip| (clip.start_tick(), clip.end_tick()))
+            .collect();
+        let covered = |clip: &Clip| {
+            !winners.contains(&clip.id())
+                && spans
+                    .iter()
+                    .any(|(start, end)| clip.start_tick() < *end && *start < clip.end_tick())
+        };
+        if !track.clips.iter().any(covered) {
+            continue;
+        }
+        let mut clips: Vec<Clip> = Vec::with_capacity(track.clips.len() + 1);
+        for clip in &track.clips {
+            if winners.contains(&clip.id()) {
+                clips.push(clip.clone());
+                continue;
+            }
+            // What is left of this clip: pieces as (start, end) in project ticks.
+            let mut pieces = vec![(clip.start_tick(), clip.end_tick())];
+            for &(start, end) in &spans {
+                pieces = pieces
+                    .into_iter()
+                    .flat_map(|(from, to)| {
+                        if to <= start || end <= from {
+                            vec![(from, to)]
+                        } else {
+                            [(from, start.min(to)), (end.max(from), to)]
+                                .into_iter()
+                                .filter(|(a, b)| b > a)
+                                .collect()
+                        }
+                    })
+                    .collect();
+            }
+            for (index, (from, to)) in pieces.into_iter().enumerate() {
+                let piece = match clip {
+                    Clip::Midi(midi) => {
+                        let mut piece = tail(midi, from - midi.start_tick);
+                        piece.length_ticks = to - from;
+                        if index > 0 {
+                            // A second piece is a clip of its own.
+                            piece = match copy_clip(&Clip::Midi(piece), &mut alloc) {
+                                Clip::Midi(copy) => copy,
+                                Clip::Audio(_) => unreachable!(),
+                            };
+                        }
+                        Clip::Midi(piece)
+                    }
+                    // Audio clips keep only their head until clip offsets are editable.
+                    Clip::Audio(audio) if index == 0 && from == audio.start_tick => {
+                        let mut piece = audio.clone();
+                        piece.length_ticks = to - from;
+                        Clip::Audio(piece)
+                    }
+                    Clip::Audio(_) => continue,
+                };
+                clips.push(piece);
+            }
+        }
+        let track = Arc::make_mut(track);
+        track.clips = clips;
+        sort(track);
+    }
+    tracks
+}
+
 /// Inserts a track at `index` (or at the end).
 #[must_use]
 pub fn insert_track(base: &[Arc<Track>], index: usize, track: Track) -> Vec<Arc<Track>> {
@@ -274,6 +376,64 @@ mod tests {
 
     fn ids(set: &[u64]) -> BTreeSet<ClipId> {
         set.iter().map(|&id| ClipId::new(id)).collect()
+    }
+
+    fn spans(track: &Track) -> Vec<(u64, u64, u64)> {
+        track
+            .clips
+            .iter()
+            .map(|clip| (clip.id().get(), clip.start_tick(), clip.end_tick()))
+            .collect()
+    }
+
+    #[test]
+    fn a_dropped_clip_clears_the_space_under_it() {
+        // Lane a: c10 0..960, c20 960..1920. Move c20 back by half a clip: c10 is cut short.
+        let moved = move_clips(&tracks(), &ids(&[20]), -480, 0);
+        let after = clear_under(&moved, &ids(&[20]), || 99);
+        assert_eq!(spans(&after[0]), [(10, 0, 480), (20, 480, 1440)]);
+        // Covering c10 entirely removes it.
+        let over = move_clips(&tracks(), &ids(&[20]), -960, 0);
+        assert_eq!(
+            spans(&clear_under(&over, &ids(&[20]), || 99)[0]),
+            [(20, 0, 960)]
+        );
+        // Untouched lanes are shared, not copied.
+        assert!(Arc::ptr_eq(&after[1], &moved[1]));
+    }
+
+    #[test]
+    fn a_clip_dropped_inside_another_splits_it_and_moves_the_notes() {
+        let mut long = Track::new(TrackId::new(1), "a", TrackKind::Instrument);
+        let mut host = MidiClip::new(ClipId::new(10), "host", 0, 1920);
+        Arc::make_mut(&mut host.notes).extend([
+            Note::new(NoteId::new(1), 60, 100, 0, 240),
+            Note::new(NoteId::new(2), 62, 100, 1440, 240),
+        ]);
+        let mut small = MidiClip::new(ClipId::new(20), "small", 480, 480);
+        Arc::make_mut(&mut small.notes).push(Note::new(NoteId::new(3), 64, 100, 0, 240));
+        long.clips = vec![Clip::Midi(host), Clip::Midi(small)];
+        let mut next = 100;
+        let after = clear_under(&[Arc::new(long)], &ids(&[20]), || {
+            next += 1;
+            next
+        });
+        let pieces = spans(&after[0]);
+        assert_eq!(pieces[0], (10, 0, 480));
+        assert_eq!(pieces[1], (20, 480, 960));
+        assert_eq!(
+            (pieces[2].1, pieces[2].2),
+            (960, 1920),
+            "the rest after the small clip"
+        );
+        assert!(pieces[2].0 > 100, "the second piece has a new id");
+        let tail_notes = after[0].clips[2].notes().unwrap();
+        assert_eq!(tail_notes.len(), 1);
+        assert_eq!(
+            tail_notes[0].start_tick, 480,
+            "1440 in the host, 960 into the tail"
+        );
+        assert_ne!(tail_notes[0].id, NoteId::new(2), "copied notes get new ids");
     }
 
     fn starts(tracks: &[Arc<Track>]) -> Vec<Vec<(u64, u64)>> {

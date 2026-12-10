@@ -182,6 +182,7 @@ impl Workspace {
     ) {
         let modifiers = event.keystroke.modifiers;
         if !self.keys.enabled
+            || self.text_edit.is_some()
             || modifiers.control
             || modifiers.alt
             || modifiers.platform

@@ -39,6 +39,8 @@ pub(crate) struct TopBarProps {
     pub record_armed: bool,
     /// Whether playback loops the selection.
     pub looping: bool,
+    /// Whether the metronome clicks.
+    pub metronome: bool,
     pub tempo: SharedString,
     pub numerator: u8,
     pub denominator: u8,
@@ -173,6 +175,16 @@ impl TopBarProps {
                             .on_click(ws.listener(|this, _, window, cx| {
                                 this.run_command(Command::ToggleLoop, window, cx);
                             })),
+                    )
+                    .child(
+                        transport_button(
+                            "metronome",
+                            Icon::Metronome,
+                            self.metronome.then_some(t.accent),
+                        )
+                        .on_click(ws.listener(|this, _, window, cx| {
+                            this.run_command(Command::ToggleMetronome, window, cx);
+                        })),
                     ),
             )
             .child(divider())
