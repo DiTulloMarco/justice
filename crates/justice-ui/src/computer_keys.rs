@@ -180,6 +180,17 @@ impl Workspace {
         _: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        let key = event.keystroke.key.as_str();
+        // A held key's auto-repeat keeps its note, whatever modifier is pressed meanwhile
+        // (Ctrl+T while a chord sounds): auto-repeat arrives as a key-up and a key-down, and
+        // skipping the key-down here would let the key-up end the note. Repeats of a held
+        // note key never reach shortcuts either, so holding T and then Ctrl does not add
+        // a track per repeat.
+        if let Some(held) = self.keys.held.get_mut(key) {
+            cx.stop_propagation();
+            held.releasing = None;
+            return;
+        }
         let modifiers = event.keystroke.modifiers;
         if !self.keys.enabled
             || self.text_edit.is_some()
@@ -191,14 +202,8 @@ impl Workspace {
         {
             return;
         }
-        let key = event.keystroke.key.as_str();
         if let Some(offset) = key_offset(key) {
             cx.stop_propagation();
-            if let Some(held) = self.keys.held.get_mut(key) {
-                // Auto-repeat: the key never really went up.
-                held.releasing = None;
-                return;
-            }
             if event.is_held {
                 return;
             }
@@ -295,10 +300,12 @@ impl Workspace {
     }
 
     /// Plays one note of the piano roll's track while the pointer holds it: a key of the
-    /// roll's keyboard, or a note being drawn or moved. `None` stops it.
+    /// roll's keyboard, or a note being drawn or moved. `None` stops it. Silent during
+    /// playback, where the song is what should be heard (the computer keyboard still plays:
+    /// that is performing, not editing).
     pub(crate) fn audition(&mut self, pitch: Option<u8>) {
         let track = self.piano_clip().map(|(index, _)| index);
-        let next = track.zip(pitch);
+        let next = track.zip(pitch).filter(|_| !self.transport.is_playing());
         if next == self.piano.audition {
             return;
         }

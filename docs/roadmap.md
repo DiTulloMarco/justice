@@ -82,7 +82,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [ ] Quantize, transpose, duplicate, legato
 - [ ] MIDI input and MIDI Learn
 - [x] Computer keyboard as MIDI input
-- [~] Synth parameter UI and presets (every parameter editable and undoable; presets to do)
+- [x] Synth parameter UI and presets
 - [ ] Drum machine step sequencer
 - [ ] Sampler mapping and slicing
 

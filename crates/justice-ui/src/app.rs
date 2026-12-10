@@ -1379,6 +1379,8 @@ impl Workspace {
                 }
             }
         } else {
+            // A note the pointer is auditioning stops: playback is not previewed.
+            self.audition(None);
             self.transport.play_from(self.transport.marker_tick);
         }
     }
