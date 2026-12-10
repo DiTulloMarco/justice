@@ -6,10 +6,12 @@
 
 use crate::error::EngineError;
 use crate::event::{EventKind, ScheduledEvent, build_events};
-use crate::synth::Synth;
-use justice_core::{Instrument, Project, TrackKind};
+use crate::instrument::{InstrumentPlayer, InstrumentSpec};
+use crate::sample::SampleCache;
+use justice_core::{Project, TrackKind};
 use justice_dsp::limiter::SoftLimiter;
 use justice_dsp::math::{db_to_linear, equal_power_pan};
+use std::path::PathBuf;
 
 /// Internal processing block size. The device buffer is split into blocks of this size.
 pub const INTERNAL_BLOCK_FRAMES: usize = 64;
@@ -43,7 +45,7 @@ pub struct RenderedAudio {
 }
 
 struct TrackRenderer {
-    synth: Synth,
+    synth: InstrumentPlayer,
     gain: f32,
     pan_left: f32,
     pan_right: f32,
@@ -64,7 +66,19 @@ pub struct Renderer {
 impl Renderer {
     /// Compiles a project into a renderer for `total_frames` frames.
     pub fn new(project: &Project, total_frames: u64) -> Result<Self, EngineError> {
+        Self::with_sample_folder(project, total_frames, None)
+    }
+
+    /// Like [`Renderer::new`], reading drum-pad samples with relative paths from `folder`
+    /// (the project folder).
+    pub fn with_sample_folder(
+        project: &Project,
+        total_frames: u64,
+        folder: Option<PathBuf>,
+    ) -> Result<Self, EngineError> {
         project.validate()?;
+        let mut samples = SampleCache::new(project.sample_rate.get());
+        samples.set_base(folder);
 
         let any_solo = project.tracks.iter().any(|track| track.solo);
         let mut tracks = Vec::with_capacity(project.tracks.len());
@@ -79,9 +93,10 @@ impl Renderer {
             let (pan_left, pan_right) = equal_power_pan(track.pan);
 
             let synth = match (&track.kind, &track.instrument) {
-                (TrackKind::Instrument, Some(Instrument::Subtractive(settings))) => {
-                    Some(Synth::new(project.sample_rate.as_f64() as f32, settings))
-                }
+                (TrackKind::Instrument, Some(instrument)) => Some(InstrumentPlayer::new(
+                    project.sample_rate.as_f64() as f32,
+                    &InstrumentSpec::new(instrument, &mut samples),
+                )),
                 _ => None,
             };
 
@@ -305,6 +320,53 @@ mod tests {
         let left = samples.iter().step_by(2).copied().collect();
         let right = samples.iter().skip(1).step_by(2).copied().collect();
         (left, right)
+    }
+
+    #[test]
+    fn drum_hits_land_on_their_frames_and_a_pad_plays_its_sample() {
+        let dir = tempfile::tempdir().expect("dir");
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 48_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(dir.path().join("click.wav"), spec).unwrap();
+        for _ in 0..10 {
+            writer.write_sample(i16::MAX / 2).unwrap();
+        }
+        writer.finalize().unwrap();
+
+        let mut project = single_note_project(0.0);
+        let mut drums = justice_core::DrumSettings::default();
+        // The snare pad plays the file, given relative to the project folder.
+        drums.pads[1].sample = Some("click.wav".to_owned());
+        let mut track = Track::instrument(TrackId::new(10), "Drums", Instrument::Drums(drums));
+        let mut clip = MidiClip::new(ClipId::new(11), "Pattern", 0, 3_840);
+        let kick = justice_core::DrumSound::Kick.pitch();
+        let snare = justice_core::DrumSound::Snare.pitch();
+        std::sync::Arc::make_mut(&mut clip.notes).extend([
+            Note::new(NoteId::new(12), snare, 127, 960, 240),
+            Note::new(NoteId::new(13), kick, 127, 1_920, 240),
+        ]);
+        track.clips.push(Clip::Midi(clip));
+        project.tracks = vec![track.into()];
+        project.next_id = 14;
+
+        let mut renderer =
+            Renderer::with_sample_folder(&project, 48_000, Some(dir.path().to_path_buf()))
+                .expect("renderer");
+        let audio = renderer.render().expect("render");
+        let (left, _) = deinterleave(&audio.samples);
+        // 120 bpm: beat two at 24000 frames (the sample, ten frames), beat three at 48000.
+        let first = left.iter().position(|s| s.abs() > 1.0e-4).expect("a hit");
+        assert_eq!(first, 24_000);
+        assert!(
+            left[24_000..24_010]
+                .iter()
+                .all(|s| (s - left[24_000]).abs() < 1.0e-6)
+        );
+        assert!(is_silent(&left[24_010..48_000], 1.0e-9));
     }
 
     #[test]

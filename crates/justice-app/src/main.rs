@@ -67,6 +67,13 @@ enum Command {
         #[arg(long, default_value_t = 0.25)]
         every: f64,
     },
+    /// Write the drum machine's built-in sounds as WAV files, for the sample library.
+    Kit {
+        /// Folder to write into. Defaults to `<sample library>/Justice Kit`.
+        folder: Option<PathBuf>,
+    },
+    /// Print the sample library folder.
+    Samples,
     /// Open the graphical interface.
     Ui {
         /// Project folder or `.jstc` document. Defaults to the demo arrangement.
@@ -105,8 +112,37 @@ fn main() -> Result<()> {
             looped,
             every,
         } => play(project, seconds, looped, every),
+        Command::Kit { folder } => write_kit(folder),
+        Command::Samples => {
+            let library = justice_project::sample_library().context("no home folder")?;
+            println!("{}", library.display());
+            Ok(())
+        }
         Command::Ui { project } => ui(project),
     }
+}
+
+fn write_kit(folder: Option<PathBuf>) -> Result<()> {
+    let folder = match folder {
+        Some(folder) => folder,
+        None => justice_project::sample_library()
+            .context("no home folder")?
+            .join("Justice Kit"),
+    };
+    std::fs::create_dir_all(&folder)
+        .with_context(|| format!("could not create {}", folder.display()))?;
+    for sound in justice_core::DrumSound::ALL {
+        let path = folder.join(format!("{}.wav", sound.name()));
+        let audio = justice_engine::render_sound(sound, 48_000.0);
+        justice_engine::write_mono_wav(&path, 48_000, &audio)
+            .with_context(|| format!("could not write {}", path.display()))?;
+    }
+    println!(
+        "Wrote {} sounds to {}",
+        justice_core::DrumSound::ALL.len(),
+        folder.display()
+    );
+    Ok(())
 }
 
 fn new_project(

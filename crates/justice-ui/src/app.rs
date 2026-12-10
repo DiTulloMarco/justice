@@ -582,7 +582,7 @@ impl Scope {
                 Param::TrackPan(_) | Param::MasterVolume | Param::MasterLimiter => {
                     only(false, true, false)
                 }
-                Param::Synth(..) => only(false, false, true),
+                Param::Synth(..) | Param::Drum(..) => only(false, false, true),
             },
             Edit::SetTracks { .. } => Self::ALL,
             // The arrangement previews the clip's notes.

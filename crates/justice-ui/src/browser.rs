@@ -6,6 +6,7 @@
 
 use crate::{
     arrangement::BoundsCell,
+    drag::{Dragged, PluginKind},
     region::{Props, WorkspaceHandle},
     samples::SampleFile,
     theme::{self, Theme},
@@ -49,13 +50,22 @@ impl BrowserFilter {
 struct Plugin {
     name: &'static str,
     kind: &'static str,
+    plugin: PluginKind,
 }
 
 /// Built-in plug-ins. Hosted plug-ins (CLAP, VST3) join this list in M8.
-const PLUGINS: [Plugin; 1] = [Plugin {
-    name: "Subtractive",
-    kind: "synth",
-}];
+const PLUGINS: [Plugin; 2] = [
+    Plugin {
+        name: "Subtractive",
+        kind: "synth",
+        plugin: PluginKind::Subtractive,
+    },
+    Plugin {
+        name: "Drums",
+        kind: "drum machine",
+        plugin: PluginKind::Drums,
+    },
+];
 
 /// Props of the browser region.
 #[derive(Clone, PartialEq)]
@@ -104,18 +114,28 @@ impl Props for BrowserProps {
             .pb(px(8.0));
         if !plugins.is_empty() {
             let hint = match &self.target {
-                Some(track) => format!("Click: load on {track}.  +: on a new track."),
-                None => "Click to add a track playing it.".to_owned(),
+                Some(track) => {
+                    format!("Click: load on {track}.  +: on a new track.  Or drag onto a track.")
+                }
+                None => "Click to add a track playing it, or drag onto a track.".to_owned(),
             };
             list = list
                 .child(category(t, "Instruments"))
                 .children(plugins.into_iter().map(|(index, plugin)| {
+                    let kind = plugin.plugin;
+                    let theme = t.clone();
                     item(t, plugin.name, plugin.kind)
                         .id(("plugin", index))
-                        .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
-                            this.load_preset(0, false, cx);
+                        .on_drag(Dragged::Plugin(kind), move |dragged, _, _, cx| {
+                            crate::drag::ghost(dragged, &theme, cx)
+                        })
+                        .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                            match this.selected_track {
+                                Some(track) => this.load_plugin_on(kind, track, cx),
+                                None => this.add_plugin_track(kind, cx),
+                            }
                         }))
-                        .child(add_button(t, ws, index))
+                        .child(add_button(t, ws, index, kind))
                 }))
                 .child(note(t, hint));
         }
@@ -124,23 +144,28 @@ impl Props for BrowserProps {
             if self.samples.is_empty() {
                 let folder = crate::samples::folder()
                     .map(|dir| dir.display().to_string())
-                    .unwrap_or_else(|| "~/Music".to_owned());
+                    .unwrap_or_else(|| "the sample folder".to_owned());
                 list = list.child(note(
                     t,
-                    format!("No audio files in {folder}. Set JUSTICE_SAMPLES to look elsewhere."),
+                    format!("No samples yet: put WAV or FLAC files in {folder}."),
                 ));
             } else {
                 list = list.children(samples.into_iter().enumerate().map(|(index, sample)| {
+                    let theme = t.clone();
                     item(t, sample.name.clone(), sample.kind.clone())
                         .id(("sample", index))
+                        .on_drag(Dragged::Sample(sample.clone()), move |dragged, _, _, cx| {
+                            crate::drag::ghost(dragged, &theme, cx)
+                        })
                         .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
                             this.notify_user(
-                                "Samples can be browsed, not placed yet: the sampler is next on \
-                                 the roadmap.",
+                                "Drag a sample onto a drum pad to play it there, onto a drum \
+                                 track to add a pad, or below the tracks for a new drum track.",
                                 cx,
                             );
                         }))
                 }));
+                list = list.child(note(t, "Drag onto a drum pad or a track."));
             }
         }
         if nothing && !query.is_empty() {
@@ -172,6 +197,8 @@ impl Props for BrowserProps {
                             .id(filter.label())
                             .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.browser_filter = filter;
+                                // Files may have been added since: look again.
+                                this.samples = Arc::new(crate::samples::scan());
                                 cx.notify();
                             }))
                     })),
@@ -257,7 +284,7 @@ fn chip(t: &Theme, label: &'static str, active: bool) -> Div {
 }
 
 /// The "+" at an item's right: adds a track playing it. Shown on hover of the row.
-fn add_button(t: &Theme, ws: &WorkspaceHandle, index: usize) -> impl IntoElement {
+fn add_button(t: &Theme, ws: &WorkspaceHandle, index: usize, kind: PluginKind) -> impl IntoElement {
     let hover = t.border;
     div()
         .id(("add-plugin", index))
@@ -278,7 +305,7 @@ fn add_button(t: &Theme, ws: &WorkspaceHandle, index: usize) -> impl IntoElement
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
             cx.stop_propagation();
-            this.load_preset(0, true, cx);
+            this.add_plugin_track(kind, cx);
         }))
 }
 

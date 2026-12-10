@@ -160,12 +160,156 @@ impl Default for SubtractiveSettings {
     }
 }
 
+/// A built-in drum sound, synthesized: no sample needed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DrumSound {
+    /// Bass drum: a falling sine with a click.
+    Kick,
+    /// Snare: a short tone under noise.
+    Snare,
+    /// Hand clap: a few bursts of band-passed noise.
+    Clap,
+    /// Closed hi-hat: short and metallic. Chokes an open hat.
+    ClosedHat,
+    /// Open hi-hat: metallic, ringing.
+    OpenHat,
+    /// Low tom.
+    LowTom,
+    /// High tom.
+    HighTom,
+    /// Rim shot: a short, high knock.
+    Rim,
+}
+
+impl DrumSound {
+    /// Every sound, in the order of the default kit.
+    pub const ALL: [Self; 8] = [
+        Self::Kick,
+        Self::Snare,
+        Self::Clap,
+        Self::ClosedHat,
+        Self::OpenHat,
+        Self::LowTom,
+        Self::HighTom,
+        Self::Rim,
+    ];
+
+    /// Display name.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Kick => "Kick",
+            Self::Snare => "Snare",
+            Self::Clap => "Clap",
+            Self::ClosedHat => "Closed Hat",
+            Self::OpenHat => "Open Hat",
+            Self::LowTom => "Low Tom",
+            Self::HighTom => "High Tom",
+            Self::Rim => "Rim",
+        }
+    }
+
+    /// The General MIDI drum note that plays it, so patterns from other software map.
+    #[must_use]
+    pub const fn pitch(self) -> u8 {
+        match self {
+            Self::Kick => 36,
+            Self::Rim => 37,
+            Self::Snare => 38,
+            Self::Clap => 39,
+            Self::ClosedHat => 42,
+            Self::LowTom => 45,
+            Self::OpenHat => 46,
+            Self::HighTom => 50,
+        }
+    }
+}
+
+/// One pad of a drum machine: a note that triggers a sound.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DrumPad {
+    /// Display name.
+    pub name: String,
+    /// The MIDI note that triggers it; unique within the kit.
+    pub pitch: u8,
+    /// The built-in sound, played when there is no sample.
+    pub sound: DrumSound,
+    /// An audio file played instead of the built-in sound: absolute, or relative to the
+    /// project folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample: Option<String>,
+    /// Level in decibels, -60..=12.
+    pub level_db: f32,
+    /// Tuning in semitones, -24..=24.
+    pub tune: f32,
+    /// Length, as a factor of the sound's natural decay, 0.1..=4.
+    pub decay: f32,
+}
+
+impl DrumPad {
+    /// A pad playing a built-in sound on its General MIDI note.
+    #[must_use]
+    pub fn new(sound: DrumSound) -> Self {
+        Self {
+            name: sound.name().to_owned(),
+            pitch: sound.pitch(),
+            sound,
+            sample: None,
+            level_db: 0.0,
+            tune: 0.0,
+            decay: 1.0,
+        }
+    }
+}
+
+/// The most pads a drum machine has.
+pub const MAX_DRUM_PADS: usize = 16;
+
+/// Parameters of the built-in drum machine.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DrumSettings {
+    /// Pads, top to bottom in the step grid; 1..=16, each on its own note.
+    pub pads: Vec<DrumPad>,
+}
+
+impl Default for DrumSettings {
+    fn default() -> Self {
+        Self {
+            pads: DrumSound::ALL.into_iter().map(DrumPad::new).collect(),
+        }
+    }
+}
+
+impl DrumSettings {
+    /// The pad a note triggers.
+    #[must_use]
+    pub fn pad_for(&self, pitch: u8) -> Option<usize> {
+        self.pads.iter().position(|pad| pad.pitch == pitch)
+    }
+}
+
 /// A built-in or hosted instrument.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Instrument {
     /// The built-in subtractive synthesizer.
     Subtractive(SubtractiveSettings),
+    /// The built-in drum machine.
+    Drums(DrumSettings),
+}
+
+impl Instrument {
+    /// The drum machine's settings, if this is one.
+    #[must_use]
+    pub const fn drums(&self) -> Option<&DrumSettings> {
+        match self {
+            Self::Drums(drums) => Some(drums),
+            Self::Subtractive(_) => None,
+        }
+    }
 }
 
 impl Default for Instrument {

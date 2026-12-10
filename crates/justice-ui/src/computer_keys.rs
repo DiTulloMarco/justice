@@ -305,6 +305,11 @@ impl Workspace {
     /// that is performing, not editing).
     pub(crate) fn audition(&mut self, pitch: Option<u8>) {
         let track = self.piano_clip().map(|(index, _)| index);
+        self.audition_on(track, pitch);
+    }
+
+    /// Like [`Self::audition`], on a given track: a drum pad pressed in the device panel.
+    pub(crate) fn audition_on(&mut self, track: Option<usize>, pitch: Option<u8>) {
         let next = track.zip(pitch).filter(|_| !self.transport.is_playing());
         if next == self.piano.audition {
             return;
