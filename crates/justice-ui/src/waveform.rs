@@ -1,0 +1,112 @@
+//! Waveforms: each audio file reduced once to min/max pairs, then drawn at any zoom.
+
+use gpui::{Bounds, Pixels, Rgba, Window, fill, point, px, size};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+
+/// Frames per min/max pair.
+pub(crate) const BIN: usize = 256;
+
+/// A file's waveform overview.
+#[derive(Debug)]
+pub(crate) struct Peaks {
+    /// Rate the file was read at: frames are counted at it.
+    pub rate: u32,
+    /// Frames in the file.
+    pub frames: usize,
+    /// Lowest and highest sample of each [`BIN`] frames.
+    pub bins: Vec<(f32, f32)>,
+    /// The loudest sample, so quiet files still show their shape.
+    pub peak: f32,
+}
+
+impl Peaks {
+    /// Reads a file and reduces it.
+    pub(crate) fn load(path: &Path, rate: u32) -> Option<Self> {
+        let buffer = justice_engine::load_sample(path, rate).ok()?;
+        let bins: Vec<(f32, f32)> = buffer
+            .frames
+            .chunks(BIN)
+            .map(|chunk| {
+                chunk
+                    .iter()
+                    .fold((0.0_f32, 0.0_f32), |(lo, hi), s| (lo.min(*s), hi.max(*s)))
+            })
+            .collect();
+        let peak = bins.iter().fold(0.0_f32, |p, (lo, hi)| p.max(-lo).max(*hi));
+        Some(Self {
+            rate,
+            frames: buffer.frames.len(),
+            bins,
+            peak,
+        })
+    }
+
+    /// Length in seconds.
+    pub(crate) fn seconds(&self) -> f64 {
+        self.frames as f64 / f64::from(self.rate.max(1))
+    }
+}
+
+/// Loaded waveforms by sample path as the project stores it; `None` for a file that does not
+/// load. Equal as props only when it is the same map.
+#[derive(Clone, Default)]
+pub(crate) struct Waveforms(pub Arc<HashMap<String, Option<Arc<Peaks>>>>);
+
+impl PartialEq for Waveforms {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Waveforms {
+    pub(crate) fn get(&self, source: &str) -> Option<&Peaks> {
+        self.0.get(source)?.as_deref()
+    }
+}
+
+/// Draws a waveform in `bounds`: its first column shows `first_frame` of the file, each
+/// pixel `frames_per_px` frames. Only the part inside the window's content mask is drawn.
+pub(crate) fn paint(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    peaks: &Peaks,
+    first_frame: f64,
+    frames_per_px: f64,
+    color: Rgba,
+) {
+    let height = f32::from(bounds.size.height);
+    if height < 2.0 || frames_per_px <= 0.0 || peaks.bins.is_empty() {
+        return;
+    }
+    let middle = f32::from(bounds.origin.y) + height / 2.0;
+    let scale = height / 2.0 / peaks.peak.max(1.0e-3) * 0.95;
+    let visible = window.content_mask().bounds;
+    let left = f32::from(bounds.left().max(visible.left()) - bounds.left()).floor() as usize;
+    let right = f32::from(bounds.right().min(visible.right()) - bounds.left()).ceil() as usize;
+    for x in left..right {
+        let from = first_frame + x as f64 * frames_per_px;
+        let to = from + frames_per_px;
+        if from >= peaks.frames as f64 {
+            break;
+        }
+        let first = (from / BIN as f64).floor().max(0.0) as usize;
+        let last = ((to / BIN as f64).ceil() as usize).clamp(first + 1, peaks.bins.len());
+        let Some(slice) = peaks.bins.get(first..last) else {
+            break;
+        };
+        let (lo, hi) = slice
+            .iter()
+            .fold((0.0_f32, 0.0_f32), |(l, h), (a, b)| (l.min(*a), h.max(*b)));
+        let top = middle - hi * scale;
+        let bottom = (middle - lo * scale).max(top + 1.0);
+        window.paint_quad(fill(
+            Bounds::new(
+                point(bounds.origin.x + px(x as f32), px(top)),
+                size(px(1.0), px(bottom - top)),
+            ),
+            color,
+        ));
+    }
+}

@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use justice_audio::AudioSettings;
 use justice_core::{Project, SampleRate, Tempo, demo_project};
-use justice_engine::{render_offline, write_wav};
+use justice_engine::{render_project_folder, write_wav};
 use justice_project::ProjectStore;
 use std::path::PathBuf;
 
@@ -200,7 +200,8 @@ fn render_project(project: PathBuf, output: Option<PathBuf>, tail: f64) -> Resul
             .with_context(|| format!("could not create {}", parent.display()))?;
     }
 
-    let audio = render_offline(&project, tail).context("offline render failed")?;
+    let audio = render_project_folder(&project, Some(store.root()), tail)
+        .context("offline render failed")?;
     write_wav(&output, &audio).with_context(|| format!("could not write {}", output.display()))?;
 
     let stats = &audio.stats;
@@ -219,13 +220,16 @@ fn render_project(project: PathBuf, output: Option<PathBuf>, tail: f64) -> Resul
 }
 
 fn play(path: Option<PathBuf>, seconds: Option<f64>, looped: bool, every: f64) -> Result<()> {
-    let project = match path {
+    let (folder, project) = match path {
         Some(path) => {
-            ProjectStore::open(&path)
-                .with_context(|| format!("could not open project at {}", path.display()))?
-                .1
+            let (store, project) = ProjectStore::open(&path)
+                .with_context(|| format!("could not open project at {}", path.display()))?;
+            (Some(store.root().to_path_buf()), project)
         }
-        None => demo_project("Demo", SampleRate::default(), Tempo::new(120.0)?),
+        None => (
+            None,
+            demo_project("Demo", SampleRate::default(), Tempo::new(120.0)?),
+        ),
     };
     let started = justice_ui::audio::LiveAudio::start(&AudioSettings::load(), project.sample_rate)
         .context("could not start audio output")?;
@@ -242,6 +246,7 @@ fn play(path: Option<PathBuf>, seconds: Option<f64>, looped: bool, every: f64) -
         config.buffer_frames,
         config.buffer_millis()
     );
+    audio.engine.set_sample_folder(folder);
     audio.engine.set_project(&project);
     if looped {
         audio

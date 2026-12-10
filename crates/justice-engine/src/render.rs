@@ -45,7 +45,8 @@ pub struct RenderedAudio {
 }
 
 struct TrackRenderer {
-    synth: InstrumentPlayer,
+    synth: Option<InstrumentPlayer>,
+    audio: Vec<crate::audio_clips::AudioRegion>,
     gain: f32,
     pan_left: f32,
     pan_right: f32,
@@ -100,12 +101,16 @@ impl Renderer {
                 _ => None,
             };
 
-            tracks.push(synth.map(|synth| TrackRenderer {
-                synth,
-                gain,
-                pan_left,
-                pan_right,
-            }));
+            let audio = crate::audio_clips::regions(track, project, &mut samples);
+            tracks.push(
+                (synth.is_some() || !audio.is_empty()).then_some(TrackRenderer {
+                    synth,
+                    audio,
+                    gain,
+                    pan_left,
+                    pan_right,
+                }),
+            );
         }
 
         let events = build_events(project, total_frames);
@@ -167,6 +172,7 @@ impl Renderer {
                     self.render_segment(
                         &mut left[segment_start..offset],
                         &mut right[segment_start..offset],
+                        cursor,
                     );
                 }
 
@@ -180,6 +186,7 @@ impl Renderer {
                 self.render_segment(
                     &mut left[segment_start..block_len],
                     &mut right[segment_start..block_len],
+                    cursor,
                 );
             }
 
@@ -240,7 +247,7 @@ impl Renderer {
         })
     }
 
-    fn render_segment(&mut self, left: &mut [f32], right: &mut [f32]) {
+    fn render_segment(&mut self, left: &mut [f32], right: &mut [f32], frame: u64) {
         let frames = left.len().min(right.len()).min(self.track_buf.len());
         if frames == 0 {
             return;
@@ -253,7 +260,10 @@ impl Renderer {
         for track in tracks.iter_mut().flatten() {
             let buffer = &mut track_buf[..frames];
             buffer.fill(0.0);
-            track.synth.render_add(buffer);
+            if let Some(synth) = track.synth.as_mut() {
+                synth.render_add(buffer);
+            }
+            crate::audio_clips::render_add(&track.audio, frame, buffer);
 
             for (index, sample) in buffer.iter().enumerate() {
                 left[index] += *sample * track.gain * track.pan_left;
@@ -266,7 +276,7 @@ impl Renderer {
         let Some(slot) = self.tracks.get_mut(event.track_index) else {
             return;
         };
-        let Some(track) = slot.as_mut() else {
+        let Some(synth) = slot.as_mut().and_then(|track| track.synth.as_mut()) else {
             return;
         };
 
@@ -275,8 +285,8 @@ impl Renderer {
                 note_id,
                 pitch,
                 velocity,
-            } => track.synth.note_on(note_id, pitch, velocity),
-            EventKind::NoteOff { note_id, .. } => track.synth.note_off(note_id),
+            } => synth.note_on(note_id, pitch, velocity),
+            EventKind::NoteOff { note_id, .. } => synth.note_off(note_id),
         }
     }
 }

@@ -2,6 +2,7 @@
 
 use crate::drums::DrumKit;
 use crate::sample::{SampleBuffer, SampleCache};
+use crate::sampler::Sampler;
 use crate::synth::Synth;
 use justice_core::{Instrument, NoteId};
 use std::sync::Arc;
@@ -31,6 +32,7 @@ impl InstrumentSpec {
         match &self.instrument {
             Instrument::Subtractive(settings) => (0, settings.polyphony),
             Instrument::Drums(_) => (1, 0),
+            Instrument::Sampler(_) => (2, 0),
         }
     }
 }
@@ -42,6 +44,8 @@ pub enum InstrumentPlayer {
     Synth(Synth),
     /// The drum machine.
     Drums(DrumKit),
+    /// The sampler.
+    Sampler(Sampler),
 }
 
 impl InstrumentPlayer {
@@ -53,6 +57,11 @@ impl InstrumentPlayer {
             Instrument::Drums(settings) => {
                 Self::Drums(DrumKit::new(sample_rate, settings, &spec.samples))
             }
+            Instrument::Sampler(settings) => Self::Sampler(Sampler::new(
+                sample_rate,
+                settings,
+                spec.samples.first().cloned().flatten(),
+            )),
         }
     }
 
@@ -64,6 +73,9 @@ impl InstrumentPlayer {
             (Self::Drums(kit), Instrument::Drums(settings)) => {
                 kit.set_settings(settings, &spec.samples);
             }
+            (Self::Sampler(sampler), Instrument::Sampler(settings)) => {
+                sampler.set_settings(settings, spec.samples.first().cloned().flatten());
+            }
             _ => {}
         }
     }
@@ -73,13 +85,16 @@ impl InstrumentPlayer {
         match self {
             Self::Synth(synth) => synth.note_on(note_id, pitch, velocity),
             Self::Drums(kit) => kit.note_on(note_id, pitch, velocity),
+            Self::Sampler(sampler) => sampler.note_on(note_id, pitch, velocity),
         }
     }
 
     /// Releases a note. Drum hits are one-shots and ignore it.
     pub fn note_off(&mut self, note_id: NoteId) {
-        if let Self::Synth(synth) = self {
-            synth.note_off(note_id);
+        match self {
+            Self::Synth(synth) => synth.note_off(note_id),
+            Self::Sampler(sampler) => sampler.note_off(note_id),
+            Self::Drums(_) => {}
         }
     }
 
@@ -89,21 +104,26 @@ impl InstrumentPlayer {
     pub fn is_held(&self, note_id: NoteId) -> bool {
         match self {
             Self::Synth(synth) => synth.is_held(note_id),
+            Self::Sampler(sampler) => sampler.is_held(note_id),
             Self::Drums(_) => true,
         }
     }
 
     /// Releases every held note except those `keep` accepts. Drum hits ring out.
     pub fn release_unless(&mut self, keep: impl Fn(NoteId, u8) -> bool) {
-        if let Self::Synth(synth) = self {
-            synth.release_unless(keep);
+        match self {
+            Self::Synth(synth) => synth.release_unless(keep),
+            Self::Sampler(sampler) => sampler.release_unless(keep),
+            Self::Drums(_) => {}
         }
     }
 
     /// Releases every note. Drum hits ring out.
     pub fn all_notes_off(&mut self) {
-        if let Self::Synth(synth) = self {
-            synth.all_notes_off();
+        match self {
+            Self::Synth(synth) => synth.all_notes_off(),
+            Self::Sampler(sampler) => sampler.all_notes_off(),
+            Self::Drums(_) => {}
         }
     }
 
@@ -113,6 +133,7 @@ impl InstrumentPlayer {
         match self {
             Self::Synth(synth) => synth.active_voice_count(),
             Self::Drums(kit) => kit.active_voice_count(),
+            Self::Sampler(sampler) => sampler.active_voice_count(),
         }
     }
 
@@ -121,6 +142,7 @@ impl InstrumentPlayer {
         match self {
             Self::Synth(synth) => synth.render_add(output),
             Self::Drums(kit) => kit.render_add(output),
+            Self::Sampler(sampler) => sampler.render_add(output),
         }
     }
 
@@ -129,6 +151,7 @@ impl InstrumentPlayer {
         match self {
             Self::Synth(synth) => synth.reset(),
             Self::Drums(kit) => kit.reset(),
+            Self::Sampler(sampler) => sampler.reset(),
         }
     }
 }

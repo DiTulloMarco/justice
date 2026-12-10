@@ -4,6 +4,7 @@ pub mod app;
 mod arrangement;
 pub mod audio;
 mod audio_sheet;
+mod audio_tracks;
 mod browser;
 mod clips;
 mod computer_keys;
@@ -25,6 +26,7 @@ mod text_input;
 pub mod theme;
 pub mod timeline;
 mod topbar;
+mod waveform;
 mod widgets;
 
 pub use app::run;

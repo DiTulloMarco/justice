@@ -820,6 +820,128 @@ fn subtractive_card(t: &Theme, ws: &WorkspaceHandle, project: &Project, track: T
     )
 }
 
+/// The sampler: the sample's waveform (drop another sample on it to change it) and its
+/// knobs.
+fn sampler_card(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    index: usize,
+    track: TrackId,
+    sampler: &justice_core::SamplerSettings,
+    waveforms: &crate::waveform::Waveforms,
+) -> Div {
+    let p = |param| Param::Sampler(track, param);
+    let knob = |param, label, format: fn(f64) -> String| {
+        controls::knob(t, ws, project, p(param), label, format)
+    };
+    let name = std::path::Path::new(&sampler.sample)
+        .file_name()
+        .map_or_else(
+            || sampler.sample.clone(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+    let peaks = waveforms.0.get(&sampler.sample).cloned().flatten();
+    let (color, accent, canvas_bg) = (t.accent, t.accent, t.canvas);
+    let missing = peaks.is_none();
+    let wave = div()
+        .id("sampler-wave")
+        .relative()
+        .flex_none()
+        .w(px(300.0))
+        .h(px(96.0))
+        .rounded(theme::RADIUS_SMALL)
+        .bg(canvas_bg)
+        .border_1()
+        .border_color(t.border)
+        .overflow_hidden()
+        .drag_over::<crate::drag::Dragged>(move |style, dragged, _, _| match dragged {
+            crate::drag::Dragged::Sample(_) => style.border_color(accent),
+            crate::drag::Dragged::Plugin(_) => style,
+        })
+        .on_drop(
+            ws.listener(move |this, dragged: &crate::drag::Dragged, _, cx| {
+                if let crate::drag::Dragged::Sample(sample) = dragged {
+                    this.set_sampler_sample(index, sample, cx);
+                }
+            }),
+        )
+        .child(
+            gpui::canvas(
+                |_, _, _| {},
+                move |bounds, (), window, _| {
+                    if let Some(peaks) = &peaks {
+                        let frames_per_px =
+                            peaks.frames as f64 / f64::from(bounds.size.width).max(1.0);
+                        crate::waveform::paint(window, bounds, peaks, 0.0, frames_per_px, color);
+                    }
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .when(missing, |wave| {
+            wave.flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(10.0))
+                .text_color(t.text_muted)
+                .child("File not found: drop a sample here")
+        });
+    device_card(t, "Sampler", "INSTRUMENT", true, None).child(
+        div()
+            .flex()
+            .flex_1()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .px(px(6.0))
+                    .py(px(4.0))
+                    .border_r_1()
+                    .border_color(t.border)
+                    .child(
+                        div()
+                            .w(px(300.0))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(10.0))
+                            .text_color(t.text)
+                            .child(name),
+                    )
+                    .child(wave),
+            )
+            .child(section(
+                t,
+                "PLAY",
+                vec![
+                    knob(justice_core::SamplerParam::Root, "Root", |v| {
+                        crate::computer_keys::pitch_name(v.round() as u8)
+                    }),
+                    knob(justice_core::SamplerParam::Tune, "Tune", |v| {
+                        format!("{v:+.2} st")
+                    }),
+                    knob(justice_core::SamplerParam::Gain, "Gain", |v| {
+                        format::decibels(v as f32)
+                    }),
+                ],
+            ))
+            .child(
+                section(
+                    t,
+                    "ENVELOPE",
+                    vec![
+                        knob(justice_core::SamplerParam::Attack, "Attack", millis),
+                        knob(justice_core::SamplerParam::Release, "Release", millis),
+                    ],
+                )
+                .border_r_0(),
+            ),
+    )
+}
+
 /// The drum machine: a column per pad with its sound and three knobs. Press a pad's name
 /// to hear it; drop a sample on its sound line to play that instead.
 fn drums_card(
@@ -1131,6 +1253,7 @@ fn channel_strip(
 pub(crate) struct DevicesProps {
     pub project: ProjectRef,
     pub selected: Option<usize>,
+    pub waveforms: crate::waveform::Waveforms,
 }
 
 impl Props for DevicesProps {
@@ -1140,7 +1263,13 @@ impl Props for DevicesProps {
             .flex()
             .size_full()
             .overflow_x_scroll()
-            .child(device_chain(t, ws, &self.project, self.selected))
+            .child(device_chain(
+                t,
+                ws,
+                &self.project,
+                self.selected,
+                &self.waveforms,
+            ))
             .into_any_element()
     }
 }
@@ -1150,6 +1279,7 @@ fn device_chain(
     ws: &WorkspaceHandle,
     project: &Project,
     selected: Option<usize>,
+    waveforms: &crate::waveform::Waveforms,
 ) -> Div {
     let Some(track) = selected.and_then(|index| project.tracks.get(index)) else {
         return empty_hint(t, "Select a track to see its devices.");
@@ -1159,6 +1289,18 @@ fn device_chain(
         Some(Instrument::Subtractive(_)) => subtractive_card(t, ws, project, track.id),
         Some(Instrument::Drums(drums)) => {
             drums_card(t, ws, project, selected.unwrap_or(0), track.id, drums)
+        }
+        Some(Instrument::Sampler(sampler)) => sampler_card(
+            t,
+            ws,
+            project,
+            selected.unwrap_or(0),
+            track.id,
+            sampler,
+            waveforms,
+        ),
+        None if track.kind == justice_core::TrackKind::Audio => {
+            empty_slot(t, "Audio track", "Plays its audio clips")
         }
         None => empty_slot(t, "No instrument", "Instruments come from the browser"),
     };

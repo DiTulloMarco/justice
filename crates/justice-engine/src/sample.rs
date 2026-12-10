@@ -190,6 +190,7 @@ impl SampleCache {
                 .take(MAX_DRUM_PADS)
                 .map(|pad| pad.sample.as_deref().and_then(|sample| self.get(sample)))
                 .collect(),
+            Instrument::Sampler(sampler) => vec![self.get(&sampler.sample)],
             Instrument::Subtractive(_) => Vec::new(),
         }
     }

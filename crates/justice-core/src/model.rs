@@ -291,6 +291,39 @@ impl DrumSettings {
     }
 }
 
+/// Parameters of the built-in sampler: one sample, played at the pitch of each note.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SamplerSettings {
+    /// The audio file: absolute, or relative to the project folder (`samples/…`).
+    pub sample: String,
+    /// The note that plays the sample at its own pitch.
+    pub root: u8,
+    /// Fine tuning in semitones, -24..=24.
+    pub tune: f32,
+    /// Output gain in decibels, -60..=12.
+    pub gain_db: f32,
+    /// Fade-in at each note, in milliseconds, 0..=20000.
+    pub attack_ms: f32,
+    /// Fade-out after each note ends, in milliseconds, 0..=20000.
+    pub release_ms: f32,
+}
+
+impl SamplerSettings {
+    /// A sampler playing `sample` at its own pitch on middle C.
+    #[must_use]
+    pub fn new(sample: impl Into<String>) -> Self {
+        Self {
+            sample: sample.into(),
+            root: 60,
+            tune: 0.0,
+            gain_db: 0.0,
+            attack_ms: 0.0,
+            release_ms: 80.0,
+        }
+    }
+}
+
 /// A built-in or hosted instrument.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -299,6 +332,8 @@ pub enum Instrument {
     Subtractive(SubtractiveSettings),
     /// The built-in drum machine.
     Drums(DrumSettings),
+    /// The built-in sampler.
+    Sampler(SamplerSettings),
 }
 
 impl Instrument {
@@ -307,7 +342,7 @@ impl Instrument {
     pub const fn drums(&self) -> Option<&DrumSettings> {
         match self {
             Self::Drums(drums) => Some(drums),
-            Self::Subtractive(_) => None,
+            Self::Subtractive(_) | Self::Sampler(_) => None,
         }
     }
 }
@@ -402,7 +437,8 @@ pub struct AudioClip {
     pub start_tick: u64,
     /// Length in ticks.
     pub length_ticks: u64,
-    /// Relative path to the audio file, inside the project directory.
+    /// The audio file: relative to the project folder (inside `samples/` or `renders/`), or
+    /// absolute for a file linked where it is (a project not saved to a folder yet).
     pub source: String,
     /// Offset into the source file, in frames.
     pub offset_frames: u64,

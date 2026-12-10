@@ -83,7 +83,7 @@ impl Workspace {
         true
     }
 
-    fn alloc_id(&mut self) -> u64 {
+    pub(crate) fn alloc_id(&mut self) -> u64 {
         Arc::make_mut(&mut self.project).alloc_id()
     }
 
@@ -338,7 +338,7 @@ impl Workspace {
     }
 
     /// `arrange::clear_under` with ids from the project.
-    fn clear_under(
+    pub(crate) fn clear_under(
         &mut self,
         tracks: &[Arc<Track>],
         winners: &BTreeSet<ClipId>,
@@ -376,6 +376,16 @@ impl Workspace {
     }
 
     /// The first free numbered name for `base`: "Synth 2" if "Synth 1" exists.
+    /// `name` itself when no track has it, else `name 2`, `name 3`…: for tracks named after
+    /// what they play.
+    pub(crate) fn unique_track_name(&self, name: &str) -> String {
+        let taken = |candidate: &str| self.project.tracks.iter().any(|t| t.name == candidate);
+        std::iter::once(name.to_owned())
+            .chain((2..).map(|n| format!("{name} {n}")))
+            .find(|candidate| !taken(candidate))
+            .unwrap_or_else(|| name.to_owned())
+    }
+
     pub(crate) fn free_track_name(&self, base: &str) -> String {
         let taken = |name: &str| self.project.tracks.iter().any(|track| track.name == name);
         (1..)
