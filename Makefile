@@ -1,6 +1,6 @@
 CARGO ?= cargo
 
-.PHONY: all fmt fmt-check lint test ci build run demo render clean
+.PHONY: all fmt fmt-check lint test ci build run demo render clean install uninstall
 
 all: ci
 
@@ -32,3 +32,9 @@ render:
 
 clean:
 	$(CARGO) clean
+
+install:
+	scripts/install.sh
+
+uninstall:
+	scripts/uninstall.sh
