@@ -7,6 +7,8 @@
 use crate::{
     app::{Drag, Workspace},
     format,
+    grid::GridMode,
+    menu::MenuKind,
     region::{ProjectRef, Props, WorkspaceHandle},
     theme::{self, Theme},
     timeline::Timeline,
@@ -31,6 +33,12 @@ pub(crate) struct ArrangementProps {
     pub track_scroll: f32,
     pub selected: Option<usize>,
     pub selected_clips: Arc<BTreeSet<ClipId>>,
+    pub grid: GridMode,
+    pub snap: bool,
+    /// The track being renamed and the name typed so far.
+    pub renaming: Option<(justice_core::TrackId, SharedString)>,
+    /// Where the rename field is painted, while it is edited.
+    pub field_bounds: BoundsCell,
     /// Where the timeline canvas reports its bounds for hit-testing and the playhead.
     pub bounds: BoundsCell,
 }
@@ -106,10 +114,15 @@ impl ArrangementProps {
                             .text_color(t.text)
                             .child("Arrangement"),
                     )
-                    .child(div().child(format!(
-                        "Grid {}",
-                        format::grid_step(self.timeline.grid_step(beat, bar, 12.0), bar)
-                    ))),
+                    .child(grid_button(
+                        t,
+                        ws,
+                        "arrangement-grid",
+                        crate::grid::label(self.grid, &self.timeline, beat, bar, 12.0),
+                        self.grid,
+                        self.snap,
+                        MenuKind::ArrangementGrid,
+                    )),
             )
             .child(
                 div()
@@ -128,11 +141,28 @@ impl ArrangementProps {
                             .mt(px(offset))
                             .children(project.tracks[rows.clone()].iter().zip(rows).map(
                                 |(track, index)| {
+                                    let renaming = self
+                                        .renaming
+                                        .as_ref()
+                                        .filter(|(id, _)| *id == track.id)
+                                        .map(|(_, text)| text.clone());
+                                    let name = match renaming {
+                                        Some(text) => rename_field(t, &text, &self.field_bounds),
+                                        None => track_name(
+                                            t,
+                                            ws,
+                                            index,
+                                            track,
+                                            silenced(project, track),
+                                        ),
+                                    };
                                     track_header(
                                         t,
                                         index,
                                         track,
                                         self.selected == Some(index),
+                                        silenced(project, track),
+                                        name,
                                         crate::dock::mute_solo(index, track, t, ws),
                                     )
                                     .on_click(ws.listener(
@@ -160,6 +190,7 @@ impl ArrangementProps {
             track_scroll: self.track_scroll,
             selected: self.selected,
             selected_clips: self.selected_clips.clone(),
+            grid: self.grid,
             ticks_per_beat: self.project.ticks_per_beat(),
             ticks_per_bar: self.project.ticks_per_bar(),
             theme: t.clone(),
@@ -225,6 +256,7 @@ struct Scene {
     track_scroll: f32,
     selected: Option<usize>,
     selected_clips: Arc<BTreeSet<ClipId>>,
+    grid: GridMode,
     ticks_per_beat: u64,
     ticks_per_bar: u64,
     theme: Theme,
@@ -397,12 +429,17 @@ impl Workspace {
     /// The tick under a timeline x, snapped to the visible grid unless `free` (Alt).
     pub(crate) fn tick_at(&self, x: f32, free: bool) -> f64 {
         let tick = self.timeline.x_to_tick(x).max(0.0);
-        if free {
+        // Alt inverts snapping: free when snap is on, snapped when it is off.
+        if free == self.snap {
             return tick;
         }
-        let step = self
-            .timeline
-            .grid_step(self.ticks_per_beat(), self.ticks_per_bar(), 12.0) as f64;
+        let step = crate::grid::snap_step(
+            self.arrangement_grid,
+            &self.timeline,
+            self.ticks_per_beat(),
+            self.ticks_per_bar(),
+            12.0,
+        ) as f64;
         (tick / step).round() * step
     }
 
@@ -636,6 +673,48 @@ impl Workspace {
     }
 }
 
+/// A view's grid as a header button: "Grid 1/16", "1/16 · no snap" when snapping is off. A click
+/// opens the grid menu.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn grid_button(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    id: &'static str,
+    step: String,
+    mode: GridMode,
+    snap: bool,
+    kind: MenuKind,
+) -> gpui::Stateful<Div> {
+    let hover = t.control;
+    // A fixed grid reads brighter than the adaptive one; without snapping the label says so.
+    let label = if snap {
+        format!("Grid {step}")
+    } else {
+        format!("{step} · no snap")
+    };
+    let color = match mode {
+        GridMode::Adaptive => t.text_muted,
+        GridMode::Fixed(_) => t.text,
+    };
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(5.0))
+        .h(px(20.0))
+        .px(px(6.0))
+        .rounded(theme::RADIUS_SMALL)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .text_size(px(11.0))
+        .text_color(color)
+        .child(label)
+        .child(div().text_size(px(8.0)).child("▼"))
+        .on_click(ws.listener(move |this, event: &ClickEvent, window, cx| {
+            this.toggle_menu(kind, event, window, cx);
+        }))
+}
+
 /// Below the last track: a quiet row that adds an instrument track (Ctrl+T).
 fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
     div()
@@ -666,11 +745,81 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
         .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.add_track(cx)))
 }
 
+/// Whether a track is out of the mix: muted, or another track is soloed and it is not.
+pub(crate) fn silenced(project: &Project, track: &Track) -> bool {
+    track.mute || (!track.solo && project.tracks.iter().any(|other| other.solo))
+}
+
+/// A track's name: double-click it (or press F2) to rename the track.
+fn track_name(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    index: usize,
+    track: &Track,
+    dimmed: bool,
+) -> AnyElement {
+    div()
+        .id(("track-name", index))
+        .text_size(px(13.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(if dimmed { t.text_muted } else { t.text })
+        .whitespace_nowrap()
+        .overflow_hidden()
+        .text_ellipsis()
+        .child(SharedString::from(track.name.clone()))
+        .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
+            if event.click_count() >= 2 {
+                cx.stop_propagation();
+                this.rename_track(index, cx);
+            }
+        }))
+        .into_any_element()
+}
+
+/// The name being typed while a track is renamed, with a caret. Enter keeps it, Escape
+/// gives it up.
+fn rename_field(t: &Theme, text: &SharedString, bounds: &BoundsCell) -> AnyElement {
+    let cell = bounds.0.clone();
+    div()
+        .relative()
+        .flex()
+        .items_center()
+        .h(px(20.0))
+        .mx(px(-4.0))
+        .px(px(4.0))
+        .rounded(theme::RADIUS_SMALL)
+        .bg(t.canvas)
+        .border_1()
+        .border_color(t.accent)
+        .text_size(px(13.0))
+        .text_color(t.text)
+        .whitespace_nowrap()
+        .overflow_hidden()
+        .child(text.clone())
+        .child(
+            div()
+                .flex_none()
+                .w(px(1.0))
+                .h(px(15.0))
+                .ml(px(1.0))
+                .bg(t.accent),
+        )
+        .child(
+            canvas(move |b, _, _| cell.set(Some(b)), |_, (), _, _| {})
+                .absolute()
+                .inset_0(),
+        )
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .into_any_element()
+}
+
 fn track_header(
     t: &Theme,
     index: usize,
     track: &Track,
     selected: bool,
+    silenced: bool,
+    name: AnyElement,
     chips: Div,
 ) -> gpui::Stateful<Div> {
     let kind = match track.kind {
@@ -679,7 +828,7 @@ fn track_header(
         TrackKind::Bus => "Bus",
     };
     let color = t.track_color(track);
-    let dimmed = track.mute;
+    let dimmed = silenced;
 
     div()
         .id(("track-header", index))
@@ -719,15 +868,7 @@ fn track_header(
                 .flex_1()
                 .min_w(px(0.0))
                 .gap(px(3.0))
-                .child(
-                    div()
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if dimmed { t.text_muted } else { t.text })
-                        .whitespace_nowrap()
-                        .overflow_hidden()
-                        .child(SharedString::from(track.name.clone())),
-                )
+                .child(name)
                 .child(
                     div()
                         .flex()
@@ -816,8 +957,15 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
             ));
         }
 
-        // Grid.
-        let step = timeline.grid_step(scene.ticks_per_beat, scene.ticks_per_bar, 12.0);
+        // Grid: bars strongest, beats, the grid step, then a faint finer layer between.
+        let lines = crate::grid::lines(
+            scene.grid,
+            &timeline,
+            scene.ticks_per_beat,
+            scene.ticks_per_bar,
+            12.0,
+        );
+        let step = lines.fine.unwrap_or(lines.step);
         let mut tick = (first_tick as u64 / step) * step;
         while (tick as f64) <= last_tick {
             let x = timeline.tick_to_x(tick as f64);
@@ -825,8 +973,10 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                 t.border
             } else if tick.is_multiple_of(scene.ticks_per_beat) {
                 with_alpha(t.border, 0.55)
+            } else if tick.is_multiple_of(lines.step) {
+                with_alpha(t.border, 0.3)
             } else {
-                with_alpha(t.border, 0.25)
+                with_alpha(t.border, 0.13)
             };
             window.paint_quad(fill(
                 Bounds::new(

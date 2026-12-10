@@ -93,13 +93,20 @@ One window. The arrangement is always visible; every other panel can be opened a
 - Panel layout is not saved between sessions yet.
 
 ### Browser
-Ableton-style categories, listing only what exists: the Subtractive synth's factory presets (`justice_core::presets`: Init, basses, a pad, keys, a pluck, leads, a texture), each with what it is for on the right. It lists what can be added, never the project's own tracks, which the arrangement already shows.
+Lists what can be added, never the project's own tracks, which the arrangement already shows. Plug-ins, not their presets: presets are chosen on the device.
 
-- **Click** a preset: loads it on the selected track (one undo step, "Load Preset"), or adds a track playing it when none is selected. A track still named automatically ("Synth 2", "Pluck 1") takes the preset's name; a name the user chose is kept.
-- **+** (on hover, right of the row): adds a new track playing the preset, after the selected one.
-- A hint under the list says which track a click loads onto.
+- **Search** field on top (click and type; Enter keeps the text, Escape clears it). While it is edited it takes every key before shortcuts, so a space does not start playback.
+- **Filter chips:** All, Plug-ins, Samples.
+- **Plug-ins → Instruments:** Subtractive. A click loads it (Init) on the selected track, or adds a track when none is selected; **+** on hover adds a new track. A track still named automatically takes the new name.
+- **Samples:** audio files under `~/Music` (or `$JUSTICE_SAMPLES`), scanned shallowly and capped. They can be browsed, not yet placed: that comes with the sampler.
 
-Audio Effects and Plug-ins appear with M6 and M8; drag and drop and search come later.
+Effects and hosted plug-ins appear with M6 and M8.
+
+### Device presets
+The device header shows the preset its settings match ("Deep Bass") or "Custom" once a knob moves; a click opens the preset menu (`justice_core::presets`). Choosing one is one undo step.
+
+### Menus
+Dropdowns (grid, presets) open under the pointer, or above it when the window ends first, and stay inside the window. Escape or a click outside closes them.
 
 ## 5. Command palette and shortcuts guide
 
@@ -148,18 +155,21 @@ A bottom-dock tab (F7, as in FL Studio; it can also float), opened by double-cli
 - **Editing:** click empty grid to draw a note of the last used length, keep the button down to set its length (with notes selected, the click only deselects them); notes can go past the clip's end, which grows the clip to the bar that holds them; drag a note to move the selection (it moves as a block and stops at the clip's edges and the MIDI range); drag a note's right end to resize (column-resize cursor over it); hold Shift while dragging to duplicate instead (the originals stay, the selected copies move; one undo step); Shift-click to add to the selection; Ctrl-drag on empty grid selects the notes in a box (Shift-drag adds them); right-click to delete; Delete removes the selection, Ctrl+A selects every note; drag a stem in the velocity lane to set velocity. Moves and resizes snap to the visible grid, Alt for free. Each gesture is one undo step and is heard at once.
 - **Pressed keys light up:** a pitch sounding from the computer keyboard or the roll's own keys lights its key in the track colour and tints its row across the grid.
 - **Hearing:** clicking the keyboard column plays that pitch on the track's instrument, sliding plays the next; a note sounds while it is drawn or moved (at its new pitch).
-- **View:** Scroll moves through pitches, Shift+Scroll through time, Ctrl+Scroll zooms at the pointer. A clip opens fitted to the width and centred on its notes.
+- **View:** Scroll moves through pitches, Shift+Scroll through time, Ctrl+Scroll zooms time at the pointer, Alt+Scroll zooms the rows (7–32 px). A clip opens fitted to its length plus a quarter (a beat at least) of room after its end, centred on its notes; drawing after the end lengthens the clip up to the next clip on the track.
+- **Grid:** "Grid 1/16 ▼" in the dock header opens the grid menu (as in the arrangement). The time grid runs under the velocity lane too.
 
 ---
 
 ## 7. Timeline
 
-- **Painting:** one GPUI `canvas`. In paint order: lanes (selected lane tinted with `accent` at 7%), shading after the arrangement end, grid lines (bars in `border`, beats at 55%, subdivisions at 25%), clips, ruler. Only visible ticks and clips are drawn. The playhead is painted over the arrangement by the workspace, so playback does not redraw the arrangement.
-- **Clips:** 4 px radius; body in the track colour at 38% over `canvas`, 1 px border in the track colour (`text` when the track is selected), 15 px title strip in full track colour with the 11 px name in `on_clip`. MIDI clips show rounded note bars, the track colour lifted 35% towards `text`, scaled to the clip's own pitch range.
+- **Painting:** one GPUI `canvas`. In paint order: lanes (selected lane tinted with `accent` at 7%), shading after the arrangement end, grid lines (bars in `border`, beats at 55%, the grid step at 30%, and a finer layer between at 13% where it stays at least 5 px apart, so scrolling has texture), clips, ruler. Only visible ticks and clips are drawn. The playhead is painted over the arrangement by the workspace, so playback does not redraw the arrangement.
+- **Clips:** 6 px radius (`theme::RADIUS`); clips never overlap: one dropped, duplicated or resized over others clears the space under it (a covered clip goes, an overlapped one is cut back or starts later, one it sits inside is split), live during the drag and in the same undo step; body in the track colour at 38% over `canvas`, 1 px border in the track colour (`text` when the track is selected), 15 px title strip in full track colour with the 11 px name in `on_clip`. MIDI clips show rounded note bars, the track colour lifted 35% towards `text`, scaled to the clip's own pitch range.
 - **Shading after the end:** `text` at 3% (dark themes) or 6% (light), so it reads as "outside the song" without muddying light themes.
-- **Grid:** the finest of 1/16, 1/8, 1/4, 1 bar, 2, 4, 8, 16 or 32 bars whose lines are at least 12 px apart; shown in the arrangement header.
+- **Grid:** 1/16 by default. "Grid 1/16 ▼" in the arrangement header opens the grid menu: Adaptive (the finest step whose lines are at least 12 px apart, following the zoom), 1 bar, 1/2, 1/4, 1/8, 1/16, 1/32, and **Snap to grid** (Ctrl+4, for every view; Alt inverts it while held). A fixed grid that would crowd is drawn at a multiple but still snaps to its step. Without snapping the button reads "1/16 · no snap".
+- **Track headers:** double-click the name (or F2) to rename; Enter keeps, Escape gives up, one undo step. A track out of the mix (muted, or another track is soloed) has its colour bar and name dimmed, here and in the mixer.
+- **End of the song:** with no loop set, playback that reaches the end of the last clip (whole bars) starts again from the top, sample-accurately.
 - **Ruler:** bar numbers spaced at least 36 px apart, tick marks at labelled bars. Clicking places the start marker, snapped to the grid; hold Alt to bypass snapping.
-- **Playhead:** 1 px `record` line with a cap in the ruler. During playback the view pages forward to keep it visible.
+- **Playhead:** a 2 px `record` line under a rounded pointer in the ruler. During playback the view pages forward to keep it visible.
 - **Zoom-to-fit:** on open, and on every window resize until the user zooms or scrolls; Ctrl+0 re-enables it.
 
 ---

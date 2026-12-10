@@ -27,6 +27,10 @@ pub enum Icon {
     Close,
     /// Plus: add.
     Plus,
+    /// Magnifier: search.
+    Search,
+    /// Metronome: the click.
+    Metronome,
     /// Two arrows chasing each other: loop.
     Loop,
     /// Triangle: play.
@@ -50,6 +54,8 @@ impl Icon {
             Self::Float => "icons/float.svg",
             Self::Close => "icons/close.svg",
             Self::Plus => "icons/plus.svg",
+            Self::Search => "icons/search.svg",
+            Self::Metronome => "icons/metronome.svg",
             Self::Loop => "icons/loop.svg",
             Self::Play => "icons/play.svg",
             Self::Stop => "icons/stop.svg",
@@ -134,6 +140,14 @@ const ASSETS: &[(&str, &[u8])] = &[
     (KNOB_TRACK, include_bytes!("../assets/icons/knob-track.svg")),
     (PLAYHEAD, include_bytes!("../assets/icons/playhead.svg")),
     ("icons/plus.svg", include_bytes!("../assets/icons/plus.svg")),
+    (
+        "icons/search.svg",
+        include_bytes!("../assets/icons/search.svg"),
+    ),
+    (
+        "icons/metronome.svg",
+        include_bytes!("../assets/icons/metronome.svg"),
+    ),
     (
         "icons/browser.svg",
         include_bytes!("../assets/icons/browser.svg"),

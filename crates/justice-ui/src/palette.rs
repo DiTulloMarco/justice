@@ -74,6 +74,8 @@ pub enum Command {
     ToggleRecord,
     /// Loop the selected time range, or stop looping.
     ToggleLoop,
+    /// Turn the metronome on or off.
+    ToggleMetronome,
     /// Show or hide a panel.
     TogglePanel(PanelId),
     /// Dock or float a panel.

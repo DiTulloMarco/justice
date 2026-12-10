@@ -25,7 +25,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Piano roll (F7, or double-click a MIDI clip): draw, move, resize and delete notes, edit velocity in a velocity lane, select with Shift-click or Ctrl+A, delete with right-click or Delete; snapping to the grid (Alt for free), one undo step per gesture, heard at once while playing.
 - Arrangement editing: add tracks (Ctrl+T, or "Add track" under the headers), delete them (Ctrl+Delete); double-click an empty lane to create a clip and edit it; click, Shift-click, move (across tracks too), resize, duplicate (Shift-drag, Ctrl+D) and delete clips. Every gesture is one undo step.
 - Piano roll: arrow keys transpose (Shift: an octave) and move the selected notes, Ctrl+D duplicates them into the next bar, Ctrl+U quantizes; drawing or moving notes past the clip's end grows the clip; with notes selected, a click on empty grid only deselects; taller rows, pitch names on notes and neutral piano keys.
-- Synth presets in the browser (Deep Bass, Sub, Acid, Soft Pad, Glass Keys, Pluck, two leads, Air): a click loads one on the selected track, "+" adds a track playing it; tracks with automatic names take the preset's name.
+- Grid menu in the arrangement and piano roll headers: Adaptive or a fixed 1 bar to 1/32 (1/16 by default in the arrangement), and Snap to grid (Ctrl+4; Alt inverts). A fainter layer of lines between the grid lines; the grid also runs under the velocity lane.
+- Piano roll: Alt+Scroll zooms the rows; a clip opens with room after its end to draw into; notes are less rounded.
+- Clips never overlap: dropping, duplicating or resizing a clip over others cuts, removes or splits them, live while dragging and in the same undo step. A clip grown from the piano roll stops at the next clip.
+- Rename tracks: double-click the name or F2.
+- Metronome (top bar button, Ctrl+Shift+M): a click on each beat, higher on the downbeat; live playback only, never in renders.
+- Playback with no loop starts again from the top when it reaches the end of the song.
+- Tracks out of the mix because another track is soloed have their colour bar dimmed, as muted ones do.
+- Mixer: a small pan knob per strip (left in the accent, right in amber), wider strips with ellipsized names, a proper 0 dB mark on faders.
+- The Devices tab has a fixed height.
+- The browser lists plug-ins, not presets, with a search field and All / Plug-ins / Samples filters; samples are found under ~/Music (or $JUSTICE_SAMPLES). Presets are picked from a menu in the device header.
+- The top bar shows time in seconds by default.
+- Synth presets (Deep Bass, Sub, Acid, Soft Pad, Glass Keys, Pluck, two leads, Air); tracks with automatic names take the preset's name.
 - Drawing a note and dragging sets its length from the pointer, whatever length the last note had; a drawn note is no longer left selected, so the next click draws again. Transposing notes with the arrow keys scrolls them into view.
 - Stopping playback scrolls the arrangement back to the start marker when following playback had scrolled it away.
 - Softer shapes: one radius scale (4, 6 and 9 px) for notes, chips, buttons, clips, cards and floating panels; velocity stems end in a round head (filled when selected); the playhead is a cursor with a rounded pointer on the ruler, in the arrangement and the piano roll.

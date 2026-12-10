@@ -1,66 +1,266 @@
-//! The browser: what can be added to the project, and what the project contains.
+//! The browser: what can be added to the project.
 //!
-//! Categories follow Ableton's browser. Only what exists is listed: effect and plug-in
-//! categories appear when those devices do (M6, M8).
+//! A search field and filter chips (All, Plug-ins, Samples) on top, then the matching items
+//! by category. It lists plug-ins, not their presets: presets are chosen on the device
+//! itself, in its header. Effect categories appear when effects exist (M6).
 
 use crate::{
+    arrangement::BoundsCell,
     region::{Props, WorkspaceHandle},
+    samples::SampleFile,
     theme::{self, Theme},
 };
-use gpui::{AnyElement, App, Div, FontWeight, SharedString, Window, div, prelude::*, px};
-use justice_core::presets;
+use gpui::{
+    AnyElement, App, ClickEvent, Div, FontWeight, MouseButton, SharedString, Stateful, Window,
+    canvas, div, prelude::*, px,
+};
+use std::sync::Arc;
 
-/// Props of the browser region. It shows what can be added to a project, not the project
-/// itself: the tracks are already in the arrangement.
+/// Which kinds of items the browser lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum BrowserFilter {
+    #[default]
+    All,
+    Plugins,
+    Samples,
+}
+
+impl BrowserFilter {
+    const ALL: [Self; 3] = [Self::All, Self::Plugins, Self::Samples];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Plugins => "Plug-ins",
+            Self::Samples => "Samples",
+        }
+    }
+
+    fn shows_plugins(self) -> bool {
+        matches!(self, Self::All | Self::Plugins)
+    }
+
+    fn shows_samples(self) -> bool {
+        matches!(self, Self::All | Self::Samples)
+    }
+}
+
+/// A plug-in the browser offers.
+struct Plugin {
+    name: &'static str,
+    kind: &'static str,
+}
+
+/// Built-in plug-ins. Hosted plug-ins (CLAP, VST3) join this list in M8.
+const PLUGINS: [Plugin; 1] = [Plugin {
+    name: "Subtractive",
+    kind: "synth",
+}];
+
+/// Props of the browser region.
 #[derive(Clone, PartialEq)]
 pub(crate) struct BrowserProps {
-    /// The track a preset loads onto, if one is selected.
+    /// The track a plug-in loads onto, if one is selected.
     pub target: Option<SharedString>,
+    pub filter: BrowserFilter,
+    pub query: SharedString,
+    /// The search field is being typed in.
+    pub searching: bool,
+    pub samples: Arc<Vec<SampleFile>>,
+    /// Where the search field is painted, while it is edited.
+    pub field_bounds: BoundsCell,
 }
 
 impl Props for BrowserProps {
     fn render(&self, t: &Theme, ws: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
-        let hint = match &self.target {
-            Some(track) => format!("Click: load on {track}.  +: on a new track."),
-            None => "Click to add a track playing it.".to_owned(),
+        let query = self.query.to_lowercase();
+        let matches = |text: &str| query.is_empty() || text.to_lowercase().contains(&query);
+        let plugins: Vec<(usize, &Plugin)> = if self.filter.shows_plugins() {
+            PLUGINS
+                .iter()
+                .enumerate()
+                .filter(|(_, plugin)| matches(plugin.name) || matches(plugin.kind))
+                .collect()
+        } else {
+            Vec::new()
         };
+        let samples: Vec<&SampleFile> = if self.filter.shows_samples() {
+            self.samples
+                .iter()
+                .filter(|sample| matches(&sample.name))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let nothing = plugins.is_empty() && samples.is_empty();
+
+        let mut list = div()
+            .id("browser-list")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.0))
+            .overflow_y_scroll()
+            .pb(px(8.0));
+        if !plugins.is_empty() {
+            let hint = match &self.target {
+                Some(track) => format!("Click: load on {track}.  +: on a new track."),
+                None => "Click to add a track playing it.".to_owned(),
+            };
+            list = list
+                .child(category(t, "Instruments"))
+                .children(plugins.into_iter().map(|(index, plugin)| {
+                    item(t, plugin.name, plugin.kind)
+                        .id(("plugin", index))
+                        .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
+                            this.load_preset(0, false, cx);
+                        }))
+                        .child(add_button(t, ws, index))
+                }))
+                .child(note(t, hint));
+        }
+        if self.filter.shows_samples() && (!samples.is_empty() || query.is_empty()) {
+            list = list.child(category(t, "Samples"));
+            if self.samples.is_empty() {
+                let folder = crate::samples::folder()
+                    .map(|dir| dir.display().to_string())
+                    .unwrap_or_else(|| "~/Music".to_owned());
+                list = list.child(note(
+                    t,
+                    format!("No audio files in {folder}. Set JUSTICE_SAMPLES to look elsewhere."),
+                ));
+            } else {
+                list = list.children(samples.into_iter().enumerate().map(|(index, sample)| {
+                    item(t, sample.name.clone(), sample.kind.clone())
+                        .id(("sample", index))
+                        .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
+                            this.notify_user(
+                                "Samples can be browsed, not placed yet: the sampler is next on \
+                                 the roadmap.",
+                                cx,
+                            );
+                        }))
+                }));
+            }
+        }
+        if nothing && !query.is_empty() {
+            list = list.child(note(t, format!("Nothing matches “{}”.", self.query)));
+        }
+
         div()
-            .id("browser")
             .flex()
             .flex_col()
             .size_full()
-            .overflow_y_scroll()
-            .child(category(t, "Subtractive"))
-            .children(
-                presets::presets()
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, preset)| {
-                        item(t, preset.name, preset.kind)
-                            .id(("preset", index))
-                            .on_click(ws.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                this.load_preset(index, false, cx);
-                            }))
-                            .child(add_button(t, ws, index))
-                    }),
-            )
+            .overflow_hidden()
+            .child(search_field(
+                t,
+                ws,
+                &self.query,
+                self.searching,
+                &self.field_bounds,
+            ))
             .child(
                 div()
-                    .px(theme::PADDING)
-                    .pt(px(8.0))
-                    .text_size(px(10.0))
-                    .text_color(t.text_disabled)
-                    .child(hint),
+                    .flex()
+                    .gap(px(4.0))
+                    .px(px(8.0))
+                    .pb(px(6.0))
+                    .border_b_1()
+                    .border_color(t.border)
+                    .children(BrowserFilter::ALL.into_iter().map(|filter| {
+                        chip(t, filter.label(), filter == self.filter)
+                            .id(filter.label())
+                            .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.browser_filter = filter;
+                                cx.notify();
+                            }))
+                    })),
             )
+            .child(list)
             .into_any_element()
     }
 }
 
-/// The "+" at a preset's right: adds a track playing it. Shown on hover of the row.
+/// The search field: a click starts typing; while typing it shows a caret.
+fn search_field(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    query: &SharedString,
+    focused: bool,
+    bounds: &BoundsCell,
+) -> Stateful<Div> {
+    let cell = bounds.0.clone();
+    let empty = query.is_empty();
+    div()
+        .id("browser-search")
+        .relative()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .m(px(8.0))
+        .h(px(26.0))
+        .px(px(8.0))
+        .rounded(theme::RADIUS)
+        .bg(t.canvas)
+        .border_1()
+        .border_color(if focused { t.accent } else { t.border })
+        .cursor(gpui::CursorStyle::IBeam)
+        .text_size(px(12.0))
+        .child(crate::icons::icon(
+            crate::icons::Icon::Search,
+            12.0,
+            t.text_muted,
+        ))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .flex_1()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .when(!empty, |row| row.text_color(t.text).child(query.clone()))
+                .when(focused, |row| {
+                    row.child(div().w(px(1.0)).h(px(14.0)).ml(px(1.0)).bg(t.accent))
+                })
+                .when(empty && !focused, |row| {
+                    row.text_color(t.text_disabled).child("Search")
+                }),
+        )
+        .when(focused, |field| {
+            // Reports where the field is, so a click outside it ends the edit.
+            field.child(
+                canvas(move |b, _, _| cell.set(Some(b)), |_, (), _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+        })
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.edit_search(cx)))
+}
+
+fn chip(t: &Theme, label: &'static str, active: bool) -> Div {
+    let hover = t.control;
+    div()
+        .px(px(8.0))
+        .h(px(20.0))
+        .flex()
+        .items_center()
+        .rounded(px(10.0))
+        .text_size(px(11.0))
+        .cursor_pointer()
+        .when(active, |chip| chip.bg(t.accent).text_color(t.on_accent))
+        .when(!active, |chip| {
+            chip.text_color(t.text_muted)
+                .hover(move |style| style.bg(hover))
+        })
+        .child(label)
+}
+
+/// The "+" at an item's right: adds a track playing it. Shown on hover of the row.
 fn add_button(t: &Theme, ws: &WorkspaceHandle, index: usize) -> impl IntoElement {
     let hover = t.border;
     div()
-        .id(("add-preset", index))
+        .id(("add-plugin", index))
         .flex()
         .items_center()
         .justify_center()
@@ -68,17 +268,17 @@ fn add_button(t: &Theme, ws: &WorkspaceHandle, index: usize) -> impl IntoElement
         .ml(px(6.0))
         .rounded(theme::RADIUS_SMALL)
         .invisible()
-        .group_hover("preset", |style| style.visible())
+        .group_hover("browser-item", |style| style.visible())
         .hover(move |style| style.bg(hover))
         .child(crate::icons::icon(
             crate::icons::Icon::Plus,
             12.0,
             t.text_muted,
         ))
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(ws.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
             cx.stop_propagation();
-            this.load_preset(index, true, cx);
+            this.load_preset(0, true, cx);
         }))
 }
 
@@ -95,10 +295,19 @@ fn category(t: &Theme, label: &'static str) -> Div {
         .child(label)
 }
 
-fn item(t: &Theme, label: &'static str, badge: &'static str) -> Div {
+fn note(t: &Theme, text: impl Into<SharedString>) -> Div {
+    div()
+        .px(theme::PADDING)
+        .pt(px(6.0))
+        .text_size(px(10.0))
+        .text_color(t.text_disabled)
+        .child(text.into())
+}
+
+fn item(t: &Theme, label: impl Into<SharedString>, badge: impl Into<SharedString>) -> Div {
     let hover = t.control;
     div()
-        .group("preset")
+        .group("browser-item")
         .flex()
         .items_center()
         .h(px(24.0))
@@ -109,11 +318,20 @@ fn item(t: &Theme, label: &'static str, badge: &'static str) -> Div {
         .hover(move |style| style.bg(hover))
         .text_size(px(12.0))
         .text_color(t.text)
-        .child(div().flex_1().child(label))
         .child(
             div()
+                .flex_1()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(label.into()),
+        )
+        .child(
+            div()
+                .flex_none()
+                .ml(px(6.0))
                 .text_size(px(10.0))
                 .text_color(t.text_muted)
-                .child(badge),
+                .child(badge.into()),
         )
 }

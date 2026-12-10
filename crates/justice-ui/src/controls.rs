@@ -58,6 +58,26 @@ pub(crate) fn knob(
     )
 }
 
+/// The mixer's pan knob for `param`: drag, scroll, double-click to centre.
+pub(crate) fn pan_knob(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    param: Param,
+) -> AnyElement {
+    let spec = param.spec();
+    let value = param.get(project).unwrap_or(spec.default);
+    bind(
+        // The strip around it shows a hand; a knob keeps the default arrow.
+        div()
+            .cursor(gpui::CursorStyle::Arrow)
+            .child(widgets::pan_knob(t, value as f32)),
+        ws,
+        param,
+        || KNOB_TRAVEL,
+    )
+}
+
 /// A selector for a stepped `param`: shows `names[value]`; a click steps to the next one.
 pub(crate) fn selector(
     t: &Theme,

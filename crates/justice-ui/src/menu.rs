@@ -1,0 +1,246 @@
+//! Dropdown menus: a small card of choices under the control that opened it. One is open at
+//! a time; a click outside or Escape closes it.
+
+use crate::{
+    app::Workspace,
+    grid::{Division, GridMode},
+    theme::{self, Theme},
+};
+use gpui::{
+    AnyElement, BoxShadow, ClickEvent, Context, FontWeight, MouseButton, Pixels, Point,
+    SharedString, Window, div, hsla, point, prelude::*, px,
+};
+
+/// Which menu is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MenuKind {
+    /// The arrangement's grid.
+    ArrangementGrid,
+    /// The piano roll's grid.
+    PianoGrid,
+    /// The presets of the selected track's instrument.
+    Presets,
+}
+
+/// An open menu, anchored in window coordinates at its top-left corner.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OpenMenu {
+    pub kind: MenuKind,
+    pub anchor: Point<Pixels>,
+}
+
+/// What choosing an item does.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum MenuAction {
+    Grid(MenuKind, GridMode),
+    ToggleSnap,
+    LoadPreset(usize),
+}
+
+pub(crate) struct MenuItem {
+    pub label: SharedString,
+    /// Shown on the right, muted: a shortcut or what the item is.
+    pub hint: Option<SharedString>,
+    pub checked: bool,
+    /// A hairline above this item.
+    pub separated: bool,
+    pub action: MenuAction,
+}
+
+const WIDTH: f32 = 188.0;
+const ITEM_HEIGHT: f32 = 24.0;
+
+impl Workspace {
+    /// Opens `kind` under the pointer position of the click that asked for it, or closes it
+    /// when it is already open.
+    pub(crate) fn toggle_menu(
+        &mut self,
+        kind: MenuKind,
+        event: &ClickEvent,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.menu.is_some_and(|menu| menu.kind == kind) {
+            self.menu = None;
+        } else {
+            // Below the pointer, or above it when the window ends first; kept inside it.
+            let at = event.position();
+            let items = self.menu_items(kind);
+            let separators = items.iter().filter(|item| item.separated).count();
+            let height = px(items.len() as f32 * ITEM_HEIGHT + separators as f32 * 9.0 + 10.0);
+            let viewport = window.viewport_size();
+            let below = at.y + px(12.0);
+            let y = if below + height <= viewport.height {
+                below
+            } else {
+                (at.y - px(12.0) - height).max(px(4.0))
+            };
+            let x = (at.x - px(12.0)).min(viewport.width - px(WIDTH + 4.0));
+            self.menu = Some(OpenMenu {
+                kind,
+                anchor: point(x, y),
+            });
+        }
+        cx.notify();
+    }
+
+    fn menu_items(&self, kind: MenuKind) -> Vec<MenuItem> {
+        match kind {
+            MenuKind::ArrangementGrid | MenuKind::PianoGrid => {
+                let current = if kind == MenuKind::PianoGrid {
+                    self.piano_grid
+                } else {
+                    self.arrangement_grid
+                };
+                let mut items = vec![MenuItem {
+                    label: "Adaptive".into(),
+                    hint: Some("follows zoom".into()),
+                    checked: current == GridMode::Adaptive,
+                    separated: false,
+                    action: MenuAction::Grid(kind, GridMode::Adaptive),
+                }];
+                items.extend(Division::ALL.into_iter().map(|division| MenuItem {
+                    label: division.label().into(),
+                    hint: None,
+                    checked: current == GridMode::Fixed(division),
+                    separated: false,
+                    action: MenuAction::Grid(kind, GridMode::Fixed(division)),
+                }));
+                items.push(MenuItem {
+                    label: "Snap to grid".into(),
+                    hint: Some("Ctrl+4".into()),
+                    checked: self.snap,
+                    separated: true,
+                    action: MenuAction::ToggleSnap,
+                });
+                items
+            }
+            MenuKind::Presets => {
+                let current = self.selected_preset();
+                justice_core::presets::presets()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, preset)| MenuItem {
+                        label: preset.name.into(),
+                        hint: Some(preset.kind.into()),
+                        checked: current == Some(index),
+                        separated: false,
+                        action: MenuAction::LoadPreset(index),
+                    })
+                    .collect()
+            }
+        }
+    }
+
+    fn choose(&mut self, action: MenuAction, cx: &mut Context<'_, Self>) {
+        self.menu = None;
+        match action {
+            MenuAction::Grid(MenuKind::PianoGrid, mode) => self.piano_grid = mode,
+            MenuAction::Grid(_, mode) => self.arrangement_grid = mode,
+            MenuAction::ToggleSnap => self.toggle_snap(cx),
+            MenuAction::LoadPreset(index) => self.load_preset(index, false, cx),
+        }
+        cx.notify();
+    }
+
+    /// Ctrl+4: snapping on or off in every view. Alt still inverts it while held.
+    pub(crate) fn toggle_snap(&mut self, cx: &mut Context<'_, Self>) {
+        self.snap = !self.snap;
+        self.notify_user(
+            if self.snap {
+                "Snap to grid on"
+            } else {
+                "Snap to grid off (Alt snaps while held)"
+            },
+            cx,
+        );
+    }
+
+    /// The open menu, over everything, with a transparent backdrop that closes it.
+    pub(crate) fn menu_view(&self, t: &Theme, cx: &mut Context<'_, Self>) -> Option<AnyElement> {
+        let menu = self.menu?;
+        let items = self.menu_items(menu.kind);
+        let hover = t.control;
+        let card = div()
+            .id("menu")
+            .absolute()
+            .left(menu.anchor.x)
+            .top(menu.anchor.y)
+            .w(px(WIDTH))
+            .py(px(4.0))
+            .flex()
+            .flex_col()
+            .bg(t.elevated)
+            .border_1()
+            .border_color(t.border)
+            .rounded(theme::RADIUS)
+            .shadow(vec![BoxShadow {
+                color: hsla(0.0, 0.0, 0.0, 0.35),
+                offset: point(px(0.0), px(6.0)),
+                blur_radius: px(18.0),
+                spread_radius: px(0.0),
+            }])
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .children(items.into_iter().enumerate().map(|(index, item)| {
+                let action = item.action;
+                div()
+                    .when(item.separated, |row| {
+                        row.mt(px(4.0))
+                            .pt(px(4.0))
+                            .border_t_1()
+                            .border_color(t.border)
+                    })
+                    .child(
+                        div()
+                            .id(("menu-item", index))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .h(px(ITEM_HEIGHT))
+                            .mx(px(4.0))
+                            .px(px(6.0))
+                            .rounded(theme::RADIUS_SMALL)
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(hover))
+                            .text_size(px(12.0))
+                            .child(
+                                div()
+                                    .w(px(12.0))
+                                    .text_color(t.accent)
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(if item.checked { "✓" } else { "" }),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_color(if item.checked { t.text } else { t.text_muted })
+                                    .child(item.label),
+                            )
+                            .children(item.hint.map(|hint| {
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(t.text_disabled)
+                                    .child(hint)
+                            }))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.choose(action, cx);
+                            })),
+                    )
+            }));
+        Some(
+            div()
+                .id("menu-backdrop")
+                .absolute()
+                .inset_0()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.menu = None;
+                        cx.notify();
+                    }),
+                )
+                .child(card)
+                .into_any_element(),
+        )
+    }
+}

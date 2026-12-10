@@ -45,6 +45,8 @@ pub(crate) const RULER_HEIGHT: f32 = 20.0;
 pub(crate) const VELOCITY_HEIGHT: f32 = 64.0;
 /// Height of one pitch row.
 pub(crate) const ROW_HEIGHT: f32 = 15.0;
+/// Row heights the vertical zoom (Alt+Scroll) moves between.
+const ROW_HEIGHT_RANGE: (f32, f32) = (7.0, 32.0);
 /// Half the width of the zone around a note's end that grabs it for resizing.
 const EDGE_GRAB: f32 = 5.0;
 /// How close to a velocity stem the pointer must be to grab it.
@@ -68,6 +70,8 @@ pub(crate) struct PianoRoll {
     pub view: Timeline,
     /// Vertical scroll: pixels from the top of pitch 127's row.
     pub scroll_y: f32,
+    /// Height of one pitch row: Alt+Scroll zooms it.
+    pub row_height: f32,
     pub selection: Arc<BTreeSet<NoteId>>,
     /// Length of the last note drawn or resized: the next note drawn gets it.
     pub last_length: u64,
@@ -127,6 +131,7 @@ impl Default for PianoRoll {
             target: None,
             view: Timeline::new(DEFAULT_PX_PER_QUARTER, TICKS_PER_QUARTER),
             scroll_y: 0.0,
+            row_height: ROW_HEIGHT,
             selection: Arc::default(),
             last_length: TICKS_PER_QUARTER,
             bounds: BoundsCell::default(),
@@ -173,6 +178,8 @@ pub(crate) struct Geometry {
     pub height: f32,
     pub view: Timeline,
     pub scroll_y: f32,
+    /// Height of one pitch row (vertical zoom).
+    pub row: f32,
 }
 
 impl Geometry {
@@ -206,18 +213,18 @@ impl Geometry {
 
     /// Top of a pitch's row.
     pub fn y_of(&self, pitch: u8) -> f32 {
-        RULER_HEIGHT + f32::from(MAX_PITCH - pitch) * ROW_HEIGHT - self.scroll_y
+        RULER_HEIGHT + f32::from(MAX_PITCH - pitch) * self.row - self.scroll_y
     }
 
     /// Pitch under a y, clamped to the MIDI range.
     pub fn pitch_at(&self, y: f32) -> u8 {
-        let row = ((y - RULER_HEIGHT + self.scroll_y) / ROW_HEIGHT).floor();
+        let row = ((y - RULER_HEIGHT + self.scroll_y) / self.row).floor();
         (f32::from(MAX_PITCH) - row).clamp(0.0, f32::from(MAX_PITCH)) as u8
     }
 
     /// Largest vertical scroll: pitch 0 at the bottom of the grid.
     pub fn max_scroll_y(&self) -> f32 {
-        (f32::from(MAX_PITCH + 1) * ROW_HEIGHT - self.grid_height()).max(0.0)
+        (f32::from(MAX_PITCH + 1) * self.row - self.grid_height()).max(0.0)
     }
 
     /// Velocity for a y in the velocity lane.
@@ -244,6 +251,8 @@ pub(crate) struct PianoProps {
     pub target: Option<Target>,
     pub view: Timeline,
     pub scroll_y: f32,
+    pub row_height: f32,
+    pub grid: crate::grid::GridMode,
     pub selection: Arc<BTreeSet<NoteId>>,
     pub marquee: Option<Marquee>,
     /// Pitches sounding from the computer keyboard or the roll's own keys, one bit each:
@@ -258,6 +267,8 @@ struct Scene {
     color: Rgba,
     view: Timeline,
     scroll_y: f32,
+    row_height: f32,
+    grid: crate::grid::GridMode,
     selection: Arc<BTreeSet<NoteId>>,
     marquee: Option<Marquee>,
     pressed: u128,
@@ -293,6 +304,8 @@ impl Props for PianoProps {
             color: t.track_color(&self.project.tracks[index]),
             view: self.view,
             scroll_y: self.scroll_y,
+            row_height: self.row_height,
+            grid: self.grid,
             selection: self.selection.clone(),
             marquee: self.marquee,
             pressed: self.pressed,
@@ -340,6 +353,7 @@ impl Scene {
             height: f32::from(bounds.size.height),
             view: self.view,
             scroll_y: self.scroll_y,
+            row: self.row_height,
         }
     }
 }
@@ -365,7 +379,7 @@ fn edge_hitboxes(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window) -> 
                 let y = g.y_of(note.pitch);
                 let visible = end >= KEYS_WIDTH
                     && start <= g.width
-                    && y + ROW_HEIGHT >= RULER_HEIGHT
+                    && y + g.row >= RULER_HEIGHT
                     && y <= g.grid_bottom();
                 (visible && end - start > 2.0 * EDGE_GRAB).then(|| {
                     window.insert_hitbox(
@@ -374,7 +388,7 @@ fn edge_hitboxes(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window) -> 
                                 bounds.origin.x + px(end - EDGE_GRAB),
                                 bounds.origin.y + px(y),
                             ),
-                            size(px(2.0 * EDGE_GRAB), px(ROW_HEIGHT)),
+                            size(px(2.0 * EDGE_GRAB), px(g.row)),
                         ),
                         HitboxBehavior::Normal,
                     )
@@ -417,10 +431,14 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
     );
     let (first_pitch, last_pitch) = (g.pitch_at(g.grid_bottom()), g.pitch_at(RULER_HEIGHT));
     let (first_tick, last_tick) = scene.view.visible_range(g.width - KEYS_WIDTH);
-    let step = scene
-        .view
-        .grid_step(scene.ticks_per_beat, scene.ticks_per_bar, 14.0)
-        .max(1);
+    let lines = crate::grid::lines(
+        scene.grid,
+        &scene.view,
+        scene.ticks_per_beat,
+        scene.ticks_per_bar,
+        14.0,
+    );
+    let step = lines.step;
 
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
         window.paint_quad(fill(bounds, t.canvas));
@@ -431,16 +449,16 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
             for pitch in first_pitch..=last_pitch {
                 let y = g.y_of(pitch);
                 if !is_black_key(pitch) {
-                    window.paint_quad(fill(rect(o, KEYS_WIDTH, y, g.width, ROW_HEIGHT), light));
+                    window.paint_quad(fill(rect(o, KEYS_WIDTH, y, g.width, g.row), light));
                 }
                 if pitch % 12 == 0 {
                     window.paint_quad(fill(
-                        rect(o, KEYS_WIDTH, y + ROW_HEIGHT - 1.0, g.width, 1.0),
+                        rect(o, KEYS_WIDTH, y + g.row - 1.0, g.width, 1.0),
                         t.border,
                     ));
                 }
             }
-            // After the clip's end: shaded, notes cannot go there.
+            // After the clip's end: shaded. Drawing there lengthens the clip.
             if clip_end < g.width {
                 window.paint_quad(fill(
                     rect(
@@ -451,21 +469,24 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                         g.grid_height(),
                     ),
                     Rgba {
-                        a: 0.45,
+                        a: 0.35,
                         ..t.canvas
                     },
                 ));
             }
-            // Time grid: bars strongest, beats, then the finer step.
-            let mut tick = (first_tick as u64 / step) * step;
+            // Time grid: bars strongest, beats, the grid step, then a faint finer layer.
+            let fine = lines.fine.unwrap_or(step);
+            let mut tick = (first_tick as u64 / fine) * fine;
             while (tick as f64) <= last_tick {
                 let x = g.x_of(tick as f64).floor();
                 let color = if tick.is_multiple_of(scene.ticks_per_bar) {
                     widgets::mix_over(t.canvas, t.text, 0.22)
                 } else if tick.is_multiple_of(scene.ticks_per_beat) {
                     widgets::mix_over(t.canvas, t.text, 0.12)
+                } else if tick.is_multiple_of(step) {
+                    widgets::mix_over(t.canvas, t.text, 0.07)
                 } else {
-                    widgets::mix_over(t.canvas, t.text, 0.06)
+                    widgets::mix_over(t.canvas, t.text, 0.035)
                 };
                 window.paint_quad(fill(rect(o, x, RULER_HEIGHT, 1.0, g.grid_height()), color));
                 tick += step;
@@ -477,13 +498,7 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                     let mut tint = scene.color;
                     tint.a = 0.14;
                     window.paint_quad(fill(
-                        rect(
-                            o,
-                            KEYS_WIDTH,
-                            g.y_of(pitch),
-                            g.width - KEYS_WIDTH,
-                            ROW_HEIGHT,
-                        ),
+                        rect(o, KEYS_WIDTH, g.y_of(pitch), g.width - KEYS_WIDTH, g.row),
                         tint,
                     ));
                 }
@@ -509,9 +524,10 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                         x0,
                         g.y_of(note.pitch) + 1.0,
                         (x1 - x0 - 1.0).max(2.0),
-                        ROW_HEIGHT - 2.0,
+                        g.row - 2.0,
                     ),
-                    theme::RADIUS_SMALL,
+                    // Softened, not pill-shaped: a note's ends must read as its start and end.
+                    px(2.5),
                     if selected {
                         widgets::mix_over(scene.color, t.text, 0.65)
                     } else {
@@ -526,7 +542,7 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                     gpui::BorderStyle::default(),
                 ));
                 // Its pitch, where the note is wide enough to hold it.
-                if x1 - x0 >= 30.0 {
+                if x1 - x0 >= 30.0 && g.row >= 12.0 {
                     paint_text(
                         window,
                         cx,
@@ -555,7 +571,7 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                         x0,
                         y0,
                         (g.x_of(end) - x0).max(1.0),
-                        g.y_of(low) + ROW_HEIGHT - y0,
+                        g.y_of(low) + g.row - y0,
                     ),
                     px(3.0),
                     tint,
@@ -575,7 +591,7 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                 let y = g.y_of(pitch);
                 if is_black_key(pitch) {
                     window.paint_quad(quad(
-                        rect(o, 0.0, y + 1.0, KEYS_WIDTH * 0.6, ROW_HEIGHT - 2.0),
+                        rect(o, 0.0, y + 1.0, KEYS_WIDTH * 0.6, g.row - 2.0),
                         gpui::Corners {
                             top_left: px(0.0),
                             bottom_left: px(0.0),
@@ -602,7 +618,7 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                         KEYS_WIDTH - 1.0
                     };
                     window.paint_quad(fill(
-                        rect(o, 0.0, y, width, ROW_HEIGHT - 1.0),
+                        rect(o, 0.0, y, width, g.row - 1.0),
                         widgets::mix_over(scene.color, t.text, 0.25),
                     ));
                 }
@@ -678,6 +694,26 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
             Align::Left,
         );
         window.with_content_mask(Some(ContentMask { bounds: lane_area }), |window| {
+            // The time grid carries on under the stems, so a stem lines up with its note.
+            let fine = lines.fine.unwrap_or(step);
+            let mut tick = (first_tick as u64 / fine) * fine;
+            while (tick as f64) <= last_tick {
+                let x = g.x_of(tick as f64).floor();
+                let color = if tick.is_multiple_of(scene.ticks_per_bar) {
+                    widgets::mix_over(t.panel, t.text, 0.16)
+                } else if tick.is_multiple_of(scene.ticks_per_beat) {
+                    widgets::mix_over(t.panel, t.text, 0.08)
+                } else if tick.is_multiple_of(step) {
+                    widgets::mix_over(t.panel, t.text, 0.045)
+                } else {
+                    widgets::mix_over(t.panel, t.text, 0.022)
+                };
+                window.paint_quad(fill(
+                    rect(o, x, g.grid_bottom() + 1.0, 1.0, VELOCITY_HEIGHT),
+                    color,
+                ));
+                tick += fine;
+            }
             for note in scene.clip.notes.iter() {
                 let x = g.x_of(note.start_tick as f64).floor();
                 if x < KEYS_WIDTH - STEM_GRAB || x > g.width {
@@ -805,6 +841,7 @@ impl Workspace {
                 height: f32::from(bounds.size.height),
                 view: self.piano.view,
                 scroll_y: self.piano.scroll_y,
+                row: self.piano.row_height,
             },
         ))
     }
@@ -824,13 +861,12 @@ impl Workspace {
         if width <= 0.0 || g.grid_height() <= 0.0 {
             return;
         }
-        let length = clip.length_ticks.max(1) as f32;
+        // The clip and a quarter of its length after it (a beat at least): drawing there
+        // lengthens the clip, so that space must be reachable without scrolling.
+        let clip_ticks = clip.length_ticks.max(1);
+        let length = (clip_ticks + (clip_ticks / 4).max(self.ticks_per_beat())) as f32;
         let mut view = Timeline::new(DEFAULT_PX_PER_QUARTER, TICKS_PER_QUARTER);
-        view.zoom_at(
-            width * 0.96 / length / view.px_per_tick,
-            0.0,
-            TICKS_PER_QUARTER,
-        );
+        view.zoom_at(width / length / view.px_per_tick, 0.0, TICKS_PER_QUARTER);
         view.scroll_tick = 0.0;
         let middle = if clip.notes.is_empty() {
             60.0
@@ -842,9 +878,8 @@ impl Workspace {
         };
         let max = g.max_scroll_y();
         self.piano.view = view;
-        self.piano.scroll_y = ((f32::from(MAX_PITCH) - middle + 0.5) * ROW_HEIGHT
-            - g.grid_height() / 2.0)
-            .clamp(0.0, max);
+        self.piano.scroll_y =
+            ((f32::from(MAX_PITCH) - middle + 0.5) * g.row - g.grid_height() / 2.0).clamp(0.0, max);
         self.piano.center_pending = false;
     }
 
@@ -862,9 +897,9 @@ impl Workspace {
             return;
         };
         // Row tops in scroll space: pitch 127 is at 0.
-        let top = f32::from(MAX_PITCH - high) * ROW_HEIGHT;
-        let bottom = f32::from(MAX_PITCH - low + 1) * ROW_HEIGHT;
-        let margin = 2.0 * ROW_HEIGHT;
+        let top = f32::from(MAX_PITCH - high) * g.row;
+        let bottom = f32::from(MAX_PITCH - low + 1) * g.row;
+        let margin = 2.0 * g.row;
         let visible = g.grid_height();
         if top - margin < self.piano.scroll_y {
             self.piano.scroll_y = (top - margin).max(0.0);
@@ -875,7 +910,7 @@ impl Workspace {
 
     /// Snaps a clip tick to the piano roll's grid, unless `free`.
     fn piano_snap(&self, tick: f64, free: bool) -> f64 {
-        if free {
+        if free == self.snap {
             return tick.max(0.0);
         }
         let step = self.piano_step() as f64;
@@ -883,10 +918,13 @@ impl Workspace {
     }
 
     fn piano_step(&self) -> u64 {
-        self.piano
-            .view
-            .grid_step(self.ticks_per_beat(), self.ticks_per_bar(), 14.0)
-            .max(1)
+        crate::grid::snap_step(
+            self.piano_grid,
+            &self.piano.view,
+            self.ticks_per_beat(),
+            self.ticks_per_bar(),
+            14.0,
+        )
     }
 
     /// Replaces the edited clip's notes as one step of the current gesture.
@@ -905,6 +943,7 @@ impl Workspace {
         }
         // The clip grows to the bar that holds its last note, as an FL pattern does.
         let (current, before) = (clip.length_ticks, Arc::clone(&clip.notes));
+        let clip_start = clip.start_tick;
         let start_length = if self.piano.base.is_some() {
             *self.piano.base_length.get_or_insert(current)
         } else {
@@ -916,7 +955,24 @@ impl Workspace {
             .map(|note| note.start_tick + note.duration_ticks)
             .max()
             .unwrap_or(0);
-        let length = start_length.max(last_end.div_ceil(bar) * bar);
+        // ...but not over the next clip on its track: clips never overlap.
+        let room = self
+            .project
+            .tracks
+            .iter()
+            .find(|track| track.id == target.track)
+            .and_then(|track| {
+                track
+                    .clips
+                    .iter()
+                    .map(justice_core::Clip::start_tick)
+                    .filter(|start| *start > clip_start)
+                    .min()
+            })
+            .map_or(u64::MAX, |next| next - clip_start);
+        let length = start_length
+            .max(last_end.div_ceil(bar) * bar)
+            .min(room.max(start_length));
         self.commit(
             Edit::SetNotes {
                 track: target.track,
@@ -1016,7 +1072,7 @@ impl Workspace {
                 } else {
                     // Draw a note at the grid step under the pointer and keep resizing it
                     // while the button is down: the draw and its length are one undo step.
-                    let start = if free {
+                    let start = if free == self.snap {
                         tick.floor()
                     } else {
                         let step = self.piano_step() as f64;
@@ -1436,7 +1492,16 @@ impl Workspace {
         };
         let delta = event.delta.pixel_delta(window.line_height());
         let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
-        if event.modifiers.control {
+        if event.modifiers.alt {
+            // Alt+Scroll: zoom the rows, keeping the pitch under the pointer in place.
+            let y = f32::from(event.position.y - bounds.origin.y);
+            let pitch_y = (y - RULER_HEIGHT + self.piano.scroll_y) / g.row;
+            let (low, high) = ROW_HEIGHT_RANGE;
+            let row = (g.row * (-dy * 0.005).exp()).clamp(low, high);
+            self.piano.row_height = row;
+            let g = Geometry { row, ..g };
+            self.piano.scroll_y = (pitch_y * row - (y - RULER_HEIGHT)).clamp(0.0, g.max_scroll_y());
+        } else if event.modifiers.control {
             let anchor = f32::from(event.position.x - bounds.origin.x) - KEYS_WIDTH;
             self.piano
                 .view
@@ -1458,6 +1523,8 @@ impl Workspace {
             target: self.piano.target,
             view: self.piano.view,
             scroll_y: self.piano.scroll_y,
+            row_height: self.piano.row_height,
+            grid: self.piano_grid,
             selection: self.piano.selection.clone(),
             marquee: self.piano.marquee,
             pressed: self.pressed_pitches(),
@@ -1476,6 +1543,7 @@ mod tests {
             height: 400.0,
             view: Timeline::new(96.0, TICKS_PER_QUARTER),
             scroll_y: 600.0,
+            row: ROW_HEIGHT,
         }
     }
 
@@ -1483,7 +1551,7 @@ mod tests {
     fn pitches_and_rows_round_trip() {
         let g = geometry();
         for pitch in [0, 47, 60, 127] {
-            let y = g.y_of(pitch) + ROW_HEIGHT / 2.0;
+            let y = g.y_of(pitch) + g.row / 2.0;
             assert_eq!(g.pitch_at(y), pitch);
         }
         assert_eq!(g.pitch_at(-10_000.0), MAX_PITCH, "clamped at the top");
@@ -1547,7 +1615,7 @@ mod tests {
             scroll_y: g.max_scroll_y(),
             ..g
         };
-        assert!((bottom.y_of(0) + ROW_HEIGHT - bottom.grid_bottom()).abs() < 1e-3);
+        assert!((bottom.y_of(0) + bottom.row - bottom.grid_bottom()).abs() < 1e-3);
     }
 
     #[test]
