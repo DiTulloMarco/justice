@@ -22,6 +22,10 @@ pub struct AudioSettings {
     pub device: Option<String>,
     /// Settings remembered per device id.
     pub devices: BTreeMap<String, DeviceSettings>,
+    /// Each device's name as last seen, by id: what to call a chosen device while it is
+    /// unplugged, when only its id is known.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub names: BTreeMap<String, String>,
 }
 
 /// What is remembered for one device.
@@ -44,6 +48,21 @@ impl Default for DeviceSettings {
 }
 
 impl AudioSettings {
+    /// A device's name as last seen, or its id when it has never been seen.
+    #[must_use]
+    pub fn name_of<'a>(&'a self, id: &'a str) -> &'a str {
+        self.names.get(id).map_or(id, String::as_str)
+    }
+
+    /// Remembers a device's name; returns whether it changed.
+    pub fn remember_name(&mut self, id: &str, name: &str) -> bool {
+        if self.names.get(id).is_some_and(|known| known == name) {
+            return false;
+        }
+        self.names.insert(id.to_owned(), name.to_owned());
+        true
+    }
+
     /// Where the settings live.
     #[must_use]
     pub fn path() -> Option<PathBuf> {

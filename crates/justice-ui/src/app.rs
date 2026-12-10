@@ -973,6 +973,8 @@ pub struct Workspace {
     pub(crate) audio_settings: AudioSettings,
     /// The audio settings sheet, while open.
     pub(crate) audio_sheet: Option<crate::audio_sheet::AudioSheet>,
+    /// Watching for the chosen device to come back while playing on another.
+    pub(crate) device_watch: crate::audio_sheet::DeviceWatch,
     /// Time range selected by double-click and drag, in ticks.
     pub(crate) selection: Option<(f64, f64)>,
     /// Whether playback loops the selection.
@@ -1012,16 +1014,23 @@ impl Workspace {
     pub fn new(project: Project, store: Option<ProjectStore>, cx: &mut Context<'_, Self>) -> Self {
         let selected_track = (!project.tracks.is_empty()).then_some(0);
         crate::topbar::start_cpu_monitor(cx);
-        let audio_settings = AudioSettings::load();
+        let mut audio_settings = AudioSettings::load();
         let (audio, audio_error) = match LiveAudio::start(&audio_settings, project.sample_rate) {
             Ok(Started { mut audio, missing }) => {
                 audio.engine.set_project(&project);
                 let notice = missing.map(|id| {
                     format!(
-                        "Audio device {id} is not connected; playing on {}.",
+                        "{} is not connected; playing on {} until it is.",
+                        audio_settings.name_of(&id),
                         audio.stream.device.name
                     )
                 });
+                if notice.is_none() && audio_settings.device.is_some() {
+                    let device = &audio.stream.device;
+                    if audio_settings.remember_name(&device.id, &device.name) {
+                        audio_settings.save().ok();
+                    }
+                }
                 (Some(audio), notice)
             }
             Err(error) => (
@@ -1080,6 +1089,7 @@ impl Workspace {
             last_param_wheel: None,
             cpu_percent: None,
             reported_xruns: 0,
+            device_watch: crate::audio_sheet::DeviceWatch::default(),
             meter_slots: MeterSlots::default(),
             mixer_scroll: ScrollHandle::new(),
             window_title: String::new(),
@@ -1125,11 +1135,13 @@ impl Workspace {
         {
             // Unplugged: carry on on whatever is there now, the default device included.
             let notice = match self.restart_audio() {
-                Ok(name) => format!("{lost} was disconnected; playing on {name}."),
+                Ok(name) => format!("{lost} was disconnected; playing on {name} until it is back."),
                 Err(error) => format!("{lost} was disconnected; playback is silent: {error}"),
             };
             self.notify_device(notice, cx);
+            self.refresh_audio_devices(cx);
         }
+        self.watch_chosen_device(cx);
         let audio = self.transport.audio_mut()?;
         audio.engine.collect_garbage();
         let telemetry = audio.engine.telemetry();
@@ -1154,8 +1166,14 @@ impl Workspace {
     pub(crate) fn restart_audio(&mut self) -> Result<String, justice_audio::AudioError> {
         let position = self.transport.close_audio(self.ticks_per_second());
         match LiveAudio::start(&self.audio_settings, self.project.sample_rate) {
-            Ok(Started { audio, .. }) => {
+            Ok(Started { audio, missing }) => {
                 let name = audio.stream.device.name.clone();
+                if missing.is_none() && self.audio_settings.device.is_some() {
+                    let device = &audio.stream.device;
+                    if self.audio_settings.remember_name(&device.id, &device.name) {
+                        self.audio_settings.save().ok();
+                    }
+                }
                 self.transport
                     .replace_audio(Some(audio), &self.project, position);
                 self.reported_xruns = 0;

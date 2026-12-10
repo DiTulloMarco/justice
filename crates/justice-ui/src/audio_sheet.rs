@@ -14,6 +14,7 @@ use gpui::{
     Context, Div, FontWeight, MouseButton, SharedString, Stateful, Window, div, prelude::*, px,
 };
 use justice_audio::{AudioDeviceInfo, BUFFER_CHOICES};
+use std::time::{Duration, Instant};
 
 /// Open sheet state: the devices found when it opened.
 pub(crate) struct AudioSheet {
@@ -21,28 +22,102 @@ pub(crate) struct AudioSheet {
     devices: Option<Result<Vec<AudioDeviceInfo>, String>>,
 }
 
+/// How often to look for the chosen device while playing on another one.
+const DEVICE_WATCH_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Looking for the chosen output device while it is unplugged.
+#[derive(Default)]
+pub(crate) struct DeviceWatch {
+    /// A listing is running on a background thread.
+    listing: bool,
+    /// When the last listing finished.
+    last: Option<Instant>,
+}
+
 impl Workspace {
-    /// Opens the sheet, listing the devices there are now (plugged in since start included).
-    pub(crate) fn open_audio_settings(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        self.palette = None;
-        self.audio_sheet = Some(AudioSheet { devices: None });
-        window.focus(&self.palette_focus);
-        cx.notify();
-        // Listing asks every ALSA device what it supports: a few hundred milliseconds.
+    /// The chosen device's id when the engine is not playing on it: unplugged, or plugged
+    /// back in and not reopened yet.
+    pub(crate) fn chosen_device_away(&self) -> Option<&str> {
+        let chosen = self.audio_settings.device.as_deref()?;
+        let running = self
+            .transport
+            .audio()
+            .map(|audio| audio.stream.device.id.as_str());
+        (running != Some(chosen)).then_some(chosen)
+    }
+
+    /// While the chosen device is away, lists the devices every couple of seconds on a
+    /// background thread, and goes back to it as soon as it is there again. Called from the
+    /// top bar's periodic poll.
+    pub(crate) fn watch_chosen_device(&mut self, cx: &mut Context<'_, Self>) {
+        if self.chosen_device_away().is_none()
+            || self.device_watch.listing
+            || self
+                .device_watch
+                .last
+                .is_some_and(|last| last.elapsed() < DEVICE_WATCH_INTERVAL)
+        {
+            return;
+        }
+        self.device_watch.listing = true;
+        self.list_devices(cx, |this, devices, cx| {
+            this.device_watch.listing = false;
+            this.device_watch.last = Some(Instant::now());
+            let Some(chosen) = this.chosen_device_away().map(str::to_owned) else {
+                return;
+            };
+            if let Ok(devices) = devices
+                && devices.iter().any(|device| device.id == chosen)
+            {
+                let notice = match this.restart_audio() {
+                    Ok(name) => format!("{name} is back; playing on it."),
+                    Err(error) => format!("No audio output, playback is silent: {error}"),
+                };
+                this.notify_device(notice, cx);
+            }
+        });
+    }
+
+    /// Lists the devices again for the open sheet, after one came or went.
+    pub(crate) fn refresh_audio_devices(&mut self, cx: &mut Context<'_, Self>) {
+        if self.audio_sheet.is_some() {
+            self.list_devices(cx, |_, _, _| {});
+        }
+    }
+
+    /// Lists the output devices on a background thread (ALSA is asked what each one
+    /// supports: a few hundred milliseconds), hands the open sheet the result, then runs
+    /// `then`.
+    fn list_devices(
+        &mut self,
+        cx: &mut Context<'_, Self>,
+        then: impl FnOnce(&mut Self, &Result<Vec<AudioDeviceInfo>, String>, &mut Context<'_, Self>)
+        + 'static,
+    ) {
         let listing = cx
             .background_executor()
             .spawn(async { crate::audio::devices().map_err(|error| error.to_string()) });
         cx.spawn(async move |this, cx| {
             let devices = listing.await;
             this.update(cx, |this, cx| {
+                then(this, &devices, cx);
                 if let Some(sheet) = this.audio_sheet.as_mut() {
                     sheet.devices = Some(devices);
-                    cx.notify();
                 }
+                cx.notify();
             })
             .ok();
         })
         .detach();
+    }
+
+    /// Opens the sheet, listing the devices there are now (plugged in since start included).
+    pub(crate) fn open_audio_settings(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.palette = None;
+        self.audio_sheet = Some(AudioSheet { devices: None });
+        window.focus(&self.palette_focus);
+        cx.notify();
+        self.list_devices(cx, |_, _, _| {});
     }
 
     fn close_audio_settings(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -63,8 +138,11 @@ impl Workspace {
     }
 
     fn choose_device(&mut self, id: Option<String>, cx: &mut Context<'_, Self>) {
-        if self.audio_settings.device != id {
+        // Choosing the device already chosen still reopens it when it is not the one
+        // playing (plugged back in).
+        if self.audio_settings.device != id || self.chosen_device_away().is_some() {
             self.audio_settings.device = id;
+            self.device_watch = DeviceWatch::default();
             self.apply_audio_settings(cx);
         }
     }
@@ -97,10 +175,17 @@ impl Workspace {
         // What the running device supports, as found when it was opened: it may be one the
         // list leaves out, such as PipeWire's stand-in for the default output.
         let running_info = running.map(|audio| &audio.stream.device);
-        let default_name = devices.iter().find(|device| device.is_default).map_or_else(
+        let running_id = running_info.map(|device| device.id.as_str());
+        let away = self.chosen_device_away();
+        let away_name = away.map(|id| self.audio_settings.name_of(id));
+        let mut default_name = devices.iter().find(|device| device.is_default).map_or_else(
             || "Follows the system output".to_owned(),
             |device| device.name.clone(),
         );
+        // Playing on the default while the chosen device is away: say so where it shows.
+        if let (Some(away_name), Some(running)) = (away_name, running_info) {
+            default_name = format!("{} · playing until {away_name} is back", running.name);
+        }
 
         // Output device: follow the system default, or a fixed device.
         let mut device_rows = vec![
@@ -116,11 +201,16 @@ impl Workspace {
         ];
         for (index, device) in devices.iter().enumerate() {
             let id = device.id.clone();
-            let detail = if device.is_default {
+            let mut detail = if device.is_default {
                 format!("{} · default", device.id)
             } else {
                 device.id.clone()
             };
+            if away == Some(device.id.as_str()) {
+                detail = "Connected again · switching to it…".to_owned();
+            } else if away.is_some() && running_id == Some(device.id.as_str()) {
+                detail.push_str(" · playing for now");
+            }
             device_rows.push(
                 device_row(
                     t,
@@ -143,8 +233,8 @@ impl Workspace {
                 device_row(
                     t,
                     "audio-device-missing".into(),
-                    "Not connected".into(),
-                    format!("{chosen} · playing on the default until it is back").into(),
+                    self.audio_settings.name_of(chosen).to_owned().into(),
+                    "Not connected · Justice switches back to it when it is plugged in".into(),
                     true,
                 )
                 .into_any_element(),
