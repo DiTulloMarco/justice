@@ -17,6 +17,19 @@ use justice_core::{
 };
 use std::{collections::BTreeSet, sync::Arc};
 
+/// Whether a track name was given automatically ("Synth 2", "Drums 1", "Acid 3"), so
+/// loading something else may rename the track; a name the user chose is kept.
+pub(crate) fn is_automatic_name(name: &str) -> bool {
+    name.rsplit_once(' ').is_some_and(|(base, n)| {
+        n.parse::<u32>().is_ok()
+            && (base == "Synth"
+                || base == "Drums"
+                || justice_core::presets::presets()
+                    .iter()
+                    .any(|preset| preset.name == base))
+    })
+}
+
 /// Pixels either side of a clip's right end that grab it for resizing.
 pub(crate) const EDGE_GRAB: f32 = 5.0;
 
@@ -81,6 +94,18 @@ impl Workspace {
             .floor()
             .max(0.0) as usize;
         lane.min(self.project.tracks.len().saturating_sub(1))
+    }
+
+    /// The track whose lane is under a window y, or `None` on the ruler or below the tracks.
+    pub(crate) fn lane_under(&self, y: Pixels) -> Option<usize> {
+        let bounds = self.timeline_bounds.0.get()?;
+        let y = f32::from(y - bounds.origin.y - crate::theme::STRIP_HEIGHT);
+        if y < 0.0 {
+            return None;
+        }
+        let row = f32::from(crate::theme::TRACK_ROW_HEIGHT);
+        let lane = ((y + self.track_scroll) / row).floor() as usize;
+        (lane < self.project.tracks.len()).then_some(lane)
     }
 
     /// Snaps a tick to the visible grid unless `free`.
@@ -350,16 +375,47 @@ impl Workspace {
         self.add_track_with("Synth", Instrument::default(), cx);
     }
 
+    /// The first free numbered name for `base`: "Synth 2" if "Synth 1" exists.
+    pub(crate) fn free_track_name(&self, base: &str) -> String {
+        let taken = |name: &str| self.project.tracks.iter().any(|track| track.name == name);
+        (1..)
+            .map(|n| format!("{base} {n}"))
+            .find(|name| !taken(name))
+            .unwrap_or_else(|| base.to_owned())
+    }
+
+    /// Adds a track after the selected one with one empty clip of `length` at the start,
+    /// as one undo step, and selects it.
+    pub(crate) fn insert_track_with_clip(
+        &mut self,
+        name: String,
+        instrument: Instrument,
+        length: u64,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<(TrackId, ClipId)> {
+        let index = self
+            .selected_track
+            .map_or(self.project.tracks.len(), |index| index + 1);
+        let id = TrackId::new(self.alloc_id());
+        let clip = ClipId::new(self.alloc_id());
+        let mut track = Track::instrument(id, name, instrument);
+        track
+            .clips
+            .push(Clip::Midi(MidiClip::new(clip, "Pattern", 0, length)));
+        let after = arrange::insert_track(&self.project.tracks, index, track);
+        if !self.set_tracks(after, "Add Track", Coalesce::No, cx) {
+            return None;
+        }
+        self.select_track(index, cx);
+        Some((id, clip))
+    }
+
     /// Adds a track after the selected one, named after `base` ("Synth 2" if "Synth" exists).
     fn add_track_with(&mut self, base: &str, instrument: Instrument, cx: &mut Context<'_, Self>) {
         let index = self
             .selected_track
             .map_or(self.project.tracks.len(), |index| index + 1);
-        let taken = |name: &str| self.project.tracks.iter().any(|track| track.name == name);
-        let name = (1..)
-            .map(|n| format!("{base} {n}"))
-            .find(|name| !taken(name))
-            .unwrap_or_else(|| base.to_owned());
+        let name = self.free_track_name(base);
         let id = TrackId::new(self.alloc_id());
         let track = Track::instrument(id, name, instrument);
         let after = arrange::insert_track(&self.project.tracks, index, track);
@@ -388,12 +444,6 @@ impl Workspace {
             self.add_track_with(base, instrument, cx);
             return;
         };
-        let automatic = |name: &str| {
-            name.rsplit_once(' ').is_some_and(|(base, n)| {
-                n.parse::<u32>().is_ok()
-                    && (base == "Synth" || all.iter().any(|preset| preset.name == base))
-            })
-        };
         let mut after = self.project.tracks.clone();
         let Some(track) = after.get_mut(selected) else {
             return;
@@ -403,7 +453,7 @@ impl Workspace {
         }
         let current = track.name.clone();
         Arc::make_mut(track).instrument = Some(instrument);
-        if automatic(&current) {
+        if is_automatic_name(&current) {
             let taken = |name: &str| self.project.tracks.iter().any(|t| t.name == name);
             if let Some(name) = (1..)
                 .map(|n| format!("{base} {n}"))

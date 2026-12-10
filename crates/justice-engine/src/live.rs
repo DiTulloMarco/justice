@@ -14,11 +14,11 @@
 //! to the UI thread to be freed: the audio thread never allocates or frees.
 
 use crate::event::{EventKind, ScheduledEvent, build_events};
+use crate::instrument::{InstrumentPlayer, InstrumentSpec};
 use crate::render::INTERNAL_BLOCK_FRAMES;
-use crate::synth::Synth;
+use crate::sample::SampleCache;
 use justice_core::{
-    Clip, Instrument, NoteId, Project, SampleRate, SubtractiveSettings, TICKS_PER_QUARTER, TrackId,
-    TrackKind, ticks_to_frames,
+    Clip, NoteId, Project, SampleRate, TICKS_PER_QUARTER, TrackId, TrackKind, ticks_to_frames,
 };
 use justice_dsp::limiter::SoftLimiter;
 use justice_dsp::math::{db_to_linear, equal_power_pan};
@@ -143,14 +143,14 @@ struct TrackProgram {
     gain: f32,
     pan_left: f32,
     pan_right: f32,
-    settings: Option<SubtractiveSettings>,
+    settings: Option<InstrumentSpec>,
     source: Source,
 }
 
 /// Everything the audio thread plays, built on the UI thread.
 struct State {
     tracks: Vec<TrackProgram>,
-    synths: Vec<Option<Box<Synth>>>,
+    synths: Vec<Option<Box<InstrumentPlayer>>>,
     events: Vec<ScheduledEvent>,
     /// Every note as one span, by start frame: what sounds at a given position.
     spans: Vec<NoteSpan>,
@@ -290,7 +290,8 @@ fn is_live_note(id: NoteId) -> bool {
 #[derive(Clone, Debug, PartialEq)]
 struct TrackSummary {
     id: TrackId,
-    polyphony: Option<u8>,
+    /// [`InstrumentSpec::shape`]: a player is reused only for the same shape.
+    shape: Option<(u8, u8)>,
     schedule: u64,
 }
 
@@ -303,6 +304,8 @@ pub struct EngineHandle {
     sample_rate: SampleRate,
     previous: Vec<TrackSummary>,
     frames_per_tick: f64,
+    /// Drum-pad samples, decoded at the engine's rate.
+    samples: SampleCache,
     /// Last transport command sent, and where it put the playhead.
     sent: u64,
     requested: u64,
@@ -363,6 +366,7 @@ impl EngineHandle {
             sample_rate,
             previous: Vec::new(),
             frames_per_tick: 1.0,
+            samples: SampleCache::new(sample_rate.get()),
             sent: 0,
             requested: 0,
         };
@@ -465,6 +469,18 @@ impl EngineHandle {
         self.send(Command::Stop { seq: self.sent });
     }
 
+    /// Sets the folder drum-pad samples with relative paths are read from (the project
+    /// folder). Takes effect with the next [`EngineHandle::set_project`].
+    pub fn set_sample_folder(&mut self, folder: Option<std::path::PathBuf>) {
+        self.samples.set_base(folder);
+    }
+
+    /// Reads a sample file again on the next [`EngineHandle::set_project`]: it was
+    /// missing and may be there now.
+    pub fn forget_sample(&mut self, sample: &str) {
+        self.samples.forget(sample);
+    }
+
     /// Sends the project to the engine. Call after every change; cheap when little changed.
     pub fn set_project(&mut self, project: &Project) {
         self.collect_garbage();
@@ -482,20 +498,20 @@ impl EngineHandle {
             let audible = if any_solo { track.solo } else { !track.mute };
             let (pan_left, pan_right) = equal_power_pan(track.pan);
             let settings = match (&track.kind, &track.instrument) {
-                (TrackKind::Instrument, Some(Instrument::Subtractive(settings))) => {
-                    Some(settings.clone())
+                (TrackKind::Instrument, Some(instrument)) => {
+                    Some(InstrumentSpec::new(instrument, &mut self.samples))
                 }
                 _ => None,
             };
             let summary = TrackSummary {
                 id: track.id,
-                polyphony: settings.as_ref().map(|s| s.polyphony),
+                shape: settings.as_ref().map(InstrumentSpec::shape),
                 schedule: schedule_fingerprint(track),
             };
             let previous = self
                 .previous
                 .iter()
-                .position(|old| old.id == track.id && old.polyphony == summary.polyphony);
+                .position(|old| old.id == track.id && old.shape == summary.shape);
             let source = match (&settings, previous) {
                 (None, _) => Source::Silent,
                 (Some(_), Some(index)) => Source::Keep {
@@ -505,9 +521,10 @@ impl EngineHandle {
                 (Some(_), None) => Source::New,
             };
             synths.push(match (&settings, source) {
-                (Some(settings), Source::New) => {
-                    Some(Box::new(Synth::new(rate.as_f64() as f32, settings)))
-                }
+                (Some(settings), Source::New) => Some(Box::new(InstrumentPlayer::new(
+                    rate.as_f64() as f32,
+                    settings,
+                ))),
                 _ => None,
             });
             tracks.push(TrackProgram {

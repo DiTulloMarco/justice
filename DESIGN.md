@@ -97,8 +97,12 @@ Lists what can be added, never the project's own tracks, which the arrangement a
 
 - **Search** field on top (click and type; Enter keeps the text, Escape clears it). While it is edited it takes every key before shortcuts, so a space does not start playback.
 - **Filter chips:** All, Plug-ins, Samples.
-- **Plug-ins → Instruments:** Subtractive. A click loads it (Init) on the selected track, or adds a track when none is selected; **+** on hover adds a new track. A track still named automatically takes the new name.
-- **Samples:** audio files under `~/Music` (or `$JUSTICE_SAMPLES`), scanned shallowly and capped. They can be browsed, not yet placed: that comes with the sampler.
+- **Plug-ins → Instruments:** Subtractive, Drums. A click loads it on the selected track, or adds a track when none is selected; **+** on hover adds a new track. A track still named automatically takes the new name. A new drum track starts with an empty two-bar pattern, open in the step grid.
+- **Samples:** the WAV and FLAC files in the sample library, `<music folder>/Justice/Samples` (`$JUSTICE_SAMPLES` overrides; `justice samples` prints it). The installer creates it with the drum machine's own sounds as a starter kit ("Justice Kit"); the browser creates it if missing, scans it shallowly and capped, and looks again when a filter chip is clicked.
+- **Drag and drop:** plug-ins and samples drag out of the browser as a small chip.
+  - A plug-in on a track header or lane replaces that track's instrument; below the tracks or on "+ Add track" it adds a track at the end.
+  - A sample on a drum pad (its name in the step grid, its sound line on the device) makes that pad play it; on a drum track it adds a pad (up to 16); anywhere else it adds a drum track with one pad playing it, named after the file.
+  - Drop targets light up while something is dragged over them. Every drop is one undo step.
 
 Effects and hosted plug-ins appear with M6 and M8.
 
@@ -143,6 +147,7 @@ The device chain is how instruments, effects and plugins are handled (ADR-0012).
 - **Card frame:** 160 px tall, `elevated` surface, 22 px title bar on `control` with a power dot (`accent` when on), name, and kind (`INSTRUMENT`, `AUDIO EFFECT`, `PLUG-IN`, `MIXER`).
 - **Body:** parameter sections separated by hairlines, each with a 9 px caption (`OSC`, `FILTER`, `AMP ENV`, …). Continuous parameters are knobs; discrete ones (waveform, filter type) are selector slots. Every control edits a `Param` (`justice_core::param`), which defines its range, scale and default; travel is normalised, so a log-scaled cutoff and a linear pan respond to the pointer alike.
 - **Knobs:** 32 px: a 3 px, 270° groove in `control` with the value arc in `accent` laid in it (bipolar parameters fill from the centre), around a raised `control` cap with a pointer in `text`. Label above, monospace value below. Frequencies and envelope times use logarithmic travel. The groove and arc are SVG, so their curves are antialiased; the arc snaps to 120 steps (2.25°).
+- **Drums:** a column per pad: its name (press to hear it), its sound line ("Built-in Kick" or the sample's file name, with × to go back to the built-in sound; a sample dropped here replaces the sound) and Level, Tune and Decay knobs. Columns are as wide as their three knobs; many pads scroll sideways.
 - **Plugins (planned, M8):** the same card with the parameters the user picks; the plugin's own editor opens in a floating window.
 - **Effects slot:** a slim bordered `+` slot after the last device shows where effects go; it becomes a drop target with M6. Volume and pan live in the mixer, not in the chain.
 
@@ -157,6 +162,19 @@ A bottom-dock tab (F7, as in FL Studio; it can also float), opened by double-cli
 - **Hearing:** clicking the keyboard column plays that pitch on the track's instrument, sliding plays the next; a note sounds while it is drawn or moved (at its new pitch).
 - **View:** Scroll moves through pitches, Shift+Scroll through time, Ctrl+Scroll zooms time at the pointer, Alt+Scroll zooms the rows (7–32 px). A clip opens fitted to its length plus a quarter (a beat at least) of room after its end, centred on its notes; drawing after the end lengthens the clip up to the next clip on the track.
 - **Grid:** "Grid 1/16 ▼" in the dock header opens the grid menu (as in the arrangement). The time grid runs under the velocity lane too.
+
+### Step grid
+
+What the Piano Roll tab shows for a clip on a drum track (`step_grid.rs`): a row per pad, a column per sixteenth of the clip, numbered by bar and beat on top; every other beat is a shade lighter and a hairline marks each bar.
+
+- **Steps:** click to turn on or off; keep the button down and sweep to set others the same way (one undo step). Scroll over a step to make it louder or softer, by 8 velocity steps a notch (quick scrolls are one undo step). A step's fill is the track colour, brighter when louder.
+- **Pads:** press a pad's name to hear it; it lights while it sounds from the keyboard or the pointer. Drop a sample on it to play that instead.
+- **Playback:** the step under the playhead is lit across the grid.
+- **What a step is:** a note on the pad's pitch, a sixteenth long. A pattern is an ordinary MIDI clip, so it moves, duplicates, loops and undoes like any other, and patterns from other software map, since pads use General MIDI drum notes (kick 36, snare 38, closed hat 42, …).
+
+### The drum machine
+
+`justice_engine::drums`: one voice per pad. A hit starts its pad again from the top and note lengths do not matter; a closed hat chokes an open hat. The eight built-in sounds are synthesized (kick: a falling sine with a click; snare: tone under high-passed noise; clap: bursts of band-passed noise; hats: six square waves after the TR-808, high-passed, with noise; toms: falling sines; rim: a short, high knock), deterministic so renders repeat exactly. A pad with a sample plays it instead, mono, tuned by resampling; a Decay under 100% shortens it with a fade. Samples are decoded once, off the audio thread, at the engine's rate and kept while the program runs, so the audio thread never frees one.
 
 ---
 

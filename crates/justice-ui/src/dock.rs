@@ -38,23 +38,29 @@ impl Workspace {
             PanelId::PianoRoll => {
                 let position = self.transport.position(self.ticks_per_second());
                 let clip_start = self.piano_clip().map(|(_, clip)| clip.start_tick);
+                let overlay = match self.step_clip() {
+                    Some((_, clip, _)) => crate::step_grid::overlay(
+                        t,
+                        position,
+                        Some((clip.start_tick, clip.length_ticks)),
+                        self.transport.is_playing(),
+                        &self.piano.bounds,
+                    ),
+                    None => crate::piano_roll::overlay(
+                        t,
+                        self.piano.view,
+                        position,
+                        clip_start,
+                        &self.piano.bounds,
+                    ),
+                };
                 div()
                     .relative()
                     .flex()
                     .flex_1()
                     .size_full()
                     .child(region::cached(&regions.piano, style()))
-                    .child(
-                        crate::piano_roll::overlay(
-                            t,
-                            self.piano.view,
-                            position,
-                            clip_start,
-                            &self.piano.bounds,
-                        )
-                        .absolute()
-                        .inset_0(),
-                    )
+                    .child(overlay.absolute().inset_0())
                     .into_any_element()
             }
             PanelId::Mixer => div()
@@ -814,6 +820,140 @@ fn subtractive_card(t: &Theme, ws: &WorkspaceHandle, project: &Project, track: T
     )
 }
 
+/// The drum machine: a column per pad with its sound and three knobs. Press a pad's name
+/// to hear it; drop a sample on its sound line to play that instead.
+fn drums_card(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    index: usize,
+    track: TrackId,
+    drums: &justice_core::DrumSettings,
+) -> Div {
+    let pads = drums.pads.iter().enumerate().map(|(pad, settings)| {
+        let p = |param| Param::Drum(track, pad as u8, param);
+        let knob = |param, label, format: fn(f64) -> String| {
+            controls::knob(t, ws, project, p(param), label, format)
+        };
+        let pitch = settings.pitch;
+        let accent = t.accent;
+        let hover = t.border;
+        let sound = match &settings.sample {
+            Some(path) => std::path::Path::new(path)
+                .file_name()
+                .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned()),
+            None => format!("Built-in {}", settings.sound.name()),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(3.0))
+            // Three knobs side by side, and the padding around them.
+            .w(px(3.0 * widgets::KNOB_WIDTH + 4.0 + 12.0))
+            .px(px(6.0))
+            .py(px(4.0))
+            .border_r_1()
+            .border_color(t.border)
+            .child(
+                div()
+                    .id(("drum-pad", pad))
+                    .h(px(16.0))
+                    .px(px(4.0))
+                    .flex()
+                    .items_center()
+                    .rounded(theme::RADIUS_SMALL)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover))
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.text)
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(settings.name.clone())
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        ws.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.audition_on(Some(index), Some(pitch));
+                        }),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        ws.listener(|this, _, _, _| this.audition(None)),
+                    ),
+            )
+            .child(
+                div()
+                    .id(("drum-sound", pad))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .h(px(16.0))
+                    .px(px(4.0))
+                    .rounded(theme::RADIUS_SMALL)
+                    .border_1()
+                    .border_color(t.border)
+                    .text_size(px(9.0))
+                    .text_color(if settings.sample.is_some() {
+                        t.text
+                    } else {
+                        t.text_muted
+                    })
+                    .drag_over::<crate::drag::Dragged>(move |style, dragged, _, _| match dragged {
+                        crate::drag::Dragged::Sample(_) => style.border_color(accent),
+                        crate::drag::Dragged::Plugin(_) => style,
+                    })
+                    .on_drop(
+                        ws.listener(move |this, dragged: &crate::drag::Dragged, _, cx| {
+                            if let crate::drag::Dragged::Sample(sample) = dragged {
+                                this.set_pad_sample(index, pad, sample, cx);
+                            }
+                        }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(sound),
+                    )
+                    .when(settings.sample.is_some(), |line| {
+                        line.child(
+                            div()
+                                .id(("drum-clear", pad))
+                                .px(px(2.0))
+                                .cursor_pointer()
+                                .text_color(t.text_muted)
+                                .hover(move |style| style.text_color(accent))
+                                .child("×")
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.clear_pad_sample(index, pad, cx);
+                                })),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(2.0))
+                    .child(knob(justice_core::DrumParam::Level, "Level", |v| {
+                        format::decibels(v as f32)
+                    }))
+                    .child(knob(justice_core::DrumParam::Tune, "Tune", |v| {
+                        format!("{v:+.1} st")
+                    }))
+                    .child(knob(justice_core::DrumParam::Decay, "Decay", |v| {
+                        format!("{:.0}%", v * 100.0)
+                    })),
+            )
+    });
+    device_card(t, "Drums", "INSTRUMENT", true, None).child(div().flex().flex_1().children(pads))
+}
+
 fn millis(value: f64) -> String {
     format::millis(value as f32)
 }
@@ -1017,6 +1157,9 @@ fn device_chain(
 
     let instrument = match &track.instrument {
         Some(Instrument::Subtractive(_)) => subtractive_card(t, ws, project, track.id),
+        Some(Instrument::Drums(drums)) => {
+            drums_card(t, ws, project, selected.unwrap_or(0), track.id, drums)
+        }
         None => empty_slot(t, "No instrument", "Instruments come from the browser"),
     };
 

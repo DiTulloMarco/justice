@@ -1,4 +1,5 @@
-//! Sample files for the browser: audio files under the user's music folder.
+//! Sample files for the browser: the WAV and FLAC files in the sample library
+//! (`justice_project::sample_library`), which the installer creates.
 //!
 //! The scan is shallow and capped so a huge library cannot stall the window: a few levels
 //! deep, a bounded number of folders read and files kept.
@@ -15,18 +16,18 @@ pub(crate) struct SampleFile {
     pub path: PathBuf,
 }
 
-const EXTENSIONS: [&str; 6] = ["wav", "flac", "aif", "aiff", "ogg", "mp3"];
+/// What can be loaded: other formats are left out rather than listed and refused.
+const EXTENSIONS: [&str; 2] = justice_engine::SAMPLE_EXTENSIONS;
 const MAX_DEPTH: usize = 3;
 const MAX_FOLDERS: usize = 400;
 const MAX_FILES: usize = 500;
 
-/// Where samples are looked for: `$JUSTICE_SAMPLES` if set, else `~/Music`.
+/// The sample library, created if missing so it is there to put files in.
 #[must_use]
 pub(crate) fn folder() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("JUSTICE_SAMPLES") {
-        return Some(PathBuf::from(dir));
-    }
-    std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Music"))
+    let folder = justice_project::sample_library()?;
+    std::fs::create_dir_all(&folder).ok();
+    Some(folder)
 }
 
 /// The samples in [`folder`], sorted by name.

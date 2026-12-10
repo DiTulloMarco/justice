@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Installs Justice for the current user: the binary, a desktop entry and, on
+# Installs Justice for the current user: the binary, a desktop entry, the sample
+# library folder (with the drum machine's sounds as a starter kit) and, on
 # Hyprland with a Lua config, the focus integration (packaging/hyprland).
 # Usage: scripts/install.sh [--no-build]   (PREFIX defaults to ~/.local)
 set -euo pipefail
@@ -29,6 +30,15 @@ Categories=AudioVideo;Audio;Music;
 StartupWMClass=justice
 DESKTOP
 echo "Installed $data/applications/justice.desktop"
+
+# The sample library: every sample the browser lists lives here. The starter kit
+# is written once; files added by the user are never touched.
+library="$("$prefix/bin/justice" samples)"
+install -d "$library"
+if [[ ! -d "$library/Justice Kit" ]]; then
+  "$prefix/bin/justice" kit "$library/Justice Kit" >/dev/null
+fi
+echo "Sample library: $library (put WAV or FLAC files here)"
 
 # Hyprland: Lua configs (Hyprland 0.5x, Omarchy) can follow focus; the older
 # hyprland.conf format cannot change settings per window, so it is left alone.

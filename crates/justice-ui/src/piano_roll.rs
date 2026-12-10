@@ -94,6 +94,8 @@ pub(crate) struct PianoRoll {
     /// The clip's length when the current gesture started: it grows to fit the notes and
     /// shrinks back, within the gesture, to no less than this.
     pub base_length: Option<u64>,
+    /// The step grid's gesture state, when the clip is a drum clip.
+    pub steps: crate::step_grid::StepState,
 }
 
 /// No end for note edits: a clip grows to fit its notes.
@@ -143,6 +145,7 @@ impl Default for PianoRoll {
             copies: Vec::new(),
             deselect_on_release: None,
             base_length: None,
+            steps: crate::step_grid::StepState::default(),
         }
     }
 }
@@ -288,6 +291,23 @@ impl Props for PianoProps {
             let clip = self.project.midi_clip(target.track, target.clip)?;
             Some((index, clip.clone()))
         });
+        if let Some((index, clip)) = &found
+            && let Some(drums) = self.project.tracks[*index]
+                .instrument
+                .as_ref()
+                .and_then(justice_core::Instrument::drums)
+        {
+            return crate::step_grid::view(
+                t,
+                ws,
+                &self.project,
+                *index,
+                clip,
+                drums,
+                self.pressed,
+                &self.bounds,
+            );
+        }
         let Some((index, clip)) = found else {
             return div()
                 .flex()
@@ -928,7 +948,7 @@ impl Workspace {
     }
 
     /// Replaces the edited clip's notes as one step of the current gesture.
-    fn set_piano_notes(
+    pub(crate) fn set_piano_notes(
         &mut self,
         after: Vec<Note>,
         label: &'static str,

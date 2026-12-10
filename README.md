@@ -41,8 +41,15 @@ The interface follows the current Omarchy theme live. [DESIGN.md](DESIGN.md) des
 ## Install
 
 ```sh
-make install     # ~/.local/bin/justice and a desktop entry (PREFIX=... to change)
-make uninstall   # removes them; projects and settings stay
+make install     # ~/.local/bin/justice, a desktop entry and the sample library (PREFIX=... to change)
+make uninstall   # removes them; projects, settings and samples stay
+```
+
+The sample library is `~/Music/Justice/Samples` (your desktop's music folder, if it
+has another name): put WAV or FLAC files there and they appear in the browser. The
+installer fills "Justice Kit" in it with the drum machine's own sounds.
+
+```sh
 ```
 
 On Hyprland with a Lua config (Omarchy included), the installer also adds

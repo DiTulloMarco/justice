@@ -6,7 +6,7 @@
 //! [`Spec::from_normalized`] convert. Edits go through [`crate::Edit::SetParam`], so every
 //! parameter change is undoable in the same way.
 
-use crate::{FilterKind, Instrument, Project, SubtractiveSettings, TrackId, Waveform};
+use crate::{DrumPad, FilterKind, Instrument, Project, SubtractiveSettings, TrackId, Waveform};
 
 /// One adjustable value in a project.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -21,6 +21,19 @@ pub enum Param {
     MasterLimiter,
     /// A parameter of a track's subtractive synth.
     Synth(TrackId, SynthParam),
+    /// A parameter of one pad (by index) of a track's drum machine.
+    Drum(TrackId, u8, DrumParam),
+}
+
+/// A parameter of a drum machine pad.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DrumParam {
+    /// Level, in decibels.
+    Level,
+    /// Tuning, in semitones.
+    Tune,
+    /// Length, as a factor of the sound's natural decay.
+    Decay,
 }
 
 /// A parameter of the subtractive synth.
@@ -238,6 +251,11 @@ impl Param {
                     Spec::linear(1.0, 64.0, f64::from(defaults.polyphony)).stepped(1.0)
                 }
             },
+            Self::Drum(_, _, param) => match param {
+                DrumParam::Level => Spec::linear(-60.0, 12.0, 0.0),
+                DrumParam::Tune => Spec::linear(-24.0, 24.0, 0.0).stepped(0.1).bipolar(),
+                DrumParam::Decay => Spec::linear(0.1, 4.0, 1.0).scaled(Scale::Log),
+            },
         }
     }
 
@@ -269,6 +287,11 @@ impl Param {
                 SynthParam::Gain => "Set Synth Gain",
                 SynthParam::Voices => "Set Voices",
             },
+            Self::Drum(_, _, param) => match param {
+                DrumParam::Level => "Set Pad Level",
+                DrumParam::Tune => "Set Pad Tune",
+                DrumParam::Decay => "Set Pad Decay",
+            },
         }
     }
 
@@ -293,6 +316,14 @@ impl Param {
                     return Err(missing());
                 };
                 synth_get(s, param)
+            }
+            Self::Drum(track, pad, param) => {
+                let pad = drum_pad(project, track, pad).ok_or_else(missing)?;
+                f64::from(match param {
+                    DrumParam::Level => pad.level_db,
+                    DrumParam::Tune => pad.tune,
+                    DrumParam::Decay => pad.decay,
+                })
             }
         })
     }
@@ -326,8 +357,31 @@ impl Param {
                 };
                 synth_set(s, param, value);
             }
+            Self::Drum(track, pad, param) => {
+                let pad = drum_pad_mut(project, track, pad).ok_or(missing)?;
+                let value = value as f32;
+                match param {
+                    DrumParam::Level => pad.level_db = value,
+                    DrumParam::Tune => pad.tune = value,
+                    DrumParam::Decay => pad.decay = value,
+                }
+            }
         }
         Ok(())
+    }
+}
+
+fn drum_pad(project: &Project, track: TrackId, pad: u8) -> Option<&DrumPad> {
+    match project.track(track)?.instrument.as_ref()? {
+        Instrument::Drums(drums) => drums.pads.get(usize::from(pad)),
+        Instrument::Subtractive(_) => None,
+    }
+}
+
+fn drum_pad_mut(project: &mut Project, track: TrackId, pad: u8) -> Option<&mut DrumPad> {
+    match project.track_mut(track)?.instrument.as_mut()? {
+        Instrument::Drums(drums) => drums.pads.get_mut(usize::from(pad)),
+        Instrument::Subtractive(_) => None,
     }
 }
 

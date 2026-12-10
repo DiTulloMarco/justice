@@ -4,6 +4,7 @@
 //! painted directly with viewport culling, as `DESIGN.md` §6 requires. The arrangement is a
 //! cached region (`docs/gpui.md`); the playhead is painted over it by [`playhead`].
 
+use crate::drag::Dragged;
 use crate::{
     app::{Drag, Workspace},
     format,
@@ -88,6 +89,7 @@ impl ArrangementProps {
         let project = &self.project;
         let (beat, bar) = (project.ticks_per_beat(), project.ticks_per_bar());
         let rows_end = rows.end;
+        let drop_tint = widgets::mix_over(t.panel, t.accent, 0.22);
         div()
             .flex()
             .flex_col()
@@ -133,6 +135,10 @@ impl ArrangementProps {
                     .min_h(px(0.0))
                     .overflow_hidden()
                     .on_scroll_wheel(ws.listener(Workspace::on_track_scroll))
+                    // Below the last track: a new track.
+                    .on_drop(ws.listener(|this, dragged: &Dragged, _, cx| {
+                        this.drop_on_track(dragged, None, cx);
+                    }))
                     .child(
                         div()
                             .flex()
@@ -174,6 +180,12 @@ impl ArrangementProps {
                                             }
                                         },
                                     ))
+                                    .drag_over::<Dragged>(move |style, _, _, _| style.bg(drop_tint))
+                                    .on_drop(ws.listener(
+                                        move |this, dragged: &Dragged, _, cx| {
+                                            this.drop_on_track(dragged, Some(index), cx);
+                                        },
+                                    ))
                                 },
                             ))
                             .when(rows_end == project.tracks.len(), |column| {
@@ -207,6 +219,10 @@ impl ArrangementProps {
             .h_full()
             .overflow_hidden()
             .on_scroll_wheel(ws.listener(Workspace::on_timeline_scroll))
+            .on_drop(ws.listener(|this, dragged: &Dragged, window, cx| {
+                let lane = this.lane_under(window.mouse_position().y);
+                this.drop_on_track(dragged, lane, cx);
+            }))
             .on_mouse_down(MouseButton::Left, ws.listener(Workspace::on_timeline_click))
             .on_mouse_down(
                 MouseButton::Middle,
@@ -743,6 +759,9 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
                 .child("Ctrl+T"),
         )
         .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.add_track(cx)))
+        .on_drop(ws.listener(|this, dragged: &Dragged, _, cx| {
+            this.drop_on_track(dragged, None, cx);
+        }))
 }
 
 /// Whether a track is out of the mix: muted, or another track is soloed and it is not.

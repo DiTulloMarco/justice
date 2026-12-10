@@ -1,0 +1,134 @@
+//! One type for every built-in instrument, so the engine treats tracks alike.
+
+use crate::drums::DrumKit;
+use crate::sample::{SampleBuffer, SampleCache};
+use crate::synth::Synth;
+use justice_core::{Instrument, NoteId};
+use std::sync::Arc;
+
+/// An instrument's settings and the samples it plays, ready for the audio thread.
+#[derive(Clone, Debug)]
+pub struct InstrumentSpec {
+    /// The settings.
+    pub instrument: Instrument,
+    /// Each drum pad's loaded sample, by pad; empty for the synth.
+    pub samples: Vec<Option<Arc<SampleBuffer>>>,
+}
+
+impl InstrumentSpec {
+    /// Gathers an instrument's samples (loading them on first use: call off the audio thread).
+    pub fn new(instrument: &Instrument, samples: &mut SampleCache) -> Self {
+        Self {
+            samples: samples.for_instrument(instrument),
+            instrument: instrument.clone(),
+        }
+    }
+
+    /// What must match for a running player to take these settings in place: the kind,
+    /// and the synth's voice count (its voice pool is allocated up front).
+    #[must_use]
+    pub fn shape(&self) -> (u8, u8) {
+        match &self.instrument {
+            Instrument::Subtractive(settings) => (0, settings.polyphony),
+            Instrument::Drums(_) => (1, 0),
+        }
+    }
+}
+
+/// A playing instrument.
+#[derive(Clone, Debug)]
+pub enum InstrumentPlayer {
+    /// The subtractive synth.
+    Synth(Synth),
+    /// The drum machine.
+    Drums(DrumKit),
+}
+
+impl InstrumentPlayer {
+    /// Builds the instrument.
+    #[must_use]
+    pub fn new(sample_rate: f32, spec: &InstrumentSpec) -> Self {
+        match &spec.instrument {
+            Instrument::Subtractive(settings) => Self::Synth(Synth::new(sample_rate, settings)),
+            Instrument::Drums(settings) => {
+                Self::Drums(DrumKit::new(sample_rate, settings, &spec.samples))
+            }
+        }
+    }
+
+    /// Takes new settings in place, without allocating. Settings of another kind are
+    /// ignored: those need a new player, which [`InstrumentSpec::shape`] tells.
+    pub fn set_settings(&mut self, spec: &InstrumentSpec) {
+        match (self, &spec.instrument) {
+            (Self::Synth(synth), Instrument::Subtractive(settings)) => synth.set_settings(settings),
+            (Self::Drums(kit), Instrument::Drums(settings)) => {
+                kit.set_settings(settings, &spec.samples);
+            }
+            _ => {}
+        }
+    }
+
+    /// Starts a note.
+    pub fn note_on(&mut self, note_id: NoteId, pitch: u8, velocity: u8) {
+        match self {
+            Self::Synth(synth) => synth.note_on(note_id, pitch, velocity),
+            Self::Drums(kit) => kit.note_on(note_id, pitch, velocity),
+        }
+    }
+
+    /// Releases a note. Drum hits are one-shots and ignore it.
+    pub fn note_off(&mut self, note_id: NoteId) {
+        if let Self::Synth(synth) = self {
+            synth.note_off(note_id);
+        }
+    }
+
+    /// Whether a note is still held. Drum hits count as held, so playback that starts
+    /// in the middle of one does not hit the pad late.
+    #[must_use]
+    pub fn is_held(&self, note_id: NoteId) -> bool {
+        match self {
+            Self::Synth(synth) => synth.is_held(note_id),
+            Self::Drums(_) => true,
+        }
+    }
+
+    /// Releases every held note except those `keep` accepts. Drum hits ring out.
+    pub fn release_unless(&mut self, keep: impl Fn(NoteId, u8) -> bool) {
+        if let Self::Synth(synth) = self {
+            synth.release_unless(keep);
+        }
+    }
+
+    /// Releases every note. Drum hits ring out.
+    pub fn all_notes_off(&mut self) {
+        if let Self::Synth(synth) = self {
+            synth.all_notes_off();
+        }
+    }
+
+    /// Number of voices sounding.
+    #[must_use]
+    pub fn active_voice_count(&self) -> usize {
+        match self {
+            Self::Synth(synth) => synth.active_voice_count(),
+            Self::Drums(kit) => kit.active_voice_count(),
+        }
+    }
+
+    /// Adds the output to a mono buffer of the track's own.
+    pub fn render_add(&mut self, output: &mut [f32]) {
+        match self {
+            Self::Synth(synth) => synth.render_add(output),
+            Self::Drums(kit) => kit.render_add(output),
+        }
+    }
+
+    /// Silences everything.
+    pub fn reset(&mut self) {
+        match self {
+            Self::Synth(synth) => synth.reset(),
+            Self::Drums(kit) => kit.reset(),
+        }
+    }
+}

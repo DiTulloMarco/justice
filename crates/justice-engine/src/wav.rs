@@ -6,6 +6,34 @@ use hound::{SampleFormat, WavSpec, WavWriter};
 use std::path::Path;
 
 /// Writes interleaved stereo audio as a 24-bit PCM WAV file.
+/// Writes mono audio as a 24-bit WAV file.
+///
+/// # Errors
+///
+/// Returns an error if the file cannot be written.
+pub fn write_mono_wav(
+    path: impl AsRef<Path>,
+    sample_rate: u32,
+    samples: &[f32],
+) -> Result<(), EngineError> {
+    if sample_rate == 0 {
+        return Err(EngineError::InvalidWavSampleRate(sample_rate));
+    }
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate,
+        bits_per_sample: 24,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut writer = hound::WavWriter::create(path, spec)?;
+    for sample in samples {
+        let value = (sample.clamp(-1.0, 1.0) * 8_388_607.0).round() as i32;
+        writer.write_sample(value)?;
+    }
+    writer.finalize()?;
+    Ok(())
+}
+
 pub fn write_wav(path: impl AsRef<Path>, audio: &RenderedAudio) -> Result<(), EngineError> {
     let sample_rate = audio.stats.sample_rate;
     if sample_rate == 0 {

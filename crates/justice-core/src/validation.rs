@@ -270,6 +270,34 @@ fn validate_instrument(
                 });
             }
         }
+        Instrument::Drums(drums) => validate_drums(track, drums)?,
+    }
+    Ok(())
+}
+
+fn validate_drums(track: TrackId, drums: &crate::DrumSettings) -> Result<(), ValidationError> {
+    if drums.pads.is_empty() || drums.pads.len() > crate::MAX_DRUM_PADS {
+        return Err(ValidationError::InvalidInstrumentParameter {
+            track,
+            parameter: "pads",
+            value: drums.pads.len() as f32,
+        });
+    }
+    for (index, pad) in drums.pads.iter().enumerate() {
+        if pad.pitch > 127
+            || drums.pads[..index]
+                .iter()
+                .any(|other| other.pitch == pad.pitch)
+        {
+            return Err(ValidationError::InvalidInstrumentParameter {
+                track,
+                parameter: "pads.pitch",
+                value: f32::from(pad.pitch),
+            });
+        }
+        validate_instrument_value(track, "pads.level_db", f64::from(pad.level_db), -60.0, 12.0)?;
+        validate_instrument_value(track, "pads.tune", f64::from(pad.tune), -24.0, 24.0)?;
+        validate_instrument_value(track, "pads.decay", f64::from(pad.decay), 0.1, 4.0)?;
     }
     Ok(())
 }
