@@ -38,6 +38,21 @@ cargo run -- ui ~/Music/JusticeDemo
 
 The interface follows the current Omarchy theme live. [DESIGN.md](DESIGN.md) describes the layout, theme tokens and key bindings.
 
+## Install
+
+```sh
+make install     # ~/.local/bin/justice and a desktop entry (PREFIX=... to change)
+make uninstall   # removes them; projects and settings stay
+```
+
+On Hyprland with a Lua config (Omarchy included), the installer also adds
+`~/.config/hypr/justice.lua` and a `require("hypr.justice")` line to
+`hyprland.lua` (backing it up first). While a Justice window has focus it turns
+off `cursor.hide_on_key_press` and `input.touchpad.disable_while_typing`, so the
+pointer and touchpad keep working while the computer keyboard plays notes; the
+configured values come back when focus moves on. With an older `hyprland.conf`
+nothing is changed, and the installer says which two settings to turn off.
+
 ## Project format
 
 A Justice project is a directory, not a single opaque blob:

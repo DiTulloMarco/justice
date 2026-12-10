@@ -1,0 +1,50 @@
+-- Justice: Hyprland integration, installed by `make install` (scripts/install.sh).
+-- Remove with `make uninstall`, or delete this file and its require() line in
+-- hyprland.lua.
+--
+-- Justice plays notes from the computer keyboard, so two settings that help
+-- when typing get in the way while it has focus:
+--   cursor.hide_on_key_press              hides the pointer on every note
+--   input.touchpad.disable_while_typing   freezes the touchpad while keys are held
+-- Both are turned off while a Justice window is focused, and the configured
+-- values come back as soon as focus moves elsewhere.
+
+local settings = {
+  { path = "cursor.hide_on_key_press", set = function(on) hl.config({ cursor = { hide_on_key_press = on } }) end },
+  {
+    path = "input.touchpad.disable_while_typing",
+    set = function(on) hl.config({ input = { touchpad = { disable_while_typing = on } } }) end,
+  },
+}
+
+-- The values the config set, kept while Justice has focus; nil otherwise.
+local saved = nil
+
+local function follow_focus(window)
+  local in_justice = window ~= nil and (window.class or "") == "justice"
+
+  if in_justice and saved == nil then
+    saved = {}
+    for index, setting in ipairs(settings) do
+      saved[index] = hl.get_config(setting.path)
+      if saved[index] then
+        setting.set(false)
+      end
+    end
+  elseif not in_justice and saved ~= nil then
+    for index, setting in ipairs(settings) do
+      if saved[index] then
+        setting.set(true)
+      end
+    end
+    saved = nil
+  end
+end
+
+hl.on("window.active", follow_focus)
+
+-- A reload applies the configured values again, even with Justice focused.
+hl.on("config.reloaded", function()
+  saved = nil
+  follow_focus(hl.get_active_window())
+end)
