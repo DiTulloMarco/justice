@@ -194,7 +194,9 @@ impl Workspace {
                 "audio-device-default".into(),
                 "System default".into(),
                 default_name.into(),
-                self.audio_settings.device.is_none(),
+                // Selected: what is playing. While the chosen device is away, that is the
+                // default (the fallback), though the choice is kept for when it is back.
+                self.audio_settings.device.is_none() || away.is_some(),
             )
             .on_click(cx.listener(|this, _, _, cx| this.choose_device(None, cx)))
             .into_any_element(),
@@ -217,7 +219,8 @@ impl Workspace {
                     ("audio-device", index).into(),
                     device.name.clone().into(),
                     detail.into(),
-                    self.audio_settings.device.as_deref() == Some(device.id.as_str()),
+                    away.is_none()
+                        && self.audio_settings.device.as_deref() == Some(device.id.as_str()),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.choose_device(Some(id.clone()), cx);
@@ -235,7 +238,7 @@ impl Workspace {
                     "audio-device-missing".into(),
                     self.audio_settings.name_of(chosen).to_owned().into(),
                     "Not connected · Justice switches back to it when it is plugged in".into(),
-                    true,
+                    false,
                 )
                 .into_any_element(),
             );
