@@ -23,6 +23,23 @@ pub enum Param {
     Synth(TrackId, SynthParam),
     /// A parameter of one pad (by index) of a track's drum machine.
     Drum(TrackId, u8, DrumParam),
+    /// A parameter of a track's sampler.
+    Sampler(TrackId, SamplerParam),
+}
+
+/// A parameter of the sampler.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SamplerParam {
+    /// The note that plays the sample at its own pitch.
+    Root,
+    /// Fine tuning, in semitones.
+    Tune,
+    /// Output gain, in decibels.
+    Gain,
+    /// Fade-in, in milliseconds.
+    Attack,
+    /// Fade-out after the note, in milliseconds.
+    Release,
 }
 
 /// A parameter of a drum machine pad.
@@ -251,6 +268,13 @@ impl Param {
                     Spec::linear(1.0, 64.0, f64::from(defaults.polyphony)).stepped(1.0)
                 }
             },
+            Self::Sampler(_, param) => match param {
+                SamplerParam::Root => Spec::linear(0.0, 127.0, 60.0).stepped(1.0),
+                SamplerParam::Tune => Spec::linear(-24.0, 24.0, 0.0).stepped(0.01).bipolar(),
+                SamplerParam::Gain => Spec::linear(-60.0, 12.0, 0.0),
+                SamplerParam::Attack => time(0.0),
+                SamplerParam::Release => time(80.0),
+            },
             Self::Drum(_, _, param) => match param {
                 DrumParam::Level => Spec::linear(-60.0, 12.0, 0.0),
                 DrumParam::Tune => Spec::linear(-24.0, 24.0, 0.0).stepped(0.1).bipolar(),
@@ -287,6 +311,13 @@ impl Param {
                 SynthParam::Gain => "Set Synth Gain",
                 SynthParam::Voices => "Set Voices",
             },
+            Self::Sampler(_, param) => match param {
+                SamplerParam::Root => "Set Root Note",
+                SamplerParam::Tune => "Set Sampler Tune",
+                SamplerParam::Gain => "Set Sampler Gain",
+                SamplerParam::Attack => "Set Sampler Attack",
+                SamplerParam::Release => "Set Sampler Release",
+            },
             Self::Drum(_, _, param) => match param {
                 DrumParam::Level => "Set Pad Level",
                 DrumParam::Tune => "Set Pad Tune",
@@ -316,6 +347,20 @@ impl Param {
                     return Err(missing());
                 };
                 synth_get(s, param)
+            }
+            Self::Sampler(track, param) => {
+                let Some(Instrument::Sampler(s)) =
+                    project.track(track).and_then(|t| t.instrument.as_ref())
+                else {
+                    return Err(missing());
+                };
+                match param {
+                    SamplerParam::Root => f64::from(s.root),
+                    SamplerParam::Tune => f64::from(s.tune),
+                    SamplerParam::Gain => f64::from(s.gain_db),
+                    SamplerParam::Attack => f64::from(s.attack_ms),
+                    SamplerParam::Release => f64::from(s.release_ms),
+                }
             }
             Self::Drum(track, pad, param) => {
                 let pad = drum_pad(project, track, pad).ok_or_else(missing)?;
@@ -357,6 +402,21 @@ impl Param {
                 };
                 synth_set(s, param, value);
             }
+            Self::Sampler(track, param) => {
+                let Some(Instrument::Sampler(s)) =
+                    project.track_mut(track).and_then(|t| t.instrument.as_mut())
+                else {
+                    return Err(missing);
+                };
+                let v = value as f32;
+                match param {
+                    SamplerParam::Root => s.root = value.round().clamp(0.0, 127.0) as u8,
+                    SamplerParam::Tune => s.tune = v,
+                    SamplerParam::Gain => s.gain_db = v,
+                    SamplerParam::Attack => s.attack_ms = v,
+                    SamplerParam::Release => s.release_ms = v,
+                }
+            }
             Self::Drum(track, pad, param) => {
                 let pad = drum_pad_mut(project, track, pad).ok_or(missing)?;
                 let value = value as f32;
@@ -374,14 +434,14 @@ impl Param {
 fn drum_pad(project: &Project, track: TrackId, pad: u8) -> Option<&DrumPad> {
     match project.track(track)?.instrument.as_ref()? {
         Instrument::Drums(drums) => drums.pads.get(usize::from(pad)),
-        Instrument::Subtractive(_) => None,
+        Instrument::Subtractive(_) | Instrument::Sampler(_) => None,
     }
 }
 
 fn drum_pad_mut(project: &mut Project, track: TrackId, pad: u8) -> Option<&mut DrumPad> {
     match project.track_mut(track)?.instrument.as_mut()? {
         Instrument::Drums(drums) => drums.pads.get_mut(usize::from(pad)),
-        Instrument::Subtractive(_) => None,
+        Instrument::Subtractive(_) | Instrument::Sampler(_) => None,
     }
 }
 

@@ -3,13 +3,26 @@
 use crate::error::EngineError;
 use crate::render::{RenderedAudio, Renderer};
 use justice_core::{Project, seconds_to_frames, ticks_to_frames};
+use std::path::Path;
 
 /// Renders a project offline, including `tail_seconds` of release after the last clip.
+/// Sample paths relative to a project folder are not found: see [`render_project_folder`].
 pub fn render_offline(project: &Project, tail_seconds: f64) -> Result<RenderedAudio, EngineError> {
+    render_project_folder(project, None, tail_seconds)
+}
+
+/// Renders a project offline, reading sample paths relative to `folder`, the project's.
+pub fn render_project_folder(
+    project: &Project,
+    folder: Option<&Path>,
+    tail_seconds: f64,
+) -> Result<RenderedAudio, EngineError> {
     let duration_frames =
         ticks_to_frames(project.duration_ticks(), project.sample_rate, project.tempo);
     let tail_frames = seconds_to_frames(tail_seconds.max(0.0), project.sample_rate);
-    render_offline_frames(project, duration_frames.saturating_add(tail_frames))
+    let total = duration_frames.saturating_add(tail_frames);
+    let mut renderer = Renderer::with_sample_folder(project, total, folder.map(Path::to_path_buf))?;
+    renderer.render()
 }
 
 /// Renders exactly `total_frames` frames offline.

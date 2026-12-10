@@ -29,7 +29,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Notes held on the computer keyboard keep sounding and lit when a shortcut is pressed meanwhile (Ctrl+T while holding a chord). The piano roll's preview (clicking its keys, drawing or moving notes) is silent during playback.
 - Drum machine: a new Drums instrument with eight built-in, synthesized sounds (kick, snare, clap, closed and open hat, two toms, rim), each pad with Level, Tune and Decay, and any pad can play a WAV or FLAC sample instead. Exports include it.
 - Step grid: a drum track's clips open as a grid of pads by sixteenths: click or sweep to set steps, scroll for velocity, press a pad to hear it; the current step lights during playback.
-- Drag and drop from the browser: plug-ins onto tracks (or below them for a new track), samples onto drum pads, drum tracks or empty space.
+- Drag and drop from the browser: plug-ins onto tracks (or below them for a new track); samples onto the timeline (an audio clip where dropped, on an audio track), onto the track headers (a sampler track), or onto drum pads.
+- Audio tracks and clips: they play their WAV or FLAC file, live and in exports, and show its waveform.
+- Sampler: a new instrument playing one sample by note, with Root, Tune, Gain, Attack and Release, and the sample's waveform in Devices (drop another sample on it to swap).
+- Dropped samples are copied into the project's `samples/` folder, so projects stay self-contained. `justice render` and `justice play` read them from there.
+
 - The sample library: `<music folder>/Justice/Samples`, created by `make install` with the drum machine's sounds as a starter kit. `justice samples` prints where it is; `justice kit <folder>` writes the kit.
 - `make install` / `make uninstall`: the binary in ~/.local/bin, a desktop entry, and on Hyprland (Lua config) a focus integration that keeps the pointer visible and the touchpad working while Justice has focus, so playing notes from the keyboard no longer hides or freezes the mouse.
 - Grid menu in the arrangement and piano roll headers: Adaptive or a fixed 1 bar to 1/32 (1/16 by default in the arrangement), and Snap to grid (Ctrl+4; Alt inverts). A fainter layer of lines between the grid lines; the grid also runs under the velocity lane.
@@ -91,6 +95,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A freshly opened window drew the arrangement at one zoom while clicks and drops used another, until something else redrew it.
 - Mixer strips kept a fixed 92 px fader when the mixer was resized or docked taller: faders and their meters now take the strip's full height, and the drag distance follows. A floating mixer cannot be made shorter than its strips need.
 - Build against `libc` 0.2.180+ by forwarding the `xattr` 0.2 API to the maintained 1.x implementation.
 - Floating panels jumped while dragged: the drag listened on the root element and missed every pointer move while the cursor was over the panel. Drags now use window-wide listeners.

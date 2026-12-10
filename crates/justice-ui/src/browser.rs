@@ -165,7 +165,11 @@ impl Props for BrowserProps {
                             );
                         }))
                 }));
-                list = list.child(note(t, "Drag onto a drum pad or a track."));
+                list = list.child(note(
+                    t,
+                    "Drag onto the timeline for an audio clip, onto the track list for a \
+                     sampler, or onto a drum pad.",
+                ));
             }
         }
         if nothing && !query.is_empty() {

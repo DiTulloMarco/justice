@@ -1,0 +1,245 @@
+//! The sampler: one sample, played at the pitch of each note.
+//!
+//! The note set as root plays the sample as recorded; each semitone above or below plays it
+//! faster or slower. A note sounds until the sample ends or the note is released, with the
+//! attack and release fades the settings give. Voices are allocated up front.
+
+use crate::sample::SampleBuffer;
+use justice_core::{NoteId, SamplerSettings};
+use justice_dsp::math::db_to_linear;
+use std::sync::Arc;
+
+/// Notes the sampler plays at once.
+const VOICES: usize = 16;
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Voice {
+    note_id: Option<NoteId>,
+    pitch: u8,
+    active: bool,
+    released: bool,
+    /// Read position in the sample, in frames.
+    position: f64,
+    rate: f64,
+    gain: f32,
+    /// Fade level, 0..=1.
+    level: f32,
+    age: u64,
+}
+
+/// A sampler with a fixed voice pool.
+#[derive(Clone, Debug)]
+pub struct Sampler {
+    voices: Vec<Voice>,
+    sample: Option<Arc<SampleBuffer>>,
+    root: u8,
+    tune: f32,
+    gain: f32,
+    attack_step: f32,
+    release_step: f32,
+    sample_rate: f32,
+    next_age: u64,
+}
+
+impl Sampler {
+    /// Builds a sampler; `sample` is its loaded file (`None`: silent until it loads).
+    #[must_use]
+    pub fn new(
+        sample_rate: f32,
+        settings: &SamplerSettings,
+        sample: Option<Arc<SampleBuffer>>,
+    ) -> Self {
+        let mut sampler = Self {
+            voices: vec![Voice::default(); VOICES],
+            sample: None,
+            root: 60,
+            tune: 0.0,
+            gain: 1.0,
+            attack_step: 1.0,
+            release_step: 1.0,
+            sample_rate,
+            next_age: 1,
+        };
+        sampler.set_settings(settings, sample);
+        sampler
+    }
+
+    /// Takes new settings without allocating. A new sample silences the voices.
+    pub fn set_settings(&mut self, settings: &SamplerSettings, sample: Option<Arc<SampleBuffer>>) {
+        let same = match (&self.sample, &sample) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            self.sample = sample;
+            self.reset();
+        }
+        self.root = settings.root;
+        self.tune = settings.tune;
+        self.gain = db_to_linear(settings.gain_db);
+        let step = |ms: f32| {
+            let frames = ms / 1_000.0 * self.sample_rate;
+            if frames < 1.0 { 1.0 } else { 1.0 / frames }
+        };
+        self.attack_step = step(settings.attack_ms);
+        // At least a couple of milliseconds, so a release never clicks.
+        self.release_step = step(settings.release_ms.max(2.0));
+    }
+
+    /// Starts a note.
+    pub fn note_on(&mut self, note_id: NoteId, pitch: u8, velocity: u8) {
+        let index = self
+            .voices
+            .iter()
+            .position(|voice| !voice.active)
+            .unwrap_or_else(|| {
+                self.voices
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, voice)| voice.age)
+                    .map_or(0, |(index, _)| index)
+            });
+        let semitones = f32::from(pitch) - f32::from(self.root) + self.tune;
+        self.voices[index] = Voice {
+            note_id: Some(note_id),
+            pitch,
+            active: true,
+            released: false,
+            position: 0.0,
+            rate: f64::from(2.0_f32.powf(semitones / 12.0)),
+            gain: (f32::from(velocity.min(127)) / 127.0).powf(1.5),
+            level: if self.attack_step >= 1.0 { 1.0 } else { 0.0 },
+            age: self.next_age,
+        };
+        self.next_age += 1;
+    }
+
+    /// Releases a note: it fades out over the release time.
+    pub fn note_off(&mut self, note_id: NoteId) {
+        for voice in &mut self.voices {
+            if voice.active && voice.note_id == Some(note_id) {
+                voice.released = true;
+            }
+        }
+    }
+
+    /// Whether a note is still held.
+    #[must_use]
+    pub fn is_held(&self, note_id: NoteId) -> bool {
+        self.voices
+            .iter()
+            .any(|voice| voice.active && !voice.released && voice.note_id == Some(note_id))
+    }
+
+    /// Releases every held note except those `keep` accepts.
+    pub fn release_unless(&mut self, keep: impl Fn(NoteId, u8) -> bool) {
+        for voice in &mut self.voices {
+            if voice.active && !voice.note_id.is_some_and(|id| keep(id, voice.pitch)) {
+                voice.released = true;
+            }
+        }
+    }
+
+    /// Releases every note.
+    pub fn all_notes_off(&mut self) {
+        for voice in &mut self.voices {
+            voice.released = true;
+        }
+    }
+
+    /// Number of notes sounding.
+    #[must_use]
+    pub fn active_voice_count(&self) -> usize {
+        self.voices.iter().filter(|voice| voice.active).count()
+    }
+
+    /// Adds the output to a mono buffer. The buffer is not cleared.
+    pub fn render_add(&mut self, output: &mut [f32]) {
+        let Some(sample) = self.sample.as_deref() else {
+            return;
+        };
+        let frames = &sample.frames;
+        let last = frames.len().saturating_sub(1);
+        for voice in &mut self.voices {
+            if !voice.active {
+                continue;
+            }
+            for out in output.iter_mut() {
+                let base = voice.position as usize;
+                if base >= last {
+                    voice.active = false;
+                    break;
+                }
+                if voice.released {
+                    voice.level -= self.release_step;
+                    if voice.level <= 0.0 {
+                        voice.active = false;
+                        break;
+                    }
+                } else if voice.level < 1.0 {
+                    voice.level = (voice.level + self.attack_step).min(1.0);
+                }
+                let fraction = (voice.position - base as f64) as f32;
+                let value = frames[base] + (frames[base + 1] - frames[base]) * fraction;
+                *out += value * voice.gain * voice.level * self.gain;
+                voice.position += voice.rate;
+            }
+        }
+    }
+
+    /// Silences every voice.
+    pub fn reset(&mut self) {
+        for voice in &mut self.voices {
+            voice.active = false;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ramp() -> Arc<SampleBuffer> {
+        Arc::new(SampleBuffer {
+            frames: (0..1_000).map(|i| i as f32 / 1_000.0).collect(),
+        })
+    }
+
+    #[test]
+    fn the_root_plays_the_sample_as_is_and_an_octave_up_twice_as_fast() {
+        let settings = SamplerSettings::new("x.wav");
+        let mut sampler = Sampler::new(48_000.0, &settings, Some(ramp()));
+        sampler.note_on(NoteId::new(1), 60, 127);
+        let mut out = vec![0.0; 100];
+        sampler.render_add(&mut out);
+        assert!((out[50] - 0.05).abs() < 1e-4);
+
+        let mut sampler = Sampler::new(48_000.0, &settings, Some(ramp()));
+        sampler.note_on(NoteId::new(1), 72, 127);
+        let mut out = vec![0.0; 100];
+        sampler.render_add(&mut out);
+        assert!((out[50] - 0.1).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_released_note_fades_out_and_the_sample_end_stops_a_voice() {
+        let settings = SamplerSettings {
+            release_ms: 1.0,
+            ..SamplerSettings::new("x.wav")
+        };
+        let mut sampler = Sampler::new(48_000.0, &settings, Some(ramp()));
+        sampler.note_on(NoteId::new(1), 60, 127);
+        sampler.note_off(NoteId::new(1));
+        let mut out = vec![0.0; 2_000];
+        sampler.render_add(&mut out);
+        assert_eq!(sampler.active_voice_count(), 0);
+        assert!(out[200..].iter().all(|s| *s == 0.0));
+
+        sampler.note_on(NoteId::new(2), 60, 127);
+        let mut out = vec![0.0; 2_000];
+        sampler.render_add(&mut out);
+        assert_eq!(sampler.active_voice_count(), 0);
+        assert!(out[1_000..].iter().all(|s| *s == 0.0));
+    }
+}

@@ -271,6 +271,31 @@ fn validate_instrument(
             }
         }
         Instrument::Drums(drums) => validate_drums(track, drums)?,
+        Instrument::Sampler(sampler) => {
+            if sampler.sample.trim().is_empty() || sampler.root > 127 {
+                return Err(ValidationError::InvalidInstrumentParameter {
+                    track,
+                    parameter: "sample",
+                    value: f32::from(sampler.root),
+                });
+            }
+            validate_instrument_value(track, "tune", f64::from(sampler.tune), -24.0, 24.0)?;
+            validate_instrument_value(track, "gain_db", f64::from(sampler.gain_db), -60.0, 12.0)?;
+            validate_instrument_value(
+                track,
+                "attack_ms",
+                f64::from(sampler.attack_ms),
+                0.0,
+                20_000.0,
+            )?;
+            validate_instrument_value(
+                track,
+                "release_ms",
+                f64::from(sampler.release_ms),
+                0.0,
+                20_000.0,
+            )?;
+        }
     }
     Ok(())
 }
@@ -500,8 +525,9 @@ fn validate_audio_source(clip: &AudioClip) -> Result<(), ValidationError> {
     }
 
     let path = Path::new(&clip.source);
+    // A file linked where it is: the project has no folder to copy it into yet.
     if path.is_absolute() {
-        return Err(ValidationError::AudioSourceNotRelative(clip.id));
+        return Ok(());
     }
 
     let mut components = path.components();
@@ -665,6 +691,26 @@ mod tests {
                 max_id: 2,
             })
         );
+    }
+
+    #[test]
+    fn audio_sources_may_be_linked_by_absolute_path() {
+        let mut project = base_project();
+        let mut track = Track::new(TrackId::new(1), "Audio", TrackKind::Audio);
+        track.clips.push(Clip::Audio(AudioClip {
+            id: ClipId::new(2),
+            name: "Loop".into(),
+            start_tick: 0,
+            length_ticks: 3_840,
+            source: "/home/me/Music/Justice/Samples/loop.wav".into(),
+            offset_frames: 0,
+            gain_db: 0.0,
+            fade_in_ms: 0.0,
+            fade_out_ms: 0.0,
+        }));
+        project.tracks.push(track.into());
+        project.next_id = 3;
+        assert_eq!(project.validate(), Ok(()));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Voice allocation, event scheduling, graph rendering and offline export.
 
+pub mod audio_clips;
 pub mod drums;
 pub mod error;
 pub mod event;
@@ -8,6 +9,7 @@ pub mod live;
 pub mod offline;
 pub mod render;
 pub mod sample;
+pub mod sampler;
 pub mod synth;
 pub mod wav;
 
@@ -16,8 +18,9 @@ pub use error::EngineError;
 pub use event::{EventKind, ScheduledEvent, build_events};
 pub use instrument::{InstrumentPlayer, InstrumentSpec};
 pub use live::{EngineHandle, LivePlayer, Telemetry, TrackMeters};
-pub use offline::{render_offline, render_offline_frames};
+pub use offline::{render_offline, render_offline_frames, render_project_folder};
 pub use render::{INTERNAL_BLOCK_FRAMES, RenderStats, RenderedAudio, Renderer};
 pub use sample::{SAMPLE_EXTENSIONS, SampleBuffer, SampleCache, SampleError, load_sample};
+pub use sampler::Sampler;
 pub use synth::Synth;
 pub use wav::{write_mono_wav, write_wav};

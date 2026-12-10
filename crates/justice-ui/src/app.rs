@@ -582,7 +582,7 @@ impl Scope {
                 Param::TrackPan(_) | Param::MasterVolume | Param::MasterLimiter => {
                     only(false, true, false)
                 }
-                Param::Synth(..) | Param::Drum(..) => only(false, false, true),
+                Param::Synth(..) | Param::Drum(..) | Param::Sampler(..) => only(false, false, true),
             },
             Edit::SetTracks { .. } => Self::ALL,
             // The arrangement previews the clip's notes.
@@ -737,6 +737,8 @@ pub struct Transport {
     /// From the start to the end of the last clip (whole bars): with no loop set, playback
     /// that reaches the end of the song starts again from the top.
     song: Option<(f64, f64)>,
+    /// The project folder: sample paths relative to it are read from there.
+    sample_folder: Option<std::path::PathBuf>,
 }
 
 impl Transport {
@@ -752,6 +754,7 @@ impl Transport {
             loop_range: None,
             metronome: false,
             song: None,
+            sample_folder: None,
         }
     }
 
@@ -882,6 +885,7 @@ impl Transport {
         self.audio = audio;
         let loop_range = self.wrap_range();
         if let Some(audio) = &mut self.audio {
+            audio.engine.set_sample_folder(self.sample_folder.clone());
             audio.engine.set_project(project);
             audio.engine.set_loop(loop_range);
             audio.engine.set_metronome(self.metronome);
@@ -973,6 +977,8 @@ pub struct Workspace {
     pub(crate) audio_settings: AudioSettings,
     /// The audio settings sheet, while open.
     pub(crate) audio_sheet: Option<crate::audio_sheet::AudioSheet>,
+    /// Waveforms of the project's audio files, loaded once each.
+    pub(crate) waveforms: crate::waveform::Waveforms,
     /// Watching for the chosen device to come back while playing on another.
     pub(crate) device_watch: crate::audio_sheet::DeviceWatch,
     /// Time range selected by double-click and drag, in ticks.
@@ -1015,8 +1021,10 @@ impl Workspace {
         let selected_track = (!project.tracks.is_empty()).then_some(0);
         crate::topbar::start_cpu_monitor(cx);
         let mut audio_settings = AudioSettings::load();
+        let sample_folder = store.as_ref().map(|store| store.root().to_path_buf());
         let (audio, audio_error) = match LiveAudio::start(&audio_settings, project.sample_rate) {
             Ok(Started { mut audio, missing }) => {
+                audio.engine.set_sample_folder(sample_folder.clone());
                 audio.engine.set_project(&project);
                 let notice = missing.map(|id| {
                     format!(
@@ -1090,6 +1098,7 @@ impl Workspace {
             cpu_percent: None,
             reported_xruns: 0,
             device_watch: crate::audio_sheet::DeviceWatch::default(),
+            waveforms: crate::waveform::Waveforms::default(),
             meter_slots: MeterSlots::default(),
             mixer_scroll: ScrollHandle::new(),
             window_title: String::new(),
@@ -1117,6 +1126,8 @@ impl Workspace {
             keys: crate::computer_keys::ComputerKeys::default(),
         };
         workspace.transport.set_song(&workspace.project);
+        workspace.transport.sample_folder = sample_folder;
+        workspace.refresh_waveforms();
         if let Some(error) = audio_error {
             workspace.notify_device(error, cx);
         }
@@ -1320,6 +1331,7 @@ impl Workspace {
     /// Keeps the playhead where it was when the tempo changes under it.
     fn after_project_change(&mut self, position: f64, scope: Scope) {
         self.revisions.bump(scope);
+        self.refresh_waveforms();
         self.transport.project_changed(&self.project, position);
         if self
             .selected_track
@@ -1844,6 +1856,7 @@ impl Workspace {
             }),
             field_bounds: self.text_bounds.clone(),
             bounds: self.timeline_bounds.clone(),
+            waveforms: self.waveforms.clone(),
         }
     }
 
@@ -1868,6 +1881,7 @@ impl Workspace {
         let devices = DevicesProps {
             project: self.project_ref(self.revisions.devices),
             selected,
+            waveforms: self.waveforms.clone(),
         };
         let mixer = MixerProps {
             project: self.project_ref(self.revisions.mixer),
@@ -2026,6 +2040,10 @@ impl Render for Workspace {
                 Some(width) if self.fit_width != Some(width) => {
                     self.zoom_to_fit(width);
                     self.fit_width = Some(width);
+                    // The new zoom reaches the cached arrangement through its props, next
+                    // frame: without one, it stays drawn at the old zoom while clicks and
+                    // drops already use the new one.
+                    cx.notify();
                 }
                 Some(_) => {}
                 None => window.request_animation_frame(),

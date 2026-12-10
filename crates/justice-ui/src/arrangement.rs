@@ -42,6 +42,8 @@ pub(crate) struct ArrangementProps {
     pub field_bounds: BoundsCell,
     /// Where the timeline canvas reports its bounds for hit-testing and the playhead.
     pub bounds: BoundsCell,
+    /// Audio clips' waveforms.
+    pub waveforms: crate::waveform::Waveforms,
 }
 
 /// Bounds shared between a canvas and whoever needs them after paint. Always equal as props:
@@ -137,7 +139,7 @@ impl ArrangementProps {
                     .on_scroll_wheel(ws.listener(Workspace::on_track_scroll))
                     // Below the last track: a new track.
                     .on_drop(ws.listener(|this, dragged: &Dragged, _, cx| {
-                        this.drop_on_track(dragged, None, cx);
+                        this.drop_on_header(dragged, None, cx);
                     }))
                     .child(
                         div()
@@ -183,7 +185,7 @@ impl ArrangementProps {
                                     .drag_over::<Dragged>(move |style, _, _, _| style.bg(drop_tint))
                                     .on_drop(ws.listener(
                                         move |this, dragged: &Dragged, _, cx| {
-                                            this.drop_on_track(dragged, Some(index), cx);
+                                            this.drop_on_header(dragged, Some(index), cx);
                                         },
                                     ))
                                 },
@@ -206,6 +208,7 @@ impl ArrangementProps {
             ticks_per_beat: self.project.ticks_per_beat(),
             ticks_per_bar: self.project.ticks_per_bar(),
             theme: t.clone(),
+            waveforms: self.waveforms.clone(),
         };
         let bounds_cell = self.bounds.0.clone();
         let scene = Rc::new(scene);
@@ -220,8 +223,9 @@ impl ArrangementProps {
             .overflow_hidden()
             .on_scroll_wheel(ws.listener(Workspace::on_timeline_scroll))
             .on_drop(ws.listener(|this, dragged: &Dragged, window, cx| {
-                let lane = this.lane_under(window.mouse_position().y);
-                this.drop_on_track(dragged, lane, cx);
+                let pointer = window.mouse_position();
+                let lane = this.lane_under(pointer.y);
+                this.drop_on_timeline(dragged, lane, pointer.x, cx);
             }))
             .on_mouse_down(MouseButton::Left, ws.listener(Workspace::on_timeline_click))
             .on_mouse_down(
@@ -276,6 +280,7 @@ struct Scene {
     ticks_per_beat: u64,
     ticks_per_bar: u64,
     theme: Theme,
+    waveforms: crate::waveform::Waveforms,
 }
 
 /// A thin hitbox over the right end of each visible clip: the pointer shows it can be resized.
@@ -760,7 +765,7 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
         )
         .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.add_track(cx)))
         .on_drop(ws.listener(|this, dragged: &Dragged, _, cx| {
-            this.drop_on_track(dragged, None, cx);
+            this.drop_on_header(dragged, None, cx);
         }))
 }
 
@@ -1007,7 +1012,9 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
             tick += step;
         }
 
-        // Clips.
+        // Clips. Frames of the project's rate per tick: where audio clips are in their files.
+        let frames_per_tick = scene.project.sample_rate.as_f64() * 60.0
+            / (scene.project.tempo.bpm() * justice_core::TICKS_PER_QUARTER as f64);
         for (track, index) in scene.project.tracks[rows.clone()].iter().zip(rows) {
             let top = lane_top(index);
             for clip in &track.clips {
@@ -1028,6 +1035,8 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                         point(origin.x + px(x1 - 1.0), top + row - px(5.0)),
                     ),
                     scene.selected_clips.contains(&clip.id()),
+                    &scene.waveforms,
+                    frames_per_tick,
                 );
             }
         }
@@ -1083,6 +1092,8 @@ fn paint_clip(
     track: &Track,
     bounds: Bounds<Pixels>,
     selected: bool,
+    waveforms: &crate::waveform::Waveforms,
+    frames_per_tick: f64,
 ) {
     if bounds.size.width <= px(1.0) {
         return;
@@ -1128,6 +1139,30 @@ fn paint_clip(
             Align::Left,
         );
     });
+
+    // Audio: the file's waveform, at the clip's zoom.
+    if let Clip::Audio(audio) = clip {
+        let Some(peaks) = waveforms.get(&audio.source) else {
+            return;
+        };
+        let body = Bounds::from_corners(
+            point(bounds.origin.x, bounds.origin.y + title_height + px(2.0)),
+            point(bounds.right(), bounds.bottom() - px(2.0)),
+        );
+        let ticks_per_px = audio.length_ticks as f64 / f64::from(bounds.size.width).max(1.0);
+        let wave = widgets::mix_over(color, t.text, 0.35);
+        window.with_content_mask(Some(ContentMask { bounds: body }), |window| {
+            crate::waveform::paint(
+                window,
+                body,
+                peaks,
+                audio.offset_frames as f64,
+                ticks_per_px * frames_per_tick,
+                wave,
+            );
+        });
+        return;
+    }
 
     // Note preview, scaled to the clip's own pitch range.
     let Some(notes) = clip.notes() else { return };

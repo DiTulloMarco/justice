@@ -3,8 +3,9 @@
 //! What can be dropped where:
 //! - a plug-in on a track header or lane: it replaces that track's instrument;
 //!   on empty space below the tracks or on "+ Add track": a new track playing it;
-//! - a sample on a drum pad (device card or step grid): that pad plays it;
-//!   on a drum track: a new pad for it; anywhere else: a new drum track with one pad.
+//! - a sample on the timeline: an audio clip where it was dropped (`audio_tracks`);
+//!   on the track headers: a sampler track, or a new pad on a drum track's header;
+//!   on a drum pad (device card or step grid): that pad plays it.
 
 use crate::{app::Workspace, samples::SampleFile, theme::Theme};
 use gpui::{Context, Entity, Render, SharedString, Window, div, prelude::*, px};
@@ -88,7 +89,7 @@ pub(crate) fn ghost(dragged: &Dragged, t: &Theme, cx: &mut gpui::App) -> Entity<
 }
 
 /// A pad for a sample: named after the file, on the first free note from the kick's.
-fn sample_pad(sample: &SampleFile, taken: &[DrumPad]) -> Option<DrumPad> {
+fn sample_pad(sample: &SampleFile, source: String, taken: &[DrumPad]) -> Option<DrumPad> {
     let pitch = (DrumSound::Kick.pitch()..=127)
         .chain((0..DrumSound::Kick.pitch()).rev())
         .find(|pitch| taken.iter().all(|pad| pad.pitch != *pitch))?;
@@ -96,47 +97,64 @@ fn sample_pad(sample: &SampleFile, taken: &[DrumPad]) -> Option<DrumPad> {
         name: sample.name.clone(),
         pitch,
         sound: DrumSound::Kick,
-        sample: Some(sample.path.display().to_string()),
+        sample: Some(source),
         ..DrumPad::new(DrumSound::Kick)
     })
 }
 
 impl Workspace {
-    /// Drops on a track (`Some(index)`) or below the tracks (`None`).
-    pub(crate) fn drop_on_track(
+    /// Drops on the track headers: on a header (`Some(index)`) or below them (`None`).
+    /// A plug-in replaces the track's instrument, or adds a track below the others; a
+    /// sample adds a pad to a drum track, or else becomes a sampler track.
+    pub(crate) fn drop_on_header(
         &mut self,
         dragged: &Dragged,
         track: Option<usize>,
         cx: &mut Context<'_, Self>,
     ) {
-        // A new track goes after the one dropped on, or last when dropped below the tracks.
-        let after = track.or_else(|| self.project.tracks.len().checked_sub(1));
         match (dragged, track) {
             (Dragged::Plugin(kind), Some(index)) => self.load_plugin_on(*kind, index, cx),
-            (Dragged::Plugin(kind), None) => {
-                if let Some(last) = after {
-                    self.select_track(last, cx);
-                }
-                self.add_plugin_track(*kind, cx);
-            }
-            (Dragged::Sample(sample), Some(index))
-                if self
-                    .project
-                    .tracks
-                    .get(index)
-                    .and_then(|track| track.instrument.as_ref())
-                    .and_then(Instrument::drums)
-                    .is_some() =>
-            {
+            (Dragged::Plugin(kind), None) => self.add_plugin_track_last(*kind, cx),
+            (Dragged::Sample(sample), Some(index)) if self.is_drum_track(index) => {
                 self.add_sample_pad(index, sample, cx);
             }
-            (Dragged::Sample(sample), _) => {
-                if let Some(index) = after {
-                    self.select_track(index, cx);
-                }
-                self.add_sample_track(sample, cx);
-            }
+            (Dragged::Sample(sample), _) => self.add_sampler_track(sample, track, cx),
         }
+    }
+
+    /// Drops on the timeline at window x: a sample becomes an audio clip there; a plug-in
+    /// acts as on the track's header.
+    pub(crate) fn drop_on_timeline(
+        &mut self,
+        dragged: &Dragged,
+        lane: Option<usize>,
+        x: gpui::Pixels,
+        cx: &mut Context<'_, Self>,
+    ) {
+        match dragged {
+            Dragged::Sample(sample) => self.drop_sample_on_timeline(sample, lane, x, cx),
+            Dragged::Plugin(kind) => match lane {
+                Some(index) => self.load_plugin_on(*kind, index, cx),
+                None => self.add_plugin_track_last(*kind, cx),
+            },
+        }
+    }
+
+    fn is_drum_track(&self, index: usize) -> bool {
+        self.project
+            .tracks
+            .get(index)
+            .and_then(|track| track.instrument.as_ref())
+            .and_then(Instrument::drums)
+            .is_some()
+    }
+
+    /// Adds a track playing a plug-in after the last track.
+    fn add_plugin_track_last(&mut self, kind: PluginKind, cx: &mut Context<'_, Self>) {
+        if let Some(last) = self.project.tracks.len().checked_sub(1) {
+            self.select_track(last, cx);
+        }
+        self.add_plugin_track(kind, cx);
     }
 
     /// Replaces a track's instrument with a plug-in in its default state.
@@ -194,6 +212,8 @@ impl Workspace {
         sample: &SampleFile,
         cx: &mut Context<'_, Self>,
     ) {
+        let source = self.import_sample(sample, cx);
+        self.forget_sample(&source);
         let mut after = self.project.tracks.clone();
         let Some(track) = after.get_mut(index) else {
             return;
@@ -204,9 +224,8 @@ impl Workspace {
         let Some(pad) = drums.pads.get_mut(pad) else {
             return;
         };
-        pad.sample = Some(sample.path.display().to_string());
+        pad.sample = Some(source);
         pad.name = sample.name.clone();
-        self.forget_sample(sample);
         self.set_tracks(after, "Load Sample", Coalesce::No, cx);
     }
 
@@ -236,14 +255,14 @@ impl Workspace {
 
     /// Adds a pad playing a sample to a drum track.
     fn add_sample_pad(&mut self, index: usize, sample: &SampleFile, cx: &mut Context<'_, Self>) {
-        let mut after = self.project.tracks.clone();
-        let Some(track) = after.get_mut(index) else {
-            return;
-        };
-        let Some(Instrument::Drums(drums)) = Arc::make_mut(track).instrument.as_mut() else {
-            return;
-        };
-        if drums.pads.len() >= MAX_DRUM_PADS {
+        if self
+            .project
+            .tracks
+            .get(index)
+            .and_then(|t| t.instrument.as_ref())
+            .and_then(Instrument::drums)
+            .is_some_and(|d| d.pads.len() >= MAX_DRUM_PADS)
+        {
             self.notify_user(
                 format!(
                     "A drum machine has at most {MAX_DRUM_PADS} pads: drop the sample on a pad \
@@ -253,32 +272,28 @@ impl Workspace {
             );
             return;
         }
-        let Some(pad) = sample_pad(sample, &drums.pads) else {
+        let source = self.import_sample(sample, cx);
+        self.forget_sample(&source);
+        let mut after = self.project.tracks.clone();
+        let Some(track) = after.get_mut(index) else {
+            return;
+        };
+        let Some(Instrument::Drums(drums)) = Arc::make_mut(track).instrument.as_mut() else {
+            return;
+        };
+        let Some(pad) = sample_pad(sample, source, &drums.pads) else {
             return;
         };
         drums.pads.push(pad);
-        self.forget_sample(sample);
         if self.set_tracks(after, "Add Pad", Coalesce::No, cx) {
             self.select_track(index, cx);
         }
     }
 
-    /// Adds a drum track with one pad playing the sample, named after it.
-    fn add_sample_track(&mut self, sample: &SampleFile, cx: &mut Context<'_, Self>) {
-        let Some(pad) = sample_pad(sample, &[]) else {
-            return;
-        };
-        self.forget_sample(sample);
-        let instrument = Instrument::Drums(DrumSettings { pads: vec![pad] });
-        self.add_drum_track(instrument, &sample.name.clone(), cx);
-    }
-
     /// The engine read the file once; read it again in case it changed or was missing.
-    fn forget_sample(&mut self, sample: &SampleFile) {
+    fn forget_sample(&mut self, source: &str) {
         if let Some(audio) = self.transport.audio_mut() {
-            audio
-                .engine
-                .forget_sample(&sample.path.display().to_string());
+            audio.engine.forget_sample(source);
         }
     }
 }

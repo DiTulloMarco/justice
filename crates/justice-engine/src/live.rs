@@ -144,6 +144,8 @@ struct TrackProgram {
     pan_left: f32,
     pan_right: f32,
     settings: Option<InstrumentSpec>,
+    /// Audio clips, on an audio track.
+    audio: Vec<crate::audio_clips::AudioRegion>,
     source: Source,
 }
 
@@ -490,6 +492,10 @@ impl EngineHandle {
             / (TICKS_PER_QUARTER * 1_000) as f64;
         let tempo_changed = (frames_per_tick - self.frames_per_tick).abs() > f64::EPSILON;
 
+        // Same schedule as an export, at the engine's rate.
+        let mut timed = project.clone();
+        timed.sample_rate = rate;
+
         let any_solo = project.tracks.iter().any(|track| track.solo);
         let mut tracks = Vec::with_capacity(project.tracks.len());
         let mut synths = Vec::with_capacity(project.tracks.len());
@@ -536,14 +542,12 @@ impl EngineHandle {
                 pan_left,
                 pan_right,
                 settings,
+                audio: crate::audio_clips::regions(track, &timed, &mut self.samples),
                 source,
             });
             summaries.push(summary);
         }
 
-        // Same schedule as an export, at the engine's rate.
-        let mut timed = project.clone();
-        timed.sample_rate = rate;
         let events = build_events(&timed, u64::MAX);
         let spans = note_spans(&events);
 
@@ -903,6 +907,7 @@ impl LivePlayer {
                     self.render_segment(
                         &mut left[segment_start..offset],
                         &mut right[segment_start..offset],
+                        Some(cursor),
                     );
                 }
                 self.apply_event(event);
@@ -911,7 +916,12 @@ impl LivePlayer {
             }
         }
         let segment_start = (cursor - block_start) as usize;
-        self.render_segment(&mut left[segment_start..], &mut right[segment_start..]);
+        let frame = self.playing.then_some(cursor);
+        self.render_segment(
+            &mut left[segment_start..],
+            &mut right[segment_start..],
+            frame,
+        );
 
         if self.playing {
             self.position = block_end;
@@ -919,7 +929,8 @@ impl LivePlayer {
         }
     }
 
-    fn render_segment(&mut self, left: &mut [f32], right: &mut [f32]) {
+    /// Renders instruments, and audio clips from `frame` when playing (`None` when stopped).
+    fn render_segment(&mut self, left: &mut [f32], right: &mut [f32], frame: Option<u64>) {
         let frames = left.len().min(right.len());
         if frames == 0 {
             return;
@@ -931,12 +942,18 @@ impl LivePlayer {
             ..
         } = &mut *self.state;
         for (index, (track, synth)) in tracks.iter().zip(synths.iter_mut()).enumerate() {
-            let Some(synth) = synth.as_mut() else {
+            let audio = frame.filter(|_| !track.audio.is_empty());
+            if synth.is_none() && audio.is_none() {
                 continue;
-            };
+            }
             let buffer = &mut self.track_buf[..frames];
             buffer.fill(0.0);
-            synth.render_add(buffer);
+            if let Some(synth) = synth.as_mut() {
+                synth.render_add(buffer);
+            }
+            if let Some(start) = audio {
+                crate::audio_clips::render_add(&track.audio, start, buffer);
+            }
             let mut peak = [0.0_f32; 2];
             for (i, sample) in buffer.iter().enumerate() {
                 let l = *sample * track.gain * track.pan_left;
@@ -989,6 +1006,60 @@ mod tests {
             player.process(chunk, 2);
         }
         out
+    }
+
+    #[test]
+    fn an_audio_clip_plays_from_its_frame_live_as_in_an_export() {
+        use justice_core::{AudioClip, ClipId, Track, TrackKind};
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("loop.wav");
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 48_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+        for i in 0..1_000_i32 {
+            writer.write_sample((i * 30) as i16).unwrap();
+        }
+        writer.finalize().unwrap();
+
+        let mut project = demo();
+        let mut track = Track::new(TrackId::new(900), "Audio", TrackKind::Audio);
+        track.clips.push(Clip::Audio(AudioClip {
+            id: ClipId::new(901),
+            name: "Loop".into(),
+            // Beat two at 120 bpm: frame 24000.
+            start_tick: TICKS_PER_QUARTER,
+            length_ticks: TICKS_PER_QUARTER,
+            source: path.display().to_string(),
+            offset_frames: 0,
+            gain_db: 0.0,
+            fade_in_ms: 0.0,
+            fade_out_ms: 0.0,
+        }));
+        project.tracks = vec![track.into()];
+        project.next_id = 902;
+        project.master.limiter_enabled = false;
+
+        let live = play(&project, 48_000, 300);
+        let offline = Renderer::new(&project, 48_000)
+            .expect("renderer")
+            .render()
+            .expect("render")
+            .samples;
+        let first = live.iter().position(|s| s.abs() > 1.0e-6).expect("sound");
+        assert_eq!(
+            first / 2,
+            24_001,
+            "the file's first frame is 0, its second the first sound"
+        );
+        assert!(
+            live.iter()
+                .zip(&offline)
+                .all(|(a, b)| (a - b).abs() < 1.0e-6)
+        );
     }
 
     #[test]

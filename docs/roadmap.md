@@ -31,7 +31,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [x] Demo project with lead and bass tracks
 - [x] Unit and integration tests for DSP, scheduling and rendering
 - [ ] Drum machine (synthesized kick, snare, hat)
-- [ ] Sampler with basic pitch/velocity playback
+- [x] Sampler with basic pitch/velocity playback
 - [ ] Effects: EQ, compressor, delay, reverb
 - [ ] Project duration, loop range and tail handling in the CLI
 
@@ -95,10 +95,10 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [ ] Input device selection, mono/stereo
 - [ ] Monitoring and latency compensation
 - [ ] Punch-in/out and multiple takes
-- [ ] Waveform display with peak cache
+- [x] Waveform display with peak cache
 - [ ] Trim, split, fade, gain, normalize
 - [ ] Basic comping (select best take regions)
-- [ ] Import WAV/FLAC and copy assets into the project
+- [x] Import WAV/FLAC and copy assets into the project
 
 **Exit criterion:** record a 30-second vocal take, comp two takes, and export the result with correct timing.
 

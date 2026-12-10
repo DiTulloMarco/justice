@@ -101,7 +101,10 @@ Lists what can be added, never the project's own tracks, which the arrangement a
 - **Samples:** the WAV and FLAC files in the sample library, `<music folder>/Justice/Samples` (`$JUSTICE_SAMPLES` overrides; `justice samples` prints it). The installer creates it with the drum machine's own sounds as a starter kit ("Justice Kit"); the browser creates it if missing, scans it shallowly and capped, and looks again when a filter chip is clicked.
 - **Drag and drop:** plug-ins and samples drag out of the browser as a small chip.
   - A plug-in on a track header or lane replaces that track's instrument; below the tracks or on "+ Add track" it adds a track at the end.
-  - A sample on a drum pad (its name in the step grid, its sound line on the device) makes that pad play it; on a drum track it adds a pad (up to 16); anywhere else it adds a drum track with one pad playing it, named after the file.
+  - A sample on the **timeline** becomes an audio clip where it was dropped (snapped to the grid), as long as the file: on that lane when it is an audio track, else on a new audio track at the end. Audio clips show the file's waveform.
+  - A sample on the **track headers** becomes a sampler track named after the file, after the track it was dropped on (or at the end), with the Sampler open in Devices; on a drum track's header it adds a pad instead (up to 16).
+  - A sample on a drum pad (its name in the step grid, its sound line on the device) makes that pad play it; on the Sampler's waveform it replaces the sample.
+  - When the project has a folder, a dropped sample is copied into its `samples/` folder first (an identical file there is reused, a different one with the same name gets a number), so the project keeps working when moved or when the library changes. Otherwise it is linked by its absolute path.
   - Drop targets light up while something is dragged over them. Every drop is one undo step.
 
 Effects and hosted plug-ins appear with M6 and M8.
@@ -171,6 +174,12 @@ What the Piano Roll tab shows for a clip on a drum track (`step_grid.rs`): a row
 - **Pads:** press a pad's name to hear it; it lights while it sounds from the keyboard or the pointer. Drop a sample on it to play that instead.
 - **Playback:** the step under the playhead is lit across the grid.
 - **What a step is:** a note on the pad's pitch, a sixteenth long. A pattern is an ordinary MIDI clip, so it moves, duplicates, loops and undoes like any other, and patterns from other software map, since pads use General MIDI drum notes (kick 36, snare 38, closed hat 42, …).
+
+### The sampler and audio clips
+
+`justice_engine::sampler`: 16 voices playing one sample, mono. The root note plays it as recorded; each semitone resamples it by 2^(1/12), Tune adds fine semitones. A note sounds until it is released (then fades over Release, at least 2 ms so it never clicks) or the sample ends; Attack fades it in. The device shows the file's name and waveform, then Root, Tune and Gain, then Attack and Release.
+
+`justice_engine::audio_clips`: an audio track plays its clips from the file, from the clip's offset, with its gain and fades; nothing is played past the file's end. Playback depends only on the frame, so seeking, loops and any buffer size give the same samples as an export. Waveforms are reduced once per file to min/max pairs of 256 frames (`waveform.rs`) and drawn a 1 px column at a time, only where visible.
 
 ### The drum machine
 
