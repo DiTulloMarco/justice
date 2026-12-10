@@ -129,7 +129,7 @@ Both read from one table of shortcuts in `app.rs` (`SHORTCUTS`), so the palette'
 
 A third sheet in the same frame (header with Esc keycap, dimmed window, click outside to close), with no search field since it is short:
 
-- **Output device:** "System default" (follows the system; shows which device that is now), then every device that plays 32-bit float stereo at a common rate, as radio rows with a mono id line. Devices are listed each time the sheet opens, on a background thread, so one plugged in since start appears. A chosen device that is unplugged stays chosen, shown as "Not connected", and is used again when it is back.
+- **Output device:** "System default" (follows the system; shows which device that is now), then every device that plays 32-bit float stereo at a common rate, as radio rows with a mono id line. Devices are listed each time the sheet opens, on a background thread, so one plugged in since start appears. A chosen device that is unplugged stays chosen, shown by its last known name as "Not connected"; "System default" then says it is playing until that device is back, and the list refreshes while the sheet is open. While the chosen device is away, the devices are listed every 2 s on a background thread, and Justice switches back to it, with a notice, as soon as it is plugged in again. The status line always names the device actually playing.
 - **Buffer size:** 64 to 2048 frames as segmented chips, each with its latency in ms at the running rate; sizes the device refuses are dimmed.
 - **Sample rate:** the common rates the device plays, the project's marked "project".
 - **Footer:** device, rate, buffer and latency, dropouts; red when there is no output.
