@@ -53,12 +53,17 @@ struct Plugin {
     plugin: PluginKind,
 }
 
-/// Built-in plug-ins. Hosted plug-ins (CLAP, VST3) join this list in M8.
-const PLUGINS: [Plugin; 2] = [
+/// Built-in instruments. Hosted plug-ins (CLAP, VST3) join this list in M8.
+const PLUGINS: [Plugin; 3] = [
     Plugin {
         name: "Subtractive",
         kind: "synth",
         plugin: PluginKind::Subtractive,
+    },
+    Plugin {
+        name: "Piano",
+        kind: "piano",
+        plugin: PluginKind::Piano,
     },
     Plugin {
         name: "Drums",
@@ -66,6 +71,33 @@ const PLUGINS: [Plugin; 2] = [
         plugin: PluginKind::Drums,
     },
 ];
+
+/// Built-in effects.
+const EFFECTS: [Plugin; 4] = {
+    use crate::effects::EffectType;
+    [
+        Plugin {
+            name: "EQ",
+            kind: "equaliser",
+            plugin: PluginKind::Effect(EffectType::Eq),
+        },
+        Plugin {
+            name: "Compressor",
+            kind: "dynamics",
+            plugin: PluginKind::Effect(EffectType::Compressor),
+        },
+        Plugin {
+            name: "Delay",
+            kind: "echo",
+            plugin: PluginKind::Effect(EffectType::Delay),
+        },
+        Plugin {
+            name: "Reverb",
+            kind: "space",
+            plugin: PluginKind::Effect(EffectType::Reverb),
+        },
+    ]
+};
 
 /// Props of the browser region.
 #[derive(Clone, PartialEq)]
@@ -94,6 +126,15 @@ impl Props for BrowserProps {
         } else {
             Vec::new()
         };
+        let effects: Vec<(usize, &Plugin)> = if self.filter.shows_plugins() {
+            EFFECTS
+                .iter()
+                .enumerate()
+                .filter(|(_, plugin)| matches(plugin.name) || matches(plugin.kind))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let samples: Vec<&SampleFile> = if self.filter.shows_samples() {
             self.samples
                 .iter()
@@ -102,7 +143,7 @@ impl Props for BrowserProps {
         } else {
             Vec::new()
         };
-        let nothing = plugins.is_empty() && samples.is_empty();
+        let nothing = plugins.is_empty() && effects.is_empty() && samples.is_empty();
 
         let mut list = div()
             .id("browser-list")
@@ -136,6 +177,27 @@ impl Props for BrowserProps {
                             }
                         }))
                         .child(add_button(t, ws, index, kind))
+                }))
+                .child(note(t, hint));
+        }
+        if !effects.is_empty() {
+            let hint = match &self.target {
+                Some(track) => format!("Click: add to {track}'s devices.  Or drag onto a track."),
+                None => "Select a track, then click to add it; or drag onto a track.".to_owned(),
+            };
+            list = list
+                .child(category(t, "Effects"))
+                .children(effects.into_iter().map(|(index, plugin)| {
+                    let kind = plugin.plugin;
+                    let theme = t.clone();
+                    item(t, plugin.name, plugin.kind)
+                        .id(("effect", index))
+                        .on_drag(Dragged::Plugin(kind), move |dragged, _, _, cx| {
+                            crate::drag::ghost(dragged, &theme, cx)
+                        })
+                        .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.add_plugin_track(kind, cx);
+                        }))
                 }))
                 .child(note(t, hint));
         }

@@ -6,6 +6,7 @@
 //! The device chain follows ADR-0012: instrument, then audio effects, left to right in signal
 //! order. The mixer shows one strip per track with the master pinned on the right.
 
+use crate::effects::DeviceKey;
 use crate::{
     app::{Drag, Workspace},
     controls, format,
@@ -647,14 +648,160 @@ fn signal_arrow(t: &Theme) -> Div {
         .child("›")
 }
 
-/// The common frame of every device: title bar with power state, then the body.
+/// A small square button in a device's title bar.
+fn title_button(
+    t: &Theme,
+    id: (&'static str, u64),
+    icon: Icon,
+    color: gpui::Rgba,
+    tooltip_hint: &'static str,
+) -> Stateful<Div> {
+    let hover = t.border;
+    let _ = tooltip_hint;
+    div()
+        .id(gpui::ElementId::NamedInteger(id.0.into(), id.1))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(16.0))
+        .rounded(theme::RADIUS_SMALL)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .child(crate::icons::icon(icon, 11.0, color))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
+/// A number for a device's element ids: unique per track and device.
+fn device_number(key: DeviceKey) -> u64 {
+    key.0.get().wrapping_mul(1 << 20) ^ key.1.map_or(0, |id| id.get())
+}
+
+/// The power button of an effect: lit when on; a click switches it (one undo step).
+fn power_button(t: &Theme, ws: &WorkspaceHandle, project: &Project, key: DeviceKey) -> AnyElement {
+    let Some(effect) = key.1 else {
+        // An instrument is always on.
+        return div()
+            .flex_none()
+            .size(px(8.0))
+            .mx(px(4.0))
+            .rounded_full()
+            .bg(t.accent)
+            .into_any_element();
+    };
+    let param = Param::Effect(key.0, effect, justice_core::EffectParam::Enabled);
+    let on = param.get(project).unwrap_or(1.0) >= 0.5;
+    title_button(
+        t,
+        ("device-power", device_number(key)),
+        Icon::Power,
+        if on { t.accent } else { t.text_disabled },
+        "",
+    )
+    .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+        cx.stop_propagation();
+        let on = param.get(&this.project).unwrap_or(1.0) >= 0.5;
+        this.set_param(param, if on { 0.0 } else { 1.0 }, Coalesce::No, cx);
+    }))
+    .into_any_element()
+}
+
+/// The common frame of every device: a title bar (fold, power, name; an effect's move and
+/// remove buttons), then the body.
+#[allow(clippy::too_many_arguments)]
 fn device_card(
     t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    key: DeviceKey,
     title: &'static str,
     kind: &'static str,
-    enabled: bool,
     preset: Option<AnyElement>,
 ) -> Div {
+    let number = device_number(key);
+    let enabled = key.1.is_none_or(|effect| {
+        Param::Effect(key.0, effect, justice_core::EffectParam::Enabled)
+            .get(project)
+            .unwrap_or(1.0)
+            >= 0.5
+    });
+    let mut bar = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(4.0))
+        .h(px(22.0))
+        .px(px(4.0))
+        .bg(t.control)
+        .border_b_1()
+        .border_color(t.border)
+        .child(
+            title_button(
+                t,
+                ("device-fold", number),
+                Icon::ChevronDown,
+                t.text_muted,
+                "",
+            )
+            .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                this.toggle_folded(key, cx);
+            })),
+        )
+        .child(power_button(t, ws, project, key))
+        .child(
+            div()
+                .text_size(px(11.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(if enabled { t.text } else { t.text_muted })
+                .child(title),
+        )
+        .children(preset)
+        .child(div().flex_1().min_w(px(8.0)))
+        .child(
+            div()
+                .text_size(px(9.0))
+                .text_color(t.text_muted)
+                .child(kind),
+        );
+    if let Some(effect) = key.1 {
+        let track = key.0;
+        bar = bar
+            .child(
+                title_button(
+                    t,
+                    ("effect-left", number),
+                    Icon::ArrowLeft,
+                    t.text_muted,
+                    "",
+                )
+                .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.move_effect(track, effect, -1, cx);
+                })),
+            )
+            .child(
+                title_button(
+                    t,
+                    ("effect-right", number),
+                    Icon::ArrowRight,
+                    t.text_muted,
+                    "",
+                )
+                .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.move_effect(track, effect, 1, cx);
+                })),
+            )
+            .child(
+                title_button(t, ("effect-remove", number), Icon::Close, t.text_muted, "").on_click(
+                    ws.listener(move |this, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.remove_effect(track, effect, cx);
+                    }),
+                ),
+            );
+    }
     div()
         .flex()
         .flex_col()
@@ -665,41 +812,55 @@ fn device_card(
         .bg(t.elevated)
         .border_1()
         .border_color(t.border)
+        .when(!enabled, |card| card.opacity(0.6))
+        .child(bar)
+}
+
+/// A folded device: a narrow strip with its name down it; a click unfolds it.
+fn folded_card(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    key: DeviceKey,
+    title: &'static str,
+) -> AnyElement {
+    let hover = t.control;
+    div()
+        .id(("device-folded", device_number(key)))
+        .flex()
+        .flex_col()
+        .flex_none()
+        .items_center()
+        .gap(px(4.0))
+        .w(px(26.0))
+        .h(px(160.0))
+        .py(px(4.0))
+        .rounded(theme::RADIUS)
+        .bg(t.elevated)
+        .border_1()
+        .border_color(t.border)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .child(crate::icons::icon(Icon::ChevronRight, 11.0, t.text_muted))
+        .child(power_button(t, ws, project, key))
         .child(
             div()
                 .flex()
-                .flex_none()
+                .flex_col()
                 .items_center()
-                .gap(px(6.0))
-                .h(px(22.0))
-                .px(px(6.0))
-                .bg(t.control)
-                .border_b_1()
-                .border_color(t.border)
-                .child(div().size(px(8.0)).rounded(theme::RADIUS).bg(if enabled {
-                    t.accent
-                } else {
-                    t.text_disabled
-                }))
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(t.text)
-                        .child(title),
-                )
-                .children(preset)
-                .child(div().flex_1())
-                .child(
-                    div()
-                        .text_size(px(9.0))
-                        .text_color(t.text_muted)
-                        .child(kind),
-                ),
+                .text_size(px(10.0))
+                .line_height(px(11.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.text)
+                .children(title.chars().map(|c| c.to_string())),
         )
+        .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+            this.toggle_folded(key, cx);
+        }))
+        .into_any_element()
 }
 
-fn section(t: &Theme, label: &'static str, controls: Vec<AnyElement>) -> Div {
+pub(crate) fn section(t: &Theme, label: &'static str, controls: Vec<AnyElement>) -> Div {
     div()
         .flex()
         .flex_col()
@@ -768,9 +929,11 @@ fn subtractive_card(t: &Theme, ws: &WorkspaceHandle, project: &Project, track: T
 
     device_card(
         t,
+        ws,
+        project,
+        (track, None),
         "Subtractive",
         "INSTRUMENT",
-        true,
         Some(preset_button(t, ws, project, track)),
     )
     .child(
@@ -917,7 +1080,7 @@ fn sampler_card(
                 .text_color(t.text_muted)
                 .child("File not found: drop a sample here")
         });
-    device_card(t, "Sampler", "INSTRUMENT", true, None).child(
+    device_card(t, ws, project, (track, None), "Sampler", "INSTRUMENT", None).child(
         div()
             .flex()
             .flex_1()
@@ -1102,7 +1265,8 @@ fn drums_card(
                     })),
             )
     });
-    device_card(t, "Drums", "INSTRUMENT", true, None).child(div().flex().flex_1().children(pads))
+    device_card(t, ws, project, (track, None), "Drums", "INSTRUMENT", None)
+        .child(div().flex().flex_1().children(pads))
 }
 
 fn millis(value: f64) -> String {
@@ -1113,19 +1277,35 @@ fn percent(value: f64) -> String {
     format!("{:.0}%", value * 100.0)
 }
 
-fn effects_slot(t: &Theme) -> Div {
+/// The end of the chain: a click lists the effects to add.
+fn effects_slot(t: &Theme, ws: &WorkspaceHandle) -> Stateful<Div> {
+    let hover = t.control;
     div()
+        .id("add-effect")
         .flex()
+        .flex_col()
         .flex_none()
         .items_center()
         .justify_center()
-        .w(px(28.0))
+        .gap(px(6.0))
+        .w(px(64.0))
         .h(px(160.0))
         .rounded(theme::RADIUS)
         .border_1()
         .border_color(t.border)
-        .text_color(t.text_disabled)
-        .child("+")
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .child(crate::icons::icon(Icon::Plus, 16.0, t.text_muted))
+        .child(
+            div()
+                .text_size(px(10.0))
+                .text_color(t.text_muted)
+                .child("Effect"),
+        )
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(ws.listener(|this, event: &ClickEvent, window, cx| {
+            this.toggle_menu(crate::menu::MenuKind::AddEffect, event, window, cx);
+        }))
 }
 
 fn empty_slot(t: &Theme, title: &'static str, detail: &'static str) -> Div {
@@ -1267,6 +1447,9 @@ fn channel_strip(
                     |v| format::pan(v as f32),
                 ))),
         ))
+        .when(!track.effects.is_empty(), |strip| {
+            strip.child(strip_effects(t, ws, track))
+        })
         .child(strip_fader(
             t,
             ws,
@@ -1277,12 +1460,73 @@ fn channel_strip(
         .child(mute_solo(index, track, t, ws))
 }
 
+/// Effects shown on a strip, at most this many; the rest are counted.
+const STRIP_EFFECTS: usize = 3;
+
+/// A strip's effects, in order: a click on one switches it on or off.
+fn strip_effects(t: &Theme, ws: &WorkspaceHandle, track: &Track) -> Div {
+    let hover = t.control;
+    let rows = track.effects.iter().take(STRIP_EFFECTS).map(|effect| {
+        let param = Param::Effect(track.id, effect.id, justice_core::EffectParam::Enabled);
+        let on = effect.enabled;
+        div()
+            .id(("strip-effect", device_number((track.id, Some(effect.id)))))
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .h(px(16.0))
+            .px(px(4.0))
+            .rounded(theme::RADIUS_SMALL)
+            .bg(t.control)
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover))
+            .child(div().flex_none().size(px(6.0)).rounded_full().bg(if on {
+                t.accent
+            } else {
+                t.text_disabled
+            }))
+            .child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(if on { t.text } else { t.text_muted })
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(effect.kind.name()),
+            )
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                this.set_param(param, if on { 0.0 } else { 1.0 }, Coalesce::No, cx);
+            }))
+    });
+    let more = track.effects.len().saturating_sub(STRIP_EFFECTS);
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap(px(2.0))
+        .w_full()
+        .px(px(6.0))
+        .children(rows)
+        .when(more > 0, |list| {
+            list.child(
+                div()
+                    .text_size(px(9.0))
+                    .text_color(t.text_muted)
+                    .text_center()
+                    .child(format!("+{more} more")),
+            )
+        })
+}
+
 /// Props of the device chain region: the selected track's devices.
 #[derive(Clone, PartialEq)]
 pub(crate) struct DevicesProps {
     pub project: ProjectRef,
     pub selected: Option<usize>,
     pub waveforms: crate::waveform::Waveforms,
+    pub folded: crate::effects::Folded,
 }
 
 impl Props for DevicesProps {
@@ -1298,6 +1542,7 @@ impl Props for DevicesProps {
                 &self.project,
                 self.selected,
                 &self.waveforms,
+                &self.folded,
             ))
             .into_any_element()
     }
@@ -1309,40 +1554,82 @@ fn device_chain(
     project: &Project,
     selected: Option<usize>,
     waveforms: &crate::waveform::Waveforms,
-) -> Div {
+    folded: &crate::effects::Folded,
+) -> Stateful<Div> {
     let Some(track) = selected.and_then(|index| project.tracks.get(index)) else {
-        return empty_hint(t, "Select a track to see its devices.");
+        return div()
+            .id("device-chain")
+            .size_full()
+            .child(empty_hint(t, "Select a track to see its devices."));
+    };
+    let index = selected.unwrap_or(0);
+
+    let instrument_key = (track.id, None);
+    let instrument_title = match &track.instrument {
+        Some(Instrument::Subtractive(_)) => "Subtractive",
+        Some(Instrument::Drums(_)) => "Drums",
+        Some(Instrument::Sampler(_)) => "Sampler",
+        Some(Instrument::Piano(_)) => "Piano",
+        None => "",
+    };
+    let instrument = if track.instrument.is_some() && folded.contains(&instrument_key) {
+        folded_card(t, ws, project, instrument_key, instrument_title)
+    } else {
+        match &track.instrument {
+            Some(Instrument::Subtractive(_)) => subtractive_card(t, ws, project, track.id),
+            Some(Instrument::Drums(drums)) => drums_card(t, ws, project, index, track.id, drums),
+            Some(Instrument::Sampler(sampler)) => {
+                sampler_card(t, ws, project, index, track.id, sampler, waveforms)
+            }
+            Some(Instrument::Piano(_)) => {
+                device_card(t, ws, project, instrument_key, "Piano", "INSTRUMENT", None)
+                    .child(crate::effects::piano_body(t, ws, project, track.id))
+            }
+            None if track.kind == justice_core::TrackKind::Audio => {
+                empty_slot(t, "Audio track", "Plays its audio clips")
+            }
+            None => empty_slot(t, "No instrument", "Instruments come from the browser"),
+        }
+        .into_any_element()
     };
 
-    let instrument = match &track.instrument {
-        Some(Instrument::Subtractive(_)) => subtractive_card(t, ws, project, track.id),
-        Some(Instrument::Drums(drums)) => {
-            drums_card(t, ws, project, selected.unwrap_or(0), track.id, drums)
-        }
-        Some(Instrument::Sampler(sampler)) => sampler_card(
-            t,
-            ws,
-            project,
-            selected.unwrap_or(0),
-            track.id,
-            sampler,
-            waveforms,
-        ),
-        None if track.kind == justice_core::TrackKind::Audio => {
-            empty_slot(t, "Audio track", "Plays its audio clips")
-        }
-        None => empty_slot(t, "No instrument", "Instruments come from the browser"),
-    };
-
-    div()
+    let mut chain = div()
+        .id("device-chain")
         .flex()
         .items_start()
         .gap(px(6.0))
         .p(px(8.0))
         .h_full()
-        .child(instrument)
+        .child(instrument);
+    for effect in &track.effects {
+        let key = (track.id, Some(effect.id));
+        let name = effect.kind.name();
+        let card = if folded.contains(&key) {
+            folded_card(t, ws, project, key, name)
+        } else {
+            device_card(t, ws, project, key, name, "EFFECT", None)
+                .child(crate::effects::effect_body(
+                    t, ws, project, track.id, effect,
+                ))
+                .into_any_element()
+        };
+        chain = chain.child(signal_arrow(t)).child(card);
+    }
+    // Effects dragged from the browser land at the end of this chain.
+    chain
         .child(signal_arrow(t))
-        .child(effects_slot(t))
+        .child(effects_slot(t, ws))
+        .drag_over::<crate::drag::Dragged>(|style, _, _, _| style)
+        .on_drop(
+            ws.listener(move |this, dragged: &crate::drag::Dragged, _, cx| {
+                if let crate::drag::Dragged::Plugin(kind) = dragged {
+                    match kind.effect() {
+                        Some(effect) => this.add_effect(index, effect, cx),
+                        None => this.load_plugin_on(*kind, index, cx),
+                    }
+                }
+            }),
+        )
 }
 
 /// The piano roll's Notes menu button; it says how many notes are selected.

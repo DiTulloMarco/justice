@@ -1,8 +1,10 @@
 //! Dragging from the browser: plug-ins onto tracks, samples onto drum pads.
 //!
 //! What can be dropped where:
-//! - a plug-in on a track header or lane: it replaces that track's instrument;
+//! - an instrument on a track header or lane: it replaces that track's instrument;
 //!   on empty space below the tracks or on "+ Add track": a new track playing it;
+//! - an effect on a track header or lane: it joins the end of that track's chain;
+//!   on the device chain: the end of the shown track's chain;
 //! - a sample on the timeline: an audio clip where it was dropped (`audio_tracks`);
 //!   on the track headers: a sampler track, or a new pad on a drum track's header;
 //!   on a drum pad (device card or step grid): that pad plays it.
@@ -19,22 +21,44 @@ use std::sync::Arc;
 pub(crate) enum PluginKind {
     Subtractive,
     Drums,
+    Piano,
+    Effect(crate::effects::EffectType),
 }
 
 impl PluginKind {
-    /// The instrument a new track or a drop gets.
+    /// The instrument a new track or a drop gets (the synth's for an effect, never used).
     pub(crate) fn instrument(self) -> Instrument {
         match self {
-            Self::Subtractive => Instrument::default(),
+            Self::Subtractive | Self::Effect(_) => Instrument::default(),
             Self::Drums => Instrument::Drums(DrumSettings::default()),
+            Self::Piano => Instrument::Piano(justice_core::PianoSettings::default()),
+        }
+    }
+
+    /// The effect, if this is one.
+    pub(crate) fn effect(self) -> Option<crate::effects::EffectType> {
+        match self {
+            Self::Effect(effect) => Some(effect),
+            _ => None,
+        }
+    }
+
+    /// Its name ("Reverb").
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Subtractive => "Subtractive",
+            Self::Drums => "Drums",
+            Self::Piano => "Piano",
+            Self::Effect(effect) => effect.name(),
         }
     }
 
     /// What tracks playing it are named after ("Drums 2").
     pub(crate) fn track_name(self) -> &'static str {
         match self {
-            Self::Subtractive => "Synth",
+            Self::Subtractive | Self::Effect(_) => "Synth",
             Self::Drums => "Drums",
+            Self::Piano => "Piano",
         }
     }
 }
@@ -49,8 +73,7 @@ pub(crate) enum Dragged {
 impl Dragged {
     fn label(&self) -> SharedString {
         match self {
-            Self::Plugin(PluginKind::Subtractive) => "Subtractive".into(),
-            Self::Plugin(PluginKind::Drums) => "Drums".into(),
+            Self::Plugin(kind) => kind.name().into(),
             Self::Sample(sample) => sample.name.clone().into(),
         }
     }
@@ -114,6 +137,8 @@ impl Workspace {
     ) {
         match (dragged, track) {
             (Dragged::Plugin(kind), Some(index)) => self.load_plugin_on(*kind, index, cx),
+            // An effect needs a track: below the tracks it goes nowhere.
+            (Dragged::Plugin(kind), None) if kind.effect().is_some() => {}
             (Dragged::Plugin(kind), None) => self.add_plugin_track_last(*kind, cx),
             (Dragged::Sample(sample), Some(index)) if self.is_drum_track(index) => {
                 self.add_sample_pad(index, sample, cx);
@@ -135,6 +160,7 @@ impl Workspace {
             Dragged::Sample(sample) => self.drop_sample_on_timeline(sample, lane, x, cx),
             Dragged::Plugin(kind) => match lane {
                 Some(index) => self.load_plugin_on(*kind, index, cx),
+                None if kind.effect().is_some() => {}
                 None => self.add_plugin_track_last(*kind, cx),
             },
         }
@@ -164,6 +190,10 @@ impl Workspace {
         index: usize,
         cx: &mut Context<'_, Self>,
     ) {
+        if let Some(effect) = kind.effect() {
+            self.add_effect(index, effect, cx);
+            return;
+        }
         if kind == PluginKind::Subtractive {
             self.select_track(index, cx);
             self.load_preset(0, false, cx);
@@ -181,7 +211,12 @@ impl Workspace {
         if crate::clips::is_automatic_name(&track.name) {
             track.name = self.free_track_name(kind.track_name());
         }
-        if self.set_tracks(after, "Load Drums", Coalesce::No, cx) {
+        let label = if kind == PluginKind::Piano {
+            "Load Piano"
+        } else {
+            "Load Drums"
+        };
+        if self.set_tracks(after, label, Coalesce::No, cx) {
             self.select_track(index, cx);
         }
     }
@@ -192,6 +227,11 @@ impl Workspace {
         match kind {
             PluginKind::Subtractive => self.load_preset(0, true, cx),
             PluginKind::Drums => self.add_drum_track(kind.instrument(), "Drums", cx),
+            PluginKind::Piano => self.add_track_with("Piano", kind.instrument(), cx),
+            PluginKind::Effect(effect) => match self.selected_track {
+                Some(index) => self.add_effect(index, effect, cx),
+                None => self.notify_user("Select a track to add the effect to.", cx),
+            },
         }
     }
 

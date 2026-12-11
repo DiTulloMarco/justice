@@ -24,6 +24,8 @@ pub(crate) enum MenuKind {
     Notes,
     /// A knob's, fader's or selector's menu: MIDI Learn.
     Control(justice_core::Param),
+    /// The effects that can join the selected track's chain.
+    AddEffect,
 }
 
 /// An open menu, anchored in window coordinates at its top-left corner.
@@ -41,6 +43,7 @@ pub(crate) enum MenuAction {
     LoadPreset(usize),
     Notes(NoteCommand),
     LearnMidi(justice_core::Param),
+    AddEffect(crate::effects::EffectType),
     ForgetMidi(justice_core::Param),
 }
 
@@ -236,6 +239,18 @@ impl Workspace {
                     item("Delete".into(), "Del", false, selected, NoteCommand::Delete),
                 ]
             }
+            MenuKind::AddEffect => crate::effects::EffectType::ALL
+                .into_iter()
+                .map(|effect| MenuItem {
+                    label: effect.name().into(),
+                    hint: Some(effect.detail().into()),
+                    checked: false,
+                    separated: false,
+                    enabled: true,
+                    command: true,
+                    action: MenuAction::AddEffect(effect),
+                })
+                .collect(),
             MenuKind::Control(param) => {
                 let learning = self.midi.learning == Some(param);
                 let mut items = vec![MenuItem {
@@ -294,6 +309,11 @@ impl Workspace {
             MenuAction::ToggleSnap => self.toggle_snap(cx),
             MenuAction::LoadPreset(index) => self.load_preset(index, false, cx),
             MenuAction::LearnMidi(param) => self.learn_midi(param, cx),
+            MenuAction::AddEffect(effect) => {
+                if let Some(index) = self.selected_track {
+                    self.add_effect(index, effect, cx);
+                }
+            }
             MenuAction::ForgetMidi(param) => self.forget_midi(param, cx),
             MenuAction::Notes(command) => match command {
                 NoteCommand::SelectAll => self.select_all_notes(cx),

@@ -148,12 +148,15 @@ Each choice applies at once: the device reopens (a gap of about 0.1 s) and playb
 
 The device chain is how instruments, effects and plugins are handled (ADR-0012). It shows the selected track's devices left to right in signal order.
 
-- **Card frame:** 160 px tall, `elevated` surface, 22 px title bar on `control` with a power dot (`accent` when on), name, and kind (`INSTRUMENT`, `AUDIO EFFECT`, `PLUG-IN`, `MIXER`).
+- **Card frame:** 160 px tall, `elevated` surface, 22 px title bar on `control`: a fold chevron, the power state, name, and kind (`INSTRUMENT`, `EFFECT`, `PLUG-IN`). An instrument is always on (a dot); an effect has a power button (`accent` when on; off dims the card to 60% and the signal passes through unchanged) and, at the right, ← → to move it along the chain and × to remove it. Power, move and remove are each one undo step.
+- **Folding:** the chevron folds any card, instrument or effect, to a 26 px strip with its name down it and its power state; a click on the strip unfolds it. Folding is a view setting, kept per track and device for the session, not saved in the project.
 - **Body:** parameter sections separated by hairlines, each with a 9 px caption (`OSC`, `FILTER`, `AMP ENV`, …). Continuous parameters are knobs; discrete ones (waveform, filter type) are selector slots. Every control edits a `Param` (`justice_core::param`), which defines its range, scale and default; travel is normalised, so a log-scaled cutoff and a linear pan respond to the pointer alike.
 - **Knobs:** 32 px: a 3 px, 270° groove in `control` with the value arc in `accent` laid in it (bipolar parameters fill from the centre), around a raised `control` cap with a pointer in `text`. Label above, monospace value below. Frequencies and envelope times use logarithmic travel. The groove and arc are SVG, so their curves are antialiased; the arc snaps to 120 steps (2.25°).
 - **Drums:** a column per pad: its name (press to hear it), its sound line ("Built-in Kick" or the sample's file name, with × to go back to the built-in sound; a sample dropped here replaces the sound) and Level, Tune and Decay knobs. Columns are as wide as their three knobs; many pads scroll sideways.
 - **Plugins (planned, M8):** the same card with the parameters the user picks; the plugin's own editor opens in a floating window.
-- **Effects slot:** a slim bordered `+` slot after the last device shows where effects go; it becomes a drop target with M6. Volume and pan live in the mixer, not in the chain.
+- **Piano:** Tone (mellow to bright), Decay (how long notes ring, as a share of a real piano's), Release (how fast the dampers stop a released key) and Gain. See "The piano" below.
+- **Effects:** EQ (low shelf, mid peak with width, high shelf), Compressor (threshold, ratio, attack, release, makeup; soft knee, both sides linked), Delay (time, feedback, mix, ping-pong; echoes darken as they repeat, time changes glide) and Reverb (size, damping, pre-delay, mix; stereo). They work in stereo after the instrument, before the mixer's volume and pan; their tails ring on after playback stops, and moving a knob never cuts them.
+- **Adding effects:** the `+ Effect` slot after the last device lists them; the browser's Effects (click: add to the selected track; drag onto a track header, lane or the device chain); each joins the end of the chain. Volume and pan live in the mixer, not in the chain.
 
 ### Piano roll
 
@@ -188,6 +191,10 @@ A panel of its own (F8; a bottom-dock tab that can float), with its own open cli
 `justice-midi` (ALSA sequencer; PipeWire exposes USB devices there too) opens one input port, "Justice: MIDI In", and connects every MIDI source to it, including ones plugged in later; a notice says when one connects or goes away, and `justice midi` lists them. There is no device to choose: every keyboard plays the selected track, as the computer keyboard does, with its velocity; the sustain pedal (CC 64) holds released notes until lifted. Notes reach the engine as soon as they arrive (the input thread's channel is awaited, not polled per frame) and light their keys in the piano roll and pads in the sequencer.
 
 MIDI Learn binds a controller (channel and CC number) to any parameter: right-click the control, Learn MIDI, move a knob or fader on the controller. The controller then sets the parameter across its whole range; one sweep is one undo step. Bindings live in the project (`midi_map`), are saved with it and are undoable; a controller drives one parameter, and binding it again moves it.
+
+### The piano
+
+A built-in instrument modelled on struck strings rather than recordings, so it costs no samples and plays the same everywhere. Each note is up to 18 partials on two strings a fraction of a cent apart: the beating of the pair gives a unison's slow swell and two-stage decay. Partials are stretched like a stiff string's (more in the treble), the hammer strikes at 1/7 of the string (so the 7th partial is weak), and a harder blow or a brighter tone leaves more high partials. Low notes ring for many seconds, high ones briefly, and high partials die first; a short filtered-noise burst is the hammer's thump. Releasing a key lowers the damper, except on the top keys (F6 up), which have none. 24 voices; the same key struck again cuts the ringing string short.
 
 ### The drum machine
 

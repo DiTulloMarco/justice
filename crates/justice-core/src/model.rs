@@ -324,6 +324,31 @@ impl SamplerSettings {
     }
 }
 
+/// Parameters of the built-in piano.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct PianoSettings {
+    /// Brightness, -1 (mellow)..=1 (bright).
+    pub tone: f32,
+    /// How long notes ring, as a factor of a real piano's, 0.2..=3.
+    pub decay: f32,
+    /// How fast the dampers stop a released note, in milliseconds, 20..=2000.
+    pub release_ms: f32,
+    /// Output gain in decibels, -60..=12.
+    pub gain_db: f32,
+}
+
+impl Default for PianoSettings {
+    fn default() -> Self {
+        Self {
+            tone: 0.0,
+            decay: 1.0,
+            release_ms: 180.0,
+            gain_db: 0.0,
+        }
+    }
+}
+
 /// A built-in or hosted instrument.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -334,6 +359,176 @@ pub enum Instrument {
     Drums(DrumSettings),
     /// The built-in sampler.
     Sampler(SamplerSettings),
+    /// The built-in piano.
+    Piano(PianoSettings),
+}
+
+/// An audio effect in a track's device chain, after the instrument.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Effect {
+    /// Effect identifier, unique in the project.
+    pub id: EffectId,
+    /// Off: the signal passes through unchanged.
+    #[serde(default = "enabled")]
+    pub enabled: bool,
+    /// The effect and its settings.
+    pub kind: EffectKind,
+}
+
+const fn enabled() -> bool {
+    true
+}
+
+impl Effect {
+    /// A new, enabled effect with default settings.
+    #[must_use]
+    pub fn new(id: EffectId, kind: EffectKind) -> Self {
+        Self {
+            id,
+            enabled: true,
+            kind,
+        }
+    }
+}
+
+/// A built-in effect and its settings.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum EffectKind {
+    /// Three-band equaliser.
+    Eq(EqSettings),
+    /// Compressor.
+    Compressor(CompressorSettings),
+    /// Echo.
+    Delay(DelaySettings),
+    /// Reverb.
+    Reverb(ReverbSettings),
+}
+
+impl EffectKind {
+    /// The effect's name ("Reverb").
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Eq(_) => "EQ",
+            Self::Compressor(_) => "Compressor",
+            Self::Delay(_) => "Delay",
+            Self::Reverb(_) => "Reverb",
+        }
+    }
+}
+
+/// Three-band equaliser: low shelf, peak, high shelf.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct EqSettings {
+    /// Low shelf gain, dB, -18..=18.
+    pub low_gain_db: f32,
+    /// Low shelf frequency, Hz, 30..=1000.
+    pub low_hz: f32,
+    /// Peak gain, dB, -18..=18.
+    pub mid_gain_db: f32,
+    /// Peak frequency, Hz, 100..=10000.
+    pub mid_hz: f32,
+    /// Peak width (Q), 0.3..=8.
+    pub mid_q: f32,
+    /// High shelf gain, dB, -18..=18.
+    pub high_gain_db: f32,
+    /// High shelf frequency, Hz, 1000..=18000.
+    pub high_hz: f32,
+}
+
+impl Default for EqSettings {
+    fn default() -> Self {
+        Self {
+            low_gain_db: 0.0,
+            low_hz: 120.0,
+            mid_gain_db: 0.0,
+            mid_hz: 1_000.0,
+            mid_q: 1.0,
+            high_gain_db: 0.0,
+            high_hz: 6_000.0,
+        }
+    }
+}
+
+/// Compressor, both channels linked.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct CompressorSettings {
+    /// Level above which it compresses, dB, -60..=0.
+    pub threshold_db: f32,
+    /// Ratio, 1..=20.
+    pub ratio: f32,
+    /// Attack, ms, 0.1..=200.
+    pub attack_ms: f32,
+    /// Release, ms, 5..=2000.
+    pub release_ms: f32,
+    /// Gain after compressing, dB, 0..=24.
+    pub makeup_db: f32,
+}
+
+impl Default for CompressorSettings {
+    fn default() -> Self {
+        Self {
+            threshold_db: -18.0,
+            ratio: 4.0,
+            attack_ms: 10.0,
+            release_ms: 120.0,
+            makeup_db: 0.0,
+        }
+    }
+}
+
+/// Echo with feedback.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct DelaySettings {
+    /// Time between echoes, ms, 1..=2000.
+    pub time_ms: f32,
+    /// How much of each echo returns, 0..=0.95.
+    pub feedback: f32,
+    /// Echoes in the output, 0..=1.
+    pub mix: f32,
+    /// Echoes alternate between left and right.
+    pub ping_pong: bool,
+}
+
+impl Default for DelaySettings {
+    fn default() -> Self {
+        Self {
+            time_ms: 375.0,
+            feedback: 0.35,
+            mix: 0.25,
+            ping_pong: false,
+        }
+    }
+}
+
+/// Reverb.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ReverbSettings {
+    /// Room size, 0..=1.
+    pub size: f32,
+    /// High-frequency damping, 0..=1.
+    pub damping: f32,
+    /// Silence before the reverb, ms, 0..=200.
+    pub predelay_ms: f32,
+    /// Reverb in the output, 0..=1.
+    pub mix: f32,
+}
+
+impl Default for ReverbSettings {
+    fn default() -> Self {
+        Self {
+            size: 0.6,
+            damping: 0.4,
+            predelay_ms: 10.0,
+            mix: 0.25,
+        }
+    }
 }
 
 impl Instrument {
@@ -342,7 +537,7 @@ impl Instrument {
     pub const fn drums(&self) -> Option<&DrumSettings> {
         match self {
             Self::Drums(drums) => Some(drums),
-            Self::Subtractive(_) | Self::Sampler(_) => None,
+            Self::Subtractive(_) | Self::Sampler(_) | Self::Piano(_) => None,
         }
     }
 }
@@ -537,6 +732,9 @@ pub struct Track {
     /// Clips in the arrangement.
     #[serde(default)]
     pub clips: Vec<Clip>,
+    /// Effects after the instrument, in signal order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<Effect>,
 }
 
 impl Track {
@@ -553,6 +751,7 @@ impl Track {
             pan: 0.0,
             instrument: None,
             clips: Vec::new(),
+            effects: Vec::new(),
         }
     }
 

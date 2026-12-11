@@ -6,7 +6,10 @@
 //! [`Spec::from_normalized`] convert. Edits go through [`crate::Edit::SetParam`], so every
 //! parameter change is undoable in the same way.
 
-use crate::{DrumPad, FilterKind, Instrument, Project, SubtractiveSettings, TrackId, Waveform};
+use crate::{
+    DrumPad, EffectId, EffectKind, FilterKind, Instrument, Project, SubtractiveSettings, TrackId,
+    Waveform,
+};
 
 /// One adjustable value in a project.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -26,6 +29,167 @@ pub enum Param {
     Drum(TrackId, u8, DrumParam),
     /// A parameter of a track's sampler.
     Sampler(TrackId, SamplerParam),
+    /// A setting of a track's piano.
+    Piano(TrackId, PianoParam),
+    /// A setting of an effect in a track's chain.
+    Effect(TrackId, EffectId, EffectParam),
+}
+
+/// A setting of the piano.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PianoParam {
+    Tone,
+    Decay,
+    Release,
+    Gain,
+}
+
+impl PianoParam {
+    /// Every piano setting.
+    pub const ALL: [Self; 4] = [Self::Tone, Self::Decay, Self::Release, Self::Gain];
+}
+
+/// A setting of an effect. Each effect has its own; [`EffectParam::Enabled`] is everyone's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectParam {
+    Enabled,
+    EqLowGain,
+    EqLowFreq,
+    EqMidGain,
+    EqMidFreq,
+    EqMidQ,
+    EqHighGain,
+    EqHighFreq,
+    CompThreshold,
+    CompRatio,
+    CompAttack,
+    CompRelease,
+    CompMakeup,
+    DelayTime,
+    DelayFeedback,
+    DelayMix,
+    DelayPingPong,
+    ReverbSize,
+    ReverbDamping,
+    ReverbPredelay,
+    ReverbMix,
+}
+
+impl EffectParam {
+    /// The settings an effect of `kind` has, besides [`EffectParam::Enabled`].
+    #[must_use]
+    pub const fn of(kind: &EffectKind) -> &'static [Self] {
+        match kind {
+            EffectKind::Eq(_) => &[
+                Self::EqLowGain,
+                Self::EqLowFreq,
+                Self::EqMidGain,
+                Self::EqMidFreq,
+                Self::EqMidQ,
+                Self::EqHighGain,
+                Self::EqHighFreq,
+            ],
+            EffectKind::Compressor(_) => &[
+                Self::CompThreshold,
+                Self::CompRatio,
+                Self::CompAttack,
+                Self::CompRelease,
+                Self::CompMakeup,
+            ],
+            EffectKind::Delay(_) => &[
+                Self::DelayTime,
+                Self::DelayFeedback,
+                Self::DelayMix,
+                Self::DelayPingPong,
+            ],
+            EffectKind::Reverb(_) => &[
+                Self::ReverbSize,
+                Self::ReverbDamping,
+                Self::ReverbPredelay,
+                Self::ReverbMix,
+            ],
+        }
+    }
+
+    fn spec(self) -> Spec {
+        let gain = || Spec::linear(-18.0, 18.0, 0.0).bipolar();
+        let hz =
+            |min: f64, max: f64, default: f64| Spec::linear(min, max, default).scaled(Scale::Log);
+        match self {
+            Self::Enabled | Self::DelayPingPong => Spec::linear(0.0, 1.0, 1.0).stepped(1.0),
+            Self::EqLowGain | Self::EqMidGain | Self::EqHighGain => gain(),
+            Self::EqLowFreq => hz(30.0, 1_000.0, 120.0),
+            Self::EqMidFreq => hz(100.0, 10_000.0, 1_000.0),
+            Self::EqMidQ => hz(0.3, 8.0, 1.0),
+            Self::EqHighFreq => hz(1_000.0, 18_000.0, 6_000.0),
+            Self::CompThreshold => Spec::linear(-60.0, 0.0, -18.0),
+            Self::CompRatio => hz(1.0, 20.0, 4.0),
+            Self::CompAttack => hz(0.1, 200.0, 10.0),
+            Self::CompRelease => hz(5.0, 2_000.0, 120.0),
+            Self::CompMakeup => Spec::linear(0.0, 24.0, 0.0),
+            Self::DelayTime => hz(1.0, 2_000.0, 375.0),
+            Self::DelayFeedback => Spec::linear(0.0, 0.95, 0.35),
+            Self::DelayMix | Self::ReverbMix => Spec::linear(0.0, 1.0, 0.25),
+            Self::ReverbSize => Spec::linear(0.0, 1.0, 0.6),
+            Self::ReverbDamping => Spec::linear(0.0, 1.0, 0.4),
+            Self::ReverbPredelay => Spec::linear(0.0, 200.0, 10.0),
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Enabled => "Toggle Effect",
+            Self::EqLowGain => "Set EQ Low Gain",
+            Self::EqLowFreq => "Set EQ Low Frequency",
+            Self::EqMidGain => "Set EQ Mid Gain",
+            Self::EqMidFreq => "Set EQ Mid Frequency",
+            Self::EqMidQ => "Set EQ Mid Width",
+            Self::EqHighGain => "Set EQ High Gain",
+            Self::EqHighFreq => "Set EQ High Frequency",
+            Self::CompThreshold => "Set Threshold",
+            Self::CompRatio => "Set Ratio",
+            Self::CompAttack => "Set Compressor Attack",
+            Self::CompRelease => "Set Compressor Release",
+            Self::CompMakeup => "Set Makeup Gain",
+            Self::DelayTime => "Set Delay Time",
+            Self::DelayFeedback => "Set Feedback",
+            Self::DelayMix => "Set Delay Mix",
+            Self::DelayPingPong => "Toggle Ping-Pong",
+            Self::ReverbSize => "Set Reverb Size",
+            Self::ReverbDamping => "Set Damping",
+            Self::ReverbPredelay => "Set Pre-delay",
+            Self::ReverbMix => "Set Reverb Mix",
+        }
+    }
+}
+
+/// The value of an effect setting, if the effect has it.
+fn effect_field(kind: &mut EffectKind, param: EffectParam) -> Option<&mut f32> {
+    use EffectParam as E;
+    Some(match (kind, param) {
+        (EffectKind::Eq(s), E::EqLowGain) => &mut s.low_gain_db,
+        (EffectKind::Eq(s), E::EqLowFreq) => &mut s.low_hz,
+        (EffectKind::Eq(s), E::EqMidGain) => &mut s.mid_gain_db,
+        (EffectKind::Eq(s), E::EqMidFreq) => &mut s.mid_hz,
+        (EffectKind::Eq(s), E::EqMidQ) => &mut s.mid_q,
+        (EffectKind::Eq(s), E::EqHighGain) => &mut s.high_gain_db,
+        (EffectKind::Eq(s), E::EqHighFreq) => &mut s.high_hz,
+        (EffectKind::Compressor(s), E::CompThreshold) => &mut s.threshold_db,
+        (EffectKind::Compressor(s), E::CompRatio) => &mut s.ratio,
+        (EffectKind::Compressor(s), E::CompAttack) => &mut s.attack_ms,
+        (EffectKind::Compressor(s), E::CompRelease) => &mut s.release_ms,
+        (EffectKind::Compressor(s), E::CompMakeup) => &mut s.makeup_db,
+        (EffectKind::Delay(s), E::DelayTime) => &mut s.time_ms,
+        (EffectKind::Delay(s), E::DelayFeedback) => &mut s.feedback,
+        (EffectKind::Delay(s), E::DelayMix) => &mut s.mix,
+        (EffectKind::Reverb(s), E::ReverbSize) => &mut s.size,
+        (EffectKind::Reverb(s), E::ReverbDamping) => &mut s.damping,
+        (EffectKind::Reverb(s), E::ReverbPredelay) => &mut s.predelay_ms,
+        (EffectKind::Reverb(s), E::ReverbMix) => &mut s.mix,
+        _ => return None,
+    })
 }
 
 /// A parameter of the sampler.
@@ -279,6 +443,13 @@ impl Param {
                 SamplerParam::Attack => time(0.0),
                 SamplerParam::Release => time(80.0),
             },
+            Self::Piano(_, param) => match param {
+                PianoParam::Tone => Spec::linear(-1.0, 1.0, 0.0).bipolar(),
+                PianoParam::Decay => Spec::linear(0.2, 3.0, 1.0).scaled(Scale::Log),
+                PianoParam::Release => Spec::linear(20.0, 2_000.0, 180.0).scaled(Scale::Log),
+                PianoParam::Gain => Spec::linear(-60.0, 12.0, 0.0),
+            },
+            Self::Effect(_, _, param) => param.spec(),
             Self::Drum(_, _, param) => match param {
                 DrumParam::Level => Spec::linear(-60.0, 12.0, 0.0),
                 DrumParam::Tune => Spec::linear(-24.0, 24.0, 0.0).stepped(0.1).bipolar(),
@@ -322,6 +493,13 @@ impl Param {
                 SamplerParam::Attack => "Set Sampler Attack",
                 SamplerParam::Release => "Set Sampler Release",
             },
+            Self::Piano(_, param) => match param {
+                PianoParam::Tone => "Set Piano Tone",
+                PianoParam::Decay => "Set Piano Decay",
+                PianoParam::Release => "Set Piano Release",
+                PianoParam::Gain => "Set Piano Gain",
+            },
+            Self::Effect(_, _, param) => param.label(),
             Self::Drum(_, _, param) => match param {
                 DrumParam::Level => "Set Pad Level",
                 DrumParam::Tune => "Set Pad Tune",
@@ -364,6 +542,35 @@ impl Param {
                     SamplerParam::Gain => f64::from(s.gain_db),
                     SamplerParam::Attack => f64::from(s.attack_ms),
                     SamplerParam::Release => f64::from(s.release_ms),
+                }
+            }
+            Self::Piano(track, param) => {
+                let Some(Instrument::Piano(s)) =
+                    project.track(track).and_then(|t| t.instrument.as_ref())
+                else {
+                    return Err(missing());
+                };
+                f64::from(match param {
+                    PianoParam::Tone => s.tone,
+                    PianoParam::Decay => s.decay,
+                    PianoParam::Release => s.release_ms,
+                    PianoParam::Gain => s.gain_db,
+                })
+            }
+            Self::Effect(track, effect, param) => {
+                let effect = project
+                    .track(track)
+                    .and_then(|t| t.effects.iter().find(|e| e.id == effect))
+                    .ok_or_else(missing)?;
+                match (param, &effect.kind) {
+                    (EffectParam::Enabled, _) => f64::from(u8::from(effect.enabled)),
+                    (EffectParam::DelayPingPong, EffectKind::Delay(s)) => {
+                        f64::from(u8::from(s.ping_pong))
+                    }
+                    _ => {
+                        let mut kind = effect.kind.clone();
+                        f64::from(*effect_field(&mut kind, param).ok_or_else(missing)?)
+                    }
                 }
             }
             Self::Drum(track, pad, param) => {
@@ -421,6 +628,33 @@ impl Param {
                     SamplerParam::Release => s.release_ms = v,
                 }
             }
+            Self::Piano(track, param) => {
+                let Some(Instrument::Piano(s)) =
+                    project.track_mut(track).and_then(|t| t.instrument.as_mut())
+                else {
+                    return Err(missing);
+                };
+                let v = value as f32;
+                match param {
+                    PianoParam::Tone => s.tone = v,
+                    PianoParam::Decay => s.decay = v,
+                    PianoParam::Release => s.release_ms = v,
+                    PianoParam::Gain => s.gain_db = v,
+                }
+            }
+            Self::Effect(track, effect, param) => {
+                let effect = project
+                    .track_mut(track)
+                    .and_then(|t| t.effects.iter_mut().find(|e| e.id == effect))
+                    .ok_or(missing)?;
+                match (param, &mut effect.kind) {
+                    (EffectParam::Enabled, _) => effect.enabled = value >= 0.5,
+                    (EffectParam::DelayPingPong, EffectKind::Delay(s)) => {
+                        s.ping_pong = value >= 0.5;
+                    }
+                    (_, kind) => *effect_field(kind, param).ok_or(missing)? = value as f32,
+                }
+            }
             Self::Drum(track, pad, param) => {
                 let pad = drum_pad_mut(project, track, pad).ok_or(missing)?;
                 let value = value as f32;
@@ -438,14 +672,14 @@ impl Param {
 fn drum_pad(project: &Project, track: TrackId, pad: u8) -> Option<&DrumPad> {
     match project.track(track)?.instrument.as_ref()? {
         Instrument::Drums(drums) => drums.pads.get(usize::from(pad)),
-        Instrument::Subtractive(_) | Instrument::Sampler(_) => None,
+        Instrument::Subtractive(_) | Instrument::Sampler(_) | Instrument::Piano(_) => None,
     }
 }
 
 fn drum_pad_mut(project: &mut Project, track: TrackId, pad: u8) -> Option<&mut DrumPad> {
     match project.track_mut(track)?.instrument.as_mut()? {
         Instrument::Drums(drums) => drums.pads.get_mut(usize::from(pad)),
-        Instrument::Subtractive(_) | Instrument::Sampler(_) => None,
+        Instrument::Subtractive(_) | Instrument::Sampler(_) | Instrument::Piano(_) => None,
     }
 }
 

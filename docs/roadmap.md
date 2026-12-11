@@ -19,7 +19,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 
 **Exit criterion:** `make ci` passes on a clean checkout; `justice new` followed by `justice render` produces a valid WAV.
 
-## M1 — Offline vertical slice
+## M1 — Offline vertical slice (exit criterion met: three instruments and three effects render at about 58x real time)
 
 **Goal:** a musically meaningful project rendered end-to-end without a device.
 
@@ -32,7 +32,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [x] Unit and integration tests for DSP, scheduling and rendering
 - [x] Drum machine (synthesized kick, snare, clap, hats, toms, rim; samples per pad)
 - [x] Sampler with basic pitch/velocity playback
-- [ ] Effects: EQ, compressor, delay, reverb
+- [x] Effects: EQ, compressor, delay, reverb
 - [~] Project duration, loop range and tail handling in the CLI (duration and `--tail` in `justice render`, `--loop` in `justice play`; rendering only a loop range to do)
 
 **Exit criterion:** a demo project with at least three instruments and three effects renders reproducibly, with no NaN, no clipping and a measured render speed above 10x real time.
@@ -84,6 +84,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [x] Computer keyboard as MIDI input
 - [x] Synth parameter UI and presets
 - [x] Drum machine step sequencer (eight built-in sounds or samples per pad, a step grid, drag and drop from the browser)
+- [x] Built-in piano (modelled strings: stretched partials, detuned unison, hammer, dampers)
 - [ ] Sampler mapping and slicing
 
 **Exit criterion:** a user can create a two-bar melody and a drum pattern entirely in the UI and hear it immediately.
@@ -107,8 +108,8 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 **Goal:** finish a track inside Justice.
 
 - [~] Mixer with channel strips, sends and master (volume, pan, mute, solo, master volume and limiter editable; sends to do)
-- [ ] Built-in effects: EQ, compressor, delay, reverb, filter, limiter, saturation, chorus
-- [ ] Effect chain editing and bypass
+- [~] Built-in effects: EQ, compressor, delay, reverb, filter, limiter, saturation, chorus (EQ, compressor, delay and reverb on tracks, the limiter on the master; filter, saturation and chorus to do)
+- [x] Effect chain editing and bypass (add, move, remove, power, fold; power from the mixer strip too)
 - [ ] Automation lanes for any parameter
 - [ ] Sidechain routing
 - [~] Metering (peak, RMS, LUFS) (peak meters per track and master; RMS and LUFS to do)

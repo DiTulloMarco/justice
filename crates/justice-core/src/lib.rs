@@ -18,11 +18,15 @@ pub use demo::demo_project;
 pub use edit::{Coalesce, Edit, EditError, History};
 pub use ids::{ClipId, DeviceId, EffectId, NoteId, SceneId, TrackId};
 pub use model::{
-    AudioClip, Clip, DeviceSlot, DrumPad, DrumSettings, DrumSound, EnvelopeSettings, FilterKind,
-    FilterSettings, Instrument, MAX_DRUM_PADS, Master, MidiClip, MidiMapping, Note,
-    OscillatorSettings, Project, SamplerSettings, SubtractiveSettings, Track, TrackKind, Waveform,
+    AudioClip, Clip, CompressorSettings, DelaySettings, DeviceSlot, DrumPad, DrumSettings,
+    DrumSound, Effect, EffectKind, EnvelopeSettings, EqSettings, FilterKind, FilterSettings,
+    Instrument, MAX_DRUM_PADS, Master, MidiClip, MidiMapping, Note, OscillatorSettings,
+    PianoSettings, Project, ReverbSettings, SamplerSettings, SubtractiveSettings, Track, TrackKind,
+    Waveform,
 };
-pub use param::{DrumParam, MissingParam, Param, SamplerParam, Scale, Spec, SynthParam};
+pub use param::{
+    DrumParam, EffectParam, MissingParam, Param, PianoParam, SamplerParam, Scale, Spec, SynthParam,
+};
 pub use time::{
     DEFAULT_SAMPLE_RATE, SampleRate, TICKS_PER_QUARTER, Tempo, TimeError, TimeSignature,
     frames_to_seconds, frames_to_ticks, seconds_to_frames, ticks_to_frames,

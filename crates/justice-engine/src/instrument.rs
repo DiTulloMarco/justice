@@ -1,6 +1,7 @@
 //! One type for every built-in instrument, so the engine treats tracks alike.
 
 use crate::drums::DrumKit;
+use crate::piano::Piano;
 use crate::sample::{SampleBuffer, SampleCache};
 use crate::sampler::Sampler;
 use crate::synth::Synth;
@@ -33,6 +34,7 @@ impl InstrumentSpec {
             Instrument::Subtractive(settings) => (0, settings.polyphony),
             Instrument::Drums(_) => (1, 0),
             Instrument::Sampler(_) => (2, 0),
+            Instrument::Piano(_) => (3, 0),
         }
     }
 }
@@ -46,6 +48,8 @@ pub enum InstrumentPlayer {
     Drums(DrumKit),
     /// The sampler.
     Sampler(Sampler),
+    /// The piano.
+    Piano(Piano),
 }
 
 impl InstrumentPlayer {
@@ -62,6 +66,7 @@ impl InstrumentPlayer {
                 settings,
                 spec.samples.first().cloned().flatten(),
             )),
+            Instrument::Piano(settings) => Self::Piano(Piano::new(sample_rate, settings)),
         }
     }
 
@@ -76,6 +81,7 @@ impl InstrumentPlayer {
             (Self::Sampler(sampler), Instrument::Sampler(settings)) => {
                 sampler.set_settings(settings, spec.samples.first().cloned().flatten());
             }
+            (Self::Piano(piano), Instrument::Piano(settings)) => piano.set_settings(settings),
             _ => {}
         }
     }
@@ -86,6 +92,7 @@ impl InstrumentPlayer {
             Self::Synth(synth) => synth.note_on(note_id, pitch, velocity),
             Self::Drums(kit) => kit.note_on(note_id, pitch, velocity),
             Self::Sampler(sampler) => sampler.note_on(note_id, pitch, velocity),
+            Self::Piano(piano) => piano.note_on(note_id, pitch, velocity),
         }
     }
 
@@ -94,6 +101,7 @@ impl InstrumentPlayer {
         match self {
             Self::Synth(synth) => synth.note_off(note_id),
             Self::Sampler(sampler) => sampler.note_off(note_id),
+            Self::Piano(piano) => piano.note_off(note_id),
             Self::Drums(_) => {}
         }
     }
@@ -105,6 +113,7 @@ impl InstrumentPlayer {
         match self {
             Self::Synth(synth) => synth.is_held(note_id),
             Self::Sampler(sampler) => sampler.is_held(note_id),
+            Self::Piano(piano) => piano.is_held(note_id),
             Self::Drums(_) => true,
         }
     }
@@ -114,6 +123,7 @@ impl InstrumentPlayer {
         match self {
             Self::Synth(synth) => synth.release_unless(keep),
             Self::Sampler(sampler) => sampler.release_unless(keep),
+            Self::Piano(piano) => piano.release_unless(keep),
             Self::Drums(_) => {}
         }
     }
@@ -123,6 +133,7 @@ impl InstrumentPlayer {
         match self {
             Self::Synth(synth) => synth.all_notes_off(),
             Self::Sampler(sampler) => sampler.all_notes_off(),
+            Self::Piano(piano) => piano.all_notes_off(),
             Self::Drums(_) => {}
         }
     }
@@ -134,6 +145,7 @@ impl InstrumentPlayer {
             Self::Synth(synth) => synth.active_voice_count(),
             Self::Drums(kit) => kit.active_voice_count(),
             Self::Sampler(sampler) => sampler.active_voice_count(),
+            Self::Piano(piano) => piano.active_voice_count(),
         }
     }
 
@@ -143,6 +155,7 @@ impl InstrumentPlayer {
             Self::Synth(synth) => synth.render_add(output),
             Self::Drums(kit) => kit.render_add(output),
             Self::Sampler(sampler) => sampler.render_add(output),
+            Self::Piano(piano) => piano.render_add(output),
         }
     }
 
@@ -152,6 +165,7 @@ impl InstrumentPlayer {
             Self::Synth(synth) => synth.reset(),
             Self::Drums(kit) => kit.reset(),
             Self::Sampler(sampler) => sampler.reset(),
+            Self::Piano(piano) => piano.reset(),
         }
     }
 }

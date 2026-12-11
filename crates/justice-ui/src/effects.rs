@@ -1,0 +1,285 @@
+//! Effects in a track's device chain: adding, moving, removing, and their cards. Folding any
+//! device's card (instrument or effect) is a view setting, kept per track and device.
+//!
+//! Every change is one undo step: adding, moving and removing replace the track list
+//! ([`Edit::SetTracks`]); a power button or knob is a [`Param`].
+
+use crate::app::Workspace;
+use crate::controls;
+use crate::format;
+use crate::region::WorkspaceHandle;
+use crate::theme::Theme;
+use gpui::{AnyElement, Context, Div, div, prelude::*};
+use justice_core::{
+    Coalesce, CompressorSettings, DelaySettings, Effect, EffectId, EffectKind, EffectParam,
+    EqSettings, Param, PianoParam, Project, ReverbSettings, TrackId,
+};
+use std::collections::HashSet;
+use std::sync::Arc;
+
+/// A device in a chain: a track's instrument (`None`) or one of its effects.
+pub(crate) type DeviceKey = (TrackId, Option<EffectId>);
+
+/// The devices whose cards are folded.
+pub(crate) type Folded = Arc<HashSet<DeviceKey>>;
+
+/// A built-in effect the browser and the add menu offer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EffectType {
+    Eq,
+    Compressor,
+    Delay,
+    Reverb,
+}
+
+impl EffectType {
+    pub(crate) const ALL: [Self; 4] = [Self::Eq, Self::Compressor, Self::Delay, Self::Reverb];
+
+    pub(crate) fn kind(self) -> EffectKind {
+        match self {
+            Self::Eq => EffectKind::Eq(EqSettings::default()),
+            Self::Compressor => EffectKind::Compressor(CompressorSettings::default()),
+            Self::Delay => EffectKind::Delay(DelaySettings::default()),
+            Self::Reverb => EffectKind::Reverb(ReverbSettings::default()),
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        self.kind().name()
+    }
+
+    /// What it does, in the browser.
+    pub(crate) fn detail(self) -> &'static str {
+        match self {
+            Self::Eq => "equaliser",
+            Self::Compressor => "dynamics",
+            Self::Delay => "echo",
+            Self::Reverb => "space",
+        }
+    }
+}
+
+impl Workspace {
+    /// Adds an effect at the end of a track's chain and shows the chain.
+    pub(crate) fn add_effect(
+        &mut self,
+        index: usize,
+        effect: EffectType,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if index >= self.project.tracks.len() {
+            return;
+        }
+        let id = EffectId::new(self.alloc_id());
+        let mut after = self.project.tracks.clone();
+        Arc::make_mut(&mut after[index])
+            .effects
+            .push(Effect::new(id, effect.kind()));
+        if self.set_tracks(after, "Add Effect", Coalesce::No, cx) {
+            self.select_track(index, cx);
+            self.panels.show(crate::panels::PanelId::Devices);
+        }
+    }
+
+    /// Removes an effect from a track.
+    pub(crate) fn remove_effect(
+        &mut self,
+        track: TrackId,
+        id: EffectId,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.edit_chain(track, "Remove Effect", cx, |effects| {
+            effects.retain(|effect| effect.id != id);
+        });
+    }
+
+    /// Moves an effect `by` places along its chain.
+    pub(crate) fn move_effect(
+        &mut self,
+        track: TrackId,
+        id: EffectId,
+        by: isize,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.edit_chain(track, "Move Effect", cx, |effects| {
+            if let Some(from) = effects.iter().position(|effect| effect.id == id) {
+                let to = from.saturating_add_signed(by).min(effects.len() - 1);
+                let effect = effects.remove(from);
+                effects.insert(to, effect);
+            }
+        });
+    }
+
+    fn edit_chain(
+        &mut self,
+        track: TrackId,
+        label: &'static str,
+        cx: &mut Context<'_, Self>,
+        change: impl FnOnce(&mut Vec<Effect>),
+    ) {
+        let mut after = self.project.tracks.clone();
+        let Some(slot) = after.iter_mut().find(|candidate| candidate.id == track) else {
+            return;
+        };
+        change(&mut Arc::make_mut(slot).effects);
+        self.set_tracks(after, label, Coalesce::No, cx);
+    }
+
+    /// Folds or unfolds a device's card.
+    pub(crate) fn toggle_folded(&mut self, key: DeviceKey, cx: &mut Context<'_, Self>) {
+        let folded = Arc::make_mut(&mut self.folded_devices);
+        if !folded.remove(&key) {
+            folded.insert(key);
+        }
+        cx.notify();
+    }
+}
+
+/// An effect's card body: its knobs.
+pub(crate) fn effect_body(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    track: TrackId,
+    effect: &Effect,
+) -> Div {
+    let p = |param| Param::Effect(track, effect.id, param);
+    let knob = |param, label, format: fn(f64) -> String| {
+        controls::knob(t, ws, project, p(param), label, format)
+    };
+    let gain = |v: f64| format::decibels(v as f32);
+    let hertz = |v: f64| format::hertz(v as f32);
+    let millis = |v: f64| format::millis(v as f32);
+    let percent = |v: f64| format!("{:.0}%", v * 100.0);
+    let sections: Vec<(&'static str, Vec<AnyElement>)> = match &effect.kind {
+        EffectKind::Eq(_) => vec![
+            (
+                "LOW",
+                vec![
+                    knob(EffectParam::EqLowGain, "Gain", gain),
+                    knob(EffectParam::EqLowFreq, "Freq", hertz),
+                ],
+            ),
+            (
+                "MID",
+                vec![
+                    knob(EffectParam::EqMidGain, "Gain", gain),
+                    knob(EffectParam::EqMidFreq, "Freq", hertz),
+                    knob(EffectParam::EqMidQ, "Q", |v| format!("{v:.2}")),
+                ],
+            ),
+            (
+                "HIGH",
+                vec![
+                    knob(EffectParam::EqHighGain, "Gain", gain),
+                    knob(EffectParam::EqHighFreq, "Freq", hertz),
+                ],
+            ),
+        ],
+        EffectKind::Compressor(_) => vec![
+            (
+                "DETECT",
+                vec![
+                    knob(EffectParam::CompThreshold, "Thresh", gain),
+                    knob(EffectParam::CompRatio, "Ratio", |v| format!("{v:.1}:1")),
+                ],
+            ),
+            (
+                "TIME",
+                vec![
+                    knob(EffectParam::CompAttack, "Attack", millis),
+                    knob(EffectParam::CompRelease, "Release", millis),
+                ],
+            ),
+            ("OUT", vec![knob(EffectParam::CompMakeup, "Makeup", gain)]),
+        ],
+        EffectKind::Delay(_) => vec![
+            (
+                "ECHO",
+                vec![
+                    knob(EffectParam::DelayTime, "Time", millis),
+                    knob(EffectParam::DelayFeedback, "Feedback", percent),
+                    controls::selector(
+                        t,
+                        ws,
+                        project,
+                        p(EffectParam::DelayPingPong),
+                        "Ping-pong",
+                        &["Off", "On"],
+                    ),
+                ],
+            ),
+            ("OUT", vec![knob(EffectParam::DelayMix, "Mix", percent)]),
+        ],
+        EffectKind::Reverb(_) => vec![
+            (
+                "ROOM",
+                vec![
+                    knob(EffectParam::ReverbSize, "Size", percent),
+                    knob(EffectParam::ReverbDamping, "Damping", percent),
+                    knob(EffectParam::ReverbPredelay, "Pre-delay", millis),
+                ],
+            ),
+            ("OUT", vec![knob(EffectParam::ReverbMix, "Mix", percent)]),
+        ],
+    };
+    let count = sections.len();
+    div()
+        .flex()
+        .flex_1()
+        .children(
+            sections
+                .into_iter()
+                .enumerate()
+                .map(|(index, (label, controls))| {
+                    let section = crate::dock::section(t, label, controls);
+                    if index + 1 == count {
+                        section.border_r_0()
+                    } else {
+                        section
+                    }
+                }),
+        )
+}
+
+/// The piano's card body.
+pub(crate) fn piano_body(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    track: TrackId,
+) -> Div {
+    let knob = |param, label, format: fn(f64) -> String| {
+        controls::knob(t, ws, project, Param::Piano(track, param), label, format)
+    };
+    div()
+        .flex()
+        .flex_1()
+        .child(crate::dock::section(
+            t,
+            "SOUND",
+            vec![
+                knob(PianoParam::Tone, "Tone", |v| {
+                    if v.abs() < 0.005 {
+                        "Neutral".to_owned()
+                    } else if v < 0.0 {
+                        format!("Mellow {:.0}", -v * 100.0)
+                    } else {
+                        format!("Bright {:.0}", v * 100.0)
+                    }
+                }),
+                knob(PianoParam::Decay, "Decay", |v| format!("{:.0}%", v * 100.0)),
+                knob(PianoParam::Release, "Release", |v| format::millis(v as f32)),
+            ],
+        ))
+        .child(
+            crate::dock::section(
+                t,
+                "OUT",
+                vec![knob(PianoParam::Gain, "Gain", |v| {
+                    format::decibels(v as f32)
+                })],
+            )
+            .border_r_0(),
+        )
+}
