@@ -53,7 +53,7 @@ struct Plugin {
     plugin: PluginKind,
 }
 
-/// Built-in instruments. Hosted plug-ins (CLAP, VST3) join this list in M8.
+/// Built-in instruments. Installed plug-ins (CLAP, VST3, VST2) are listed after them.
 const PLUGINS: [Plugin; 3] = [
     Plugin {
         name: "Subtractive",
@@ -109,7 +109,7 @@ pub(crate) struct BrowserProps {
     /// The search field is being typed in.
     pub searching: bool,
     pub samples: Arc<Vec<SampleFile>>,
-    /// Installed CLAP plugins.
+    /// Installed plugins (CLAP, VST3, VST2).
     pub hosted: Arc<Vec<justice_plugins::PluginInfo>>,
     /// Where the search field is painted, while it is edited.
     pub field_bounds: BoundsCell,
@@ -218,20 +218,24 @@ impl Props for BrowserProps {
                 .child(note(t, hint));
         }
         if self.filter.shows_plugins() && (!hosted.is_empty() || query.is_empty()) {
-            list = list.child(category(t, "CLAP plug-ins"));
+            list = list.child(category(t, "Installed plug-ins"));
             if self.hosted.is_empty() {
                 list = list.child(note(
                     t,
-                    "None installed. Justice looks in ~/.clap and /usr/lib/clap (and \
-                     $CLAP_PATH).",
+                    "None found. Justice looks for CLAP, VST3 and VST2 plug-ins in ~/.clap, \
+                     ~/.vst3, ~/.vst and /usr/lib/{clap,vst3,vst}.",
                 ));
             }
             list = list.children(hosted.into_iter().map(|(index, info)| {
                 let theme = t.clone();
-                let detail = match info.kind {
-                    justice_plugins::PluginKind::Instrument => "instrument",
-                    justice_plugins::PluginKind::Effect => "effect",
-                };
+                let detail = format!(
+                    "{} · {}",
+                    match info.kind {
+                        justice_plugins::PluginKind::Instrument => "instrument",
+                        justice_plugins::PluginKind::Effect => "effect",
+                    },
+                    info.format.label()
+                );
                 let loaded = info.clone();
                 item(t, info.name.clone(), detail)
                     .id(("clap", index))

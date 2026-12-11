@@ -1598,7 +1598,7 @@ fn device_chain(
                 project,
                 instrument_key,
                 instrument_title.clone(),
-                "CLAP",
+                device.format.label(),
                 None,
             )
             .child(crate::hosted::plugin_body(
@@ -1630,7 +1630,7 @@ fn device_chain(
         let card = if folded.contains(&key) {
             folded_card(t, ws, project, key, name)
         } else if let justice_core::EffectKind::Plugin(device) = &effect.kind {
-            device_card(t, ws, project, key, name, "CLAP", None)
+            device_card(t, ws, project, key, name, device.format.label(), None)
                 .child(crate::hosted::plugin_body(
                     t,
                     ws,

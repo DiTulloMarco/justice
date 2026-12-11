@@ -366,12 +366,30 @@ pub enum Instrument {
 }
 
 /// The plugin formats Justice hosts.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginFormat {
     /// CLAP (`.clap` bundles).
     #[default]
     Clap,
+    /// VST3 (`.vst3` bundles).
+    Vst3,
+    /// VST2 (`.so` libraries).
+    Vst2,
+}
+
+impl PluginFormat {
+    /// How the format is written ("CLAP", "VST3", "VST2").
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Clap => "CLAP",
+            Self::Vst3 => "VST3",
+            Self::Vst2 => "VST2",
+        }
+    }
 }
 
 /// A third-party plugin in a device chain: which plugin, and its saved state.
