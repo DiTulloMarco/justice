@@ -96,6 +96,8 @@ pub(crate) struct PianoRoll {
     pub base_length: Option<u64>,
     /// The step grid's gesture state, when the clip is a drum clip.
     pub steps: crate::step_grid::StepState,
+    /// When Alt+Up/Down last changed velocities: steps in quick succession are one undo step.
+    pub velocity_nudge: Option<std::time::Instant>,
 }
 
 /// No end for note edits: a clip grows to fit its notes.
@@ -146,6 +148,7 @@ impl Default for PianoRoll {
             deselect_on_release: None,
             base_length: None,
             steps: crate::step_grid::StepState::default(),
+            velocity_nudge: None,
         }
     }
 }
@@ -804,6 +807,17 @@ pub(crate) fn overlay(
     )
 }
 
+/// Edits that apply to the selected notes, or to every note of the clip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NoteEdit {
+    /// Note lengths to the grid.
+    QuantizeLengths,
+    /// Each note lasts until the next starts.
+    Legato,
+    /// Velocity up or down by this much.
+    Velocity(i32),
+}
+
 impl Workspace {
     /// Opens a MIDI clip in the piano roll, centred on its notes.
     pub(crate) fn open_piano_roll(
@@ -1295,6 +1309,52 @@ impl Workspace {
         let after = notes::quantize(&clip.notes, &self.piano.selection, self.piano_step());
         if !self.set_piano_notes(after, "Quantize Notes", Coalesce::No, cx) {
             self.notify_user("Already on the grid", cx);
+        }
+    }
+
+    /// Applies a note edit to the selection, or to every note when none is selected.
+    pub(crate) fn edit_notes(&mut self, edit: NoteEdit, cx: &mut Context<'_, Self>) {
+        if !self.panels.is_visible(crate::panels::PanelId::PianoRoll) {
+            return;
+        }
+        let Some((_, clip)) = self.piano_clip() else {
+            return;
+        };
+        let selection = &self.piano.selection;
+        let (after, label, unchanged) = match edit {
+            NoteEdit::QuantizeLengths => (
+                notes::quantize_lengths(&clip.notes, selection, self.piano_step()),
+                "Quantize Note Lengths",
+                "Lengths already on the grid",
+            ),
+            NoteEdit::Legato => (
+                notes::legato(&clip.notes, selection),
+                "Legato",
+                "Already legato",
+            ),
+            NoteEdit::Velocity(delta) => (
+                notes::nudge_velocity(&clip.notes, selection, delta),
+                "Set Velocity",
+                if delta > 0 {
+                    "Velocity already at its highest"
+                } else {
+                    "Velocity already at its lowest"
+                },
+            ),
+        };
+        // Velocity steps in quick succession merge into one undo step.
+        let now = std::time::Instant::now();
+        let coalesce = match (edit, self.piano.velocity_nudge) {
+            (NoteEdit::Velocity(_), Some(last))
+                if now - last < std::time::Duration::from_millis(800) =>
+            {
+                Coalesce::WithPrevious
+            }
+            _ => Coalesce::No,
+        };
+        self.piano.velocity_nudge = matches!(edit, NoteEdit::Velocity(_)).then_some(now);
+        if !self.set_piano_notes(after, label, coalesce, cx) {
+            self.notify_user(unchanged, cx);
         }
     }
 

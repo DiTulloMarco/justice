@@ -30,6 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Drum machine: a new Drums instrument with eight built-in, synthesized sounds (kick, snare, clap, closed and open hat, two toms, rim), each pad with Level, Tune and Decay, and any pad can play a WAV or FLAC sample instead. Exports include it.
 - Step grid: a drum track's clips open as a grid of pads by sixteenths: click or sweep to set steps, scroll for velocity, press a pad to hear it; the current step lights during playback.
 - Drag and drop from the browser: plug-ins onto tracks (or below them for a new track); samples onto the timeline (an audio clip where dropped, on an audio track), onto the track headers (a sampler track), or onto drum pads.
+- Piano roll: a Notes menu in the header with every note command and its shortcut; Legato (Ctrl+Shift+L), Quantize lengths (Ctrl+Shift+U) and velocity ±10 (Alt+Up / Down) for the selection or every note.
 - Audio tracks and clips: they play their WAV or FLAC file, live and in exports, and show its waveform.
 - Sampler: a new instrument playing one sample by note, with Root, Tune, Gain, Attack and Release, and the sample's waveform in Devices (drop another sample on it to swap).
 - Dropped samples are copied into the project's `samples/` folder, so projects stay self-contained. `justice render` and `justice play` read them from there.

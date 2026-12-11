@@ -88,6 +88,14 @@ actions!(
         NudgeRight,
         /// Quantize note starts to the grid.
         Quantize,
+        /// Quantize note lengths to the grid.
+        QuantizeLengths,
+        /// Stretch each note to the next one.
+        Legato,
+        /// Raise the velocity of the selected notes.
+        VelocityUp,
+        /// Lower the velocity of the selected notes.
+        VelocityDown,
         /// Turn snapping to the grid on or off.
         ToggleSnap,
         /// Rename the selected track.
@@ -151,6 +159,10 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("left", NudgeLeft, Some(CONTEXT)),
         KeyBinding::new("right", NudgeRight, Some(CONTEXT)),
         KeyBinding::new("ctrl-u", Quantize, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-u", QuantizeLengths, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-l", Legato, Some(CONTEXT)),
+        KeyBinding::new("alt-up", VelocityUp, Some(CONTEXT)),
+        KeyBinding::new("alt-down", VelocityDown, Some(CONTEXT)),
         KeyBinding::new("ctrl-4", ToggleSnap, Some(CONTEXT)),
         KeyBinding::new("f2", RenameTrack, Some(CONTEXT)),
         KeyBinding::new("ctrl-m", ToggleComputerKeyboard, Some(CONTEXT)),
@@ -438,6 +450,24 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Ctrl+U",
         "Quantize the selected notes (or all) to the grid",
         Some(Command::Quantize),
+    ),
+    shortcut(
+        "Piano Roll",
+        "Ctrl+Shift+U",
+        "Quantize the lengths of the selected notes (or all)",
+        Some(Command::QuantizeLengths),
+    ),
+    shortcut(
+        "Piano Roll",
+        "Ctrl+Shift+L",
+        "Legato: each selected note (or all) lasts until the next",
+        Some(Command::Legato),
+    ),
+    shortcut(
+        "Piano Roll",
+        "Alt+Up / Down",
+        "Raise or lower the velocity of the selected notes (or all)",
+        None,
     ),
     shortcut(
         "Piano Roll",
@@ -1503,6 +1533,10 @@ impl Workspace {
                 }
             }
             Command::Quantize => self.quantize_notes(cx),
+            Command::QuantizeLengths => {
+                self.edit_notes(crate::piano_roll::NoteEdit::QuantizeLengths, cx)
+            }
+            Command::Legato => self.edit_notes(crate::piano_roll::NoteEdit::Legato, cx),
             Command::AddTrack => self.add_track(cx),
             Command::DeleteTrack => self.delete_selected_track(cx),
             Command::ClearSelection => self.clear_selection(cx),
@@ -1669,6 +1703,18 @@ impl Workspace {
                     "Quantize Notes".into()
                 },
                 Command::Quantize,
+                self.piano_clip().is_some() && self.panels.is_visible(PanelId::PianoRoll),
+            ),
+            entry(
+                "Edit",
+                "Quantize Note Lengths".into(),
+                Command::QuantizeLengths,
+                self.piano_clip().is_some() && self.panels.is_visible(PanelId::PianoRoll),
+            ),
+            entry(
+                "Edit",
+                "Legato".into(),
+                Command::Legato,
                 self.piano_clip().is_some() && self.panels.is_visible(PanelId::PianoRoll),
             ),
             entry(
@@ -2151,6 +2197,14 @@ impl Render for Workspace {
                 this.move_selected_notes(1, 0, cx);
             }))
             .on_action(cx.listener(on_command!(Quantize, Command::Quantize)))
+            .on_action(cx.listener(on_command!(QuantizeLengths, Command::QuantizeLengths)))
+            .on_action(cx.listener(on_command!(Legato, Command::Legato)))
+            .on_action(cx.listener(|this, _: &VelocityUp, _, cx| {
+                this.edit_notes(crate::piano_roll::NoteEdit::Velocity(10), cx);
+            }))
+            .on_action(cx.listener(|this, _: &VelocityDown, _, cx| {
+                this.edit_notes(crate::piano_roll::NoteEdit::Velocity(-10), cx);
+            }))
             .on_action(cx.listener(|this, _: &ToggleSnap, _, cx| this.toggle_snap(cx)))
             .on_action(cx.listener(|this, _: &RenameTrack, _, cx| {
                 if let Some(index) = this.selected_track {
