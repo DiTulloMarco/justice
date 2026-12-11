@@ -1363,7 +1363,6 @@ fn notes_button(t: &Theme, ws: &WorkspaceHandle, selected: usize) -> gpui::State
         .child(crate::icons::icon(crate::icons::Icon::Wrench, 14.0, t.text))
         // How many notes the commands act on, when not all of them.
         .when(selected > 0, |button| button.child(selected.to_string()))
-        .child(div().text_size(px(8.0)).child("▼"))
         .on_click(
             ws.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 this.toggle_menu(crate::menu::MenuKind::Notes, event, window, cx);
