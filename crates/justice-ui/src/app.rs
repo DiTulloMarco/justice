@@ -1031,6 +1031,10 @@ pub struct Workspace {
     pub(crate) browser_filter: crate::browser::BrowserFilter,
     /// Sample files found on disk, for the browser.
     pub(crate) samples: Arc<Vec<crate::samples::SampleFile>>,
+    /// The browser sample being previewed, and a count that tells a stale preview (one
+    /// replaced while it decoded) from the current one.
+    pub(crate) previewing: Option<std::path::PathBuf>,
+    pub(crate) preview_generation: u64,
     /// The browser's remembered settings: grouping, linked and open folders.
     pub(crate) browser_settings: Arc<crate::places::BrowserSettings>,
     /// The sample library and the linked folders.
@@ -1186,6 +1190,8 @@ impl Workspace {
             browser_query: String::new(),
             browser_filter: crate::browser::BrowserFilter::default(),
             samples: Arc::default(),
+            previewing: None,
+            preview_generation: 0,
             browser_settings: Arc::new(crate::places::BrowserSettings::load()),
             places: Arc::default(),
             folder_listings: Arc::default(),
@@ -2016,6 +2022,7 @@ impl Workspace {
             settings: self.browser_settings.clone(),
             places: self.places.clone(),
             listings: self.folder_listings.clone(),
+            previewing: self.previewing.clone(),
             field_bounds: self.text_bounds.clone(),
         };
         let devices = DevicesProps {

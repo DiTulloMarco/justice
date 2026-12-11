@@ -302,7 +302,20 @@ impl Renderer {
                     synth.render_add(buffer);
                 }
             }
-            crate::audio_clips::render_add(&track.audio, frame, buffer);
+            if !track.audio.is_empty() {
+                // Audio clips are stereo: they join the pair the effects run on.
+                if !stereo_ready {
+                    effect_l[..frames].fill(0.0);
+                    effect_r[..frames].fill(0.0);
+                    stereo_ready = true;
+                }
+                crate::audio_clips::render_add(
+                    &track.audio,
+                    frame,
+                    &mut effect_l[..frames],
+                    &mut effect_r[..frames],
+                );
+            }
             mix_track(
                 buffer,
                 stereo_ready,

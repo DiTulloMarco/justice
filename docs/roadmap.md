@@ -101,7 +101,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [ ] Trim, split, fade, gain, normalize
 - [ ] Basic comping (select best take regions)
 - [x] Import WAV, FLAC, MP3, OGG, M4A/AAC and AIFF (from the browser or dropped from the file manager) and copy assets into the project
-- [ ] Stereo audio clips (files are read as mono for now) and better resampling than linear
+- [x] Stereo audio clips, and windowed-sinc resampling of files at another rate
 
 **Exit criterion:** record a 30-second vocal take, comp two takes, and export the result with correct timing.
 

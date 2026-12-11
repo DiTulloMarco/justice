@@ -55,30 +55,35 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
         .collect()
 }
 
-/// Adds what the regions play from frame `start` onwards to a mono buffer.
-pub fn render_add(regions: &[AudioRegion], start: u64, output: &mut [f32]) {
-    let end = start + output.len() as u64;
+/// Adds what the regions play from frame `start` onwards to a stereo pair of buffers (a
+/// mono file on both sides).
+pub fn render_add(regions: &[AudioRegion], start: u64, left: &mut [f32], right: &mut [f32]) {
+    let end = start + left.len().min(right.len()) as u64;
     for region in regions {
         let from = region.start.max(start);
         let to = region.end.min(end);
         if from >= to {
             continue;
         }
-        let frames = &region.buffer.frames;
+        let buffer = &region.buffer;
         for frame in from..to {
             let into_clip = frame - region.start;
-            let Some(&value) = frames.get((into_clip + region.offset) as usize) else {
+            let at = (into_clip + region.offset) as usize;
+            if at >= buffer.len() {
                 break;
-            };
+            }
+            let (value_l, value_r) = buffer.stereo_at(at);
             let mut gain = region.gain;
             if into_clip < region.fade_in {
                 gain *= into_clip as f32 / region.fade_in as f32;
             }
-            let left = region.end - frame;
-            if left < region.fade_out {
-                gain *= left as f32 / region.fade_out as f32;
+            let remaining = region.end - frame;
+            if remaining < region.fade_out {
+                gain *= remaining as f32 / region.fade_out as f32;
             }
-            output[(frame - start) as usize] += value * gain;
+            let index = (frame - start) as usize;
+            left[index] += value_l * gain;
+            right[index] += value_r * gain;
         }
     }
 }
@@ -96,15 +101,17 @@ mod tests {
             gain: 1.0,
             fade_in: 0,
             fade_out: 0,
-            buffer: Arc::new(SampleBuffer {
-                frames: (0..1_000).map(|i| i as f32).collect(),
-            }),
+            buffer: Arc::new(SampleBuffer::stereo(
+                (0..1_000).map(|i| i as f32).collect(),
+                (0..1_000).map(|i| -(i as f32)).collect(),
+            )),
         };
-        let mut out = vec![0.0; 64];
-        render_add(std::slice::from_ref(&region), 96, &mut out);
-        assert_eq!(&out[..4], &[0.0; 4]);
-        assert_eq!(out[4], 10.0);
-        assert_eq!(out[53], 59.0);
-        assert_eq!(out[54], 0.0);
+        let (mut left, mut right) = (vec![0.0; 64], vec![0.0; 64]);
+        render_add(std::slice::from_ref(&region), 96, &mut left, &mut right);
+        assert_eq!(&left[..4], &[0.0; 4]);
+        assert_eq!(left[4], 10.0);
+        assert_eq!(right[4], -10.0, "each channel keeps its own signal");
+        assert_eq!(left[53], 59.0);
+        assert_eq!(left[54], 0.0);
     }
 }

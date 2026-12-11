@@ -283,6 +283,8 @@ pub(crate) struct BrowserProps {
     pub places: Arc<Vec<Place>>,
     /// What each open folder holds.
     pub listings: Arc<HashMap<PathBuf, Arc<Vec<Entry>>>>,
+    /// The sample playing as a preview.
+    pub previewing: Option<PathBuf>,
     /// Where the search field is painted, while it is edited.
     pub field_bounds: BoundsCell,
 }
@@ -454,7 +456,7 @@ impl BrowserProps {
                     .parent()
                     .map(crate::places::folder_name)
                     .unwrap_or_default();
-                sample_row(t, sample, folder, 0).into_any_element()
+                self.sample_row(t, ws, sample, folder, 0).into_any_element()
             }));
             return out;
         }
@@ -473,8 +475,8 @@ impl BrowserProps {
         out.push(
             note(
                 t,
-                "Drag a sample onto the timeline for an audio clip, onto the track list for \
-                 a sampler, or onto a drum pad. Files and folders can be dropped here from \
+                "Click a sample to hear it. Drag it onto the timeline for an audio clip, onto \
+                 the track list for a sampler, or onto a drum pad. Files and folders can be dropped here from \
                  your file manager too.",
             )
             .into_any_element(),
@@ -511,10 +513,44 @@ impl BrowserProps {
                     }
                 }
                 Entry::Sample(sample) => {
-                    out.push(sample_row(t, sample, sample.kind.clone(), depth).into_any_element());
+                    out.push(
+                        self.sample_row(t, ws, sample, sample.kind.clone(), depth)
+                            .into_any_element(),
+                    );
                 }
             }
         }
+    }
+}
+
+impl BrowserProps {
+    /// A sample in the tree (or in search results, with its folder as the detail): a click
+    /// previews it, a drag takes it to a track. The one previewing is lit.
+    fn sample_row(
+        &self,
+        t: &Theme,
+        ws: &WorkspaceHandle,
+        sample: &SampleFile,
+        detail: String,
+        depth: usize,
+    ) -> Stateful<Div> {
+        let theme = t.clone();
+        let playing = self.previewing.as_deref() == Some(sample.path.as_path());
+        let clicked = sample.clone();
+        item(t, sample.name.clone(), detail)
+            // Under its folder's name: past the folder's indent and chevron.
+            .pl(px(4.0 + INDENT * depth as f32 + 15.0))
+            .when(playing, |row| row.text_color(t.accent))
+            .id(SharedString::from(format!(
+                "sample:{}",
+                sample.path.display()
+            )))
+            .on_drag(Dragged::Sample(sample.clone()), move |dragged, _, _, cx| {
+                crate::drag::ghost(dragged, &theme, cx)
+            })
+            .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                this.preview_sample(&clicked, cx);
+            }))
     }
 }
 
@@ -780,21 +816,6 @@ fn folder_row(
                         this.unlink_folder(&unlink, cx);
                     })),
             )
-        })
-}
-
-/// A sample in the tree (or in search results, with its folder as the detail).
-fn sample_row(t: &Theme, sample: &SampleFile, detail: String, depth: usize) -> Stateful<Div> {
-    let theme = t.clone();
-    item(t, sample.name.clone(), detail)
-        // Under its folder's name: past the folder's indent and chevron.
-        .pl(px(4.0 + INDENT * depth as f32 + 15.0))
-        .id(SharedString::from(format!(
-            "sample:{}",
-            sample.path.display()
-        )))
-        .on_drag(Dragged::Sample(sample.clone()), move |dragged, _, _, cx| {
-            crate::drag::ghost(dragged, &theme, cx)
         })
 }
 
