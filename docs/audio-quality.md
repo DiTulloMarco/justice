@@ -1,0 +1,108 @@
+# Audio quality: known limitations
+
+An audit of what limits Justice's sound today, made on 2026-12-12 by reading the engine
+(`justice-engine`), the DSP (`justice-dsp`) and the plugin host (`justice-plugins`). Each item
+says what is heard, why, and the planned fix. Items are ordered by how audible they are.
+Tick an item here and in the [roadmap](roadmap.md) when it is solved, with a test that
+fails without the fix.
+
+## Clicks (fix first, as one "declick" pass)
+
+- [ ] **1. Parameter changes jump instead of gliding.**
+  - *Heard:* zipper noise or clicks when moving a fader, pan, the master level, or a synth
+    or effect knob during playback. It will be worse once automation exists (M6).
+  - *Why:* every edit sends the engine a new program, and its values (`track.gain`,
+    `pan_left`/`pan_right`, `master_gain`, synth and effect settings) apply at once at the
+    next block. Nothing in `justice-dsp` or `justice-engine` smooths a parameter.
+  - *Fix:* a one-pole or linear ramp (about 5–20 ms) on gains, pan, master, filter cutoff and
+    effect levels, kept across program swaps, as the delay time already does (`delay.rs`).
+
+- [ ] **2. Audio clips start and stop without fades.**
+  - *Heard:* a click when a clip begins or ends mid-waveform, when playback stops over an
+    audio clip, and when a loop jumps back.
+  - *Why:* `audio_clips::render_add` plays the file sample-exactly between the clip's
+    frames; fades default to 0 ms; stopping or looping ends the clip at once.
+  - *Fix:* a short automatic fade (about 2–5 ms) at clip edges and on stop, loop wrap and
+    seek, on top of the clip's own fades.
+
+- [ ] **3. A retriggered or stolen synth voice restarts from silence.**
+  - *Heard:* clicks on fast repeated notes, and when more notes play than the synth has
+    voices.
+  - *Why:* `synth.rs` `Voice::note_on` resets the oscillator, the filter state and the amp
+    envelope of a voice that may still be sounding.
+  - *Fix:* start the attack from the envelope's current level, keep the filter state, and
+    fade out a stolen voice over a few milliseconds before reusing it.
+
+## Mix and master
+
+- [ ] **4. The master limiter is a soft clipper, on by default.**
+  - *Heard:* distortion on peaks once the mix goes above about −1 dBFS.
+  - *Why:* `justice_dsp::limiter::SoftLimiter` bends each sample above 90% of the ceiling,
+    per channel, with no gain reduction or look-ahead.
+  - *Fix:* a look-ahead limiter with linked channels and program-dependent release (M6);
+    oversampled true-peak detection for the ceiling.
+
+- [ ] **5. No plug-in latency compensation.**
+  - *Heard:* a track with a plug-in that delays its output (linear-phase EQs, look-ahead
+    limiters, several LSP plug-ins) plays late against the others: flamming, phasing on
+    parallel material.
+  - *Why:* the host does not read plug-in latency into the engine, and the engine does not
+    delay the other tracks to match.
+  - *Fix:* read latency from CLAP, VST3 and VST2; delay every other path to the longest
+    one; update when a plug-in reports a change (M8).
+
+## Instruments and input
+
+- [ ] **6. Pitched samples are interpolated linearly.**
+  - *Heard:* drum pads and the Sampler sound dull, or add aliasing, when played far from the
+    sample's own pitch. Near the root note they are clean.
+  - *Why:* `drums.rs` and `sampler.rs` read between frames with linear interpolation.
+  - *Fix:* a short windowed-sinc or cubic (Hermite) interpolator, band-limited when pitching
+    up.
+
+- [ ] **7. Live notes are timed to the audio buffer.**
+  - *Heard:* notes from the computer keyboard or a MIDI keyboard start up to one buffer late
+    (2.7 ms at 128 frames, 10.7 ms at 512), and the delay varies. Playback of written notes is
+    sample-exact.
+  - *Why:* live commands are applied when the audio callback starts, not at the time they
+    arrived.
+  - *Fix:* timestamp live events and place them at their frame inside the next buffer (a
+    fixed latency of one buffer instead of a varying one); this matters for MIDI recording
+    (M4/M5).
+
+## Metering and export
+
+- [ ] **8. Meters show sample peaks only.**
+  - *Missing:* RMS, loudness (LUFS) and true-peak readings; overs between samples, which
+    appear after MP3 or AAC encoding, are not shown.
+  - *Fix:* loudness and true-peak meters on the master (M6).
+
+- [ ] **9. Export is 24-bit WAV only, from the command line.**
+  - *Missing:* 32-bit float WAV, 16-bit with dither, FLAC and MP3, and export from inside
+    the app.
+  - *Fix:* an export dialog with these formats (M6/M9).
+
+## Robustness and resources
+
+- [ ] **10. Plug-ins run inside Justice's process.**
+  - *Heard:* a plug-in that crashes or hangs (Vital did, occasionally) silences everything,
+    or the system stops Justice.
+  - *Fix:* run plug-ins in a separate process with shared-memory audio (M8).
+
+- [ ] **11. Long files are held whole in memory.**
+  - *Limits:* a file is decoded fully, about 230 MB for 10 minutes of stereo at 48 kHz, and
+    files are cut at 10 minutes (`MAX_SAMPLE_SECONDS`). Dropping a 4-minute song freezes the
+    window for about 1 s while it decodes.
+  - *Fix:* decode off the UI thread; stream long files from disk instead of holding them.
+
+## Already sound
+
+- Mixing is in 32-bit float throughout: nothing clips inside the engine, only at the
+  output.
+- Written notes are sample-accurate, and the output is identical at any buffer size (tested).
+- Oscillators are band-limited (polyBLEP); the filter is a TPT state-variable filter, stable
+  under fast changes.
+- Effects flush denormals; pan is equal-power; export is 24-bit.
+- Files at another rate are resampled with a 32-tap windowed sinc (within −80 dB of ideal
+  on a test tone, no aliasing when going down in rate).
+- A one-hour playback of the 24-track demo had no dropouts.
