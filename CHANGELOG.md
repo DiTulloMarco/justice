@@ -92,6 +92,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Justice's keys keep working while a plug-in's window has the keyboard: play/stop, shortcuts and the computer keyboard's notes. The plug-in still gets the keys too.
 - Fixed: plug-in instruments in a project just opened were silent until the first edit. The engine received the project before the plug-ins had started.
 - Plug-in processing runs with denormals flushed to zero, as other hosts do.
+- Tracks can be deleted from a right-click menu on their header (with Rename), or with Delete when no notes or clips are selected. Ctrl+Delete still works. The track in its place is selected afterwards.
 - Audio clips play in stereo: both channels of a file reach the mix and its effects. Before, every file was mixed down to mono.
 - Files at another sample rate than the engine's are converted with a windowed-sinc filter (32 taps) instead of linear interpolation, which dulled the top end and added aliasing.
 - A click on a sample in the browser plays it (a preview over the mix, also while stopped); a second click stops it.

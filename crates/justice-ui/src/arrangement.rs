@@ -185,6 +185,21 @@ impl ArrangementProps {
                                             }
                                         },
                                     ))
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        ws.listener(
+                                            move |this, event: &MouseDownEvent, window, cx| {
+                                                cx.stop_propagation();
+                                                this.select_track(index, cx);
+                                                this.open_menu_at(
+                                                    crate::menu::MenuKind::Track(index),
+                                                    event.position,
+                                                    window,
+                                                    cx,
+                                                );
+                                            },
+                                        ),
+                                    )
                                     .drag_over::<Dragged>(move |style, _, _, _| style.bg(drop_tint))
                                     .drag_over::<ExternalPaths>(move |style, _, _, _| {
                                         style.bg(drop_tint)
