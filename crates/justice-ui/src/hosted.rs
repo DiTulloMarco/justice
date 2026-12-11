@@ -221,13 +221,17 @@ impl Workspace {
                 let host = &mut self.hosted.host;
                 let mut params = host.params(key);
                 let total = params.len();
-                params.truncate(CARD_PARAMS);
+                // Empty slots ("M1: -", "-") say nothing; with an editor one row is
+                // enough, and the card stays as tall as the others.
+                params.retain(|param| !is_empty_slot(&param.name));
+                let editor = host.has_editor(key);
+                params.truncate(if editor { CARD_PARAMS / 2 } else { CARD_PARAMS });
                 views.insert(
                     key,
                     PluginView {
                         running: host.is_running(key),
                         installed: host.info(&device.plugin_id).is_some(),
-                        editor: host.has_editor(key),
+                        editor,
                         editor_open: host.is_editor_open(key),
                         params,
                         total,
@@ -390,6 +394,12 @@ impl Workspace {
 }
 
 /// A plugin device's card body: its editor button and first parameters.
+/// Whether a parameter is an unassigned slot, as plugins name them ("M1: -", "-", "").
+fn is_empty_slot(name: &str) -> bool {
+    let name = name.trim();
+    name.is_empty() || name == "-" || name.ends_with(": -")
+}
+
 pub(crate) fn plugin_body(
     t: &Theme,
     ws: &WorkspaceHandle,
@@ -480,7 +490,7 @@ pub(crate) fn plugin_body(
     );
     let more = if view.total > view.params.len() {
         format!(
-            "{} of {} parameters here; the editor has them all.",
+            "{} of {} shown; the rest are in the editor.",
             view.params.len(),
             view.total
         )
