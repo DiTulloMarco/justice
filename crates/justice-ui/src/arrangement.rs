@@ -681,7 +681,7 @@ impl Workspace {
                 (Some(lane), Some(clip)) => {
                     let track = self.project.tracks[lane].id;
                     self.select_track(lane, cx);
-                    self.open_piano_roll(track, clip, cx);
+                    self.open_clip(track, clip, cx);
                 }
                 (Some(lane), None) => {
                     if let Drag::Select { anchor, .. } = drag {

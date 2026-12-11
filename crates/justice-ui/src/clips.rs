@@ -312,7 +312,7 @@ impl Workspace {
         if self.set_tracks(after, "Create Clip", Coalesce::No, cx) {
             self.clips.selection = Arc::new(BTreeSet::from([id]));
             self.select_track(lane, cx);
-            self.open_piano_roll(track.id, id, cx);
+            self.open_clip(track.id, id, cx);
         }
     }
 

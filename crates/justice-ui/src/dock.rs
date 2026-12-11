@@ -35,25 +35,35 @@ impl Workspace {
             PanelId::Browser => region::cached(&regions.browser, style()),
             PanelId::Devices => region::cached(&regions.devices, style()),
             // Meters change every frame: painted over the cached mixer, not inside it.
+            PanelId::Sequencer => {
+                let position = self.transport.position(self.ticks_per_second());
+                let overlay = crate::step_grid::overlay(
+                    t,
+                    position,
+                    self.step_clip()
+                        .map(|(_, clip, _)| (clip.start_tick, clip.length_ticks)),
+                    self.transport.is_playing(),
+                    &self.sequencer.bounds,
+                );
+                div()
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .size_full()
+                    .child(region::cached(&regions.sequencer, style()))
+                    .child(overlay.absolute().inset_0())
+                    .into_any_element()
+            }
             PanelId::PianoRoll => {
                 let position = self.transport.position(self.ticks_per_second());
                 let clip_start = self.piano_clip().map(|(_, clip)| clip.start_tick);
-                let overlay = match self.step_clip() {
-                    Some((_, clip, _)) => crate::step_grid::overlay(
-                        t,
-                        position,
-                        Some((clip.start_tick, clip.length_ticks)),
-                        self.transport.is_playing(),
-                        &self.piano.bounds,
-                    ),
-                    None => crate::piano_roll::overlay(
-                        t,
-                        self.piano.view,
-                        position,
-                        clip_start,
-                        &self.piano.bounds,
-                    ),
-                };
+                let overlay = crate::piano_roll::overlay(
+                    t,
+                    self.piano.view,
+                    position,
+                    clip_start,
+                    &self.piano.bounds,
+                );
                 div()
                     .relative()
                     .flex()
@@ -165,10 +175,6 @@ impl Workspace {
                 .child(id.title())
         }));
 
-        let selected = self
-            .selected_track
-            .and_then(|index| self.project.tracks.get(index).map(|track| (index, track)));
-
         Some(
             div()
                 .flex()
@@ -195,35 +201,7 @@ impl Workspace {
                                 .flex()
                                 .items_center()
                                 .gap(px(10.0))
-                                .when(active == PanelId::PianoRoll, |row| {
-                                    let (beat, bar) = (self.ticks_per_beat(), self.ticks_per_bar());
-                                    let selected_notes = self.piano.selection.len();
-                                    row.when(self.piano_clip().is_some(), |row| {
-                                        row.child(notes_button(
-                                            t,
-                                            &crate::region::WorkspaceHandle::new(cx.weak_entity()),
-                                            selected_notes,
-                                        ))
-                                    })
-                                    .child(
-                                        crate::arrangement::grid_button(
-                                            t,
-                                            &crate::region::WorkspaceHandle::new(cx.weak_entity()),
-                                            "piano-grid",
-                                            crate::grid::label(
-                                                self.piano_grid,
-                                                &self.piano.view,
-                                                beat,
-                                                bar,
-                                                14.0,
-                                            ),
-                                            self.piano_grid,
-                                            self.snap,
-                                            crate::menu::MenuKind::PianoGrid,
-                                        ),
-                                    )
-                                })
-                                .children(selected.map(|(_, track)| track_badge(t, track)))
+                                .child(self.panel_tools(active, t, cx))
                                 .child(self.panel_controls(active, t, cx)),
                         ),
                 )
@@ -269,6 +247,40 @@ impl Workspace {
             .into_iter()
             .map(|id| self.floating_panel(id, t, cx))
             .collect()
+    }
+
+    /// A panel's header tools, docked or floating: the piano roll's Notes and Grid menus, and
+    /// the track the panel shows (the edited clip's, in the piano roll and the sequencer).
+    fn panel_tools(&self, id: PanelId, t: &Theme, cx: &Context<'_, Self>) -> Div {
+        let ws = crate::region::WorkspaceHandle::new(cx.weak_entity());
+        let track = match id {
+            PanelId::PianoRoll => self.piano_clip().map(|(index, _)| index),
+            PanelId::Sequencer => self.step_clip().map(|(index, _, _)| index),
+            _ => self.selected_track,
+        }
+        .and_then(|index| self.project.tracks.get(index));
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            // Buttons here must not start a floating panel's title-bar drag.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .when(id == PanelId::PianoRoll, |row| {
+                let (beat, bar) = (self.ticks_per_beat(), self.ticks_per_bar());
+                row.when(self.piano_clip().is_some(), |row| {
+                    row.child(notes_button(t, &ws, self.piano.selection.len()))
+                })
+                .child(crate::arrangement::grid_button(
+                    t,
+                    &ws,
+                    "piano-grid",
+                    crate::grid::label(self.piano_grid, &self.piano.view, beat, bar, 14.0),
+                    self.piano_grid,
+                    self.snap,
+                    crate::menu::MenuKind::PianoGrid,
+                ))
+            })
+            .children(track.map(|track| track_badge(t, track)))
     }
 
     fn floating_panel(&self, id: PanelId, t: &Theme, cx: &Context<'_, Self>) -> Stateful<Div> {
@@ -337,7 +349,14 @@ impl Workspace {
                             .text_color(if front { t.text } else { t.text_muted })
                             .child(id.title()),
                     )
-                    .child(self.panel_controls(id, t, cx)),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(self.panel_tools(id, t, cx))
+                            .child(self.panel_controls(id, t, cx)),
+                    ),
             )
             .child(
                 div()
@@ -1329,23 +1348,21 @@ fn device_chain(
 /// The piano roll's Notes menu button; it says how many notes are selected.
 fn notes_button(t: &Theme, ws: &WorkspaceHandle, selected: usize) -> gpui::Stateful<Div> {
     let hover = t.control;
-    let label = match selected {
-        0 => "Notes".to_owned(),
-        n => format!("Notes · {n} selected"),
-    };
     div()
         .id("piano-notes")
         .flex()
         .items_center()
-        .gap(px(5.0))
+        .gap(px(4.0))
         .h(px(20.0))
-        .px(px(6.0))
+        .px(px(5.0))
         .rounded(theme::RADIUS_SMALL)
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
         .text_size(px(11.0))
-        .text_color(t.text)
-        .child(label)
+        .text_color(t.text_muted)
+        .child(crate::icons::icon(crate::icons::Icon::Wrench, 14.0, t.text))
+        // How many notes the commands act on, when not all of them.
+        .when(selected > 0, |button| button.child(selected.to_string()))
         .child(div().text_size(px(8.0)).child("▼"))
         .on_click(
             ws.listener(move |this, event: &gpui::ClickEvent, window, cx| {

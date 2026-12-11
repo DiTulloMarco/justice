@@ -200,7 +200,7 @@ impl Workspace {
         let name = self.free_track_name(base);
         let length = 2 * self.ticks_per_bar();
         if let Some((track, clip)) = self.insert_track_with_clip(name, instrument, length, cx) {
-            self.open_piano_roll(track, clip, cx);
+            self.open_sequencer(track, clip, cx);
         }
     }
 
