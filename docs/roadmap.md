@@ -30,10 +30,10 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [x] 24-bit WAV export
 - [x] Demo project with lead and bass tracks
 - [x] Unit and integration tests for DSP, scheduling and rendering
-- [ ] Drum machine (synthesized kick, snare, hat)
+- [x] Drum machine (synthesized kick, snare, clap, hats, toms, rim; samples per pad)
 - [x] Sampler with basic pitch/velocity playback
 - [ ] Effects: EQ, compressor, delay, reverb
-- [ ] Project duration, loop range and tail handling in the CLI
+- [~] Project duration, loop range and tail handling in the CLI (duration and `--tail` in `justice render`, `--loop` in `justice play`; rendering only a loop range to do)
 
 **Exit criterion:** a demo project with at least three instruments and three effects renders reproducibly, with no NaN, no clipping and a measured render speed above 10x real time.
 
@@ -52,14 +52,14 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [x] Undoable edit commands with gesture coalescing (ADR-0011): tempo, signature, mute, solo
 - [x] Command palette, shortcuts guide and toggleable docked/floating panels (ADR-0015)
 - [x] Editable tempo and time signature
-- [x] Browser, Ableton-style device chain (read-only) and mixer views (ADR-0012)
+- [x] Browser, Ableton-style device chain and mixer views (ADR-0012; the device chain became editable in M4)
 - [x] Theme follows the Omarchy desktop live (ADR-0014)
 - [x] Cached regions within a 144 Hz frame budget, and a GPUI usage policy (ADR-0016, `docs/gpui.md`)
 - [x] Open a project folder from the CLI (`justice ui <project>`)
 
 **Exit criterion:** a user can open the demo project, see tracks and clips, scroll and zoom smoothly, and press play to animate the playhead (silent at this stage).
 
-## M3 — Live audio
+## M3 — Live audio (exit criterion met)
 
 **Goal:** the engine plays through the system audio device with stable latency.
 
@@ -74,7 +74,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 
 **Exit criterion:** 24-track demo plays for one hour at 48 kHz/128 without xruns; changing buffer size does not change rendered output.
 
-## M4 — MIDI editing and instruments
+## M4 — MIDI editing and instruments (exit criterion met; MIDI input and sampler slicing continue)
 
 **Goal:** compose in the app.
 
@@ -111,7 +111,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [ ] Effect chain editing and bypass
 - [ ] Automation lanes for any parameter
 - [ ] Sidechain routing
-- [ ] Metering (peak, RMS, LUFS)
+- [~] Metering (peak, RMS, LUFS) (peak meters per track and master; RMS and LUFS to do)
 - [ ] PDC verification with latency-inducing devices
 
 **Exit criterion:** a full track mixed and exported without leaving the app.
@@ -146,7 +146,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 
 - [ ] AUR package
 - [ ] AppImage
-- [ ] Desktop entry and icon
+- [~] Desktop entry and icon (`make install` adds a desktop entry; no icon yet)
 - [ ] Signed releases and checksums
 - [ ] Crash reporting (opt-in, local-first)
 - [ ] Documentation and tutorial project
