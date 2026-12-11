@@ -280,7 +280,7 @@ A built-in instrument modelled on struck strings rather than recordings, so it c
 | Piano roll: drag a velocity stem | Set the velocity of that note, or of the selection it belongs to |
 | Ctrl+M | Play the selected track from the computer keyboard, or stop (a "KEYS" chip in the top bar shows range and velocity) |
 | (MIDI keyboard) | Every connected MIDI keyboard plays the selected track, with velocity and the sustain pedal |
-| Keyboard on: \ Z X C V B N M , . / S D G H J L ; | White keys from C to the E above / the black keys between them (the key left of Z is `\` or `<` by layout) |
+| Keyboard on: \ Z X C V B N M , . / A S F G H K L | White keys from C to the E above / the black keys between them (the key left of Z is `\` or `<` by layout) |
 | Keyboard on: Q W E R T Y U I O P / 2 3 5 6 7 9 0 | The same an octave up: white keys / black keys |
 | Keyboard on: - / =, [ / ] | Octave down / up, velocity down / up (steps of 20) |
 | Drag a floating panel's title / corner | Move / resize it |

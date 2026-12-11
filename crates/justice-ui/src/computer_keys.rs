@@ -7,7 +7,7 @@
 //! ```text
 //!    2 3   5 6 7   9 0            C# D#  F# G# A#  C# D#    (octave up)
 //!   Q W E R T Y U I O P          C D E F G A B C D E
-//!    S D   G H J   L ;            C# D#  F# G# A#  C# D#
+//!   A S   F G H   K L             C# D#  F# G# A#  C# D#
 //!   \ Z X C V B N M , .          C D E F G A B C D E
 //! ```
 //!
@@ -79,23 +79,24 @@ impl ComputerKeys {
 #[must_use]
 pub(crate) fn key_offset(key: &str) -> Option<u8> {
     Some(match key {
-        // Lower keyboard.
+        // Lower keyboard: white keys from \ (or <, left of Z), each black key on the key
+        // above and between its two white neighbours.
         "\\" | "<" => 0,
-        "s" => 1,
+        "a" => 1,
         "z" => 2,
-        "d" => 3,
+        "s" => 3,
         "x" => 4,
         "c" => 5,
-        "g" => 6,
+        "f" => 6,
         "v" => 7,
-        "h" => 8,
+        "g" => 8,
         "b" => 9,
-        "j" => 10,
+        "h" => 10,
         "n" => 11,
         "m" => 12,
-        "l" => 13,
+        "k" => 13,
         "," => 14,
-        ";" => 15,
+        "l" => 15,
         "." => 16,
         // Upper keyboard, an octave up.
         "q" => 12,
@@ -339,7 +340,9 @@ mod tests {
             .filter_map(|key| key_offset(key))
             .collect();
         assert_eq!(white, [0, 2, 4, 5, 7, 9, 11, 12, 14, 16]);
-        let black: Vec<Option<u8>> = ["s", "d", "f", "g", "h", "j", "k", "l", ";"]
+        // Each black key on the key above and between its white neighbours (ISO: A sits
+        // between < and Z).
+        let black: Vec<Option<u8>> = ["a", "s", "d", "f", "g", "h", "j", "k", "l"]
             .iter()
             .map(|key| key_offset(key))
             .collect();
@@ -356,7 +359,7 @@ mod tests {
                 Some(13),
                 Some(15)
             ],
-            "F and K sit over E–F and B–C, where there is no black key"
+            "D and J sit over E–F and B–C, where there is no black key"
         );
         assert_eq!(key_offset("<"), Some(0), "the ISO key left of Z");
         let upper: Vec<u8> = ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"]
@@ -392,7 +395,7 @@ mod tests {
             [key_offset("p"), key_offset("-")],
             "P is the top note; minus is the octave key"
         );
-        assert_eq!(key_offset("a"), None);
+        assert_eq!(key_offset(";"), None);
     }
 
     #[test]
