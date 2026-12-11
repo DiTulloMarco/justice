@@ -13,7 +13,7 @@ A DAW becomes useful to professionals when it can host third-party instruments a
 | --- | --- | --- | --- |
 | CLAP | MIT | Excellent (`clack`) | Modern, host-friendly, permissive |
 | LV2 | ISC/MIT | Good (C API, bindings) | Linux-native, large free catalog |
-| VST3 | GPLv3 or commercial | Limited (`vst3-sys`) | SDK license incompatible with MIT/Apache |
+| VST3 | MIT (since SDK 3.8, October 2025) | Limited (`vst3-sys`, `vst3`) | Largest commercial catalog; C++ SDK |
 | VST2 | Deprecated, licensed | Legacy | Not recommended for a new host |
 
 The project also ships built-in devices, which are part of the product and the test suite.
@@ -23,7 +23,7 @@ The project also ships built-in devices, which are part of the product and the t
 1. **Built-in devices first.** The v1 instruments and effects are native Justice devices.
 2. **CLAP next**, using `clack-host`. It is permissive, modern and designed for hosts.
 3. **LV2 after CLAP**, using the C API or a maintained Rust binding.
-4. **VST3 only after an explicit licensing decision.** Under MIT/Apache, the official SDK cannot be linked. Options are GPLv3 relicensing, a commercial Steinberg license, or a clean-room host with legal review.
+4. **VST3 after CLAP.** ~~Only after an explicit licensing decision~~: superseded, see the amendment below.
 5. **VST2 is not a goal.**
 
 Plugin hosting must be isolated from the core engine:
@@ -32,6 +32,19 @@ Plugin hosting must be isolated from the core engine:
 - Plugin scanning runs off the audio thread.
 - Plugin editors are optional; a generic parameter UI is the fallback.
 - A crashing plugin must not take down the app. The long-term design is out-of-process hosting; the first version may run in-process with a watchdog and clear warnings.
+
+## Amendment (2026-12-11): VST3 is MIT
+
+In October 2025 Steinberg released the VST 3.8 SDK under the MIT license ([Sound On Sound](https://www.soundonsound.com/news/steinberg-adopt-mit-license-vst3), [Steinberg's licensing page](https://steinbergmedia.github.io/vst3_dev_portal/pages/VST+3+Licensing/VST3+License)). The licensing block on point 4 is gone: Justice can host VST3 without relicensing. It stays after CLAP for engineering reasons (a COM-style C++ API, and on Linux the editor runs its own X11 event loop through `IRunLoop`).
+
+## Implementation notes (2026-12-11)
+
+The first CLAP host is `justice-plugins`, on `clack-host` 0.2:
+
+- **Scanning** runs in a child process (`justice plugins --json`), so a plugin that crashes while loading does not take Justice down; the result is cached in `$XDG_CACHE_HOME/justice/plugins.json`. Paths: `$CLAP_PATH`, then `~/.clap`, `/usr/lib/clap`, `/usr/local/lib/clap`.
+- **Running plugins are in-process.** The plugin instance lives on the UI thread; its audio processor sits in a slot the audio thread locks with `try_lock` (silence when busy). Parameter changes cross in both directions through lock-free rings. Main-thread work (callbacks, timers, posix fds, the editor's X11 events) runs on a 16 ms tick. A crash in a running plugin still takes Justice down; out-of-process hosting remains the long-term design.
+- **Editors** are embedded in an X11 window (XWayland) when the plugin supports it, else floating.
+- **State** is saved into the project as base64 and restored when the project opens. A plugin that is not installed plays silence and keeps its saved state untouched.
 
 ## Consequences
 
@@ -44,7 +57,7 @@ Positive:
 
 Negative:
 
-- VST3 users are not served until a licensing decision is made.
+- VST3 users wait until after CLAP (no longer a licensing question).
 - Supporting three plugin formats is a large long-term maintenance burden.
 - Out-of-process hosting adds IPC, shared memory and lifecycle complexity.
 - Plugin latency must feed the graph's PDC.

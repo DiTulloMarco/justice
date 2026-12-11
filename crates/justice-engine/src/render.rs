@@ -80,6 +80,22 @@ impl Renderer {
         total_frames: u64,
         folder: Option<PathBuf>,
     ) -> Result<Self, EngineError> {
+        Self::with_plugins(
+            project,
+            total_frames,
+            folder,
+            &crate::plugin::PluginSlots::new(),
+        )
+    }
+
+    /// Like [`Renderer::with_sample_folder`], playing each plugin device through its slot in
+    /// `plugins` (silence for one without).
+    pub fn with_plugins(
+        project: &Project,
+        total_frames: u64,
+        folder: Option<PathBuf>,
+        plugins: &crate::plugin::PluginSlots,
+    ) -> Result<Self, EngineError> {
         project.validate()?;
         let mut samples = SampleCache::new(project.sample_rate.get());
         samples.set_base(folder);
@@ -99,7 +115,8 @@ impl Renderer {
             let synth = match (&track.kind, &track.instrument) {
                 (TrackKind::Instrument, Some(instrument)) => Some(InstrumentPlayer::new(
                     project.sample_rate.as_f64() as f32,
-                    &InstrumentSpec::new(instrument, &mut samples),
+                    &InstrumentSpec::new(instrument, &mut samples)
+                        .with_plugin(plugins.get(&(track.id, None)).cloned()),
                 )),
                 _ => None,
             };
@@ -108,9 +125,10 @@ impl Renderer {
             tracks.push(
                 (synth.is_some() || !audio.is_empty()).then(|| TrackRenderer {
                     synth,
-                    effects: crate::effects::EffectChain::new(
+                    effects: crate::effects::EffectChain::with_plugins(
                         project.sample_rate.as_f64() as f32,
                         &track.effects,
+                        |effect| plugins.get(&(track.id, Some(effect))).cloned(),
                     ),
                     audio,
                     gain,
@@ -274,13 +292,20 @@ impl Renderer {
         for track in tracks.iter_mut().flatten() {
             let buffer = &mut track_buf[..frames];
             buffer.fill(0.0);
+            let [effect_l, effect_r] = effect_buf;
+            let mut stereo_ready = false;
             if let Some(synth) = track.synth.as_mut() {
-                synth.render_add(buffer);
+                if synth.is_stereo() {
+                    synth.render_stereo(&mut effect_l[..frames], &mut effect_r[..frames]);
+                    stereo_ready = true;
+                } else {
+                    synth.render_add(buffer);
+                }
             }
             crate::audio_clips::render_add(&track.audio, frame, buffer);
-            let [effect_l, effect_r] = effect_buf;
             mix_track(
                 buffer,
+                stereo_ready,
                 &mut track.effects,
                 [&mut effect_l[..frames], &mut effect_r[..frames]],
                 [track.gain * track.pan_left, track.gain * track.pan_right],
@@ -311,8 +336,12 @@ impl Renderer {
 
 /// Adds a track's mono signal to the mix: through its effects (in stereo) when it has any,
 /// then at `gains` (volume times pan) per side. Returns the peaks it added, per side.
+///
+/// `stereo_ready`: `stereo` already holds a stereo instrument's output; the mono signal is
+/// added to it.
 pub(crate) fn mix_track(
     mono: &[f32],
+    stereo_ready: bool,
     effects: &mut crate::effects::EffectChain,
     stereo: [&mut [f32]; 2],
     gains: [f32; 2],
@@ -320,7 +349,7 @@ pub(crate) fn mix_track(
     right: &mut [f32],
 ) -> [f32; 2] {
     let mut peak = [0.0_f32; 2];
-    if effects.is_empty() {
+    if effects.is_empty() && !stereo_ready {
         for (index, sample) in mono.iter().enumerate() {
             let (l, r) = (*sample * gains[0], *sample * gains[1]);
             left[index] += l;
@@ -329,8 +358,15 @@ pub(crate) fn mix_track(
         }
     } else {
         let [effect_l, effect_r] = stereo;
-        effect_l.copy_from_slice(mono);
-        effect_r.copy_from_slice(mono);
+        if stereo_ready {
+            for ((l, r), sample) in effect_l.iter_mut().zip(effect_r.iter_mut()).zip(mono) {
+                *l += *sample;
+                *r += *sample;
+            }
+        } else {
+            effect_l.copy_from_slice(mono);
+            effect_r.copy_from_slice(mono);
+        }
         effects.process(effect_l, effect_r);
         for index in 0..mono.len() {
             let (l, r) = (effect_l[index] * gains[0], effect_r[index] * gains[1]);

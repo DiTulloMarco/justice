@@ -133,11 +133,11 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 
 **Goal:** third-party sound.
 
-- [ ] CLAP host (scan, instantiate, parameters, state, latency)
-- [ ] Plugin editor windows
-- [ ] Crash isolation and rescanning
+- [~] CLAP host: scanning, instruments and effects, parameters, state, exports. Missing: latency compensation, the transport event, parameter undo and automation.
+- [~] Plugin editor windows: embedded X11 (through XWayland), else floating. Not yet tried with a third-party plugin.
+- [~] Crash isolation and rescanning: scanning runs in a child process and can be repeated from the browser; running plugins are still in-process.
 - [ ] LV2 host
-- [ ] VST3 only after a licensing decision (see ADR-0006)
+- [ ] VST3 host (the SDK is MIT since 3.8; see ADR-0006)
 
 **Exit criterion:** load a popular CLAP synth and a CLAP effect, automate them, save and restore state.
 

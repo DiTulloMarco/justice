@@ -20,6 +20,14 @@ pub enum ValidationError {
     /// Two effects share an id.
     #[error("duplicate effect id {0}")]
     InvalidEffect(u64),
+    /// A plugin has no id, or its saved state is not base64.
+    #[error("invalid plugin on track {track}: {reason}")]
+    InvalidPlugin {
+        /// Track identifier.
+        track: TrackId,
+        /// What is wrong.
+        reason: &'static str,
+    },
     /// A MIDI mapping's channel or controller is out of range, or the controller is bound
     /// twice.
     #[error("invalid MIDI mapping for channel {channel}, controller {controller}")]
@@ -293,6 +301,9 @@ fn validate_settings(project: &Project) -> Result<(), ValidationError> {
             if !ids.insert(effect.id) {
                 return Err(ValidationError::InvalidEffect(effect.id.get()));
             }
+            if let crate::EffectKind::Plugin(plugin) = &effect.kind {
+                validate_plugin(track.id, plugin)?;
+            }
             params.extend(
                 EffectParam::of(&effect.kind)
                     .iter()
@@ -312,6 +323,27 @@ fn validate_settings(project: &Project) -> Result<(), ValidationError> {
                 });
             }
         }
+    }
+    Ok(())
+}
+
+fn validate_plugin(track: TrackId, plugin: &crate::PluginDevice) -> Result<(), ValidationError> {
+    if plugin.plugin_id.trim().is_empty() {
+        return Err(ValidationError::InvalidPlugin {
+            track,
+            reason: "no plugin id",
+        });
+    }
+    let base64 = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=');
+    if plugin
+        .state
+        .as_deref()
+        .is_some_and(|state| !state.chars().all(base64))
+    {
+        return Err(ValidationError::InvalidPlugin {
+            track,
+            reason: "state is not base64",
+        });
     }
     Ok(())
 }
@@ -339,6 +371,7 @@ fn validate_instrument(
         Instrument::Drums(drums) => validate_drums(track, drums)?,
         // Checked against the parameter ranges in `validate_settings`.
         Instrument::Piano(_) => {}
+        Instrument::Plugin(plugin) => validate_plugin(track, plugin)?,
         Instrument::Sampler(sampler) => {
             if sampler.sample.trim().is_empty() || sampler.root > 127 {
                 return Err(ValidationError::InvalidInstrumentParameter {
@@ -645,6 +678,42 @@ mod tests {
             .clips
             .push(Clip::Midi(MidiClip::new(ClipId::new(2), "Clip", 0, 3_840)));
         track
+    }
+
+    #[test]
+    fn a_plugin_device_round_trips_and_bad_ones_are_rejected() {
+        let mut project = base_project();
+        let mut track = valid_instrument_track();
+        let mut device = crate::PluginDevice::new("org.example.synth", "Example");
+        device.state = Some("AAEC/w==".into());
+        track.instrument = Some(Instrument::Plugin(device.clone()));
+        project.tracks.push(track.into());
+        project.next_id = 3;
+        project.validate().expect("valid plugin");
+        let json = serde_json::to_string(&project).expect("serialize");
+        let back: Project = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back.tracks[0].instrument, Some(Instrument::Plugin(device)));
+
+        let mut bad = project.clone();
+        if let Some(Instrument::Plugin(device)) =
+            &mut std::sync::Arc::make_mut(&mut bad.tracks[0]).instrument
+        {
+            device.state = Some("not base64!".into());
+        }
+        assert!(matches!(
+            bad.validate(),
+            Err(ValidationError::InvalidPlugin { .. })
+        ));
+        let mut bad = project;
+        if let Some(Instrument::Plugin(device)) =
+            &mut std::sync::Arc::make_mut(&mut bad.tracks[0]).instrument
+        {
+            device.plugin_id = " ".into();
+        }
+        assert!(matches!(
+            bad.validate(),
+            Err(ValidationError::InvalidPlugin { .. })
+        ));
     }
 
     #[test]

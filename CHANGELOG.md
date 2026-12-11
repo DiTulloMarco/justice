@@ -85,6 +85,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Architecture decision records 0001–0011.
 - GPUI usage policy (`docs/gpui.md`, ADR-0016): every region of the window is a cached view fed with props, repeated controls are one painted element, curves are SVG; Clippy bans paths and full-window refreshes.
 - CI workflow for format, clippy, tests and release build.
+- CLAP plug-in hosting (`justice-plugins`, on `clack-host`): instruments and effects from the browser, by click or drag; device cards with the plug-in's editor and its first 8 parameters as knobs; state saved in the project; exports and `justice render` include plug-ins; `justice plugins` lists what is installed. Scanning runs in a child process.
+- `justice-test-plugin`: a small CLAP synth the host's tests load.
 
 ### Changed
 

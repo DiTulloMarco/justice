@@ -1,0 +1,42 @@
+[package]
+name = "justice-plugins"
+description = "CLAP plugin scanning and hosting for Justice"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+# Hosting native plugins needs `unsafe`: loading a plugin library, handing it a window, and
+# polling the file descriptors it registers. This crate is the only one allowed it; each use
+# is an `#[allow(unsafe_code)]` with a SAFETY comment.
+[lints.rust]
+unsafe_code = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unused_lifetimes = "warn"
+
+[lints.clippy]
+all = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+
+[dependencies]
+justice-core.workspace = true
+justice-engine.workspace = true
+base64 = "0.22.1"
+clack-host = "0.2.0"
+clack-extensions = { version = "0.2.0", features = ["clack-host", "audio-ports", "note-ports", "params", "state", "gui", "latency", "timer", "posix-fd", "log"] }
+libc = "0.2.191"
+rtrb.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+x11rb = "0.13.2"
+
+[dev-dependencies]
+clack-host = { version = "0.2.0", features = ["clack-plugin"] }
+clack-plugin = "0.2.0"
+justice-test-plugin = { path = "../justice-test-plugin" }
+tempfile.workspace = true

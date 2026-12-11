@@ -673,7 +673,7 @@ fn title_button(
 }
 
 /// A number for a device's element ids: unique per track and device.
-fn device_number(key: DeviceKey) -> u64 {
+pub(crate) fn device_number(key: DeviceKey) -> u64 {
     key.0.get().wrapping_mul(1 << 20) ^ key.1.map_or(0, |id| id.get())
 }
 
@@ -714,10 +714,11 @@ fn device_card(
     ws: &WorkspaceHandle,
     project: &Project,
     key: DeviceKey,
-    title: &'static str,
+    title: impl Into<SharedString>,
     kind: &'static str,
     preset: Option<AnyElement>,
 ) -> Div {
+    let title: SharedString = title.into();
     let number = device_number(key);
     let enabled = key.1.is_none_or(|effect| {
         Param::Effect(key.0, effect, justice_core::EffectParam::Enabled)
@@ -822,8 +823,9 @@ fn folded_card(
     ws: &WorkspaceHandle,
     project: &Project,
     key: DeviceKey,
-    title: &'static str,
+    title: impl Into<SharedString>,
 ) -> AnyElement {
+    let title: SharedString = title.into();
     let hover = t.control;
     div()
         .id(("device-folded", device_number(key)))
@@ -1049,7 +1051,7 @@ fn sampler_card(
         .overflow_hidden()
         .drag_over::<crate::drag::Dragged>(move |style, dragged, _, _| match dragged {
             crate::drag::Dragged::Sample(_) => style.border_color(accent),
-            crate::drag::Dragged::Plugin(_) => style,
+            crate::drag::Dragged::Plugin(_) | crate::drag::Dragged::Hosted(_) => style,
         })
         .on_drop(
             ws.listener(move |this, dragged: &crate::drag::Dragged, _, cx| {
@@ -1217,7 +1219,7 @@ fn drums_card(
                     })
                     .drag_over::<crate::drag::Dragged>(move |style, dragged, _, _| match dragged {
                         crate::drag::Dragged::Sample(_) => style.border_color(accent),
-                        crate::drag::Dragged::Plugin(_) => style,
+                        crate::drag::Dragged::Plugin(_) | crate::drag::Dragged::Hosted(_) => style,
                     })
                     .on_drop(
                         ws.listener(move |this, dragged: &crate::drag::Dragged, _, cx| {
@@ -1492,7 +1494,7 @@ fn strip_effects(t: &Theme, ws: &WorkspaceHandle, track: &Track) -> Div {
                     .whitespace_nowrap()
                     .overflow_hidden()
                     .text_ellipsis()
-                    .child(effect.kind.name()),
+                    .child(SharedString::from(effect.kind.name().to_owned())),
             )
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
@@ -1527,6 +1529,8 @@ pub(crate) struct DevicesProps {
     pub selected: Option<usize>,
     pub waveforms: crate::waveform::Waveforms,
     pub folded: crate::effects::Folded,
+    /// Cards of the selected track's plugins.
+    pub plugins: std::sync::Arc<std::collections::HashMap<DeviceKey, crate::hosted::PluginView>>,
 }
 
 impl Props for DevicesProps {
@@ -1543,6 +1547,7 @@ impl Props for DevicesProps {
                 self.selected,
                 &self.waveforms,
                 &self.folded,
+                &self.plugins,
             ))
             .into_any_element()
     }
@@ -1555,6 +1560,7 @@ fn device_chain(
     selected: Option<usize>,
     waveforms: &crate::waveform::Waveforms,
     folded: &crate::effects::Folded,
+    plugins: &std::collections::HashMap<DeviceKey, crate::hosted::PluginView>,
 ) -> Stateful<Div> {
     let Some(track) = selected.and_then(|index| project.tracks.get(index)) else {
         return div()
@@ -1565,12 +1571,13 @@ fn device_chain(
     let index = selected.unwrap_or(0);
 
     let instrument_key = (track.id, None);
-    let instrument_title = match &track.instrument {
-        Some(Instrument::Subtractive(_)) => "Subtractive",
-        Some(Instrument::Drums(_)) => "Drums",
-        Some(Instrument::Sampler(_)) => "Sampler",
-        Some(Instrument::Piano(_)) => "Piano",
-        None => "",
+    let instrument_title: SharedString = match &track.instrument {
+        Some(Instrument::Subtractive(_)) => "Subtractive".into(),
+        Some(Instrument::Drums(_)) => "Drums".into(),
+        Some(Instrument::Sampler(_)) => "Sampler".into(),
+        Some(Instrument::Piano(_)) => "Piano".into(),
+        Some(Instrument::Plugin(device)) => device.name.clone().into(),
+        None => "".into(),
     };
     let instrument = if track.instrument.is_some() && folded.contains(&instrument_key) {
         folded_card(t, ws, project, instrument_key, instrument_title)
@@ -1585,6 +1592,22 @@ fn device_chain(
                 device_card(t, ws, project, instrument_key, "Piano", "INSTRUMENT", None)
                     .child(crate::effects::piano_body(t, ws, project, track.id))
             }
+            Some(Instrument::Plugin(device)) => device_card(
+                t,
+                ws,
+                project,
+                instrument_key,
+                instrument_title.clone(),
+                "CLAP",
+                None,
+            )
+            .child(crate::hosted::plugin_body(
+                t,
+                ws,
+                instrument_key,
+                device,
+                plugins.get(&instrument_key),
+            )),
             None if track.kind == justice_core::TrackKind::Audio => {
                 empty_slot(t, "Audio track", "Plays its audio clips")
             }
@@ -1603,9 +1626,19 @@ fn device_chain(
         .child(instrument);
     for effect in &track.effects {
         let key = (track.id, Some(effect.id));
-        let name = effect.kind.name();
+        let name = SharedString::from(effect.kind.name().to_owned());
         let card = if folded.contains(&key) {
             folded_card(t, ws, project, key, name)
+        } else if let justice_core::EffectKind::Plugin(device) = &effect.kind {
+            device_card(t, ws, project, key, name, "CLAP", None)
+                .child(crate::hosted::plugin_body(
+                    t,
+                    ws,
+                    key,
+                    device,
+                    plugins.get(&key),
+                ))
+                .into_any_element()
         } else {
             device_card(t, ws, project, key, name, "EFFECT", None)
                 .child(crate::effects::effect_body(
@@ -1620,16 +1653,16 @@ fn device_chain(
         .child(signal_arrow(t))
         .child(effects_slot(t, ws))
         .drag_over::<crate::drag::Dragged>(|style, _, _, _| style)
-        .on_drop(
-            ws.listener(move |this, dragged: &crate::drag::Dragged, _, cx| {
-                if let crate::drag::Dragged::Plugin(kind) = dragged {
-                    match kind.effect() {
-                        Some(effect) => this.add_effect(index, effect, cx),
-                        None => this.load_plugin_on(*kind, index, cx),
-                    }
-                }
-            }),
-        )
+        .on_drop(ws.listener(
+            move |this, dragged: &crate::drag::Dragged, _, cx| match dragged {
+                crate::drag::Dragged::Plugin(kind) => match kind.effect() {
+                    Some(effect) => this.add_effect(index, effect, cx),
+                    None => this.load_plugin_on(*kind, index, cx),
+                },
+                crate::drag::Dragged::Hosted(info) => this.load_hosted(info, Some(index), cx),
+                crate::drag::Dragged::Sample(_) => {}
+            },
+        ))
 }
 
 /// The piano roll's Notes menu button; it says how many notes are selected.

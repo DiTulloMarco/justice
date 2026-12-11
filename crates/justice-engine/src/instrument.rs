@@ -2,6 +2,7 @@
 
 use crate::drums::DrumKit;
 use crate::piano::Piano;
+use crate::plugin::{PluginInstrument, PluginSlot};
 use crate::sample::{SampleBuffer, SampleCache};
 use crate::sampler::Sampler;
 use crate::synth::Synth;
@@ -15,6 +16,8 @@ pub struct InstrumentSpec {
     pub instrument: Instrument,
     /// Each drum pad's loaded sample, by pad; empty for the synth.
     pub samples: Vec<Option<Arc<SampleBuffer>>>,
+    /// The running plugin, for a plugin instrument (silent if there is none).
+    pub plugin: Option<PluginSlot>,
 }
 
 impl InstrumentSpec {
@@ -23,7 +26,15 @@ impl InstrumentSpec {
         Self {
             samples: samples.for_instrument(instrument),
             instrument: instrument.clone(),
+            plugin: None,
         }
+    }
+
+    /// The same, playing a plugin instrument through `slot`.
+    #[must_use]
+    pub fn with_plugin(mut self, slot: Option<PluginSlot>) -> Self {
+        self.plugin = slot;
+        self
     }
 
     /// What must match for a running player to take these settings in place: the kind,
@@ -35,6 +46,7 @@ impl InstrumentSpec {
             Instrument::Drums(_) => (1, 0),
             Instrument::Sampler(_) => (2, 0),
             Instrument::Piano(_) => (3, 0),
+            Instrument::Plugin(_) => (4, 0),
         }
     }
 }
@@ -50,6 +62,8 @@ pub enum InstrumentPlayer {
     Sampler(Sampler),
     /// The piano.
     Piano(Piano),
+    /// A plugin.
+    Plugin(PluginInstrument),
 }
 
 impl InstrumentPlayer {
@@ -67,6 +81,9 @@ impl InstrumentPlayer {
                 spec.samples.first().cloned().flatten(),
             )),
             Instrument::Piano(settings) => Self::Piano(Piano::new(sample_rate, settings)),
+            Instrument::Plugin(_) => Self::Plugin(PluginInstrument::new(
+                spec.plugin.clone().unwrap_or_else(PluginSlot::silent),
+            )),
         }
     }
 
@@ -93,6 +110,7 @@ impl InstrumentPlayer {
             Self::Drums(kit) => kit.note_on(note_id, pitch, velocity),
             Self::Sampler(sampler) => sampler.note_on(note_id, pitch, velocity),
             Self::Piano(piano) => piano.note_on(note_id, pitch, velocity),
+            Self::Plugin(plugin) => plugin.note_on(note_id, pitch, velocity),
         }
     }
 
@@ -102,6 +120,7 @@ impl InstrumentPlayer {
             Self::Synth(synth) => synth.note_off(note_id),
             Self::Sampler(sampler) => sampler.note_off(note_id),
             Self::Piano(piano) => piano.note_off(note_id),
+            Self::Plugin(plugin) => plugin.note_off(note_id),
             Self::Drums(_) => {}
         }
     }
@@ -114,6 +133,7 @@ impl InstrumentPlayer {
             Self::Synth(synth) => synth.is_held(note_id),
             Self::Sampler(sampler) => sampler.is_held(note_id),
             Self::Piano(piano) => piano.is_held(note_id),
+            Self::Plugin(plugin) => plugin.is_held(note_id),
             Self::Drums(_) => true,
         }
     }
@@ -124,6 +144,7 @@ impl InstrumentPlayer {
             Self::Synth(synth) => synth.release_unless(keep),
             Self::Sampler(sampler) => sampler.release_unless(keep),
             Self::Piano(piano) => piano.release_unless(keep),
+            Self::Plugin(plugin) => plugin.release_unless(keep),
             Self::Drums(_) => {}
         }
     }
@@ -134,6 +155,7 @@ impl InstrumentPlayer {
             Self::Synth(synth) => synth.all_notes_off(),
             Self::Sampler(sampler) => sampler.all_notes_off(),
             Self::Piano(piano) => piano.all_notes_off(),
+            Self::Plugin(plugin) => plugin.all_notes_off(),
             Self::Drums(_) => {}
         }
     }
@@ -146,16 +168,32 @@ impl InstrumentPlayer {
             Self::Drums(kit) => kit.active_voice_count(),
             Self::Sampler(sampler) => sampler.active_voice_count(),
             Self::Piano(piano) => piano.active_voice_count(),
+            Self::Plugin(plugin) => plugin.held_count(),
         }
     }
 
-    /// Adds the output to a mono buffer of the track's own.
+    /// Whether the instrument plays in stereo ([`InstrumentPlayer::render_stereo`]) rather
+    /// than mono ([`InstrumentPlayer::render_add`]).
+    #[must_use]
+    pub const fn is_stereo(&self) -> bool {
+        matches!(self, Self::Plugin(_))
+    }
+
+    /// Adds the output to a mono buffer of the track's own. A stereo instrument adds nothing.
     pub fn render_add(&mut self, output: &mut [f32]) {
         match self {
             Self::Synth(synth) => synth.render_add(output),
             Self::Drums(kit) => kit.render_add(output),
             Self::Sampler(sampler) => sampler.render_add(output),
             Self::Piano(piano) => piano.render_add(output),
+            Self::Plugin(_) => {}
+        }
+    }
+
+    /// Writes a stereo instrument's output (overwriting both buffers).
+    pub fn render_stereo(&mut self, left: &mut [f32], right: &mut [f32]) {
+        if let Self::Plugin(plugin) = self {
+            plugin.render(left, right);
         }
     }
 
@@ -166,6 +204,7 @@ impl InstrumentPlayer {
             Self::Drums(kit) => kit.reset(),
             Self::Sampler(sampler) => sampler.reset(),
             Self::Piano(piano) => piano.reset(),
+            Self::Plugin(plugin) => plugin.reset(),
         }
     }
 }

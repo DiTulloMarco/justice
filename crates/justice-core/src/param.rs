@@ -110,6 +110,8 @@ impl EffectParam {
                 Self::ReverbPredelay,
                 Self::ReverbMix,
             ],
+            // A plugin's parameters are its own, saved in its state.
+            EffectKind::Plugin(_) => &[],
         }
     }
 
@@ -672,14 +674,20 @@ impl Param {
 fn drum_pad(project: &Project, track: TrackId, pad: u8) -> Option<&DrumPad> {
     match project.track(track)?.instrument.as_ref()? {
         Instrument::Drums(drums) => drums.pads.get(usize::from(pad)),
-        Instrument::Subtractive(_) | Instrument::Sampler(_) | Instrument::Piano(_) => None,
+        Instrument::Subtractive(_)
+        | Instrument::Sampler(_)
+        | Instrument::Piano(_)
+        | Instrument::Plugin(_) => None,
     }
 }
 
 fn drum_pad_mut(project: &mut Project, track: TrackId, pad: u8) -> Option<&mut DrumPad> {
     match project.track_mut(track)?.instrument.as_mut()? {
         Instrument::Drums(drums) => drums.pads.get_mut(usize::from(pad)),
-        Instrument::Subtractive(_) | Instrument::Sampler(_) | Instrument::Piano(_) => None,
+        Instrument::Subtractive(_)
+        | Instrument::Sampler(_)
+        | Instrument::Piano(_)
+        | Instrument::Plugin(_) => None,
     }
 }
 

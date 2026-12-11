@@ -361,6 +361,50 @@ pub enum Instrument {
     Sampler(SamplerSettings),
     /// The built-in piano.
     Piano(PianoSettings),
+    /// A third-party plugin.
+    Plugin(PluginDevice),
+}
+
+/// The plugin formats Justice hosts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginFormat {
+    /// CLAP (`.clap` bundles).
+    #[default]
+    Clap,
+}
+
+/// A third-party plugin in a device chain: which plugin, and its saved state.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginDevice {
+    /// The plugin format.
+    #[serde(default)]
+    pub format: PluginFormat,
+    /// The plugin's own identifier ("org.surge-synth-team.surge-xt").
+    pub plugin_id: String,
+    /// Its name, to show when the plugin is not installed.
+    pub name: String,
+    /// Its vendor, for display.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub vendor: String,
+    /// The plugin's own state (its parameters and anything else it saves), base64.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+}
+
+impl PluginDevice {
+    /// A plugin with its default state.
+    #[must_use]
+    pub fn new(plugin_id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            format: PluginFormat::Clap,
+            plugin_id: plugin_id.into(),
+            name: name.into(),
+            vendor: String::new(),
+            state: None,
+        }
+    }
 }
 
 /// An audio effect in a track's device chain, after the instrument.
@@ -404,17 +448,20 @@ pub enum EffectKind {
     Delay(DelaySettings),
     /// Reverb.
     Reverb(ReverbSettings),
+    /// A third-party plugin.
+    Plugin(PluginDevice),
 }
 
 impl EffectKind {
-    /// The effect's name ("Reverb").
+    /// The effect's name ("Reverb", or the plugin's).
     #[must_use]
-    pub const fn name(&self) -> &'static str {
+    pub fn name(&self) -> &str {
         match self {
             Self::Eq(_) => "EQ",
             Self::Compressor(_) => "Compressor",
             Self::Delay(_) => "Delay",
             Self::Reverb(_) => "Reverb",
+            Self::Plugin(plugin) => &plugin.name,
         }
     }
 }
@@ -537,7 +584,16 @@ impl Instrument {
     pub const fn drums(&self) -> Option<&DrumSettings> {
         match self {
             Self::Drums(drums) => Some(drums),
-            Self::Subtractive(_) | Self::Sampler(_) | Self::Piano(_) => None,
+            Self::Subtractive(_) | Self::Sampler(_) | Self::Piano(_) | Self::Plugin(_) => None,
+        }
+    }
+
+    /// The plugin, if this is one.
+    #[must_use]
+    pub const fn plugin(&self) -> Option<&PluginDevice> {
+        match self {
+            Self::Plugin(plugin) => Some(plugin),
+            _ => None,
         }
     }
 }

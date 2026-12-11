@@ -4,7 +4,8 @@
 //! thread; a running chain takes new settings in place when its effects are the same ones in
 //! the same order ([`chain_shape`]), so tails keep ringing through knob moves.
 
-use justice_core::{Effect, EffectKind};
+use crate::plugin::PluginSlot;
+use justice_core::{Effect, EffectId, EffectKind};
 use justice_dsp::biquad::{Biquad, Coefficients};
 use justice_dsp::compressor::Compressor;
 use justice_dsp::delay::Delay;
@@ -20,6 +21,7 @@ enum Dsp {
     Compressor(Compressor),
     Delay(Delay),
     Reverb(Box<Reverb>),
+    Plugin(PluginSlot),
 }
 
 #[derive(Clone, Debug)]
@@ -39,10 +41,23 @@ pub struct EffectChain {
 /// kind, in order.
 #[must_use]
 pub fn chain_shape(effects: &[Effect]) -> u64 {
+    chain_shape_with(effects, |_| None)
+}
+
+/// [`chain_shape`], with the plugin each plugin effect runs: a chain is rebuilt when a
+/// plugin is replaced.
+#[must_use]
+pub fn chain_shape_with(
+    effects: &[Effect],
+    plugin: impl Fn(EffectId) -> Option<PluginSlot>,
+) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for effect in effects {
         effect.id.hash(&mut hasher);
         std::mem::discriminant(&effect.kind).hash(&mut hasher);
+        if matches!(effect.kind, EffectKind::Plugin(_)) {
+            plugin(effect.id).map(|slot| slot.id()).hash(&mut hasher);
+        }
     }
     hasher.finish()
 }
@@ -51,6 +66,17 @@ impl EffectChain {
     /// Builds the chain (allocates: call off the audio thread).
     #[must_use]
     pub fn new(sample_rate: f32, effects: &[Effect]) -> Self {
+        Self::with_plugins(sample_rate, effects, |_| None)
+    }
+
+    /// [`EffectChain::new`], running each plugin effect in the slot `plugin` gives (silence
+    /// for a plugin without one).
+    #[must_use]
+    pub fn with_plugins(
+        sample_rate: f32,
+        effects: &[Effect],
+        plugin: impl Fn(EffectId) -> Option<PluginSlot>,
+    ) -> Self {
         let units = effects
             .iter()
             .map(|effect| {
@@ -62,6 +88,9 @@ impl EffectChain {
                     EffectKind::Compressor(_) => Dsp::Compressor(Compressor::new(sample_rate)),
                     EffectKind::Delay(_) => Dsp::Delay(Delay::new(sample_rate)),
                     EffectKind::Reverb(_) => Dsp::Reverb(Box::new(Reverb::new(sample_rate))),
+                    EffectKind::Plugin(_) => {
+                        Dsp::Plugin(plugin(effect.id).unwrap_or_else(PluginSlot::silent))
+                    }
                 };
                 Unit { enabled: true, dsp }
             })
@@ -143,6 +172,7 @@ impl EffectChain {
                         (*l, *r) = reverb.process(*l, *r);
                     }
                 }
+                Dsp::Plugin(slot) => slot.process(&[], [&mut *left, &mut *right]),
             }
         }
     }
@@ -159,6 +189,8 @@ impl EffectChain {
                 Dsp::Compressor(c) => c.reset(),
                 Dsp::Delay(d) => d.reset(),
                 Dsp::Reverb(r) => r.reset(),
+                // A plugin keeps its own state.
+                Dsp::Plugin(_) => {}
             }
         }
     }

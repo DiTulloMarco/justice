@@ -108,7 +108,7 @@ Lists what can be added, never the project's own tracks, which the arrangement a
   - When the project has a folder, a dropped sample is copied into its `samples/` folder first (an identical file there is reused, a different one with the same name gets a number), so the project keeps working when moved or when the library changes. Otherwise it is linked by its absolute path.
   - Drop targets light up while something is dragged over them. Every drop is one undo step.
 
-Effects and hosted plug-ins appear with M6 and M8.
+- **CLAP plug-ins:** the CLAP plug-ins installed on the system (`~/.clap`, `/usr/lib/clap`, `$CLAP_PATH`), with "instrument" or "effect" as detail. Click or drag them like the built-ins: an instrument replaces the track's instrument (below the tracks it adds one), an effect joins the track's chain (below the tracks it goes nowhere). "Scan for plug-ins again" looks for new ones; the scan runs in a separate process, so a broken plug-in cannot crash Justice.
 
 ### Device presets
 The device header shows the preset its settings match ("Deep Bass") or "Custom" once a knob moves; a click opens the preset menu (`justice_core::presets`). Choosing one is one undo step.
@@ -191,6 +191,10 @@ A panel of its own (F8; a bottom-dock tab that can float), with its own open cli
 `justice-midi` (ALSA sequencer; PipeWire exposes USB devices there too) opens one input port, "Justice: MIDI In", and connects every MIDI source to it, including ones plugged in later; a notice says when one connects or goes away, and `justice midi` lists them. There is no device to choose: every keyboard plays the selected track, as the computer keyboard does, with its velocity; the sustain pedal (CC 64) holds released notes until lifted. Notes reach the engine as soon as they arrive (the input thread's channel is awaited, not polled per frame) and light their keys in the piano roll and pads in the sequencer.
 
 MIDI Learn binds a controller (channel and CC number) to any parameter: right-click the control, Learn MIDI, move a knob or fader on the controller. The controller then sets the parameter across its whole range; one sweep is one undo step. Bindings live in the project (`midi_map`), are saved with it and are undoable; a controller drives one parameter, and binding it again moves it.
+
+### Hosted plug-ins
+
+A CLAP plug-in gets an ordinary device card marked **CLAP**: **Open editor** shows the plug-in's own window (and its label turns to Close editor), and up to 8 of its automatable parameters are knobs, showing the plug-in's own value text (drag to change, double-click to reset). A plug-in that is not installed shows a notice and **Scan again**; it plays silence and its saved settings are kept untouched. The plug-in's state is saved into the project with every save.
 
 ### The piano
 

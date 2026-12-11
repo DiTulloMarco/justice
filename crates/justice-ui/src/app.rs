@@ -692,6 +692,23 @@ pub enum Drag {
         /// Whether an edit has been committed during this drag.
         committed: bool,
     },
+    /// A hosted plugin's knob: vertical travel sets the value (the plugin keeps it; no
+    /// undo step).
+    PluginParam {
+        /// The device.
+        key: crate::effects::DeviceKey,
+        /// The plugin's parameter id.
+        id: u32,
+        /// Its range.
+        min: f64,
+        max: f64,
+        /// Whole numbers only.
+        stepped: bool,
+        /// Pointer y at the start.
+        start_y: Pixels,
+        /// Normalised value at the start.
+        start: f64,
+    },
     /// Moving the time cursor along the ruler.
     Cursor,
     /// Selecting a time range: double-click, then drag.
@@ -788,6 +805,8 @@ pub struct Transport {
     song: Option<(f64, f64)>,
     /// The project folder: sample paths relative to it are read from there.
     sample_folder: Option<std::path::PathBuf>,
+    /// The running plugins, for the engine (and the next one, after a device change).
+    plugins: justice_engine::PluginSlots,
 }
 
 impl Transport {
@@ -804,6 +823,7 @@ impl Transport {
             metronome: false,
             song: None,
             sample_folder: None,
+            plugins: justice_engine::PluginSlots::new(),
         }
     }
 
@@ -914,9 +934,17 @@ impl Transport {
         }
     }
 
+    /// The running plugins; the engine plays them from the next [`Transport::project_changed`].
+    pub(crate) fn set_plugins(&mut self, plugins: justice_engine::PluginSlots) {
+        if let Some(audio) = &mut self.audio {
+            audio.engine.set_plugins(plugins.clone());
+        }
+        self.plugins = plugins;
+    }
+
     /// Sends the edited project to the engine. With no engine, keeps the UI clock's playhead
     /// where it was when the tempo changes under it; the engine does that itself.
-    fn project_changed(&mut self, project: &Project, position: f64) {
+    pub(crate) fn project_changed(&mut self, project: &Project, position: f64) {
         self.set_song(project);
         match &mut self.audio {
             Some(audio) => audio.engine.set_project(project),
@@ -935,6 +963,7 @@ impl Transport {
         let loop_range = self.wrap_range();
         if let Some(audio) = &mut self.audio {
             audio.engine.set_sample_folder(self.sample_folder.clone());
+            audio.engine.set_plugins(self.plugins.clone());
             audio.engine.set_project(project);
             audio.engine.set_loop(loop_range);
             audio.engine.set_metronome(self.metronome);
@@ -1069,6 +1098,8 @@ pub struct Workspace {
     pub(crate) viewport_height: f32,
     /// The computer keyboard as a MIDI keyboard.
     pub(crate) keys: crate::computer_keys::ComputerKeys,
+    /// Third-party plugins: the installed ones, and those the project runs.
+    pub(crate) hosted: crate::hosted::Hosted,
 }
 
 impl Workspace {
@@ -1127,6 +1158,12 @@ impl Workspace {
             }
         })
         .detach();
+        // Plugins run at the device's rate (the project's without a device).
+        let plugin_rate = audio
+            .as_ref()
+            .map_or(project.sample_rate.as_f64(), |audio| {
+                audio.engine.sample_rate().as_f64()
+            });
         let mut workspace = Self {
             project: Arc::new(project),
             revisions: Revisions::default(),
@@ -1183,11 +1220,13 @@ impl Workspace {
             dock_heights: std::collections::HashMap::new(),
             viewport_height: 0.0,
             keys: crate::computer_keys::ComputerKeys::default(),
+            hosted: crate::hosted::Hosted::new(plugin_rate),
         };
         workspace.transport.set_song(&workspace.project);
         workspace.transport.sample_folder = sample_folder;
         workspace.refresh_waveforms();
         workspace.start_midi(cx);
+        workspace.start_plugins(cx);
         if let Some(error) = audio_error {
             workspace.notify_device(error, cx);
         }
@@ -1290,6 +1329,7 @@ impl Workspace {
         if index < self.project.tracks.len() {
             self.selected_track = Some(index);
             self.reveal_track(index);
+            self.hosted.invalidate();
             cx.notify();
         }
     }
@@ -1392,6 +1432,8 @@ impl Workspace {
     fn after_project_change(&mut self, position: f64, scope: Scope) {
         self.revisions.bump(scope);
         self.refresh_waveforms();
+        self.sync_plugins();
+        self.hosted.invalidate();
         self.transport.project_changed(&self.project, position);
         if self
             .selected_track
@@ -1433,6 +1475,10 @@ impl Workspace {
             );
             return;
         };
+        // Plugins keep their settings themselves: read them into the project first.
+        self.hosted
+            .host
+            .store_states(Arc::make_mut(&mut self.project));
         let project = (*self.project).clone();
         self.history.mark_saved();
         cx.notify();
@@ -1836,6 +1882,9 @@ impl Workspace {
             }
             Drag::Value { .. } => self.drag_value(event, cx),
             Drag::Param { .. } => self.drag_param(event.position.y, event.modifiers.shift, cx),
+            Drag::PluginParam { .. } => {
+                self.drag_plugin_param(event.position.y, event.modifiers.shift, cx);
+            }
             Drag::MovePanel {
                 id,
                 start_mouse,
@@ -1952,6 +2001,7 @@ impl Workspace {
                 .as_ref()
                 .is_some_and(|edit| edit.target == crate::text_input::TextTarget::BrowserSearch),
             samples: self.samples.clone(),
+            hosted: self.hosted.catalog.clone(),
             field_bounds: self.text_bounds.clone(),
         };
         let devices = DevicesProps {
@@ -1959,6 +2009,7 @@ impl Workspace {
             selected,
             waveforms: self.waveforms.clone(),
             folded: self.folded_devices.clone(),
+            plugins: self.hosted.views.clone(),
         };
         let mixer = MixerProps {
             project: self.project_ref(self.revisions.mixer),

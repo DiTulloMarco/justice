@@ -9,6 +9,7 @@ pub mod instrument;
 pub mod live;
 pub mod offline;
 pub mod piano;
+pub mod plugin;
 pub mod render;
 pub mod sample;
 pub mod sampler;
@@ -20,7 +21,12 @@ pub use error::EngineError;
 pub use event::{EventKind, ScheduledEvent, build_events};
 pub use instrument::{InstrumentPlayer, InstrumentSpec};
 pub use live::{EngineHandle, LivePlayer, Telemetry, TrackMeters};
-pub use offline::{render_offline, render_offline_frames, render_project_folder};
+pub use offline::{
+    render_offline, render_offline_frames, render_project_folder, render_with_plugins,
+};
+pub use plugin::{
+    DeviceKey, PluginEvent, PluginInstrument, PluginProcessor, PluginSlot, PluginSlots,
+};
 pub use render::{INTERNAL_BLOCK_FRAMES, RenderStats, RenderedAudio, Renderer};
 pub use sample::{SAMPLE_EXTENSIONS, SampleBuffer, SampleCache, SampleError, load_sample};
 pub use sampler::Sampler;

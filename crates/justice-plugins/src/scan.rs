@@ -1,0 +1,236 @@
+//! Finding CLAP plugins: the bundles in the standard folders, and the plugins each holds.
+//!
+//! Loading a bundle runs its code, and a broken one can crash the process; Justice scans in
+//! a child process (`justice plugins scan`) and reads the list it prints.
+
+use crate::{PluginError, load_entry};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// What a plugin is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginKind {
+    /// Plays notes.
+    Instrument,
+    /// Processes audio.
+    Effect,
+}
+
+/// A plugin found by a scan.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginInfo {
+    /// The plugin's identifier ("org.surge-synth-team.surge-xt").
+    pub id: String,
+    /// Its name ("Surge XT").
+    pub name: String,
+    /// Its vendor.
+    pub vendor: String,
+    /// Its version.
+    pub version: String,
+    /// The bundle it is in.
+    pub path: PathBuf,
+    /// Instrument or effect.
+    pub kind: PluginKind,
+    /// CLAP feature tags ("instrument", "synthesizer", "reverb"…).
+    pub features: Vec<String>,
+}
+
+/// The folders CLAP plugins are installed in: `$CLAP_PATH` first, then `~/.clap`,
+/// `/usr/lib/clap` and `/usr/local/lib/clap`.
+#[must_use]
+pub fn default_paths() -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = std::env::var_os("CLAP_PATH")
+        .map(|value| std::env::split_paths(&value).collect())
+        .unwrap_or_default();
+    if let Some(home) = std::env::var_os("HOME") {
+        paths.push(Path::new(&home).join(".clap"));
+    }
+    paths.push(PathBuf::from("/usr/lib/clap"));
+    paths.push(PathBuf::from("/usr/local/lib/clap"));
+    paths
+}
+
+/// Every `.clap` bundle under `paths`, recursively, in a stable order.
+#[must_use]
+pub fn find_bundles(paths: &[PathBuf]) -> Vec<PathBuf> {
+    fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_clap = path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("clap"));
+            if is_clap && path.is_file() {
+                out.push(path);
+            } else if path.is_dir() && depth < 4 {
+                walk(&path, depth + 1, out);
+            }
+        }
+    }
+    let mut bundles = Vec::new();
+    for path in paths {
+        walk(path, 0, &mut bundles);
+    }
+    bundles.sort();
+    bundles.dedup();
+    bundles
+}
+
+/// The plugins in one bundle (loads it: see the module docs).
+pub fn scan_bundle(path: &Path) -> Result<Vec<PluginInfo>, PluginError> {
+    let entry = load_entry(path)?;
+    let Some(factory) = entry.get_plugin_factory() else {
+        return Ok(Vec::new());
+    };
+    let text = |value: Option<&std::ffi::CStr>| {
+        value
+            .map(|value| value.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let mut found = Vec::new();
+    for descriptor in factory.plugin_descriptors() {
+        let id = text(descriptor.id());
+        if id.is_empty() {
+            continue;
+        }
+        let features: Vec<String> = descriptor
+            .features()
+            .map(|feature| feature.to_string_lossy().into_owned())
+            .collect();
+        let has = |tag: &str| features.iter().any(|feature| feature == tag);
+        let kind = if has("instrument") {
+            PluginKind::Instrument
+        } else if has("audio-effect") || has("analyzer") {
+            PluginKind::Effect
+        } else {
+            // Note effects and the like: nothing Justice can place yet.
+            continue;
+        };
+        found.push(PluginInfo {
+            name: text(descriptor.name()).trim().to_owned(),
+            vendor: text(descriptor.vendor()).trim().to_owned(),
+            version: text(descriptor.version()),
+            path: path.to_path_buf(),
+            kind,
+            features,
+            id,
+        });
+    }
+    Ok(found)
+}
+
+/// Scans every bundle under `paths`, skipping the ones that fail to load. Returns the
+/// plugins, sorted by name, and the bundles that failed with why.
+#[must_use]
+pub fn scan(paths: &[PathBuf]) -> (Vec<PluginInfo>, Vec<(PathBuf, String)>) {
+    let mut plugins = Vec::new();
+    let mut failed = Vec::new();
+    for bundle in find_bundles(paths) {
+        match scan_bundle(&bundle) {
+            Ok(found) => plugins.extend(found),
+            Err(error) => failed.push((bundle, error.to_string())),
+        }
+    }
+    plugins.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    plugins.dedup_by(|a, b| a.id == b.id);
+    (plugins, failed)
+}
+
+/// What `justice plugins --json` prints: the plugins found, and the bundles that failed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScanReport {
+    /// Plugins found.
+    pub plugins: Vec<PluginInfo>,
+    /// Bundles that could not be loaded, with why.
+    pub failed: Vec<(PathBuf, String)>,
+}
+
+/// Scans in-process (see the module docs) and reports.
+#[must_use]
+pub fn scan_report(paths: &[PathBuf]) -> ScanReport {
+    let (plugins, failed) = scan(paths);
+    ScanReport { plugins, failed }
+}
+
+/// Scans in a child process running `program plugins --json`, so a bundle that crashes
+/// takes only the child down. Blocks until it is done: call off the UI thread.
+pub fn scan_isolated(program: &Path) -> Result<ScanReport, String> {
+    let output = std::process::Command::new(program)
+        .args(["plugins", "--json"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .map_err(|error| format!("could not run the plugin scan: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "the plugin scan stopped ({}): a plugin crashed while loading",
+            output.status
+        ));
+    }
+    serde_json::from_slice(&output.stdout).map_err(|error| format!("bad scan output: {error}"))
+}
+
+/// Where the last scan's plugin list is kept: `$XDG_CACHE_HOME/justice/plugins.json`.
+#[must_use]
+pub fn cache_path() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".cache")))?;
+    Some(base.join("justice").join("plugins.json"))
+}
+
+/// The plugin list the last scan saved, if any.
+#[must_use]
+pub fn load_cache() -> Option<Vec<PluginInfo>> {
+    let bytes = std::fs::read(cache_path()?).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// Saves a plugin list for the next start.
+pub fn save_cache(plugins: &[PluginInfo]) -> std::io::Result<()> {
+    let path = cache_path().ok_or_else(|| std::io::Error::other("no cache folder"))?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_vec_pretty(plugins).map_err(std::io::Error::other)?;
+    std::fs::write(path, json)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundles_are_found_in_nested_folders_and_other_files_are_not() {
+        let dir = tempfile::tempdir().expect("dir");
+        let vendor = dir.path().join("Vendor");
+        std::fs::create_dir_all(&vendor).expect("mkdir");
+        std::fs::write(vendor.join("Synth.clap"), b"").expect("write");
+        std::fs::write(dir.path().join("Reverb.CLAP"), b"").expect("write");
+        std::fs::write(dir.path().join("readme.txt"), b"").expect("write");
+        let found = find_bundles(&[dir.path().to_path_buf(), dir.path().join("missing")]);
+        let names: Vec<_> = found
+            .iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["Reverb.CLAP", "Synth.clap"]);
+    }
+
+    #[test]
+    fn a_file_that_is_no_plugin_fails_to_scan_without_crashing() {
+        let dir = tempfile::tempdir().expect("dir");
+        std::fs::write(dir.path().join("Broken.clap"), b"not a library").expect("write");
+        let (plugins, failed) = scan(&[dir.path().to_path_buf()]);
+        assert!(plugins.is_empty());
+        assert_eq!(failed.len(), 1);
+    }
+}

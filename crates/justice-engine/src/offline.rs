@@ -25,6 +25,22 @@ pub fn render_project_folder(
     renderer.render()
 }
 
+/// [`render_project_folder`], playing plugin devices through `plugins`.
+pub fn render_with_plugins(
+    project: &Project,
+    folder: Option<&Path>,
+    tail_seconds: f64,
+    plugins: &crate::plugin::PluginSlots,
+) -> Result<RenderedAudio, EngineError> {
+    let duration_frames =
+        ticks_to_frames(project.duration_ticks(), project.sample_rate, project.tempo);
+    let tail_frames = seconds_to_frames(tail_seconds.max(0.0), project.sample_rate);
+    let total = duration_frames.saturating_add(tail_frames);
+    let mut renderer =
+        Renderer::with_plugins(project, total, folder.map(Path::to_path_buf), plugins)?;
+    renderer.render()
+}
+
 /// Renders exactly `total_frames` frames offline.
 pub fn render_offline_frames(
     project: &Project,

@@ -55,7 +55,7 @@ const KNOB_SWEEP: f32 = 1.5 * PI;
 /// `normalized` is 0..=1. Bipolar knobs draw their value arc from the centre.
 pub fn knob(
     t: &Theme,
-    label: &'static str,
+    label: impl Into<SharedString>,
     value: String,
     normalized: f32,
     bipolar: bool,
@@ -63,6 +63,7 @@ pub fn knob(
     let normalized = normalized.clamp(0.0, 1.0);
     let arc = icons::knob_arc(normalized, bipolar);
     let value = SharedString::from(value);
+    let label: SharedString = label.into();
     let (label_color, value_color) = (t.text_muted, t.text);
     let (groove, fill, pointer) = (t.control, t.accent, t.text);
 
@@ -78,7 +79,7 @@ pub fn knob(
             paint_text(
                 window,
                 cx,
-                label,
+                &label,
                 &ui,
                 px(9.0),
                 label_color,
