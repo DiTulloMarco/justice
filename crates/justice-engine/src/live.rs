@@ -1305,6 +1305,30 @@ mod tests {
     }
 
     #[test]
+    fn live_notes_play_a_plugin_instrument_while_stopped() {
+        let (project, slots) = demo_with_plugins();
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_plugins(slots());
+        handle.set_project(&project);
+        let mut out = vec![0.0; 9_600];
+        player.process(&mut out, 2);
+        handle.meters().take(0);
+        handle.note_on(0, 60, 100);
+        player.process(&mut out, 2);
+        let [left, right] = handle.meters().take(0);
+        assert!(
+            left.max(right) > 1.0e-2,
+            "the plugin sounds: {left} {right}"
+        );
+        handle.note_off(0, 60);
+        player.process(&mut out, 2);
+        handle.meters().take(0);
+        player.process(&mut out, 2);
+        let [left, right] = handle.meters().take(0);
+        assert!(left.max(right) < 1.0e-4, "released: {left} {right}");
+    }
+
+    #[test]
     fn plugins_play_live_as_in_an_export() {
         let (project, slots) = demo_with_plugins();
         let frames = 48_000 * 2;

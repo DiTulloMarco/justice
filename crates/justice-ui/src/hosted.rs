@@ -91,10 +91,61 @@ fn device_of(info: &PluginInfo) -> PluginDevice {
     }
 }
 
+/// Plays the keys pressed in plug-in editor windows into Justice's window too, so play/stop,
+/// shortcuts and the computer keyboard's notes keep working while an editor has the
+/// keyboard. The plug-in gets them as well.
+fn forward_plugin_keys(workspace: &gpui::WeakEntity<Workspace>, cx: &mut gpui::AsyncApp) {
+    let keys = justice_plugins::window::take_forwarded_keys();
+    if keys.is_empty() {
+        return;
+    }
+    let Ok(Some(handle)) = cx.update(|cx| cx.windows().into_iter().next()) else {
+        return;
+    };
+    let _ = cx.update_window(handle, |_, window, cx| {
+        for key in keys {
+            let keystroke = gpui::Keystroke {
+                modifiers: gpui::Modifiers {
+                    control: key.control,
+                    alt: key.alt,
+                    shift: key.shift,
+                    platform: key.platform,
+                    function: false,
+                },
+                key: key.key,
+                key_char: None,
+            };
+            if key.down && !key.repeat {
+                // As if typed in Justice: shortcuts and actions included.
+                window.dispatch_keystroke(keystroke, cx);
+            } else {
+                // Repeats only keep held notes going (a repeated Space must not toggle
+                // playback); releases end notes.
+                let _ = workspace.update(cx, |workspace, cx| {
+                    if key.down {
+                        let event = gpui::KeyDownEvent {
+                            keystroke,
+                            is_held: true,
+                        };
+                        workspace.on_key_down(&event, window, cx);
+                    } else {
+                        workspace.on_key_up(&gpui::KeyUpEvent { keystroke }, window, cx);
+                    }
+                });
+            }
+        }
+    });
+}
+
 impl Workspace {
     /// Starts the project's plugins, the tick that serves them, and a fresh scan.
     pub(crate) fn start_plugins(&mut self, cx: &mut Context<'_, Self>) {
-        self.sync_plugins();
+        // The engine got the project before its plugins ran: give it the project again, so
+        // its plugin tracks play through them (they were silent until the first edit).
+        if self.sync_plugins() {
+            let position = self.transport.position(self.ticks_per_second());
+            self.transport.project_changed(&self.project, position);
+        }
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -103,6 +154,7 @@ impl Workspace {
                 if this.update(cx, |this, cx| this.plugin_tick(cx)).is_err() {
                     break;
                 }
+                forward_plugin_keys(&this, cx);
             }
         })
         .detach();

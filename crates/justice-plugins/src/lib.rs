@@ -11,6 +11,7 @@
 //! it (ADR-0006).
 
 mod clap;
+mod denormals;
 pub mod editor;
 mod handlers;
 mod processor;

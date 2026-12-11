@@ -89,6 +89,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `justice-test-plugin`: a small CLAP synth the host's tests load.
 - VST3 and VST2 plug-in hosting beside CLAP: scanned from `~/.vst3`, `/usr/lib/vst3`, `~/.vst`, `/usr/lib/vst` (and `$VST3_PATH`, `$VST_PATH`), listed in the browser with their format, loaded, saved and exported like CLAP plug-ins, with their editors. A plug-in installed in two formats can run in only one of them at a time, since some (Vital) crash when both copies run in one process; the card says which to use.
 - Plug-in editors open floating and centred. On Hyprland, `make install` adds a rule for their window class, `justice-plugin`, so they open inside the area the bar leaves free.
+- Justice's keys keep working while a plug-in's window has the keyboard: play/stop, shortcuts and the computer keyboard's notes. The plug-in still gets the keys too.
+- Fixed: plug-in instruments in a project just opened were silent until the first edit. The engine received the project before the plug-ins had started.
+- Plug-in processing runs with denormals flushed to zero, as other hosts do.
 
 ### Changed
 
