@@ -324,6 +324,76 @@ impl Workspace {
         }
     }
 
+    /// Plays a sample from the browser (a click on it); a click on the one playing stops it.
+    /// The file is decoded off the UI thread, so a long one does not freeze the window.
+    pub(crate) fn preview_sample(&mut self, sample: &SampleFile, cx: &mut Context<'_, Self>) {
+        self.preview_generation += 1;
+        let generation = self.preview_generation;
+        let same = self.previewing.as_deref() == Some(sample.path.as_path());
+        if let Some(audio) = self.transport.audio_mut() {
+            audio.engine.preview(None);
+        }
+        if same {
+            self.previewing = None;
+            cx.notify();
+            return;
+        }
+        let Some(rate) = self
+            .transport
+            .audio()
+            .map(|audio| audio.engine.sample_rate().get())
+        else {
+            self.notify_user("No audio device: samples cannot be previewed.", cx);
+            return;
+        };
+        self.previewing = Some(sample.path.clone());
+        cx.notify();
+        let path = sample.path.clone();
+        let name = sample.name.clone();
+        let decoding = cx
+            .background_executor()
+            .spawn(async move { justice_engine::load_sample(&path, rate) });
+        cx.spawn(async move |this, cx| {
+            let decoded = decoding.await;
+            let length = this
+                .update(cx, |this, cx| {
+                    if this.preview_generation != generation {
+                        return None;
+                    }
+                    match decoded {
+                        Ok(buffer) => {
+                            let seconds = buffer.len() as f64 / f64::from(rate);
+                            if let Some(audio) = this.transport.audio_mut() {
+                                audio.engine.preview(Some(Arc::new(buffer)));
+                            }
+                            Some(seconds)
+                        }
+                        Err(error) => {
+                            this.previewing = None;
+                            this.notify_user(format!("{name} could not be read: {error}"), cx);
+                            None
+                        }
+                    }
+                })
+                .ok()
+                .flatten();
+            let Some(seconds) = length else {
+                return;
+            };
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs_f64(seconds))
+                .await;
+            this.update(cx, |this, cx| {
+                if this.preview_generation == generation {
+                    this.previewing = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// The audio files among dropped paths. Says which were left out and why.
     fn dropped_samples(
         &mut self,

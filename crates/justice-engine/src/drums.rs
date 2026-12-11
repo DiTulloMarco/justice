@@ -235,16 +235,15 @@ fn sample_frame(
     ratio: f32,
     decay: f32,
 ) -> (f32, f32) {
-    let frames = &sample.frames;
-    let end = frames.len() as f64 * f64::from(decay.min(1.0));
-    if *position >= end || frames.is_empty() {
+    let end = sample.len() as f64 * f64::from(decay.min(1.0));
+    if *position >= end || sample.is_empty() {
         *active = false;
         return (0.0, 0.0);
     }
     let base = position.floor() as usize;
     let fraction = (*position - base as f64) as f32;
-    let a = frames[base];
-    let b = frames[(base + 1).min(frames.len() - 1)];
+    let a = sample.mono_at(base);
+    let b = sample.mono_at((base + 1).min(sample.len() - 1));
     let fade_from = end * 0.8;
     let envelope = if decay < 1.0 && *position > fade_from {
         ((end - *position) / (end - fade_from)) as f32
@@ -391,9 +390,7 @@ mod tests {
     #[test]
     fn a_pad_plays_its_sample_instead_of_the_built_in_sound() {
         let settings = DrumSettings::default();
-        let sample = Arc::new(SampleBuffer {
-            frames: vec![0.5; 100],
-        });
+        let sample = Arc::new(SampleBuffer::mono(vec![0.5; 100]));
         let mut kit = DrumKit::new(48_000.0, &settings, &[Some(sample)]);
         kit.note_on(NoteId::new(1), DrumSound::Kick.pitch(), 127);
         let out = render(&mut kit, 256);

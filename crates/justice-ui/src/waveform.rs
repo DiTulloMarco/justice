@@ -25,22 +25,38 @@ impl Peaks {
     /// Reads a file and reduces it.
     pub(crate) fn load(path: &Path, rate: u32) -> Option<Self> {
         let buffer = justice_engine::load_sample(path, rate).ok()?;
+        Some(Self::from_buffer(&buffer, rate))
+    }
+
+    /// Reduces a decoded sample: each bin spans both channels of a stereo file.
+    pub(crate) fn from_buffer(buffer: &justice_engine::SampleBuffer, rate: u32) -> Self {
+        let range = |frames: &[f32]| {
+            frames
+                .iter()
+                .fold((0.0_f32, 0.0_f32), |(lo, hi), s| (lo.min(*s), hi.max(*s)))
+        };
         let bins: Vec<(f32, f32)> = buffer
-            .frames
+            .left
             .chunks(BIN)
-            .map(|chunk| {
-                chunk
-                    .iter()
-                    .fold((0.0_f32, 0.0_f32), |(lo, hi), s| (lo.min(*s), hi.max(*s)))
+            .enumerate()
+            .map(|(index, chunk)| {
+                let (lo, hi) = range(chunk);
+                if buffer.is_stereo() {
+                    let start = index * BIN;
+                    let (rlo, rhi) = range(&buffer.right[start..start + chunk.len()]);
+                    (lo.min(rlo), hi.max(rhi))
+                } else {
+                    (lo, hi)
+                }
             })
             .collect();
         let peak = bins.iter().fold(0.0_f32, |p, (lo, hi)| p.max(-lo).max(*hi));
-        Some(Self {
+        Self {
             rate,
-            frames: buffer.frames.len(),
+            frames: buffer.len(),
             bins,
             peak,
-        })
+        }
     }
 
     /// Length in seconds.

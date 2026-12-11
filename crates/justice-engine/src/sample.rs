@@ -1,5 +1,5 @@
-//! Audio files for drum pads (and, later, the sampler): decoded once, off the audio thread,
-//! to mono at the engine's rate, and shared by reference.
+//! Audio files for audio clips, drum pads, the sampler and previews: decoded once, off the
+//! audio thread, to stereo (or mono) at the engine's rate, and shared by reference.
 
 use justice_core::{Instrument, MAX_DRUM_PADS};
 use std::collections::HashMap;
@@ -8,21 +8,81 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The longest file loaded; longer files are cut. Ten minutes holds a whole song dropped
-/// onto the timeline (about 115 MB as mono at 48 kHz).
+/// onto the timeline (about 230 MB in stereo at 48 kHz).
 pub const MAX_SAMPLE_SECONDS: u32 = 600;
 
 /// File extensions that can be loaded.
 pub const SAMPLE_EXTENSIONS: [&str; 8] = ["wav", "flac", "mp3", "ogg", "m4a", "aac", "aif", "aiff"];
 
-/// A decoded sample: mono frames at the engine's rate.
+/// A decoded sample at the engine's rate: one channel, or two.
 pub struct SampleBuffer {
-    /// Mono samples.
-    pub frames: Vec<f32>,
+    /// The left channel, or the only one.
+    pub left: Vec<f32>,
+    /// The right channel; empty for a mono file.
+    pub right: Vec<f32>,
+}
+
+impl SampleBuffer {
+    /// A one-channel sample.
+    #[must_use]
+    pub fn mono(frames: Vec<f32>) -> Self {
+        Self {
+            left: frames,
+            right: Vec::new(),
+        }
+    }
+
+    /// A two-channel sample; the channels are cut to the shorter one's length.
+    #[must_use]
+    pub fn stereo(mut left: Vec<f32>, mut right: Vec<f32>) -> Self {
+        let frames = left.len().min(right.len());
+        left.truncate(frames);
+        right.truncate(frames);
+        Self { left, right }
+    }
+
+    /// Frames in the sample.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.left.len()
+    }
+
+    /// Whether it holds no frames.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.left.is_empty()
+    }
+
+    /// Whether it has two channels.
+    #[must_use]
+    pub fn is_stereo(&self) -> bool {
+        !self.right.is_empty()
+    }
+
+    /// A frame as one value (the channels' average). Panics past the end.
+    #[must_use]
+    #[inline]
+    pub fn mono_at(&self, frame: usize) -> f32 {
+        if self.right.is_empty() {
+            self.left[frame]
+        } else {
+            0.5 * (self.left[frame] + self.right[frame])
+        }
+    }
+
+    /// A frame as left and right (a mono sample on both). Panics past the end.
+    #[must_use]
+    #[inline]
+    pub fn stereo_at(&self, frame: usize) -> (f32, f32) {
+        let left = self.left[frame];
+        (left, self.right.get(frame).copied().unwrap_or(left))
+    }
 }
 
 impl fmt::Debug for SampleBuffer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "SampleBuffer({} frames)", self.frames.len())
+        let channels = if self.is_stereo() { "stereo" } else { "mono" };
+        write!(f, "SampleBuffer({} frames, {channels})", self.len())
     }
 }
 
@@ -40,7 +100,8 @@ pub enum SampleError {
     Decode(String),
 }
 
-/// Decodes an audio file to mono at `rate`, cut at [`MAX_SAMPLE_SECONDS`].
+/// Decodes an audio file at `rate`, cut at [`MAX_SAMPLE_SECONDS`]: mono files to one
+/// channel, others to two (the first two of more).
 ///
 /// # Errors
 ///
@@ -50,18 +111,24 @@ pub fn load_sample(path: &Path, rate: u32) -> Result<SampleBuffer, SampleError> 
         .extension()
         .and_then(|ext| ext.to_str())
         .map(str::to_ascii_lowercase);
-    let (source_rate, mono) = match extension.as_deref() {
+    let (source_rate, (left, right)) = match extension.as_deref() {
         Some("wav") => decode_wav(path)?,
         Some("flac") => decode_flac(path)?,
         Some(other) if SAMPLE_EXTENSIONS.contains(&other) => decode_other(path, other)?,
         _ => return Err(SampleError::Unsupported),
     };
-    Ok(SampleBuffer {
-        frames: resample(&mono, source_rate, rate),
+    let left = resample(&left, source_rate, rate);
+    Ok(if right.is_empty() {
+        SampleBuffer::mono(left)
+    } else {
+        SampleBuffer::stereo(left, resample(&right, source_rate, rate))
     })
 }
 
-fn decode_wav(path: &Path) -> Result<(u32, Vec<f32>), SampleError> {
+/// Decoded channels: left (or the only one) and right (empty for mono).
+type Channels = (Vec<f32>, Vec<f32>);
+
+fn decode_wav(path: &Path) -> Result<(u32, Channels), SampleError> {
     let decode = |error: hound::Error| SampleError::Decode(error.to_string());
     let mut reader = hound::WavReader::open(path).map_err(decode)?;
     let spec = reader.spec();
@@ -83,10 +150,10 @@ fn decode_wav(path: &Path) -> Result<(u32, Vec<f32>), SampleError> {
                 .map_err(decode)?
         }
     };
-    Ok((spec.sample_rate, downmix(&interleaved, channels)))
+    Ok((spec.sample_rate, split(&interleaved, channels)))
 }
 
-fn decode_flac(path: &Path) -> Result<(u32, Vec<f32>), SampleError> {
+fn decode_flac(path: &Path) -> Result<(u32, Channels), SampleError> {
     let decode = |error: claxon::Error| SampleError::Decode(error.to_string());
     let mut reader = claxon::FlacReader::open(path).map_err(decode)?;
     let info = reader.streaminfo();
@@ -99,11 +166,11 @@ fn decode_flac(path: &Path) -> Result<(u32, Vec<f32>), SampleError> {
         .map(|sample| sample.map(|value| value as f32 * scale))
         .collect::<Result<_, _>>()
         .map_err(decode)?;
-    Ok((info.sample_rate, downmix(&interleaved, channels)))
+    Ok((info.sample_rate, split(&interleaved, channels)))
 }
 
 /// Compressed and other formats, through Symphonia.
-fn decode_other(path: &Path, extension: &str) -> Result<(u32, Vec<f32>), SampleError> {
+fn decode_other(path: &Path, extension: &str) -> Result<(u32, Channels), SampleError> {
     use symphonia::core::audio::SampleBuffer as Interleaved;
     use symphonia::core::codecs::DecoderOptions;
     use symphonia::core::errors::Error;
@@ -176,36 +243,114 @@ fn decode_other(path: &Path, extension: &str) -> Result<(u32, Vec<f32>), SampleE
     if rate == 0 || channels == 0 {
         return Err(SampleError::Decode("no sample rate".into()));
     }
-    Ok((rate, downmix(&interleaved, channels)))
+    Ok((rate, split(&interleaved, channels)))
 }
 
-fn downmix(interleaved: &[f32], channels: usize) -> Vec<f32> {
-    if channels == 1 {
-        return interleaved.to_vec();
+/// Interleaved frames to channels: one for mono, else the first two.
+fn split(interleaved: &[f32], channels: usize) -> Channels {
+    if channels <= 1 {
+        return (interleaved.to_vec(), Vec::new());
     }
-    interleaved
+    let left = interleaved
         .chunks_exact(channels)
-        .map(|frame| frame.iter().sum::<f32>() / channels as f32)
-        .collect()
+        .map(|frame| frame[0])
+        .collect();
+    let right = interleaved
+        .chunks_exact(channels)
+        .map(|frame| frame[1])
+        .collect();
+    (left, right)
 }
 
-/// Linear-interpolation resampling: enough for one-shots, done once at load.
+/// Taps on each side of a resampled frame.
+const TAPS: usize = 16;
+/// Fractional positions the filter is tabulated at.
+const PHASES: usize = 1024;
+
+/// Band-limited resampling with a windowed-sinc filter (32 taps, Blackman window), done
+/// once at load. Going down in rate, the filter's cutoff follows the new Nyquist frequency
+/// so nothing above it folds back; going up, it keeps the whole original band.
 fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
-    if from == to || input.is_empty() || from == 0 {
+    if from == to || input.is_empty() || from == 0 || to == 0 {
         return input.to_vec();
     }
-    let step = f64::from(from) / f64::from(to);
-    let length = (input.len() as f64 / step).floor() as usize;
-    (0..length)
-        .map(|index| {
-            let position = index as f64 * step;
-            let base = position.floor() as usize;
-            let fraction = (position - base as f64) as f32;
-            let a = input[base.min(input.len() - 1)];
-            let b = input[(base + 1).min(input.len() - 1)];
-            a + (b - a) * fraction
-        })
-        .collect()
+    let ratio = f64::from(to) / f64::from(from);
+    // A little under the lower Nyquist frequency, so the band's edge falls inside the
+    // filter's transition and not past it.
+    let cutoff = 0.95 * ratio.min(1.0);
+    let width = 2 * TAPS;
+    let mut table = vec![0.0_f32; (PHASES + 1) * width];
+    for phase in 0..=PHASES {
+        let fraction = phase as f64 / PHASES as f64;
+        let row = &mut table[phase * width..(phase + 1) * width];
+        let mut sum = 0.0;
+        for (tap, value) in row.iter_mut().enumerate() {
+            // Distance in input frames from the output's position to this input frame.
+            let x = tap as f64 - (TAPS as f64 - 1.0) - fraction;
+            let t = x / TAPS as f64;
+            let window = if t.abs() >= 1.0 {
+                0.0
+            } else {
+                let angle = std::f64::consts::PI * t;
+                0.42 + 0.5 * angle.cos() + 0.08 * (2.0 * angle).cos()
+            };
+            let y = std::f64::consts::PI * cutoff * x;
+            let sinc = if y.abs() < 1e-9 { 1.0 } else { y.sin() / y };
+            let h = cutoff * sinc * window;
+            *value = h as f32;
+            sum += h;
+        }
+        // Unity gain at 0 Hz for every position.
+        for value in row.iter_mut() {
+            *value = (f64::from(*value) / sum) as f32;
+        }
+    }
+    let length = (input.len() as f64 * ratio).round() as usize;
+    let step = 1.0 / ratio;
+    let mut output = Vec::with_capacity(length);
+    for index in 0..length {
+        let position = index as f64 * step;
+        let base = position.floor() as usize;
+        let phase = ((position - base as f64) * PHASES as f64).round() as usize;
+        let row = &table[phase * width..(phase + 1) * width];
+        // The input frames under the filter: `base - TAPS + 1 ..= base + TAPS`.
+        let first = base as isize - (TAPS as isize - 1);
+        let value = if first >= 0 && first as usize + width <= input.len() {
+            dot(&input[first as usize..first as usize + width], row)
+        } else {
+            row.iter()
+                .enumerate()
+                .filter_map(|(tap, h)| {
+                    let frame = first + tap as isize;
+                    usize::try_from(frame)
+                        .ok()
+                        .and_then(|frame| input.get(frame))
+                        .map(|sample| sample * h)
+                })
+                .sum()
+        };
+        output.push(value);
+    }
+    output
+}
+
+/// A dot product of the filter's width, over eight lanes: fixed lengths and separate sums
+/// let the compiler use SIMD (one running sum cannot be, float addition not being
+/// associative).
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    let (Ok(a), Ok(b)) = (
+        <&[f32; 2 * TAPS]>::try_from(a),
+        <&[f32; 2 * TAPS]>::try_from(b),
+    ) else {
+        return a.iter().zip(b).map(|(a, b)| a * b).sum();
+    };
+    let mut lanes = [0.0_f32; 8];
+    for chunk in 0..2 * TAPS / 8 {
+        for lane in 0..8 {
+            lanes[lane] += a[chunk * 8 + lane] * b[chunk * 8 + lane];
+        }
+    }
+    lanes.iter().sum()
 }
 
 /// Samples loaded so far, by path, at one rate. Holding them here also means the audio
@@ -254,6 +399,18 @@ impl SampleCache {
             .clone()
     }
 
+    /// Takes a sample decoded elsewhere at this cache's rate, so it is not read twice.
+    pub fn insert(&mut self, sample: &str, buffer: Arc<SampleBuffer>) {
+        let path = self.resolve(sample);
+        self.loaded.insert(path, Some(buffer));
+    }
+
+    /// The rate samples are decoded at.
+    #[must_use]
+    pub fn rate(&self) -> u32 {
+        self.rate
+    }
+
     /// Drops what is known about a path, so the next [`Self::get`] reads it again.
     pub fn forget(&mut self, sample: &str) {
         let path = self.resolve(sample);
@@ -294,9 +451,9 @@ mod tests {
         for name in ["tone-440.mp3", "tone-440.ogg", "tone-440.m4a"] {
             let sample = load_sample(&fixtures.join(name), 48_000).expect(name);
             // Half a second of 440 Hz; encoders add some padding.
-            let seconds = sample.frames.len() as f32 / 48_000.0;
+            let seconds = sample.len() as f32 / 48_000.0;
             assert!((0.45..0.65).contains(&seconds), "{name}: {seconds} s");
-            let middle = &sample.frames[4_800..19_200];
+            let middle = &sample.left[4_800..19_200];
             let hz = pitch(middle, 48_000);
             assert!((hz - 440.0).abs() < 10.0, "{name}: {hz} Hz");
         }
@@ -317,15 +474,56 @@ mod tests {
     }
 
     #[test]
-    fn stereo_wav_is_mixed_to_mono_and_resampled() {
+    fn stereo_wav_keeps_both_channels_and_is_resampled() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("hit.wav");
-        // 24 kHz stereo: left full scale, right silent, 100 frames.
-        let frames: Vec<i16> = (0..100).flat_map(|_| [i16::MAX, 0]).collect();
+        let path = dir.path().join("stereo.wav");
+        // 24 kHz stereo: left full scale, right silent, 400 frames.
+        let frames: Vec<i16> = (0..400).flat_map(|_| [i16::MAX, 0]).collect();
         write_wav(&path, 24_000, 2, &frames);
         let buffer = load_sample(&path, 48_000).unwrap();
-        assert_eq!(buffer.frames.len(), 200);
-        assert!(buffer.frames.iter().all(|s| (s - 0.5).abs() < 0.01));
+        assert!(buffer.is_stereo());
+        assert_eq!(buffer.len(), 800);
+        // Away from the edges, where the filter runs past the file.
+        for frame in 40..760 {
+            let (left, right) = buffer.stereo_at(frame);
+            assert!((left - 1.0).abs() < 0.01, "left {left} at {frame}");
+            assert!(right.abs() < 0.01, "right {right} at {frame}");
+            assert!((buffer.mono_at(frame) - 0.5).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn resampling_keeps_a_tone_clean() {
+        // 1 kHz at 44.1 kHz to 48 kHz: the result must be that tone, with the error of a
+        // good resampler (linear interpolation leaves about -50 dB here).
+        let tone = |rate: f64, frames: usize| -> Vec<f32> {
+            (0..frames)
+                .map(|n| (std::f64::consts::TAU * 1_000.0 * n as f64 / rate).sin() as f32)
+                .collect()
+        };
+        let output = resample(&tone(44_100.0, 44_100), 44_100, 48_000);
+        assert_eq!(output.len(), 48_000);
+        let expected = tone(48_000.0, 48_000);
+        let error = output[1_000..47_000]
+            .iter()
+            .zip(&expected[1_000..47_000])
+            .map(|(a, b)| f64::from(a - b).powi(2))
+            .sum::<f64>()
+            / 46_000.0;
+        let db = 10.0 * (error / 0.5).log10();
+        assert!(db < -80.0, "error {db:.1} dB");
+    }
+
+    #[test]
+    fn going_down_in_rate_removes_what_would_fold_back() {
+        // 20 kHz at 48 kHz, taken to 22.05 kHz (Nyquist 11.025 kHz): must vanish, not
+        // become a 2.05 kHz alias.
+        let input: Vec<f32> = (0..48_000)
+            .map(|n| (std::f64::consts::TAU * 20_000.0 * f64::from(n) / 48_000.0).sin() as f32)
+            .collect();
+        let output = resample(&input, 48_000, 22_050);
+        let rms = (output[500..21_500].iter().map(|s| s * s).sum::<f32>() / 21_000.0).sqrt();
+        assert!(rms < 0.001, "rms {rms}");
     }
 
     #[test]

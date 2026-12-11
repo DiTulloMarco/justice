@@ -159,8 +159,7 @@ impl Sampler {
         let Some(sample) = self.sample.as_deref() else {
             return;
         };
-        let frames = &sample.frames;
-        let last = frames.len().saturating_sub(1);
+        let last = sample.len().saturating_sub(1);
         for voice in &mut self.voices {
             if !voice.active {
                 continue;
@@ -181,7 +180,8 @@ impl Sampler {
                     voice.level = (voice.level + self.attack_step).min(1.0);
                 }
                 let fraction = (voice.position - base as f64) as f32;
-                let value = frames[base] + (frames[base + 1] - frames[base]) * fraction;
+                let (a, b) = (sample.mono_at(base), sample.mono_at(base + 1));
+                let value = a + (b - a) * fraction;
                 *out += value * voice.gain * voice.level * self.gain;
                 voice.position += voice.rate;
             }
@@ -201,9 +201,9 @@ mod tests {
     use super::*;
 
     fn ramp() -> Arc<SampleBuffer> {
-        Arc::new(SampleBuffer {
-            frames: (0..1_000).map(|i| i as f32 / 1_000.0).collect(),
-        })
+        Arc::new(SampleBuffer::mono(
+            (0..1_000).map(|i| i as f32 / 1_000.0).collect(),
+        ))
     }
 
     #[test]

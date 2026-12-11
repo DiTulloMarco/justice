@@ -16,7 +16,7 @@
 use crate::event::{EventKind, ScheduledEvent, build_events};
 use crate::instrument::{InstrumentPlayer, InstrumentSpec};
 use crate::render::INTERNAL_BLOCK_FRAMES;
-use crate::sample::SampleCache;
+use crate::sample::{SampleBuffer, SampleCache};
 use justice_core::{
     Clip, NoteId, Project, SampleRate, TICKS_PER_QUARTER, TrackId, TrackKind, ticks_to_frames,
 };
@@ -242,7 +242,20 @@ enum Command {
     },
     /// The metronome on or off.
     Metronome(bool),
+    /// Plays a sample from its start on the output, over everything else, or stops the one
+    /// playing (`None`).
+    Preview(Option<Arc<SampleBuffer>>),
 }
+
+/// What the audio thread is done with, for the UI thread to free.
+#[expect(dead_code, reason = "held only so that the UI thread drops them")]
+enum Garbage {
+    State(Box<State>),
+    Preview(Arc<SampleBuffer>),
+}
+
+/// Level of a preview: under full scale, so a loud file does not clip on top of the mix.
+const PREVIEW_GAIN: f32 = 0.7;
 
 /// The metronome's click: a short sine burst with a fast exponential decay.
 #[derive(Clone, Copy, Debug, Default)]
@@ -309,7 +322,7 @@ struct TrackSummary {
 /// The UI side of the live engine.
 pub struct EngineHandle {
     commands: Producer<Command>,
-    garbage: Consumer<Box<State>>,
+    garbage: Consumer<Garbage>,
     telemetry: Arc<Telemetry>,
     meters: Arc<TrackMeters>,
     sample_rate: SampleRate,
@@ -365,6 +378,7 @@ impl EngineHandle {
             loop_range: None,
             metronome: false,
             click: Click::default(),
+            preview: None,
             limiter: SoftLimiter::new(0.999),
             left: [0.0; INTERNAL_BLOCK_FRAMES],
             right: [0.0; INTERNAL_BLOCK_FRAMES],
@@ -476,6 +490,22 @@ impl EngineHandle {
     /// first beat of a bar. Only live playback clicks; renders never do.
     pub fn set_metronome(&mut self, on: bool) {
         self.send(Command::Metronome(on));
+    }
+
+    /// Hands the engine a sample the UI already decoded (for a waveform), so it is not
+    /// decoded again. Ignored unless it is at the engine's rate.
+    pub fn share_sample(&mut self, sample: &str, buffer: Arc<SampleBuffer>, rate: u32) {
+        if rate == self.samples.rate() {
+            self.samples.insert(sample, buffer);
+        }
+    }
+
+    /// Plays a sample on the output from its start, over the mix and whether or not the
+    /// transport runs; a sample already previewing stops. `None` stops the preview. The
+    /// sample must be at the engine's rate ([`EngineHandle::sample_rate`]).
+    pub fn preview(&mut self, sample: Option<Arc<SampleBuffer>>) {
+        self.collect_garbage();
+        self.send(Command::Preview(sample));
     }
 
     /// Stops; sounding notes are released and ring out.
@@ -647,7 +677,9 @@ fn schedule_fingerprint(track: &justice_core::Track) -> u64 {
 /// callback.
 pub struct LivePlayer {
     commands: Consumer<Command>,
-    garbage: Producer<Box<State>>,
+    garbage: Producer<Garbage>,
+    /// The sample being previewed, and the next frame of it to play.
+    preview: Option<(Arc<SampleBuffer>, usize)>,
     telemetry: Arc<Telemetry>,
     state: Box<State>,
     playing: bool,
@@ -727,6 +759,12 @@ impl LivePlayer {
                 Command::Swap(next) => self.swap(next),
                 Command::Loop(range) => self.loop_range = range,
                 Command::Metronome(on) => self.metronome = on,
+                Command::Preview(sample) => {
+                    if let Some((old, _)) = self.preview.take() {
+                        self.discard(Garbage::Preview(old));
+                    }
+                    self.preview = sample.map(|sample| (sample, 0));
+                }
                 Command::Live {
                     track,
                     pitch,
@@ -811,7 +849,13 @@ impl LivePlayer {
         }
         // The old program is freed on the UI thread. If its ring is full the UI has stopped
         // draining it; leaking one program is better than freeing on the audio thread.
-        if let Err(rtrb::PushError::Full(old)) = self.garbage.push(next) {
+        self.discard(Garbage::State(next));
+    }
+
+    /// Hands something to the UI thread to free. If its ring is full the UI has stopped
+    /// draining it; leaking is better than freeing on the audio thread.
+    fn discard(&mut self, garbage: Garbage) {
+        if let Err(rtrb::PushError::Full(old)) = self.garbage.push(garbage) {
             std::mem::forget(old);
         }
     }
@@ -941,6 +985,22 @@ impl LivePlayer {
                 self.right[index] += sample;
             }
         }
+
+        // A previewed sample, after the master too: it is heard the same at any mix level.
+        if let Some((sample, next)) = self.preview.as_mut() {
+            let frames = INTERNAL_BLOCK_FRAMES.min(sample.len().saturating_sub(*next));
+            for index in 0..frames {
+                let (l, r) = sample.stereo_at(*next + index);
+                self.left[index] += l * PREVIEW_GAIN;
+                self.right[index] += r * PREVIEW_GAIN;
+            }
+            *next += frames;
+            if *next >= sample.len()
+                && let Some((done, _)) = self.preview.take()
+            {
+                self.discard(Garbage::Preview(done));
+            }
+        }
     }
 
     /// Renders `left.len()` frames from the current position, applying the events in them, and
@@ -1021,7 +1081,18 @@ impl LivePlayer {
                 }
             }
             if let Some(start) = audio {
-                crate::audio_clips::render_add(&track.audio, start, buffer);
+                // Audio clips are stereo: they join the pair the effects run on.
+                if !stereo_ready {
+                    effect_l[..frames].fill(0.0);
+                    effect_r[..frames].fill(0.0);
+                    stereo_ready = true;
+                }
+                crate::audio_clips::render_add(
+                    &track.audio,
+                    start,
+                    &mut effect_l[..frames],
+                    &mut effect_r[..frames],
+                );
             }
             let mut none = crate::effects::EffectChain::default();
             let peak = crate::render::mix_track(
@@ -1636,6 +1707,64 @@ mod tests {
         let mut notes = clip.notes.as_ref().clone();
         edit(&mut notes);
         clip.notes = std::sync::Arc::new(notes);
+    }
+
+    #[test]
+    fn a_preview_plays_in_stereo_while_stopped_then_ends() {
+        let project = Project::new(
+            "Empty",
+            SampleRate::new(48_000).expect("rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        let sample = Arc::new(SampleBuffer::stereo(vec![0.5; 1_000], vec![-0.25; 1_000]));
+        handle.preview(Some(sample.clone()));
+        let mut out = vec![0.0; 2 * 2_048];
+        player.process(&mut out, 2);
+        let (left, right): (Vec<f32>, Vec<f32>) = out
+            .chunks_exact(2)
+            .map(|frame| (frame[0], frame[1]))
+            .unzip();
+        assert!(
+            left[..1_000]
+                .iter()
+                .all(|s| (s - 0.5 * PREVIEW_GAIN).abs() < 1e-6)
+        );
+        assert!(
+            right[..1_000]
+                .iter()
+                .all(|s| (s + 0.25 * PREVIEW_GAIN).abs() < 1e-6)
+        );
+        assert!(
+            left[1_000..].iter().all(|s| *s == 0.0),
+            "it ends with the file"
+        );
+        // The audio thread let go of it; the UI thread frees it.
+        handle.collect_garbage();
+        assert_eq!(Arc::strong_count(&sample), 1);
+    }
+
+    #[test]
+    fn a_new_preview_replaces_the_one_playing() {
+        let project = Project::new(
+            "Empty",
+            SampleRate::new(48_000).expect("rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        let first = Arc::new(SampleBuffer::mono(vec![0.5; 48_000]));
+        handle.preview(Some(first.clone()));
+        let mut out = vec![0.0; 2 * 256];
+        player.process(&mut out, 2);
+        handle.preview(None);
+        player.process(&mut out, 2);
+        // The first block after stopping may hold what was already rendered.
+        player.process(&mut out, 2);
+        assert!(out.iter().all(|s| *s == 0.0), "stopped");
+        handle.collect_garbage();
+        assert_eq!(Arc::strong_count(&first), 1);
     }
 
     #[test]

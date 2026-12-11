@@ -132,11 +132,17 @@ impl Workspace {
         let mut waveforms: HashMap<_, _> = self.waveforms.0.as_ref().clone();
         for sample in samples {
             let source = self.import_sample(sample, cx);
-            // Read once here: its length sizes the clip, and it is the clip's waveform.
-            let Some(peaks) = Peaks::load(&self.resolve_sample(&source), rate) else {
+            // Read once here: its length sizes the clip, it is the clip's waveform, and the
+            // engine plays it without reading it again.
+            let Ok(buffer) = justice_engine::load_sample(&self.resolve_sample(&source), rate)
+            else {
                 self.notify_user(format!("{} could not be read.", sample.name), cx);
                 continue;
             };
+            let peaks = Peaks::from_buffer(&buffer, rate);
+            if let Some(audio) = self.transport.audio_mut() {
+                audio.engine.share_sample(&source, Arc::new(buffer), rate);
+            }
             let length = (peaks.seconds() * self.ticks_per_second()).ceil().max(1.0) as u64;
             waveforms.insert(source.clone(), Some(Arc::new(peaks)));
             let clip_id = ClipId::new(self.alloc_id());
