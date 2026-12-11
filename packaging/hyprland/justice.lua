@@ -8,6 +8,12 @@
 --   input.touchpad.disable_while_typing   freezes the touchpad while keys are held
 -- Both are turned off while a Justice window is focused, and the configured
 -- values come back as soon as focus moves elsewhere.
+--
+-- Plug-in editors (X11 windows of class "justice-plugin") open floating and
+-- centred, inside the area the bar leaves free, instead of at the top-left
+-- corner under the bar.
+
+hl.window_rule({ match = { class = "^justice-plugin$" }, float = true, center = true })
 
 local settings = {
   { path = "cursor.hide_on_key_press", set = function(on) hl.config({ cursor = { hide_on_key_press = on } }) end },
@@ -21,7 +27,8 @@ local settings = {
 local saved = nil
 
 local function follow_focus(window)
-  local in_justice = window ~= nil and (window.class or "") == "justice"
+  local class = window ~= nil and (window.class or "") or ""
+  local in_justice = class == "justice" or class == "justice-plugin"
 
   if in_justice and saved == nil then
     saved = {}

@@ -93,7 +93,9 @@ impl X11Window {
         set(
             AtomEnum::WM_CLASS.into(),
             AtomEnum::STRING.into(),
-            b"justice-plugin\0Justice\0",
+            // Instance and class both "justice-plugin": window managers match plug-in
+            // windows by it (Justice's Hyprland rule centres them).
+            b"justice-plugin\0justice-plugin\0",
         )?;
         connection
             .change_property32(

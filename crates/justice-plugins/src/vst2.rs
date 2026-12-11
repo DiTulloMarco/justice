@@ -1,77 +1,319 @@
-//! VST2 plugins, on the `vst` crate (a clean-room VST 2.4 implementation, MIT).
+//! VST2 plugins, through the VST 2.4 C interface directly.
 //!
 //! VST2 is deprecated and Steinberg no longer licenses its SDK, but many Linux plugins still
-//! ship it. A plugin is one `.so` with a `VSTPluginMain` entry. The `vst` crate's host
-//! callbacks cannot tell instances apart, so each instance gets its own loader (the library
-//! itself is loaded once; see [`Library`]).
+//! ship it. A plugin is one `.so` with a `VSTPluginMain` (or `main`) entry that returns an
+//! `AEffect`; everything else goes through that struct's function pointers. The struct and
+//! event layouts come from the `vst` crate (MIT, a clean-room implementation of the ABI);
+//! the host side is Justice's own, because the crate's host neither sends editor idle calls
+//! (plugins built on JUCE run their timers and repaints from them) nor tells instances apart
+//! in its callbacks.
+//!
+//! Each instance's host state hangs off `AEffect::user`, the field VST2 reserves for the
+//! host, so callbacks find it without a lock, from any thread.
 #![allow(unsafe_code)]
-// The `vst` crate marks itself deprecated (unmaintained); it is still the only clean-room
-// VST2 host for Rust, and VST2 itself is frozen.
-#![allow(deprecated)]
 
 use crate::window::{EditorEvent, X11Window};
 use crate::{Instance, InstanceTick, ParamView, PluginError, PluginInfo, PluginKind};
 use justice_core::PluginFormat;
 use justice_engine::{INTERNAL_BLOCK_FRAMES, PluginEvent, PluginProcessor, PluginSlot};
+use std::ffi::{CStr, c_char, c_void};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::ptr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
-use vst::api::Supported;
+use vst::api::{AEffect, consts::VST_MAGIC};
 use vst::buffer::SendEventBuffer;
 use vst::event::MidiEvent;
-use vst::host::{Host, HostBuffer, PluginInstance, PluginLoader};
-use vst::plugin::{CanDo, Category, Plugin, PluginParameters};
 
 /// Most audio channels on either side.
 const MAX_CHANNELS: usize = 32;
 
-/// What a plugin told its host since the last tick.
+/// The VST version Justice reports.
+const HOST_VERSION: isize = 2400;
+
+/// `effFlags*`.
+mod flags {
+    pub const HAS_EDITOR: i32 = 1;
+    pub const PROGRAM_CHUNKS: i32 = 1 << 5;
+    pub const IS_SYNTH: i32 = 1 << 8;
+}
+
+/// Opcodes the host sends (`effOpen`, ...).
+mod op {
+    pub const OPEN: i32 = 0;
+    pub const CLOSE: i32 = 1;
+    pub const GET_PARAM_LABEL: i32 = 6;
+    pub const GET_PARAM_DISPLAY: i32 = 7;
+    pub const GET_PARAM_NAME: i32 = 8;
+    pub const SET_SAMPLE_RATE: i32 = 10;
+    pub const SET_BLOCK_SIZE: i32 = 11;
+    pub const MAINS_CHANGED: i32 = 12;
+    pub const EDIT_GET_RECT: i32 = 13;
+    pub const EDIT_OPEN: i32 = 14;
+    pub const EDIT_CLOSE: i32 = 15;
+    pub const EDIT_IDLE: i32 = 19;
+    pub const GET_CHUNK: i32 = 23;
+    pub const SET_CHUNK: i32 = 24;
+    pub const PROCESS_EVENTS: i32 = 25;
+    pub const GET_PLUG_CATEGORY: i32 = 35;
+    pub const GET_EFFECT_NAME: i32 = 45;
+    pub const GET_VENDOR_STRING: i32 = 47;
+    pub const GET_PRODUCT_STRING: i32 = 48;
+    pub const GET_VENDOR_VERSION: i32 = 49;
+    pub const START_PROCESS: i32 = 71;
+    pub const STOP_PROCESS: i32 = 72;
+}
+
+/// Opcodes plugins send to the host (`audioMaster*`).
+mod master {
+    pub const AUTOMATE: i32 = 0;
+    pub const VERSION: i32 = 1;
+    pub const CURRENT_ID: i32 = 2;
+    pub const IDLE: i32 = 3;
+    pub const SIZE_WINDOW: i32 = 15;
+    pub const GET_SAMPLE_RATE: i32 = 16;
+    pub const GET_BLOCK_SIZE: i32 = 17;
+    pub const GET_CURRENT_PROCESS_LEVEL: i32 = 23;
+    pub const GET_VENDOR_STRING: i32 = 32;
+    pub const GET_PRODUCT_STRING: i32 = 33;
+    pub const GET_VENDOR_VERSION: i32 = 34;
+    pub const CAN_DO: i32 = 37;
+    pub const GET_LANGUAGE: i32 = 38;
+    pub const UPDATE_DISPLAY: i32 = 42;
+    pub const BEGIN_EDIT: i32 = 43;
+    pub const END_EDIT: i32 = 44;
+}
+
+/// `VstPlugCategory`.
+const CATEGORY_SYNTH: isize = 2;
+const CATEGORY_OFFLINE: isize = 9;
+const CATEGORY_SHELL: isize = 10;
+const CATEGORY_GENERATOR: isize = 11;
+
+type Main = unsafe extern "C" fn(
+    callback: extern "C" fn(*mut AEffect, i32, i32, isize, *mut c_void, f32) -> isize,
+) -> *mut AEffect;
+
+/// `ERect`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Rect {
+    top: i16,
+    left: i16,
+    bottom: i16,
+    right: i16,
+}
+
+/// What one instance's plugin told its host, read by the UI tick.
 #[derive(Default)]
-struct Vst2Host {
+struct Shared {
     params_changed: AtomicBool,
     dirty: AtomicBool,
+    /// The editor size the plugin asked for, as `width << 32 | height`; 0 when none.
+    resize: AtomicU64,
+    sample_rate: AtomicU64,
 }
 
-impl Host for Vst2Host {
-    fn automate(&self, _index: i32, _value: f32) {
-        // The plugin's editor moved a parameter: it already holds the new value.
-        self.params_changed.store(true, Ordering::Relaxed);
-        self.dirty.store(true, Ordering::Relaxed);
-    }
-
-    fn get_plugin_id(&self) -> i32 {
-        0
-    }
-
-    fn get_info(&self) -> (isize, String, String) {
-        (2400, "Justice".to_owned(), "Justice".to_owned())
-    }
-
-    fn get_block_size(&self) -> isize {
-        INTERNAL_BLOCK_FRAMES as isize
-    }
-
-    fn update_display(&self) {
-        self.params_changed.store(true, Ordering::Relaxed);
+/// The host callback every instance gets.
+extern "C" fn host_callback(
+    effect: *mut AEffect,
+    opcode: i32,
+    _index: i32,
+    value: isize,
+    ptr: *mut c_void,
+    _opt: f32,
+) -> isize {
+    // SAFETY: `user` is null or an `Arc<Shared>` Justice put there; it is cleared before the
+    // Arc is dropped, after the plugin is closed.
+    let shared = (!effect.is_null())
+        .then(|| unsafe { (*effect).user as *const Shared })
+        .filter(|shared| !shared.is_null())
+        .map(|shared| unsafe { &*shared });
+    match opcode {
+        master::VERSION => HOST_VERSION,
+        master::CURRENT_ID | master::IDLE => 0,
+        master::AUTOMATE | master::END_EDIT => {
+            if let Some(shared) = shared {
+                shared.params_changed.store(true, Ordering::Relaxed);
+                shared.dirty.store(true, Ordering::Relaxed);
+            }
+            0
+        }
+        master::BEGIN_EDIT => 0,
+        master::UPDATE_DISPLAY => {
+            if let Some(shared) = shared {
+                shared.params_changed.store(true, Ordering::Relaxed);
+            }
+            1
+        }
+        master::SIZE_WINDOW => {
+            let (width, height) = (_index.max(1) as u64, value.max(1) as u64);
+            if let Some(shared) = shared {
+                shared.resize.store(width << 32 | height, Ordering::Relaxed);
+            }
+            1
+        }
+        master::GET_SAMPLE_RATE => shared.map_or(48_000, |shared| {
+            f64::from_bits(shared.sample_rate.load(Ordering::Relaxed)) as isize
+        }),
+        master::GET_BLOCK_SIZE => INTERNAL_BLOCK_FRAMES as isize,
+        // Realtime (2): the only level Justice processes at.
+        master::GET_CURRENT_PROCESS_LEVEL => 2,
+        master::GET_VENDOR_STRING | master::GET_PRODUCT_STRING => {
+            write_string(ptr, "Justice", 64);
+            1
+        }
+        master::GET_VENDOR_VERSION => 1,
+        // English.
+        master::GET_LANGUAGE => 1,
+        master::CAN_DO => {
+            if ptr.is_null() {
+                return 0;
+            }
+            // SAFETY: canDo strings are NUL-terminated.
+            let what = unsafe { CStr::from_ptr(ptr as *const c_char) };
+            match what.to_bytes() {
+                b"sendVstEvents" | b"sendVstMidiEvent" | b"sizeWindow" | b"supplyIdle" => 1,
+                _ => 0,
+            }
+        }
+        _ => 0,
     }
 }
 
-fn load(path: &Path, host: Arc<Mutex<Vst2Host>>) -> Result<PluginLoader<Vst2Host>, PluginError> {
-    PluginLoader::load(path, host)
-        .map_err(|error| PluginError::Load(format!("{}: {error}", crate::file_name(path))))
+/// Writes `text` NUL-terminated into a plugin's buffer of at least `capacity` bytes.
+fn write_string(ptr: *mut c_void, text: &str, capacity: usize) {
+    if ptr.is_null() || capacity == 0 {
+        return;
+    }
+    let bytes = &text.as_bytes()[..text.len().min(capacity - 1)];
+    // SAFETY: the caller's buffer holds `capacity` bytes, per the VST2 opcode's contract.
+    unsafe {
+        ptr::copy_nonoverlapping(bytes.as_ptr(), ptr as *mut u8, bytes.len());
+        *(ptr as *mut u8).add(bytes.len()) = 0;
+    }
 }
 
-/// A VST2 library, kept loaded while Justice runs (some plugins do not survive unloading).
+/// A loaded VST2 library, kept loaded while Justice runs (some plugins do not survive
+/// unloading).
 pub(crate) struct Library {
-    _loader: PluginLoader<Vst2Host>,
+    main: Main,
+    _library: libloading::Library,
 }
 
 impl Library {
     pub(crate) fn load(path: &Path) -> Result<Self, PluginError> {
-        Ok(Self {
-            _loader: load(path, Arc::new(Mutex::new(Vst2Host::default())))?,
+        Self::open(path)?.ok_or_else(|| {
+            PluginError::Load(format!("{}: not a VST2 plugin", crate::file_name(path)))
         })
+    }
+
+    /// The library, or `None` when it is no VST2 plugin.
+    fn open(path: &Path) -> Result<Option<Self>, PluginError> {
+        let error = |error: libloading::Error| {
+            PluginError::Load(format!("{}: {error}", crate::file_name(path)))
+        };
+        // SAFETY: loading a plugin library runs its initialisers: the one trust step every
+        // host takes with a plugin the user installed.
+        let library = unsafe { libloading::Library::new(path) }.map_err(error)?;
+        // SAFETY: the VST2 entry point has this signature.
+        let main = unsafe {
+            library
+                .get::<Main>(b"VSTPluginMain\0")
+                .or_else(|_| library.get::<Main>(b"main\0"))
+                .map(|symbol| *symbol)
+        };
+        Ok(main.ok().map(|main| Self {
+            main,
+            _library: library,
+        }))
+    }
+
+    /// A new instance of the plugin (opened, not yet started).
+    fn instantiate(&self, name: &str) -> Result<Effect, PluginError> {
+        // SAFETY: the entry point, given the host callback.
+        let effect = unsafe { (self.main)(host_callback) };
+        // SAFETY: non-null `effect` points to the plugin's AEffect.
+        if effect.is_null() || unsafe { (*effect).magic } != VST_MAGIC {
+            return Err(PluginError::Start(format!("{name} did not start")));
+        }
+        let shared = Arc::new(Shared::default());
+        // SAFETY: `user` belongs to the host; it keeps one strong count of `shared`, given
+        // back in `Effect::drop`.
+        unsafe { (*effect).user = Arc::into_raw(Arc::clone(&shared)) as *mut c_void };
+        let effect = Effect { effect, shared };
+        effect.dispatch(op::OPEN, 0, 0, ptr::null_mut(), 0.0);
+        Ok(effect)
+    }
+}
+
+/// One plugin instance's AEffect. Closed when dropped.
+struct Effect {
+    effect: *mut AEffect,
+    shared: Arc<Shared>,
+}
+
+// SAFETY: VST2 plugins are called from the UI and audio threads, as every host does; Justice
+// keeps processing on the audio thread and everything else on the UI thread.
+unsafe impl Send for Effect {}
+unsafe impl Sync for Effect {}
+
+impl Effect {
+    fn dispatch(&self, opcode: i32, index: i32, value: isize, ptr: *mut c_void, opt: f32) -> isize {
+        // SAFETY: the plugin's dispatcher, on its own live AEffect.
+        unsafe { ((*self.effect).dispatcher)(self.effect, opcode, index, value, ptr, opt) }
+    }
+
+    fn get(&self) -> &AEffect {
+        // SAFETY: the AEffect lives until `Close`, in `drop`.
+        unsafe { &*self.effect }
+    }
+
+    fn string(&self, opcode: i32, index: i32) -> String {
+        // Plugins often write past the 8 to 64 bytes the spec allows.
+        let mut buffer = [0_u8; 512];
+        self.dispatch(opcode, index, 0, buffer.as_mut_ptr().cast(), 0.0);
+        let end = buffer.iter().position(|&byte| byte == 0).unwrap_or(0);
+        String::from_utf8_lossy(&buffer[..end]).trim().to_owned()
+    }
+
+    fn param(&self, index: i32) -> f32 {
+        (self.get().getParameter)(self.effect, index)
+    }
+
+    fn set_param(&self, index: i32, value: f32) {
+        // VST2 takes parameters from any thread.
+        (self.get().setParameter)(self.effect, index, value)
+    }
+
+    fn chunk(&self) -> Option<Vec<u8>> {
+        let mut data: *mut c_void = ptr::null_mut();
+        let size = self.dispatch(op::GET_CHUNK, 0, 0, (&raw mut data).cast(), 0.0);
+        if size <= 0 || data.is_null() {
+            return None;
+        }
+        // SAFETY: the plugin returned `size` bytes at `data`, valid until its next call.
+        Some(unsafe { std::slice::from_raw_parts(data as *const u8, size as usize) }.to_vec())
+    }
+
+    fn set_chunk(&self, data: &[u8]) {
+        self.dispatch(
+            op::SET_CHUNK,
+            0,
+            data.len() as isize,
+            data.as_ptr() as *mut c_void,
+            0.0,
+        );
+    }
+}
+
+impl Drop for Effect {
+    fn drop(&mut self) {
+        self.dispatch(op::CLOSE, 0, 0, ptr::null_mut(), 0.0);
+        // The AEffect is gone after Close; give back the strong count `user` held.
+        // SAFETY: `into_raw` in `instantiate`, given back once.
+        unsafe { drop(Arc::from_raw(Arc::as_ptr(&self.shared))) };
     }
 }
 
@@ -87,42 +329,43 @@ fn plugin_id(unique_id: i32, path: &Path) -> String {
 
 /// The plugin in a VST2 library (loads it and starts it once, to ask).
 pub(crate) fn scan(path: &Path) -> Result<Vec<PluginInfo>, PluginError> {
-    let mut loader = match PluginLoader::load(path, Arc::new(Mutex::new(Vst2Host::default()))) {
-        Ok(loader) => loader,
-        // A library that is no plugin (plugins ship helpers next to them): not an error.
-        Err(vst::host::PluginLoadError::NotAPlugin) => return Ok(Vec::new()),
-        Err(error) => {
-            return Err(PluginError::Load(format!(
-                "{}: {error}",
-                crate::file_name(path)
-            )));
-        }
+    // A library that is no plugin (plugins ship helpers next to them): not an error.
+    let Some(library) = Library::open(path)? else {
+        return Ok(Vec::new());
     };
-    let instance = loader
-        .instance()
-        .map_err(|error| PluginError::Load(format!("{}: {error}", crate::file_name(path))))?;
-    let info = instance.get_info();
-    let kind = match info.category {
-        Category::Synth | Category::Generator => PluginKind::Instrument,
+    let file = crate::file_name(path);
+    let effect = library.instantiate(&file)?;
+    let category = effect.dispatch(op::GET_PLUG_CATEGORY, 0, 0, ptr::null_mut(), 0.0);
+    let plugin = effect.get();
+    let kind = match category {
+        CATEGORY_SYNTH | CATEGORY_GENERATOR => PluginKind::Instrument,
         // Shells hold other plugins, which need their own loading: not yet.
-        Category::Shell | Category::OfflineProcess => return Ok(Vec::new()),
-        _ if info.inputs == 0 && info.outputs > 0 => PluginKind::Instrument,
+        CATEGORY_SHELL | CATEGORY_OFFLINE => return Ok(Vec::new()),
+        _ if plugin.flags & flags::IS_SYNTH != 0 => PluginKind::Instrument,
+        _ if plugin.numInputs == 0 && plugin.numOutputs > 0 => PluginKind::Instrument,
         _ => PluginKind::Effect,
     };
-    let category = format!("{:?}", info.category);
+    let mut name = effect.string(op::GET_EFFECT_NAME, 0);
+    if name.is_empty() {
+        name = effect.string(op::GET_PRODUCT_STRING, 0);
+    }
+    if name.is_empty() {
+        name = file.trim_end_matches(".so").to_owned();
+    }
+    let version = effect.dispatch(op::GET_VENDOR_VERSION, 0, 0, ptr::null_mut(), 0.0);
     Ok(vec![PluginInfo {
-        id: plugin_id(info.unique_id, path),
-        name: if info.name.trim().is_empty() {
-            crate::file_name(path).trim_end_matches(".so").to_owned()
-        } else {
-            info.name.trim().to_owned()
-        },
-        vendor: info.vendor.trim().to_owned(),
-        version: info.version.to_string(),
+        id: plugin_id(plugin.uniqueId, path),
+        name,
+        vendor: effect.string(op::GET_VENDOR_STRING, 0),
+        version: version.to_string(),
         path: path.to_path_buf(),
         format: PluginFormat::Vst2,
         kind,
-        features: vec![category],
+        features: vec![if kind == PluginKind::Instrument {
+            "instrument".into()
+        } else {
+            "effect".into()
+        }],
     }])
 }
 
@@ -130,81 +373,98 @@ const PARAMS_MAGIC: &[u8; 4] = b"JV2P";
 
 /// A running VST2 plugin.
 pub(crate) struct Vst2Instance {
-    _loader: PluginLoader<Vst2Host>,
-    host: Arc<Mutex<Vst2Host>>,
-    params: Arc<dyn PluginParameters>,
+    effect: Arc<Effect>,
+    _library: Arc<Library>,
     parameters: i32,
     chunks: bool,
-    editor: Option<Box<dyn vst::editor::Editor>>,
+    has_editor: bool,
     window: Option<X11Window>,
     slot: PluginSlot,
 }
 
 impl Vst2Instance {
-    /// Starts the plugin `info` at `sample_rate`, with `state` if given. `_library` keeps the
-    /// library loaded.
+    /// Starts the plugin `info` at `sample_rate`, with `state` if given.
     pub(crate) fn start(
-        _library: &Arc<Library>,
+        library: &Arc<Library>,
         info: &PluginInfo,
         sample_rate: f64,
         state: Option<&[u8]>,
     ) -> Result<Self, PluginError> {
-        let host = Arc::new(Mutex::new(Vst2Host::default()));
-        let mut loader = load(&info.path, Arc::clone(&host))?;
-        let mut instance = loader
-            .instance()
-            .map_err(|error| PluginError::Start(format!("{}: {error}", info.name)))?;
-        let plugin = instance.get_info();
-        if plugin.inputs as usize > MAX_CHANNELS || plugin.outputs as usize > MAX_CHANNELS {
+        let effect = Arc::new(library.instantiate(&info.name)?);
+        effect
+            .shared
+            .sample_rate
+            .store(sample_rate.to_bits(), Ordering::Relaxed);
+        let plugin = effect.get();
+        let (inputs, outputs) = (plugin.numInputs.max(0), plugin.numOutputs.max(0));
+        if inputs as usize > MAX_CHANNELS || outputs as usize > MAX_CHANNELS {
             return Err(PluginError::Start(format!(
                 "{}: more than {MAX_CHANNELS} channels",
                 info.name
             )));
         }
-        instance.init();
-        instance.set_sample_rate(sample_rate as f32);
-        instance.set_block_size(INTERNAL_BLOCK_FRAMES as i64);
-        let params = instance.get_parameter_object();
-        let editor = instance.get_editor();
-        let mut this = Self {
-            _loader: loader,
-            host,
-            params,
-            parameters: plugin.parameters.max(0),
-            chunks: plugin.preset_chunks,
-            editor,
+        let this = Self {
+            parameters: plugin.numParams.max(0),
+            chunks: plugin.flags & flags::PROGRAM_CHUNKS != 0,
+            has_editor: plugin.flags & flags::HAS_EDITOR != 0,
+            effect: Arc::clone(&effect),
+            _library: Arc::clone(library),
             window: None,
             slot: PluginSlot::silent(),
         };
+        effect.dispatch(
+            op::SET_SAMPLE_RATE,
+            0,
+            0,
+            ptr::null_mut(),
+            sample_rate as f32,
+        );
+        effect.dispatch(
+            op::SET_BLOCK_SIZE,
+            0,
+            INTERNAL_BLOCK_FRAMES as isize,
+            ptr::null_mut(),
+            0.0,
+        );
         if let Some(state) = state {
             this.restore(state);
         }
-        let wants_notes = matches!(
-            instance.can_do(CanDo::ReceiveMidiEvent),
-            Supported::Yes | Supported::Custom(_)
-        ) || info.kind == PluginKind::Instrument;
-        instance.resume();
-        instance.start_process();
-        this.slot = PluginSlot::new(Box::new(Vst2Processor::new(
-            instance,
-            plugin.inputs as usize,
-            plugin.outputs as usize,
-            wants_notes,
-        )));
-        Ok(this)
+        effect.dispatch(op::MAINS_CHANGED, 0, 1, ptr::null_mut(), 0.0);
+        effect.dispatch(op::START_PROCESS, 0, 0, ptr::null_mut(), 0.0);
+        let processor = Vst2Processor::new(effect, inputs as usize, outputs as usize);
+        Ok(Self {
+            slot: PluginSlot::new(Box::new(processor)),
+            ..this
+        })
     }
 
     fn restore(&self, state: &[u8]) {
         if let Some(values) = state.strip_prefix(PARAMS_MAGIC) {
             for (index, value) in values.chunks_exact(4).enumerate() {
                 if let Ok(bytes) = value.try_into() {
-                    self.params
-                        .set_parameter(index as i32, f32::from_le_bytes(bytes));
+                    self.effect
+                        .set_param(index as i32, f32::from_le_bytes(bytes));
                 }
             }
         } else if self.chunks {
-            self.params.load_bank_data(state);
+            self.effect.set_chunk(state);
         }
+    }
+
+    fn editor_size(&self) -> Option<(u32, u32)> {
+        let mut rect: *mut Rect = ptr::null_mut();
+        self.effect
+            .dispatch(op::EDIT_GET_RECT, 0, 0, (&raw mut rect).cast(), 0.0);
+        if rect.is_null() {
+            return None;
+        }
+        // SAFETY: the plugin returned a pointer to its own ERect.
+        let rect = unsafe { *rect };
+        let (width, height) = (
+            i32::from(rect.right) - i32::from(rect.left),
+            i32::from(rect.bottom) - i32::from(rect.top),
+        );
+        (width > 0 && height > 0).then_some((width as u32, height as u32))
     }
 }
 
@@ -214,16 +474,15 @@ impl Instance for Vst2Instance {
     }
 
     fn save_state(&mut self) -> Option<Vec<u8>> {
-        if self.chunks {
-            let data = self.params.get_bank_data();
-            if !data.is_empty() {
-                return Some(data);
-            }
+        if self.chunks
+            && let Some(data) = self.effect.chunk()
+        {
+            return Some(data);
         }
         // No chunks: every parameter's value.
         let mut bytes = PARAMS_MAGIC.to_vec();
         for index in 0..self.parameters {
-            bytes.extend_from_slice(&self.params.get_parameter(index).to_le_bytes());
+            bytes.extend_from_slice(&self.effect.param(index).to_le_bytes());
         }
         Some(bytes)
     }
@@ -231,17 +490,17 @@ impl Instance for Vst2Instance {
     fn params(&mut self) -> Vec<ParamView> {
         (0..self.parameters)
             .map(|index| {
-                let value = f64::from(self.params.get_parameter(index));
-                let text = self.params.get_parameter_text(index);
-                let label = self.params.get_parameter_label(index);
-                let text = match (text.trim(), label.trim()) {
+                let value = f64::from(self.effect.param(index));
+                let text = self.effect.string(op::GET_PARAM_DISPLAY, index);
+                let label = self.effect.string(op::GET_PARAM_LABEL, index);
+                let text = match (text.as_str(), label.as_str()) {
                     ("", _) => format!("{value:.2}"),
                     (text, "") => text.to_owned(),
                     (text, label) => format!("{text} {label}"),
                 };
                 ParamView {
                     id: index as u32,
-                    name: self.params.get_parameter_name(index).trim().to_owned(),
+                    name: self.effect.string(op::GET_PARAM_NAME, index),
                     module: String::new(),
                     min: 0.0,
                     max: 1.0,
@@ -255,12 +514,11 @@ impl Instance for Vst2Instance {
     }
 
     fn set_param(&mut self, id: u32, value: f64) {
-        // VST2 takes parameters from any thread.
-        self.params.set_parameter(id as i32, value as f32);
+        self.effect.set_param(id as i32, value as f32);
     }
 
     fn has_editor(&mut self) -> bool {
-        self.editor.is_some()
+        self.has_editor
     }
 
     fn is_editor_open(&self) -> bool {
@@ -272,27 +530,24 @@ impl Instance for Vst2Instance {
             window.raise();
             return Ok(());
         }
-        let editor = self
-            .editor
-            .as_mut()
-            .ok_or_else(|| PluginError::Editor("the plugin has no editor".into()))?;
-        let (width, height) = editor.size();
-        let (width, height) = if width > 0 && height > 0 {
-            (width as u32, height as u32)
-        } else {
-            (800, 600)
-        };
-        let mut window = X11Window::open(title, width, height, false)?;
-        if !editor.open(window.id() as usize as *mut std::ffi::c_void) {
-            return Err(PluginError::Editor("its editor would not open".into()));
+        if !self.has_editor {
+            return Err(PluginError::Editor("the plugin has no editor".into()));
         }
+        let (width, height) = self.editor_size().unwrap_or((800, 600));
+        let mut window = X11Window::open(title, width, height, false)?;
+        self.effect.shared.resize.store(0, Ordering::Relaxed);
+        self.effect.dispatch(
+            op::EDIT_OPEN,
+            0,
+            0,
+            window.id() as usize as *mut c_void,
+            0.0,
+        );
         // Some plugins know their size only once open.
-        let (now_width, now_height) = editor.size();
-        if now_width > 0
-            && now_height > 0
-            && (now_width as u32, now_height as u32) != (width, height)
+        if let Some(size) = self.editor_size()
+            && size != (width, height)
         {
-            window.set_size(now_width as u32, now_height as u32);
+            window.set_size(size.0, size.1);
         }
         self.window = Some(window);
         Ok(())
@@ -300,9 +555,8 @@ impl Instance for Vst2Instance {
 
     fn close_editor(&mut self) {
         if let Some(window) = self.window.take() {
-            if let Some(editor) = &mut self.editor {
-                editor.close();
-            }
+            self.effect
+                .dispatch(op::EDIT_CLOSE, 0, 0, ptr::null_mut(), 0.0);
             drop(window);
         }
     }
@@ -310,63 +564,55 @@ impl Instance for Vst2Instance {
     fn tick(&mut self, _now: Instant) -> InstanceTick {
         let mut tick = InstanceTick::default();
         if self.window.is_some() {
-            if let Some(editor) = &mut self.editor {
-                editor.idle();
+            // The editor's own timers and repaints (JUCE's message loop) run from this.
+            self.effect
+                .dispatch(op::EDIT_IDLE, 0, 0, ptr::null_mut(), 0.0);
+            let resize = self.effect.shared.resize.swap(0, Ordering::Relaxed);
+            let window = self.window.as_mut().expect("checked above");
+            if resize != 0 {
+                window.set_size((resize >> 32) as u32, resize as u32);
             }
-            let event = self
-                .window
-                .as_mut()
-                .map_or(EditorEvent::None, X11Window::poll);
-            if event == EditorEvent::Closed {
+            if window.poll() == EditorEvent::Closed {
                 self.close_editor();
                 tick.editor_closed = true;
             }
         }
-        if let Ok(host) = self.host.lock() {
-            tick.params_changed = host.params_changed.swap(false, Ordering::Relaxed);
-            tick.dirty = host.dirty.swap(false, Ordering::Relaxed);
-        }
+        let shared = &self.effect.shared;
+        tick.params_changed = shared.params_changed.swap(false, Ordering::Relaxed);
+        tick.dirty = shared.dirty.swap(false, Ordering::Relaxed);
         tick
     }
 
     fn retire(&mut self) {
         self.close_editor();
-        // The plugin closes here, on the UI thread, not wherever the slot is dropped last.
+        // Processing stops here, on the UI thread; the plugin closes when the last `Effect`
+        // reference goes, which is this instance's.
         self.slot.with(|processor| processor.retire());
     }
 }
 
 /// The audio side of a running VST2 plugin.
 struct Vst2Processor {
-    instance: Option<PluginInstance>,
-    buffer: HostBuffer<f32>,
+    effect: Option<Arc<Effect>>,
     inputs: Vec<f32>,
     outputs: Vec<f32>,
     input_count: usize,
     output_count: usize,
     events: SendEventBuffer,
     pending: Vec<MidiEvent>,
-    wants_notes: bool,
     held: [bool; 128],
 }
 
-// SAFETY: the host buffer's raw pointers are set from the processor's own buffers inside
-// `process` and not used outside it; the plugin is run only by the thread holding the slot's
-// lock.
-unsafe impl Send for Vst2Processor {}
-
 impl Vst2Processor {
-    fn new(instance: PluginInstance, inputs: usize, outputs: usize, wants_notes: bool) -> Self {
+    fn new(effect: Arc<Effect>, inputs: usize, outputs: usize) -> Self {
         Self {
-            instance: Some(instance),
-            buffer: HostBuffer::new(inputs, outputs),
+            effect: Some(effect),
             inputs: vec![0.0; inputs * INTERNAL_BLOCK_FRAMES],
             outputs: vec![0.0; outputs * INTERNAL_BLOCK_FRAMES],
             input_count: inputs,
             output_count: outputs,
             events: SendEventBuffer::new(1_024),
             pending: Vec::with_capacity(1_024),
-            wants_notes,
             held: [false; 128],
         }
     }
@@ -390,43 +636,49 @@ impl PluginProcessor for Vst2Processor {
     fn process(&mut self, events: &[PluginEvent], io: [&mut [f32]; 2]) {
         let [left, right] = io;
         let frames = left.len().min(right.len()).min(INTERNAL_BLOCK_FRAMES);
-        if self.instance.is_none() || frames == 0 {
+        if self.effect.is_none() || frames == 0 {
             left.fill(0.0);
             right.fill(0.0);
             return;
         }
         self.pending.clear();
-        if self.wants_notes {
-            for event in events {
-                match *event {
-                    PluginEvent::NoteOn {
-                        frame,
-                        pitch,
-                        velocity,
-                    } => {
-                        self.held[usize::from(pitch & 0x7f)] = true;
-                        self.midi(frame, [0x90, pitch & 0x7f, velocity & 0x7f]);
-                    }
-                    PluginEvent::NoteOff { frame, pitch } => {
-                        self.held[usize::from(pitch & 0x7f)] = false;
-                        self.midi(frame, [0x80, pitch & 0x7f, 0]);
-                    }
-                    PluginEvent::AllNotesOff => {
-                        for pitch in 0..128_u8 {
-                            if std::mem::take(&mut self.held[usize::from(pitch)]) {
-                                self.midi(0, [0x80, pitch, 0]);
-                            }
+        for event in events {
+            match *event {
+                PluginEvent::NoteOn {
+                    frame,
+                    pitch,
+                    velocity,
+                } => {
+                    self.held[usize::from(pitch & 0x7f)] = true;
+                    self.midi(frame, [0x90, pitch & 0x7f, velocity.clamp(1, 127)]);
+                }
+                PluginEvent::NoteOff { frame, pitch } => {
+                    self.held[usize::from(pitch & 0x7f)] = false;
+                    self.midi(frame, [0x80, pitch & 0x7f, 0]);
+                }
+                PluginEvent::AllNotesOff => {
+                    for pitch in 0..128_u8 {
+                        if std::mem::take(&mut self.held[usize::from(pitch)]) {
+                            self.midi(0, [0x80, pitch, 0]);
                         }
                     }
                 }
             }
         }
-        let Some(instance) = self.instance.as_mut() else {
+        let Some(effect) = self.effect.as_ref() else {
             return;
         };
         if !self.pending.is_empty() {
             self.events.store_events(self.pending.iter().copied());
-            instance.process_events(self.events.events());
+            effect.dispatch(
+                op::PROCESS_EVENTS,
+                0,
+                0,
+                (self.events.events() as *const vst::api::Events)
+                    .cast_mut()
+                    .cast(),
+                0.0,
+            );
         }
 
         self.inputs.fill(0.0);
@@ -444,26 +696,27 @@ impl PluginProcessor for Vst2Processor {
                     .copy_from_slice(&right[..frames]);
             }
         }
+        let mut ins = [ptr::null::<f32>(); MAX_CHANNELS];
+        for (slot, channel) in ins
+            .iter_mut()
+            .zip(self.inputs.chunks_exact(INTERNAL_BLOCK_FRAMES))
         {
-            let mut ins: [&[f32]; MAX_CHANNELS] = [&[]; MAX_CHANNELS];
-            for (slot, channel) in ins
-                .iter_mut()
-                .zip(self.inputs.chunks_exact(INTERNAL_BLOCK_FRAMES))
-            {
-                *slot = &channel[..frames];
-            }
-            let mut outs: [&mut [f32]; MAX_CHANNELS] = Default::default();
-            for (slot, channel) in outs
-                .iter_mut()
-                .zip(self.outputs.chunks_exact_mut(INTERNAL_BLOCK_FRAMES))
-            {
-                *slot = &mut channel[..frames];
-            }
-            let mut audio = self
-                .buffer
-                .bind(&ins[..self.input_count], &mut outs[..self.output_count]);
-            instance.process(&mut audio);
+            *slot = channel.as_ptr();
         }
+        let mut outs = [ptr::null_mut::<f32>(); MAX_CHANNELS];
+        for (slot, channel) in outs
+            .iter_mut()
+            .zip(self.outputs.chunks_exact_mut(INTERNAL_BLOCK_FRAMES))
+        {
+            *slot = channel.as_mut_ptr();
+        }
+        // One pointer per channel, each to `frames` samples the processor owns.
+        (effect.get().processReplacing)(
+            effect.effect,
+            ins.as_ptr(),
+            outs.as_mut_ptr(),
+            frames as i32,
+        );
         match self.output_count {
             0 => {
                 left.fill(0.0);
@@ -483,11 +736,10 @@ impl PluginProcessor for Vst2Processor {
     }
 
     fn retire(&mut self) {
-        // Called on the UI thread with the slot locked: the plugin stops and closes here.
-        if let Some(mut instance) = self.instance.take() {
-            instance.stop_process();
-            instance.suspend();
-            drop(instance);
+        // Called on the UI thread with the slot locked: processing stops here.
+        if let Some(effect) = self.effect.take() {
+            effect.dispatch(op::STOP_PROCESS, 0, 0, ptr::null_mut(), 0.0);
+            effect.dispatch(op::MAINS_CHANGED, 0, 0, ptr::null_mut(), 0.0);
         }
     }
 }

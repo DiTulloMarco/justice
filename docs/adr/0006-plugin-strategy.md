@@ -49,7 +49,7 @@ The first CLAP host is `justice-plugins`, on `clack-host` 0.2:
 **VST3 and VST2 (amendment, December 2026).** Most plug-ins users own are VST3 or VST2, so both joined CLAP behind the same `Instance` interface:
 
 - **VST3** on the `vst3` crate (MIT/Apache bindings generated from the now-MIT SDK). Justice implements the host side itself: component handler, parameter changes, event lists, memory streams, `IPlugFrame` and the Linux `IRunLoop`. State is the component's and the controller's, in one blob.
-- **VST2** on the `vst` crate (MIT, a clean-room implementation of the VST 2.4 ABI, no Steinberg code). VST2 is frozen and the crate unmaintained, so it gets no more than it needs. State is the plug-in's chunk, or its parameter values when it has no chunks. Shell plug-ins are not supported.
+- **VST2** through the VST 2.4 C interface directly, with the struct and event layouts of the `vst` crate (MIT, a clean-room implementation of the ABI, no Steinberg code). The crate's own host was not enough: it never sends editor idle calls, which JUCE plug-ins need for their timers, and its callbacks cannot tell instances apart. Justice keeps each instance's host state in `AEffect::user`. VST2 is frozen, so it gets no more than it needs. State is the plug-in's chunk, or its parameter values when it has no chunks. Shell plug-ins are not supported.
 - Paths: `$VST3_PATH`, `~/.vst3`, `/usr/lib/vst3`, `/usr/local/lib/vst3`; `$VST_PATH`, `~/.vst`, `/usr/lib/vst`, `/usr/local/lib/vst`. Files inside other formats' bundles (`.lv2`, `.vst3`) are not mistaken for VST2.
 - The same plug-in in two formats (a VST3 and a VST2 of one synth) does not start twice in one process: some share globals between their copies and crash. Out-of-process hosting will lift this.
 
