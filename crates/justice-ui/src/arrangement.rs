@@ -16,10 +16,10 @@ use crate::{
     widgets::{self, Align, paint_text},
 };
 use gpui::{
-    AnyElement, App, Bounds, Canvas, ClickEvent, ContentMask, Context, CursorStyle, Div, Font,
-    FontWeight, Hitbox, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Rgba, ScrollWheelEvent, SharedString, Window, canvas, div, fill, point, prelude::*, px,
-    quad, size,
+    AnyElement, App, Bounds, Canvas, ClickEvent, ContentMask, Context, CursorStyle, Div,
+    ExternalPaths, Font, FontWeight, Hitbox, HitboxBehavior, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Rgba, ScrollWheelEvent, SharedString, Window, canvas,
+    div, fill, point, prelude::*, px, quad, size,
 };
 use justice_core::{Clip, ClipId, Project, TICKS_PER_QUARTER, Track, TrackKind};
 use std::{cell::Cell, collections::BTreeSet, ops::Range, rc::Rc, sync::Arc};
@@ -141,6 +141,9 @@ impl ArrangementProps {
                     .on_drop(ws.listener(|this, dragged: &Dragged, _, cx| {
                         this.drop_on_header(dragged, None, cx);
                     }))
+                    .on_drop(ws.listener(|this, paths: &ExternalPaths, _, cx| {
+                        this.drop_paths_on_header(paths.paths(), None, cx);
+                    }))
                     .child(
                         div()
                             .flex()
@@ -183,9 +186,19 @@ impl ArrangementProps {
                                         },
                                     ))
                                     .drag_over::<Dragged>(move |style, _, _, _| style.bg(drop_tint))
+                                    .drag_over::<ExternalPaths>(move |style, _, _, _| {
+                                        style.bg(drop_tint)
+                                    })
+                                    .on_drop(ws.listener(move |this, dragged: &Dragged, _, cx| {
+                                        this.drop_on_header(dragged, Some(index), cx);
+                                    }))
                                     .on_drop(ws.listener(
-                                        move |this, dragged: &Dragged, _, cx| {
-                                            this.drop_on_header(dragged, Some(index), cx);
+                                        move |this, paths: &ExternalPaths, _, cx| {
+                                            this.drop_paths_on_header(
+                                                paths.paths(),
+                                                Some(index),
+                                                cx,
+                                            );
                                         },
                                     ))
                                 },
@@ -226,6 +239,12 @@ impl ArrangementProps {
                 let pointer = window.mouse_position();
                 let lane = this.lane_under(pointer.y);
                 this.drop_on_timeline(dragged, lane, pointer.x, cx);
+            }))
+            // Files from the file manager, a whole song included.
+            .on_drop(ws.listener(|this, paths: &ExternalPaths, window, cx| {
+                let pointer = window.mouse_position();
+                let lane = this.lane_under(pointer.y);
+                this.drop_paths_on_timeline(paths.paths(), lane, pointer.x, cx);
             }))
             .on_mouse_down(MouseButton::Left, ws.listener(Workspace::on_timeline_click))
             .on_mouse_down(
@@ -766,6 +785,9 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
         .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.add_track(cx)))
         .on_drop(ws.listener(|this, dragged: &Dragged, _, cx| {
             this.drop_on_header(dragged, None, cx);
+        }))
+        .on_drop(ws.listener(|this, paths: &ExternalPaths, _, cx| {
+            this.drop_paths_on_header(paths.paths(), None, cx);
         }))
 }
 

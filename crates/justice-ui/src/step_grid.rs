@@ -236,6 +236,16 @@ pub(crate) fn view(
                     this.set_pad_sample(track, pad, sample, cx);
                 }
             }))
+            .drag_over::<gpui::ExternalPaths>(move |style, _, _, _| {
+                style.border_1().border_color(accent)
+            })
+            .on_drop(
+                ws.listener(move |this, paths: &gpui::ExternalPaths, _, cx| {
+                    if let Some(sample) = this.first_dropped_sample(paths.paths(), cx) {
+                        this.set_pad_sample(track, pad, &sample, cx);
+                    }
+                }),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 ws.listener(move |this, _, _, cx| {

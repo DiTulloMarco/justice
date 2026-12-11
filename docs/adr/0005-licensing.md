@@ -39,3 +39,13 @@ If VST3 support becomes a hard requirement, the project must choose one of:
 4. Implement a clean-room VST3 host without the SDK, subject to legal review.
 
 This decision is recorded in ADR-0006 and must be revisited before any VST3 work starts.
+
+## Amendment (2026-12-11): MPL-2.0 dependencies
+
+Audio files other than WAV and FLAC (MP3, OGG Vorbis, M4A/AAC, AIFF) are decoded with
+`symphonia`, licensed **MPL-2.0**. The MPL is a file-level copyleft: its terms apply to
+Symphonia's own source files, which stay MPL and available from crates.io, and put no
+condition on Justice's code or on distributing Justice binaries under MIT OR Apache-2.0.
+Changes made to Symphonia's files themselves would have to be published under the MPL;
+Justice uses the crate unmodified. Further MPL dependencies are acceptable on the same
+terms; GPL and LGPL dependencies are not.

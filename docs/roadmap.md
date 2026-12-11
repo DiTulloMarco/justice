@@ -53,6 +53,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [x] Command palette, shortcuts guide and toggleable docked/floating panels (ADR-0015)
 - [x] Editable tempo and time signature
 - [x] Browser, Ableton-style device chain and mixer views (ADR-0012; the device chain became editable in M4)
+- [x] Browser grouping (instruments and effects by type or maker) and linked sample folders as trees
 - [x] Theme follows the Omarchy desktop live (ADR-0014)
 - [x] Cached regions within a 144 Hz frame budget, and a GPUI usage policy (ADR-0016, `docs/gpui.md`)
 - [x] Open a project folder from the CLI (`justice ui <project>`)
@@ -99,7 +100,8 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [x] Waveform display with peak cache
 - [ ] Trim, split, fade, gain, normalize
 - [ ] Basic comping (select best take regions)
-- [x] Import WAV/FLAC and copy assets into the project
+- [x] Import WAV, FLAC, MP3, OGG, M4A/AAC and AIFF (from the browser or dropped from the file manager) and copy assets into the project
+- [ ] Stereo audio clips (files are read as mono for now) and better resampling than linear
 
 **Exit criterion:** record a 30-second vocal take, comp two takes, and export the result with correct timing.
 

@@ -7,11 +7,12 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// The longest sample loaded; longer files are cut. Drum pads play one-shots.
-pub const MAX_SAMPLE_SECONDS: u32 = 60;
+/// The longest file loaded; longer files are cut. Ten minutes holds a whole song dropped
+/// onto the timeline (about 115 MB as mono at 48 kHz).
+pub const MAX_SAMPLE_SECONDS: u32 = 600;
 
 /// File extensions that can be loaded.
-pub const SAMPLE_EXTENSIONS: [&str; 2] = ["wav", "flac"];
+pub const SAMPLE_EXTENSIONS: [&str; 8] = ["wav", "flac", "mp3", "ogg", "m4a", "aac", "aif", "aiff"];
 
 /// A decoded sample: mono frames at the engine's rate.
 pub struct SampleBuffer {
@@ -31,8 +32,8 @@ pub enum SampleError {
     /// The file could not be read.
     #[error("{0}")]
     Io(#[from] std::io::Error),
-    /// Not a WAV or FLAC file.
-    #[error("only WAV and FLAC files can be loaded")]
+    /// Not a format Justice reads.
+    #[error("only WAV, FLAC, MP3, OGG, M4A/AAC and AIFF files can be loaded")]
     Unsupported,
     /// The file is damaged or in a variant the decoder does not read.
     #[error("cannot decode: {0}")]
@@ -52,6 +53,7 @@ pub fn load_sample(path: &Path, rate: u32) -> Result<SampleBuffer, SampleError> 
     let (source_rate, mono) = match extension.as_deref() {
         Some("wav") => decode_wav(path)?,
         Some("flac") => decode_flac(path)?,
+        Some(other) if SAMPLE_EXTENSIONS.contains(&other) => decode_other(path, other)?,
         _ => return Err(SampleError::Unsupported),
     };
     Ok(SampleBuffer {
@@ -98,6 +100,83 @@ fn decode_flac(path: &Path) -> Result<(u32, Vec<f32>), SampleError> {
         .collect::<Result<_, _>>()
         .map_err(decode)?;
     Ok((info.sample_rate, downmix(&interleaved, channels)))
+}
+
+/// Compressed and other formats, through Symphonia.
+fn decode_other(path: &Path, extension: &str) -> Result<(u32, Vec<f32>), SampleError> {
+    use symphonia::core::audio::SampleBuffer as Interleaved;
+    use symphonia::core::codecs::DecoderOptions;
+    use symphonia::core::errors::Error;
+    use symphonia::core::formats::FormatOptions;
+    use symphonia::core::io::MediaSourceStream;
+    use symphonia::core::meta::MetadataOptions;
+    use symphonia::core::probe::Hint;
+
+    let decode = |error: Error| SampleError::Decode(error.to_string());
+    let file = std::fs::File::open(path)?;
+    let source = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut hint = Hint::new();
+    hint.with_extension(extension);
+    let probed = symphonia::default::get_probe()
+        .format(
+            &hint,
+            source,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        )
+        .map_err(decode)?;
+    let mut format = probed.format;
+    let track = format
+        .default_track()
+        .ok_or_else(|| SampleError::Decode("no audio track".into()))?;
+    let track_id = track.id;
+    let mut rate = track.codec_params.sample_rate.unwrap_or(0);
+    let mut channels = track
+        .codec_params
+        .channels
+        .map_or(0, |channels| channels.count());
+    let mut decoder = symphonia::default::get_codecs()
+        .make(&track.codec_params, &DecoderOptions::default())
+        .map_err(decode)?;
+    let mut interleaved: Vec<f32> = Vec::new();
+    let mut buffer: Option<Interleaved<f32>> = None;
+    loop {
+        let packet = match format.next_packet() {
+            Ok(packet) => packet,
+            Err(Error::IoError(error)) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
+                break;
+            }
+            Err(Error::ResetRequired) => break,
+            Err(error) => return Err(decode(error)),
+        };
+        if packet.track_id() != track_id {
+            continue;
+        }
+        let decoded = match decoder.decode(&packet) {
+            Ok(decoded) => decoded,
+            // A damaged packet: skip it, as players do.
+            Err(Error::DecodeError(_)) => continue,
+            Err(error) => return Err(decode(error)),
+        };
+        let spec = *decoded.spec();
+        rate = spec.rate;
+        channels = spec.channels.count();
+        let buffer =
+            buffer.get_or_insert_with(|| Interleaved::new(decoded.capacity() as u64, spec));
+        if buffer.capacity() < decoded.capacity() * channels {
+            *buffer = Interleaved::new(decoded.capacity() as u64, spec);
+        }
+        buffer.copy_interleaved_ref(decoded);
+        interleaved.extend_from_slice(buffer.samples());
+        if rate > 0 && interleaved.len() >= rate as usize * MAX_SAMPLE_SECONDS as usize * channels {
+            interleaved.truncate(rate as usize * MAX_SAMPLE_SECONDS as usize * channels);
+            break;
+        }
+    }
+    if rate == 0 || channels == 0 {
+        return Err(SampleError::Decode("no sample rate".into()));
+    }
+    Ok((rate, downmix(&interleaved, channels)))
 }
 
 fn downmix(interleaved: &[f32], channels: usize) -> Vec<f32> {
@@ -200,6 +279,29 @@ impl SampleCache {
 mod tests {
     use super::*;
 
+    /// Zero crossings per second / 2: the pitch of a plain tone.
+    fn pitch(frames: &[f32], rate: u32) -> f32 {
+        let crossings = frames
+            .windows(2)
+            .filter(|pair| pair[0] <= 0.0 && pair[1] > 0.0)
+            .count();
+        crossings as f32 * rate as f32 / frames.len() as f32
+    }
+
+    #[test]
+    fn compressed_files_decode_to_the_right_length_and_pitch() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        for name in ["tone-440.mp3", "tone-440.ogg", "tone-440.m4a"] {
+            let sample = load_sample(&fixtures.join(name), 48_000).expect(name);
+            // Half a second of 440 Hz; encoders add some padding.
+            let seconds = sample.frames.len() as f32 / 48_000.0;
+            assert!((0.45..0.65).contains(&seconds), "{name}: {seconds} s");
+            let middle = &sample.frames[4_800..19_200];
+            let hz = pitch(middle, 48_000);
+            assert!((hz - 440.0).abs() < 10.0, "{name}: {hz} Hz");
+        }
+    }
+
     fn write_wav(path: &Path, rate: u32, channels: u16, frames: &[i16]) {
         let spec = hound::WavSpec {
             channels,
@@ -231,7 +333,7 @@ mod tests {
         let mut cache = SampleCache::new(48_000);
         assert!(cache.get("/nowhere/kick.wav").is_none());
         assert!(matches!(
-            load_sample(Path::new("x.mp3"), 48_000),
+            load_sample(Path::new("x.mid"), 48_000),
             Err(SampleError::Unsupported)
         ));
     }

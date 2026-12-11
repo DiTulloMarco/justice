@@ -92,6 +92,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Justice's keys keep working while a plug-in's window has the keyboard: play/stop, shortcuts and the computer keyboard's notes. The plug-in still gets the keys too.
 - Fixed: plug-in instruments in a project just opened were silent until the first edit. The engine received the project before the plug-ins had started.
 - Plug-in processing runs with denormals flushed to zero, as other hosts do.
+- The browser splits plug-ins into Instruments and Effects (also as filter chips), each grouped by type (Synths, EQ, Reverb…) or by maker, your choice. Groups open and close; big ones start closed. VST2 plug-ins now report their type too.
+- Sample folders can be linked into the browser ("Link a folder…", or drop a folder on it) and browsed as trees, like a file manager: the library and each linked folder open to their subfolders and files. Linked and open folders are remembered.
+- Files can be dropped in from the file manager: on the timeline they become audio clips (several at once line up as stems on their own tracks, one undo step), on the track list sampler tracks, on a drum pad or the Sampler's waveform their sound.
+- MP3, OGG Vorbis, M4A/AAC and AIFF files can be loaded, besides WAV and FLAC, up to 10 minutes long (was 60 s), so a whole song can be dropped in.
+- A folded device shows its name across the top instead of letter by letter down its side.
 - The computer keyboard's lower black keys moved one key left, to A S F G H K L: each now sits above and between its two white keys, since the white keys start at the key left of Z.
 
 ### Changed

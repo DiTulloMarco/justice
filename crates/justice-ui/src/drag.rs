@@ -150,7 +150,9 @@ impl Workspace {
             (Dragged::Sample(sample), Some(index)) if self.is_drum_track(index) => {
                 self.add_sample_pad(index, sample, cx);
             }
-            (Dragged::Sample(sample), _) => self.add_sampler_track(sample, track, cx),
+            (Dragged::Sample(sample), _) => {
+                self.add_sampler_tracks(std::slice::from_ref(sample), track, cx);
+            }
         }
     }
 
@@ -164,7 +166,9 @@ impl Workspace {
         cx: &mut Context<'_, Self>,
     ) {
         match dragged {
-            Dragged::Sample(sample) => self.drop_sample_on_timeline(sample, lane, x, cx),
+            Dragged::Sample(sample) => {
+                self.drop_samples_on_timeline(std::slice::from_ref(sample), lane, x, cx);
+            }
             Dragged::Plugin(kind) => match lane {
                 Some(index) => self.load_plugin_on(*kind, index, cx),
                 None if kind.effect().is_some() => {}
@@ -178,7 +182,7 @@ impl Workspace {
         }
     }
 
-    fn is_drum_track(&self, index: usize) -> bool {
+    pub(crate) fn is_drum_track(&self, index: usize) -> bool {
         self.project
             .tracks
             .get(index)

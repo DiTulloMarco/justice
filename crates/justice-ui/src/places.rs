@@ -1,0 +1,458 @@
+//! The browser's settings and its sample places.
+//!
+//! Places are the sample library (`justice_project::sample_library`, which the installer
+//! creates) and the folders the user links, such as a folder of drum kits. Each is shown as
+//! a tree: a folder opens to its subfolders and the audio files in it, read when opened.
+//!
+//! Settings live in `browser.json` beside `audio.json`: how plug-ins are grouped, the linked
+//! folders, and which folders and groups are open.
+
+use crate::{app::Workspace, samples::SampleFile};
+use gpui::{Context, PathPromptOptions, Pixels};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// How installed plug-ins are grouped.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum GroupBy {
+    /// By what they are: synths, EQ, reverb…
+    #[default]
+    Type,
+    /// By who made them.
+    Maker,
+}
+
+/// What the browser remembers between sessions.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct BrowserSettings {
+    pub group_by: GroupBy,
+    /// Folders linked into the browser, in the order they were linked.
+    pub folders: Vec<PathBuf>,
+    /// Folders shown open.
+    pub open_folders: BTreeSet<PathBuf>,
+    /// Plug-in groups opened or closed by hand; the others follow [`group_open_by_default`].
+    pub open_groups: BTreeSet<String>,
+    pub closed_groups: BTreeSet<String>,
+}
+
+/// Groups this small start open; bigger ones start closed so a long list stays short.
+pub(crate) const OPEN_GROUP_LIMIT: usize = 8;
+
+/// Whether a group with `count` items starts open.
+#[must_use]
+pub(crate) fn group_open_by_default(count: usize) -> bool {
+    count <= OPEN_GROUP_LIMIT
+}
+
+impl BrowserSettings {
+    fn path() -> Option<PathBuf> {
+        Some(justice_audio::config_dir()?.join("browser.json"))
+    }
+
+    /// The saved settings; the defaults when there are none or they cannot be read.
+    #[must_use]
+    pub(crate) fn load() -> Self {
+        Self::path()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    /// Saves the settings. A failure is not worth interrupting anyone for: the browser
+    /// works the same, it only forgets on quit.
+    pub(crate) fn save(&self) {
+        let Some(path) = Self::path() else {
+            return;
+        };
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).ok();
+        }
+        if let Ok(text) = serde_json::to_string_pretty(self) {
+            std::fs::write(path, text).ok();
+        }
+    }
+
+    /// Whether a group is open, given how many items it has.
+    #[must_use]
+    pub(crate) fn group_open(&self, key: &str, count: usize) -> bool {
+        if self.open_groups.contains(key) {
+            true
+        } else if self.closed_groups.contains(key) {
+            false
+        } else {
+            group_open_by_default(count)
+        }
+    }
+
+    /// Opens or closes a group.
+    pub(crate) fn toggle_group(&mut self, key: &str, count: usize) {
+        let open = !self.group_open(key, count);
+        self.open_groups.remove(key);
+        self.closed_groups.remove(key);
+        if open != group_open_by_default(count) {
+            if open {
+                self.open_groups.insert(key.to_owned());
+            } else {
+                self.closed_groups.insert(key.to_owned());
+            }
+        }
+    }
+
+    /// Links a folder; returns false if it was linked already (or is the library).
+    pub(crate) fn link(&mut self, folder: PathBuf) -> bool {
+        let library = justice_project::sample_library();
+        if self.folders.contains(&folder) || library.as_ref() == Some(&folder) {
+            return false;
+        }
+        self.open_folders.insert(folder.clone());
+        self.folders.push(folder);
+        true
+    }
+
+    /// Unlinks a folder, forgetting which of its folders were open.
+    pub(crate) fn unlink(&mut self, folder: &Path) {
+        self.folders.retain(|linked| linked != folder);
+        self.open_folders.retain(|open| !open.starts_with(folder));
+    }
+}
+
+/// A place at the top of the samples tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Place {
+    pub path: PathBuf,
+    pub name: String,
+    /// Linked by the user (and so can be unlinked); false for the library.
+    pub linked: bool,
+}
+
+/// The library, then the linked folders.
+#[must_use]
+pub(crate) fn places(settings: &BrowserSettings) -> Vec<Place> {
+    let library = crate::samples::folder().map(|path| Place {
+        path,
+        name: "Library".to_owned(),
+        linked: false,
+    });
+    library
+        .into_iter()
+        .chain(settings.folders.iter().map(|path| Place {
+            name: folder_name(path),
+            path: path.clone(),
+            linked: true,
+        }))
+        .collect()
+}
+
+/// A folder's last component, or the whole path for `/`.
+#[must_use]
+pub(crate) fn folder_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+/// One row inside an open folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Entry {
+    Folder { name: String, path: PathBuf },
+    Sample(crate::samples::SampleFile),
+}
+
+/// The most rows one folder shows: a folder of thousands of files still opens at once.
+const MAX_ENTRIES: usize = 2000;
+
+/// A folder's subfolders then its audio files, each sorted by name; hidden ones left out.
+/// An unreadable folder lists nothing.
+#[must_use]
+pub(crate) fn list(folder: &Path) -> Vec<Entry> {
+    let Ok(read) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut folders = Vec::new();
+    let mut files = Vec::new();
+    for entry in read.flatten().take(MAX_ENTRIES * 4) {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        // Follows links, so a linked kit inside a linked folder opens too.
+        if path.is_dir() {
+            folders.push(Entry::Folder { name, path });
+        } else if let Some(sample) = crate::samples::sample_file(&path) {
+            files.push(Entry::Sample(sample));
+        }
+    }
+    let key = |entry: &Entry| match entry {
+        Entry::Folder { name, .. } => name.to_lowercase(),
+        Entry::Sample(sample) => sample.name.to_lowercase(),
+    };
+    folders.sort_by_key(key);
+    files.sort_by_key(key);
+    folders.extend(files);
+    folders.truncate(MAX_ENTRIES);
+    folders
+}
+
+impl Workspace {
+    /// Reads the places again: the open folders' contents and every sample, for search.
+    pub(crate) fn refresh_places(&mut self) {
+        self.places = Arc::new(places(&self.browser_settings));
+        let listings = self
+            .browser_settings
+            .open_folders
+            .iter()
+            .map(|folder| (folder.clone(), Arc::new(list(folder))))
+            .collect();
+        self.folder_listings = Arc::new(listings);
+        self.samples = Arc::new(crate::samples::scan(&self.places));
+    }
+
+    fn save_browser_settings(&self) {
+        self.browser_settings.save();
+    }
+
+    /// Opens or closes a folder in the samples tree, reading it as it opens.
+    pub(crate) fn toggle_folder(&mut self, folder: &Path, cx: &mut Context<'_, Self>) {
+        let settings = Arc::make_mut(&mut self.browser_settings);
+        if !settings.open_folders.remove(folder) {
+            settings.open_folders.insert(folder.to_path_buf());
+            let mut listings = self.folder_listings.as_ref().clone();
+            listings.insert(folder.to_path_buf(), Arc::new(list(folder)));
+            self.folder_listings = Arc::new(listings);
+        }
+        self.save_browser_settings();
+        cx.notify();
+    }
+
+    /// Opens or closes a plug-in group.
+    pub(crate) fn toggle_browser_group(
+        &mut self,
+        key: &str,
+        count: usize,
+        cx: &mut Context<'_, Self>,
+    ) {
+        Arc::make_mut(&mut self.browser_settings).toggle_group(key, count);
+        self.save_browser_settings();
+        cx.notify();
+    }
+
+    /// Groups plug-ins by type or by maker.
+    pub(crate) fn set_group_by(&mut self, by: GroupBy, cx: &mut Context<'_, Self>) {
+        if self.browser_settings.group_by != by {
+            Arc::make_mut(&mut self.browser_settings).group_by = by;
+            self.save_browser_settings();
+            cx.notify();
+        }
+    }
+
+    /// Asks for folders to link, with the desktop's folder picker.
+    pub(crate) fn prompt_link_folder(&mut self, cx: &mut Context<'_, Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: true,
+            prompt: Some("Link".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = picked.await;
+            this.update(cx, |this, cx| match result {
+                Ok(Ok(Some(folders))) => this.link_folders(&folders, cx),
+                Ok(Ok(None)) => {}
+                Ok(Err(error)) => this.notify_user(
+                    format!(
+                        "The folder picker did not open ({error}). You can drop a folder on the \
+                         browser from your file manager instead."
+                    ),
+                    cx,
+                ),
+                Err(_) => {}
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Links folders into the browser; anything that is not a folder is skipped.
+    pub(crate) fn link_folders(&mut self, paths: &[PathBuf], cx: &mut Context<'_, Self>) {
+        let settings = Arc::make_mut(&mut self.browser_settings);
+        let linked: Vec<String> = paths
+            .iter()
+            .filter(|path| path.is_dir())
+            .filter(|path| settings.link((*path).clone()))
+            .map(|path| folder_name(path))
+            .collect();
+        if linked.is_empty() {
+            return;
+        }
+        self.save_browser_settings();
+        self.browser_filter = match self.browser_filter {
+            crate::browser::BrowserFilter::All => crate::browser::BrowserFilter::All,
+            _ => crate::browser::BrowserFilter::Samples,
+        };
+        self.refresh_places();
+        self.notify_user(format!("Linked {}.", linked.join(", ")), cx);
+    }
+
+    /// Removes a linked folder from the browser (its files stay where they are).
+    pub(crate) fn unlink_folder(&mut self, folder: &Path, cx: &mut Context<'_, Self>) {
+        Arc::make_mut(&mut self.browser_settings).unlink(folder);
+        self.save_browser_settings();
+        self.refresh_places();
+        self.notify_user(
+            format!("Unlinked {}. Its files are untouched.", folder_name(folder)),
+            cx,
+        );
+    }
+
+    /// Files and folders dropped on the browser from outside: folders are linked.
+    pub(crate) fn drop_paths_on_browser(&mut self, paths: &[PathBuf], cx: &mut Context<'_, Self>) {
+        let (folders, files): (Vec<PathBuf>, Vec<PathBuf>) =
+            paths.iter().cloned().partition(|path| path.is_dir());
+        self.link_folders(&folders, cx);
+        if folders.is_empty() && !files.is_empty() {
+            self.notify_user(
+                "Drop audio files on the timeline or the track list to use them; drop a \
+                 folder here to browse it.",
+                cx,
+            );
+        }
+    }
+
+    /// The audio files among dropped paths. Says which were left out and why.
+    fn dropped_samples(
+        &mut self,
+        paths: &[PathBuf],
+        cx: &mut Context<'_, Self>,
+    ) -> Vec<SampleFile> {
+        let mut samples = Vec::new();
+        let mut folders = 0;
+        let mut unreadable = Vec::new();
+        for path in paths {
+            if path.is_dir() {
+                folders += 1;
+            } else if let Some(sample) = crate::samples::sample_file(path) {
+                samples.push(sample);
+            } else {
+                unreadable.push(path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |n| n.to_string_lossy().into_owned(),
+                ));
+            }
+        }
+        if !unreadable.is_empty() {
+            self.notify_user(
+                format!(
+                    "Justice cannot read {}: it reads WAV, FLAC, MP3, OGG, M4A/AAC and AIFF.",
+                    unreadable.join(", ")
+                ),
+                cx,
+            );
+        } else if folders > 0 && samples.is_empty() {
+            self.notify_user("Drop a folder on the browser to link it.", cx);
+        }
+        samples
+    }
+
+    /// The first audio file among dropped paths, for targets that take one sample.
+    pub(crate) fn first_dropped_sample(
+        &mut self,
+        paths: &[PathBuf],
+        cx: &mut Context<'_, Self>,
+    ) -> Option<SampleFile> {
+        self.dropped_samples(paths, cx).into_iter().next()
+    }
+
+    /// Files dropped on the timeline from outside: audio clips, as browser samples are.
+    pub(crate) fn drop_paths_on_timeline(
+        &mut self,
+        paths: &[PathBuf],
+        lane: Option<usize>,
+        x: Pixels,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let samples = self.dropped_samples(paths, cx);
+        if !samples.is_empty() {
+            self.drop_samples_on_timeline(&samples, lane, x, cx);
+        }
+    }
+
+    /// Files dropped on the track headers from outside: sampler tracks, or pads on a drum
+    /// track.
+    pub(crate) fn drop_paths_on_header(
+        &mut self,
+        paths: &[PathBuf],
+        track: Option<usize>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let samples = self.dropped_samples(paths, cx);
+        match track {
+            Some(index) if self.is_drum_track(index) => {
+                for sample in &samples {
+                    self.drop_on_header(&crate::drag::Dragged::Sample(sample.clone()), track, cx);
+                }
+            }
+            _ if !samples.is_empty() => self.add_sampler_tracks(&samples, track, cx),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_lists_its_folders_then_its_audio_files() {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in ["Snares", "kicks", ".hidden"] {
+            std::fs::create_dir(dir.path().join(folder)).unwrap();
+        }
+        for file in ["b.wav", "A.flac", "notes.txt", ".c.wav", "song.mp3"] {
+            std::fs::write(dir.path().join(file), b"").unwrap();
+        }
+        let names: Vec<String> = list(dir.path())
+            .into_iter()
+            .map(|entry| match entry {
+                Entry::Folder { name, .. } => format!("{name}/"),
+                Entry::Sample(sample) => format!("{}.{}", sample.name, sample.kind),
+            })
+            .collect();
+        assert_eq!(names, ["kicks/", "Snares/", "A.flac", "b.wav", "song.mp3"]);
+    }
+
+    #[test]
+    fn groups_remember_only_what_differs_from_their_default() {
+        let mut settings = BrowserSettings::default();
+        assert!(settings.group_open("small", 3));
+        assert!(!settings.group_open("big", 40));
+        settings.toggle_group("big", 40);
+        assert!(settings.group_open("big", 40));
+        settings.toggle_group("big", 40);
+        assert!(!settings.group_open("big", 40));
+        assert!(settings.open_groups.is_empty() && settings.closed_groups.is_empty());
+        settings.toggle_group("small", 3);
+        assert!(!settings.group_open("small", 3));
+    }
+
+    #[test]
+    fn unlinking_forgets_the_folders_open_inside() {
+        let mut settings = BrowserSettings::default();
+        let kits = PathBuf::from("/tmp/kits");
+        assert!(settings.link(kits.clone()));
+        assert!(!settings.link(kits.clone()), "linked once");
+        settings.open_folders.insert(kits.join("808"));
+        settings.open_folders.insert(PathBuf::from("/tmp/other"));
+        settings.unlink(&kits);
+        assert!(settings.folders.is_empty());
+        assert_eq!(
+            settings.open_folders,
+            BTreeSet::from([PathBuf::from("/tmp/other")])
+        );
+    }
+}

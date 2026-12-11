@@ -327,6 +327,20 @@ fn plugin_id(unique_id: i32, path: &Path) -> String {
     }
 }
 
+/// A feature tag for a VST2 category, so the browser can group the plugin by type.
+fn category_tag(category: isize, kind: PluginKind) -> Option<&'static str> {
+    match category {
+        CATEGORY_SYNTH => Some("synth"),
+        3 => Some("analyzer"),
+        4 => Some("mastering"),
+        5 | 7 => Some("spatial"),
+        6 => Some("reverb"),
+        CATEGORY_GENERATOR => Some("generator"),
+        _ if kind == PluginKind::Instrument => Some("synth"),
+        _ => None,
+    }
+}
+
 /// The plugin in a VST2 library (loads it and starts it once, to ask).
 pub(crate) fn scan(path: &Path) -> Result<Vec<PluginInfo>, PluginError> {
     // A library that is no plugin (plugins ship helpers next to them): not an error.
@@ -361,11 +375,14 @@ pub(crate) fn scan(path: &Path) -> Result<Vec<PluginInfo>, PluginError> {
         path: path.to_path_buf(),
         format: PluginFormat::Vst2,
         kind,
-        features: vec![if kind == PluginKind::Instrument {
-            "instrument".into()
+        features: std::iter::once(if kind == PluginKind::Instrument {
+            "instrument"
         } else {
-            "effect".into()
-        }],
+            "effect"
+        })
+        .chain(category_tag(category, kind))
+        .map(str::to_owned)
+        .collect(),
     }])
 }
 

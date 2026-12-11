@@ -19,3 +19,8 @@ justice-midi.workspace = true
 justice-plugins.workspace = true
 justice-project.workspace = true
 gpui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
