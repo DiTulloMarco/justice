@@ -162,6 +162,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 
 These continue across milestones:
 
+- Audio quality: the known limitations in [audio-quality.md](audio-quality.md), starting with the declick pass (parameter smoothing, clip-edge fades, voice retrigger)
 - Performance benchmarks and regression tracking
 - Fuzzing the project parser and edit commands
 - Accessibility and keyboard navigation
