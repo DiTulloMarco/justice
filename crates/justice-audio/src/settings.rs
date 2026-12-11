@@ -66,16 +66,7 @@ impl AudioSettings {
     /// Where the settings live.
     #[must_use]
     pub fn path() -> Option<PathBuf> {
-        let dir = if let Some(dir) = std::env::var_os("JUSTICE_CONFIG_DIR") {
-            PathBuf::from(dir)
-        } else if let Some(config) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
-            PathBuf::from(config).join("justice")
-        } else {
-            PathBuf::from(std::env::var_os("HOME")?)
-                .join(".config")
-                .join("justice")
-        };
-        Some(dir.join("audio.json"))
+        Some(config_dir()?.join("audio.json"))
     }
 
     /// Loads the settings. A missing file gives the defaults; so does an unreadable one, since
@@ -139,6 +130,23 @@ impl AudioSettings {
         let mut settings = self.for_device(id);
         change(&mut settings);
         self.devices.insert(id.to_owned(), settings);
+    }
+}
+
+/// Justice's settings folder: `$JUSTICE_CONFIG_DIR`, else `$XDG_CONFIG_HOME/justice`, else
+/// `~/.config/justice`. `None` without a home folder.
+#[must_use]
+pub fn config_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("JUSTICE_CONFIG_DIR") {
+        Some(PathBuf::from(dir))
+    } else if let Some(config) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        Some(PathBuf::from(config).join("justice"))
+    } else {
+        Some(
+            PathBuf::from(std::env::var_os("HOME")?)
+                .join(".config")
+                .join("justice"),
+        )
     }
 }
 

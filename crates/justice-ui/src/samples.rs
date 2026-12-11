@@ -1,5 +1,5 @@
-//! Sample files for the browser: the WAV and FLAC files in the sample library
-//! (`justice_project::sample_library`), which the installer creates.
+//! Sample files: the audio files in the sample library and linked folders, for searching
+//! them all at once (the browser's folder tree reads folders as they open, `places`).
 //!
 //! The scan is shallow and capped so a huge library cannot stall the window: a few levels
 //! deep, a bounded number of folders read and files kept.
@@ -17,7 +17,7 @@ pub(crate) struct SampleFile {
 }
 
 /// What can be loaded: other formats are left out rather than listed and refused.
-const EXTENSIONS: [&str; 2] = justice_engine::SAMPLE_EXTENSIONS;
+const EXTENSIONS: [&str; 8] = justice_engine::SAMPLE_EXTENSIONS;
 const MAX_DEPTH: usize = 3;
 const MAX_FOLDERS: usize = 400;
 const MAX_FILES: usize = 500;
@@ -30,10 +30,30 @@ pub(crate) fn folder() -> Option<PathBuf> {
     Some(folder)
 }
 
-/// The samples in [`folder`], sorted by name.
+/// The samples in all the places, for search: each place scanned within the caps, sorted
+/// by name.
 #[must_use]
-pub(crate) fn scan() -> Vec<SampleFile> {
-    folder().map(|dir| scan_dir(&dir)).unwrap_or_default()
+pub(crate) fn scan(places: &[crate::places::Place]) -> Vec<SampleFile> {
+    let mut found: Vec<SampleFile> = places
+        .iter()
+        .flat_map(|place| scan_dir(&place.path))
+        .collect();
+    found.sort_by_key(|sample| sample.name.to_lowercase());
+    found
+}
+
+/// The sample a path is, if it is an audio file Justice reads.
+#[must_use]
+pub(crate) fn sample_file(path: &Path) -> Option<SampleFile> {
+    let kind = path.extension()?.to_string_lossy().to_lowercase();
+    if !EXTENSIONS.contains(&kind.as_str()) {
+        return None;
+    }
+    Some(SampleFile {
+        name: path.file_stem()?.to_string_lossy().into_owned(),
+        kind,
+        path: path.to_path_buf(),
+    })
 }
 
 fn scan_dir(root: &Path) -> Vec<SampleFile> {
@@ -60,15 +80,8 @@ fn scan_dir(root: &Path) -> Vec<SampleFile> {
                 if depth < MAX_DEPTH && !hidden {
                     pending.push((path, depth + 1));
                 }
-            } else if let Some(ext) = path.extension().map(|e| e.to_string_lossy().to_lowercase())
-                && EXTENSIONS.contains(&ext.as_str())
-                && let Some(stem) = path.file_stem()
-            {
-                found.push(SampleFile {
-                    name: stem.to_string_lossy().into_owned(),
-                    kind: ext,
-                    path,
-                });
+            } else if let Some(sample) = sample_file(&path) {
+                found.push(sample);
                 if found.len() >= MAX_FILES {
                     break;
                 }

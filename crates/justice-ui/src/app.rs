@@ -1031,6 +1031,13 @@ pub struct Workspace {
     pub(crate) browser_filter: crate::browser::BrowserFilter,
     /// Sample files found on disk, for the browser.
     pub(crate) samples: Arc<Vec<crate::samples::SampleFile>>,
+    /// The browser's remembered settings: grouping, linked and open folders.
+    pub(crate) browser_settings: Arc<crate::places::BrowserSettings>,
+    /// The sample library and the linked folders.
+    pub(crate) places: Arc<Vec<crate::places::Place>>,
+    /// What each open folder of the samples tree holds.
+    pub(crate) folder_listings:
+        Arc<std::collections::HashMap<std::path::PathBuf, Arc<Vec<crate::places::Entry>>>>,
     /// Each view's grid, and whether the pointer snaps to it (Ctrl+4).
     pub(crate) arrangement_grid: crate::grid::GridMode,
     pub(crate) piano_grid: crate::grid::GridMode,
@@ -1178,7 +1185,10 @@ impl Workspace {
             text_bounds: crate::arrangement::BoundsCell::default(),
             browser_query: String::new(),
             browser_filter: crate::browser::BrowserFilter::default(),
-            samples: Arc::new(crate::samples::scan()),
+            samples: Arc::default(),
+            browser_settings: Arc::new(crate::places::BrowserSettings::load()),
+            places: Arc::default(),
+            folder_listings: Arc::default(),
             arrangement_grid: crate::grid::GridMode::Fixed(crate::grid::Division::Sixteenth),
             piano_grid: crate::grid::GridMode::default(),
             snap: true,
@@ -1227,6 +1237,7 @@ impl Workspace {
         workspace.refresh_waveforms();
         workspace.start_midi(cx);
         workspace.start_plugins(cx);
+        workspace.refresh_places();
         if let Some(error) = audio_error {
             workspace.notify_device(error, cx);
         }
@@ -2002,6 +2013,9 @@ impl Workspace {
                 .is_some_and(|edit| edit.target == crate::text_input::TextTarget::BrowserSearch),
             samples: self.samples.clone(),
             hosted: self.hosted.catalog.clone(),
+            settings: self.browser_settings.clone(),
+            places: self.places.clone(),
+            listings: self.folder_listings.clone(),
             field_bounds: self.text_bounds.clone(),
         };
         let devices = DevicesProps {

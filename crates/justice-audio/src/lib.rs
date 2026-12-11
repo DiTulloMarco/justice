@@ -12,4 +12,4 @@ pub use cpal_backend::{COMMON_SAMPLE_RATES, CpalBackend};
 pub use device::{
     AudioBackend, AudioDeviceInfo, AudioError, NullBackend, RunningStream, StreamEvent,
 };
-pub use settings::{AudioSettings, BUFFER_CHOICES, DeviceSettings};
+pub use settings::{AudioSettings, BUFFER_CHOICES, DeviceSettings, config_dir};

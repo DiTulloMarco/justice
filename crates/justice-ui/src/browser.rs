@@ -1,20 +1,26 @@
 //! The browser: what can be added to the project.
 //!
-//! A search field and filter chips (All, Plug-ins, Samples) on top, then the matching items
-//! by category. It lists plug-ins, not their presets: presets are chosen on the device
-//! itself, in its header. Effect categories appear when effects exist (M6).
+//! A search field and filter chips (All, Instruments, Effects, Samples) on top, then the
+//! matching items. Instruments and effects (built-in and installed) are grouped by type or by
+//! maker, the user's choice; groups open and close. Samples are shown as folder trees: the
+//! library and the folders the user links (`places`). It lists plug-ins, not their presets:
+//! presets are chosen on the device itself, in its header.
 
 use crate::{
     arrangement::BoundsCell,
     drag::{Dragged, PluginKind},
+    icons::Icon,
+    places::{BrowserSettings, Entry, GroupBy, Place},
     region::{Props, WorkspaceHandle},
     samples::SampleFile,
     theme::{self, Theme},
 };
 use gpui::{
-    AnyElement, App, ClickEvent, Div, FontWeight, MouseButton, SharedString, Stateful, Window,
-    canvas, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Div, ExternalPaths, FontWeight, MouseButton, SharedString,
+    Stateful, Window, canvas, div, prelude::*, px,
 };
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Which kinds of items the browser lists.
@@ -22,23 +28,29 @@ use std::sync::Arc;
 pub(crate) enum BrowserFilter {
     #[default]
     All,
-    Plugins,
+    Instruments,
+    Effects,
     Samples,
 }
 
 impl BrowserFilter {
-    const ALL: [Self; 3] = [Self::All, Self::Plugins, Self::Samples];
+    const ALL: [Self; 4] = [Self::All, Self::Instruments, Self::Effects, Self::Samples];
 
     fn label(self) -> &'static str {
         match self {
             Self::All => "All",
-            Self::Plugins => "Plug-ins",
+            Self::Instruments => "Instruments",
+            Self::Effects => "Effects",
             Self::Samples => "Samples",
         }
     }
 
-    fn shows_plugins(self) -> bool {
-        matches!(self, Self::All | Self::Plugins)
+    fn shows_instruments(self) -> bool {
+        matches!(self, Self::All | Self::Instruments)
+    }
+
+    fn shows_effects(self) -> bool {
+        matches!(self, Self::All | Self::Effects)
     }
 
     fn shows_samples(self) -> bool {
@@ -46,28 +58,29 @@ impl BrowserFilter {
     }
 }
 
-/// A plug-in the browser offers.
+/// A built-in plug-in the browser offers.
 struct Plugin {
     name: &'static str,
-    kind: &'static str,
+    /// Its group when grouped by type.
+    group: &'static str,
     plugin: PluginKind,
 }
 
-/// Built-in instruments. Installed plug-ins (CLAP, VST3, VST2) are listed after them.
+/// Built-in instruments. Installed instruments (CLAP, VST3, VST2) are listed with them.
 const PLUGINS: [Plugin; 3] = [
     Plugin {
         name: "Subtractive",
-        kind: "synth",
+        group: "Synths",
         plugin: PluginKind::Subtractive,
     },
     Plugin {
         name: "Piano",
-        kind: "piano",
+        group: "Keys",
         plugin: PluginKind::Piano,
     },
     Plugin {
         name: "Drums",
-        kind: "drum machine",
+        group: "Drums",
         plugin: PluginKind::Drums,
     },
 ];
@@ -78,26 +91,180 @@ const EFFECTS: [Plugin; 4] = {
     [
         Plugin {
             name: "EQ",
-            kind: "equaliser",
+            group: "EQ",
             plugin: PluginKind::Effect(EffectType::Eq),
         },
         Plugin {
             name: "Compressor",
-            kind: "dynamics",
+            group: "Dynamics",
             plugin: PluginKind::Effect(EffectType::Compressor),
         },
         Plugin {
             name: "Delay",
-            kind: "echo",
+            group: "Delay",
             plugin: PluginKind::Effect(EffectType::Delay),
         },
         Plugin {
             name: "Reverb",
-            kind: "space",
+            group: "Reverb",
             plugin: PluginKind::Effect(EffectType::Reverb),
         },
     ]
 };
+
+/// The maker shown for built-in plug-ins.
+const BUILT_IN_MAKER: &str = "Justice";
+
+/// Instrument types, in the order their groups are listed, each with the words in a
+/// plug-in's feature tags that put it there.
+const INSTRUMENT_TYPES: [(&str, &[&str]); 4] = [
+    ("Drums", &["drum", "drums", "percussion"]),
+    ("Samplers", &["sampler", "sample"]),
+    ("Keys", &["piano", "keys", "organ", "ep"]),
+    (
+        "Synths",
+        &["synth", "synthesizer", "synthesiser", "generator"],
+    ),
+];
+
+/// Effect types, likewise. The first match wins: an analyser tagged "utility" is analysis.
+const EFFECT_TYPES: [(&str, &[&str]); 11] = [
+    ("EQ", &["eq", "equalizer", "equaliser"]),
+    (
+        "Dynamics",
+        &[
+            "dynamics",
+            "compressor",
+            "limiter",
+            "gate",
+            "expander",
+            "esser",
+            "transient",
+        ],
+    ),
+    ("Reverb", &["reverb", "room", "hall"]),
+    ("Delay", &["delay", "echo"]),
+    (
+        "Modulation",
+        &[
+            "modulation",
+            "chorus",
+            "flanger",
+            "phaser",
+            "tremolo",
+            "vibrato",
+        ],
+    ),
+    (
+        "Distortion",
+        &[
+            "distortion",
+            "saturation",
+            "saturator",
+            "overdrive",
+            "bitcrusher",
+            "crusher",
+            "waveshaper",
+            "lofi",
+        ],
+    ),
+    ("Filter", &["filter"]),
+    ("Pitch", &["pitch", "shifter", "harmonizer", "tuner"]),
+    (
+        "Analysis",
+        &[
+            "analyzer", "analyser", "analysis", "meter", "scope", "spectrum",
+        ],
+    ),
+    ("Mastering", &["mastering"]),
+    (
+        "Utility",
+        &["utility", "tools", "tool", "mixing", "spatial", "surround"],
+    ),
+];
+
+/// The group a plug-in gets for anything its tags do not place.
+const OTHER: &str = "Other";
+
+/// An installed plug-in's type, from its feature tags ("audio-effect", "Fx|Delay"…).
+fn hosted_type(info: &justice_plugins::PluginInfo) -> &'static str {
+    let words: Vec<String> = info
+        .features
+        .iter()
+        .flat_map(|feature| {
+            feature
+                .split(|c: char| !c.is_alphanumeric())
+                .map(str::to_lowercase)
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let types: &[(&str, &[&str])] = match info.kind {
+        justice_plugins::PluginKind::Instrument => &INSTRUMENT_TYPES,
+        justice_plugins::PluginKind::Effect => &EFFECT_TYPES,
+    };
+    types
+        .iter()
+        .find(|(_, tags)| words.iter().any(|word| tags.contains(&word.as_str())))
+        .map_or(OTHER, |(name, _)| name)
+}
+
+/// Where a group sits in the list: the type order, or makers with Justice first.
+fn group_rank(group: &str, by: GroupBy, section: Section) -> (usize, String) {
+    let order: Vec<&str> = match (by, section) {
+        (GroupBy::Maker, _) => vec![BUILT_IN_MAKER],
+        (GroupBy::Type, Section::Instruments) => {
+            INSTRUMENT_TYPES.iter().map(|(name, _)| *name).collect()
+        }
+        (GroupBy::Type, Section::Effects) => EFFECT_TYPES.iter().map(|(name, _)| *name).collect(),
+    };
+    let rank = order
+        .iter()
+        .position(|name| *name == group)
+        .unwrap_or(if group == OTHER {
+            usize::MAX
+        } else {
+            order.len()
+        });
+    (rank, group.to_lowercase())
+}
+
+/// The two plug-in sections.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Section {
+    Instruments,
+    Effects,
+}
+
+impl Section {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Instruments => "Instruments",
+            Self::Effects => "Effects",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Instruments => "instruments",
+            Self::Effects => "effects",
+        }
+    }
+}
+
+/// What a plug-in row does when clicked or dragged.
+#[derive(Clone)]
+enum Action {
+    Builtin(PluginKind),
+    Hosted(justice_plugins::PluginInfo),
+}
+
+/// A plug-in row.
+struct Row {
+    name: SharedString,
+    detail: SharedString,
+    group: String,
+    action: Action,
+}
 
 /// Props of the browser region.
 #[derive(Clone, PartialEq)]
@@ -108,149 +275,291 @@ pub(crate) struct BrowserProps {
     pub query: SharedString,
     /// The search field is being typed in.
     pub searching: bool,
+    /// Every sample in the places, for search.
     pub samples: Arc<Vec<SampleFile>>,
     /// Installed plugins (CLAP, VST3, VST2).
     pub hosted: Arc<Vec<justice_plugins::PluginInfo>>,
+    pub settings: Arc<BrowserSettings>,
+    pub places: Arc<Vec<Place>>,
+    /// What each open folder holds.
+    pub listings: Arc<HashMap<PathBuf, Arc<Vec<Entry>>>>,
     /// Where the search field is painted, while it is edited.
     pub field_bounds: BoundsCell,
+}
+
+impl BrowserProps {
+    /// The rows of a section that match the search, built-in first.
+    fn rows(&self, section: Section, matches: &dyn Fn(&str) -> bool) -> Vec<Row> {
+        let by = self.settings.group_by;
+        let builtins: &[Plugin] = match section {
+            Section::Instruments => &PLUGINS,
+            Section::Effects => &EFFECTS,
+        };
+        let wanted = match section {
+            Section::Instruments => justice_plugins::PluginKind::Instrument,
+            Section::Effects => justice_plugins::PluginKind::Effect,
+        };
+        let builtin = builtins
+            .iter()
+            .filter(|plugin| matches(plugin.name) || matches(plugin.group))
+            .map(|plugin| Row {
+                name: plugin.name.into(),
+                detail: "built-in".into(),
+                group: match by {
+                    GroupBy::Type => plugin.group.to_owned(),
+                    GroupBy::Maker => BUILT_IN_MAKER.to_owned(),
+                },
+                action: Action::Builtin(plugin.plugin),
+            });
+        let hosted = self
+            .hosted
+            .iter()
+            .filter(|info| info.kind == wanted)
+            .filter(|info| {
+                matches(&info.name)
+                    || matches(&info.vendor)
+                    || matches(hosted_type(info))
+                    || info.features.iter().any(|feature| matches(feature))
+            })
+            .map(|info| Row {
+                name: info.name.clone().into(),
+                detail: info.format.label().into(),
+                group: match by {
+                    GroupBy::Type => hosted_type(info).to_owned(),
+                    GroupBy::Maker if info.vendor.trim().is_empty() => "Unknown maker".to_owned(),
+                    GroupBy::Maker => info.vendor.clone(),
+                },
+                action: Action::Hosted(info.clone()),
+            });
+        builtin.chain(hosted).collect()
+    }
+
+    /// A plug-in section: its groups, each with a header that opens and closes it.
+    fn section(
+        &self,
+        t: &Theme,
+        ws: &WorkspaceHandle,
+        section: Section,
+        searching: bool,
+        matches: &dyn Fn(&str) -> bool,
+    ) -> Vec<AnyElement> {
+        let rows = self.rows(section, matches);
+        if rows.is_empty() && searching {
+            return Vec::new();
+        }
+        let by = self.settings.group_by;
+        let mut groups: Vec<(String, Vec<Row>)> = Vec::new();
+        for row in rows {
+            match groups.iter_mut().find(|(name, _)| *name == row.group) {
+                Some((_, members)) => members.push(row),
+                None => groups.push((row.group.clone(), vec![row])),
+            }
+        }
+        groups.sort_by_key(|(name, _)| group_rank(name, by, section));
+        let mut out = vec![category(t, section.title()).into_any_element()];
+        for (name, mut members) in groups {
+            members.sort_by_key(|row| row.name.to_lowercase());
+            let count = members.len();
+            let key = format!("{}:{}:{name}", section.key(), group_by_key(by));
+            let open = searching || self.settings.group_open(&key, count);
+            out.push(group_header(t, ws, &key, &name, count, open, searching).into_any_element());
+            if open {
+                out.extend(
+                    members
+                        .into_iter()
+                        .map(|row| self.plugin_row(t, ws, row).into_any_element()),
+                );
+            }
+        }
+        let hint = match (section, &self.target) {
+            (Section::Instruments, Some(track)) => {
+                format!("Click: load on {track}.  +: on a new track.  Or drag onto a track.")
+            }
+            (Section::Instruments, None) => {
+                "Click to add a track playing it, or drag onto a track.".to_owned()
+            }
+            (Section::Effects, Some(track)) => {
+                format!("Click: add to {track}'s devices.  Or drag onto a track.")
+            }
+            (Section::Effects, None) => {
+                "Select a track, then click to add it; or drag onto a track.".to_owned()
+            }
+        };
+        out.push(note(t, hint).into_any_element());
+        out
+    }
+
+    fn plugin_row(&self, t: &Theme, ws: &WorkspaceHandle, row: Row) -> Stateful<Div> {
+        let theme = t.clone();
+        let id = SharedString::from(format!("plugin:{}:{}:{}", row.group, row.name, row.detail));
+        let base = item(t, row.name, row.detail).pl(px(18.0)).id(id.clone());
+        match row.action {
+            Action::Builtin(kind) => {
+                let effect = kind.effect().is_some();
+                let base = base
+                    .on_drag(Dragged::Plugin(kind), move |dragged, _, _, cx| {
+                        crate::drag::ghost(dragged, &theme, cx)
+                    })
+                    .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                        if effect {
+                            this.add_plugin_track(kind, cx);
+                        } else {
+                            match this.selected_track {
+                                Some(track) => this.load_plugin_on(kind, track, cx),
+                                None => this.add_plugin_track(kind, cx),
+                            }
+                        }
+                    }));
+                if effect {
+                    base
+                } else {
+                    base.child(add_button(t, ws, id, kind))
+                }
+            }
+            Action::Hosted(info) => {
+                let loaded = info.clone();
+                base.on_drag(Dragged::Hosted(info), move |dragged, _, _, cx| {
+                    crate::drag::ghost(dragged, &theme, cx)
+                })
+                .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.load_hosted(&loaded, this.selected_track, cx);
+                }))
+            }
+        }
+    }
+
+    /// The samples: while searching, every match across the places; otherwise the
+    /// places as folder trees.
+    fn samples_section(
+        &self,
+        t: &Theme,
+        ws: &WorkspaceHandle,
+        searching: bool,
+        matches: &dyn Fn(&str) -> bool,
+    ) -> Vec<AnyElement> {
+        let mut out = Vec::new();
+        if searching {
+            let found: Vec<&SampleFile> = self
+                .samples
+                .iter()
+                .filter(|sample| matches(&sample.name))
+                .collect();
+            if found.is_empty() {
+                return out;
+            }
+            out.push(category(t, "Samples").into_any_element());
+            out.extend(found.into_iter().map(|sample| {
+                let folder = sample
+                    .path
+                    .parent()
+                    .map(crate::places::folder_name)
+                    .unwrap_or_default();
+                sample_row(t, sample, folder, 0).into_any_element()
+            }));
+            return out;
+        }
+        out.push(category(t, "Samples").into_any_element());
+        for place in self.places.iter() {
+            let open = self.settings.open_folders.contains(&place.path);
+            out.push(
+                folder_row(t, ws, &place.name, &place.path, 0, open, place.linked)
+                    .into_any_element(),
+            );
+            if open {
+                self.folder_children(t, ws, &place.path, 1, &mut out);
+            }
+        }
+        out.push(link_row(t, ws).into_any_element());
+        out.push(
+            note(
+                t,
+                "Drag a sample onto the timeline for an audio clip, onto the track list for \
+                 a sampler, or onto a drum pad. Files and folders can be dropped here from \
+                 your file manager too.",
+            )
+            .into_any_element(),
+        );
+        out
+    }
+
+    fn folder_children(
+        &self,
+        t: &Theme,
+        ws: &WorkspaceHandle,
+        folder: &Path,
+        depth: usize,
+        out: &mut Vec<AnyElement>,
+    ) {
+        let Some(entries) = self.listings.get(folder) else {
+            return;
+        };
+        if entries.is_empty() {
+            out.push(
+                note(t, "No folders or audio files here.")
+                    .pl(px(INDENT * depth as f32 + 18.0))
+                    .pt(px(2.0))
+                    .into_any_element(),
+            );
+        }
+        for entry in entries.iter() {
+            match entry {
+                Entry::Folder { name, path } => {
+                    let open = self.settings.open_folders.contains(path);
+                    out.push(folder_row(t, ws, name, path, depth, open, false).into_any_element());
+                    if open && depth < MAX_TREE_DEPTH {
+                        self.folder_children(t, ws, path, depth + 1, out);
+                    }
+                }
+                Entry::Sample(sample) => {
+                    out.push(sample_row(t, sample, sample.kind.clone(), depth).into_any_element());
+                }
+            }
+        }
+    }
+}
+
+/// Indent per folder level.
+const INDENT: f32 = 12.0;
+/// The deepest a folder tree opens.
+const MAX_TREE_DEPTH: usize = 12;
+
+fn group_by_key(by: GroupBy) -> &'static str {
+    match by {
+        GroupBy::Type => "type",
+        GroupBy::Maker => "maker",
+    }
 }
 
 impl Props for BrowserProps {
     fn render(&self, t: &Theme, ws: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
         let query = self.query.to_lowercase();
+        let searching = !query.is_empty();
         let matches = |text: &str| query.is_empty() || text.to_lowercase().contains(&query);
-        let plugins: Vec<(usize, &Plugin)> = if self.filter.shows_plugins() {
-            PLUGINS
-                .iter()
-                .enumerate()
-                .filter(|(_, plugin)| matches(plugin.name) || matches(plugin.kind))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let effects: Vec<(usize, &Plugin)> = if self.filter.shows_plugins() {
-            EFFECTS
-                .iter()
-                .enumerate()
-                .filter(|(_, plugin)| matches(plugin.name) || matches(plugin.kind))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let hosted: Vec<(usize, &justice_plugins::PluginInfo)> = if self.filter.shows_plugins() {
-            self.hosted
-                .iter()
-                .enumerate()
-                .filter(|(_, info)| {
-                    matches(&info.name)
-                        || matches(&info.vendor)
-                        || info.features.iter().any(|feature| matches(feature))
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let samples: Vec<&SampleFile> = if self.filter.shows_samples() {
-            self.samples
-                .iter()
-                .filter(|sample| matches(&sample.name))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let nothing =
-            plugins.is_empty() && effects.is_empty() && hosted.is_empty() && samples.is_empty();
 
-        let mut list = div()
-            .id("browser-list")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h(px(0.0))
-            .overflow_y_scroll()
-            .pb(px(8.0));
-        if !plugins.is_empty() {
-            let hint = match &self.target {
-                Some(track) => {
-                    format!("Click: load on {track}.  +: on a new track.  Or drag onto a track.")
-                }
-                None => "Click to add a track playing it, or drag onto a track.".to_owned(),
-            };
-            list = list
-                .child(category(t, "Instruments"))
-                .children(plugins.into_iter().map(|(index, plugin)| {
-                    let kind = plugin.plugin;
-                    let theme = t.clone();
-                    item(t, plugin.name, plugin.kind)
-                        .id(("plugin", index))
-                        .on_drag(Dragged::Plugin(kind), move |dragged, _, _, cx| {
-                            crate::drag::ghost(dragged, &theme, cx)
-                        })
-                        .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
-                            match this.selected_track {
-                                Some(track) => this.load_plugin_on(kind, track, cx),
-                                None => this.add_plugin_track(kind, cx),
-                            }
-                        }))
-                        .child(add_button(t, ws, index, kind))
-                }))
-                .child(note(t, hint));
+        let mut rows: Vec<AnyElement> = Vec::new();
+        if self.filter.shows_instruments() {
+            rows.extend(self.section(t, ws, Section::Instruments, searching, &matches));
         }
-        if !effects.is_empty() {
-            let hint = match &self.target {
-                Some(track) => format!("Click: add to {track}'s devices.  Or drag onto a track."),
-                None => "Select a track, then click to add it; or drag onto a track.".to_owned(),
-            };
-            list = list
-                .child(category(t, "Effects"))
-                .children(effects.into_iter().map(|(index, plugin)| {
-                    let kind = plugin.plugin;
-                    let theme = t.clone();
-                    item(t, plugin.name, plugin.kind)
-                        .id(("effect", index))
-                        .on_drag(Dragged::Plugin(kind), move |dragged, _, _, cx| {
-                            crate::drag::ghost(dragged, &theme, cx)
-                        })
-                        .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.add_plugin_track(kind, cx);
-                        }))
-                }))
-                .child(note(t, hint));
+        if self.filter.shows_effects() {
+            rows.extend(self.section(t, ws, Section::Effects, searching, &matches));
         }
-        if self.filter.shows_plugins() && (!hosted.is_empty() || query.is_empty()) {
-            list = list.child(category(t, "Installed plug-ins"));
+        let shows_plugins = self.filter.shows_instruments() || self.filter.shows_effects();
+        if shows_plugins && !searching {
             if self.hosted.is_empty() {
-                list = list.child(note(
-                    t,
-                    "None found. Justice looks for CLAP, VST3 and VST2 plug-ins in ~/.clap, \
-                     ~/.vst3, ~/.vst and /usr/lib/{clap,vst3,vst}.",
-                ));
-            }
-            list = list.children(hosted.into_iter().map(|(index, info)| {
-                let theme = t.clone();
-                let detail = format!(
-                    "{} · {}",
-                    match info.kind {
-                        justice_plugins::PluginKind::Instrument => "instrument",
-                        justice_plugins::PluginKind::Effect => "effect",
-                    },
-                    info.format.label()
+                rows.push(
+                    note(
+                        t,
+                        "No installed plug-ins found. Justice looks for CLAP, VST3 and VST2 \
+                         plug-ins in ~/.clap, ~/.vst3, ~/.vst and /usr/lib/{clap,vst3,vst}.",
+                    )
+                    .into_any_element(),
                 );
-                let loaded = info.clone();
-                item(t, info.name.clone(), detail)
-                    .id(("clap", index))
-                    .on_drag(Dragged::Hosted(info.clone()), move |dragged, _, _, cx| {
-                        crate::drag::ghost(dragged, &theme, cx)
-                    })
-                    .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.load_hosted(&loaded, this.selected_track, cx);
-                    }))
-            }));
-            list = list.child(
+            }
+            rows.push(
                 div()
                     .id("clap-rescan")
                     .mx(px(10.0))
-                    .mt(px(2.0))
+                    .mt(px(4.0))
                     .text_size(px(11.0))
                     .text_color(t.accent)
                     .cursor_pointer()
@@ -258,51 +567,40 @@ impl Props for BrowserProps {
                     .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
                         this.rescan_plugins(cx);
                         this.notify_user("Scanning for plug-ins…", cx);
-                    })),
+                    }))
+                    .into_any_element(),
             );
         }
-        if self.filter.shows_samples() && (!samples.is_empty() || query.is_empty()) {
-            list = list.child(category(t, "Samples"));
-            if self.samples.is_empty() {
-                let folder = crate::samples::folder()
-                    .map(|dir| dir.display().to_string())
-                    .unwrap_or_else(|| "the sample folder".to_owned());
-                list = list.child(note(
-                    t,
-                    format!("No samples yet: put WAV or FLAC files in {folder}."),
-                ));
-            } else {
-                list = list.children(samples.into_iter().enumerate().map(|(index, sample)| {
-                    let theme = t.clone();
-                    item(t, sample.name.clone(), sample.kind.clone())
-                        .id(("sample", index))
-                        .on_drag(Dragged::Sample(sample.clone()), move |dragged, _, _, cx| {
-                            crate::drag::ghost(dragged, &theme, cx)
-                        })
-                        .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
-                            this.notify_user(
-                                "Drag a sample onto a drum pad to play it there, onto a drum \
-                                 track to add a pad, or below the tracks for a new drum track.",
-                                cx,
-                            );
-                        }))
-                }));
-                list = list.child(note(
-                    t,
-                    "Drag onto the timeline for an audio clip, onto the track list for a \
-                     sampler, or onto a drum pad.",
-                ));
-            }
+        if self.filter.shows_samples() {
+            rows.extend(self.samples_section(t, ws, searching, &matches));
         }
-        if nothing && !query.is_empty() {
-            list = list.child(note(t, format!("Nothing matches “{}”.", self.query)));
+        if rows.is_empty() && searching {
+            rows.push(note(t, format!("Nothing matches “{}”.", self.query)).into_any_element());
         }
 
+        let list = div()
+            .id("browser-list")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.0))
+            .overflow_y_scroll()
+            .pb(px(8.0))
+            .children(rows);
+
+        let drop_tint = crate::widgets::mix_over(t.panel, t.accent, 0.22);
+        let by = self.settings.group_by;
         div()
+            .id("browser")
             .flex()
             .flex_col()
             .size_full()
             .overflow_hidden()
+            // Files and folders from the file manager: folders are linked.
+            .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(drop_tint))
+            .on_drop(ws.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.drop_paths_on_browser(paths.paths(), cx);
+            }))
             .child(search_field(
                 t,
                 ws,
@@ -310,28 +608,216 @@ impl Props for BrowserProps {
                 self.searching,
                 &self.field_bounds,
             ))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(4.0))
-                    .px(px(8.0))
-                    .pb(px(6.0))
-                    .border_b_1()
-                    .border_color(t.border)
-                    .children(BrowserFilter::ALL.into_iter().map(|filter| {
-                        chip(t, filter.label(), filter == self.filter)
-                            .id(filter.label())
-                            .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.browser_filter = filter;
-                                // Files may have been added since: look again.
-                                this.samples = Arc::new(crate::samples::scan());
-                                cx.notify();
-                            }))
-                    })),
-            )
+            .child(div().flex().gap(px(2.0)).px(px(8.0)).pb(px(6.0)).children(
+                BrowserFilter::ALL.into_iter().map(|filter| {
+                    filter_chip(t, filter.label(), filter == self.filter)
+                        .id(filter.label())
+                        .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.browser_filter = filter;
+                            // Files may have been added since: look again.
+                            this.refresh_places();
+                            cx.notify();
+                        }))
+                }),
+            ))
+            .when(shows_plugins, |column| {
+                column.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .px(px(10.0))
+                        .pb(px(6.0))
+                        .text_size(px(10.0))
+                        .text_color(t.text_muted)
+                        .child("Group plug-ins by")
+                        .children([GroupBy::Type, GroupBy::Maker].into_iter().map(|choice| {
+                            mini_chip(
+                                t,
+                                match choice {
+                                    GroupBy::Type => "Type",
+                                    GroupBy::Maker => "Maker",
+                                },
+                                choice == by,
+                            )
+                            .id(group_by_key(choice))
+                            .on_click(ws.listener(
+                                move |this, _: &ClickEvent, _, cx| {
+                                    this.set_group_by(choice, cx);
+                                },
+                            ))
+                        })),
+                )
+            })
+            .child(div().h(px(1.0)).flex_none().bg(t.border))
             .child(list)
             .into_any_element()
     }
+}
+
+/// A plug-in group's header: a chevron, the group, how many it holds.
+fn group_header(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    key: &str,
+    name: &str,
+    count: usize,
+    open: bool,
+    searching: bool,
+) -> Stateful<Div> {
+    let hover = t.control;
+    let toggle = key.to_owned();
+    div()
+        .id(SharedString::from(format!("group:{key}")))
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .h(px(22.0))
+        .mx(px(4.0))
+        .px(px(4.0))
+        .rounded(theme::RADIUS_SMALL)
+        .text_size(px(11.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(t.text)
+        .when(!searching, |row| {
+            row.cursor_pointer()
+                .hover(move |style| style.bg(hover))
+                .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.toggle_browser_group(&toggle, count, cx);
+                }))
+        })
+        .child(crate::icons::icon(
+            if open {
+                Icon::ChevronDown
+            } else {
+                Icon::ChevronRight
+            },
+            11.0,
+            t.text_muted,
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .truncate()
+                .child(name.to_owned()),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_size(px(10.0))
+                .font_weight(FontWeight::NORMAL)
+                .text_color(t.text_muted)
+                .child(count.to_string()),
+        )
+}
+
+/// A folder in the samples tree; a linked folder at the top also offers to unlink it.
+fn folder_row(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    name: &str,
+    path: &Path,
+    depth: usize,
+    open: bool,
+    linked: bool,
+) -> Stateful<Div> {
+    let hover = t.control;
+    let toggle = path.to_path_buf();
+    let unlink = path.to_path_buf();
+    let close_hover = t.border;
+    div()
+        .id(SharedString::from(format!("folder:{}", path.display())))
+        .group("browser-item")
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .h(px(22.0))
+        .mx(px(4.0))
+        .pl(px(4.0 + INDENT * depth as f32))
+        .pr(px(4.0))
+        .rounded(theme::RADIUS_SMALL)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .text_size(px(12.0))
+        .text_color(t.text)
+        .when(depth == 0, |row| row.font_weight(FontWeight::SEMIBOLD))
+        .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+            this.toggle_folder(&toggle, cx);
+        }))
+        .child(crate::icons::icon(
+            if open {
+                Icon::ChevronDown
+            } else {
+                Icon::ChevronRight
+            },
+            11.0,
+            t.text_muted,
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .truncate()
+                .child(name.to_owned()),
+        )
+        .when(linked, |row| {
+            row.child(
+                div()
+                    .id(SharedString::from(format!("unlink:{}", unlink.display())))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(18.0))
+                    .rounded(theme::RADIUS_SMALL)
+                    .invisible()
+                    .group_hover("browser-item", |style| style.visible())
+                    .hover(move |style| style.bg(close_hover))
+                    .child(crate::icons::icon(Icon::Close, 10.0, t.text_muted))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.unlink_folder(&unlink, cx);
+                    })),
+            )
+        })
+}
+
+/// A sample in the tree (or in search results, with its folder as the detail).
+fn sample_row(t: &Theme, sample: &SampleFile, detail: String, depth: usize) -> Stateful<Div> {
+    let theme = t.clone();
+    item(t, sample.name.clone(), detail)
+        // Under its folder's name: past the folder's indent and chevron.
+        .pl(px(4.0 + INDENT * depth as f32 + 15.0))
+        .id(SharedString::from(format!(
+            "sample:{}",
+            sample.path.display()
+        )))
+        .on_drag(Dragged::Sample(sample.clone()), move |dragged, _, _, cx| {
+            crate::drag::ghost(dragged, &theme, cx)
+        })
+}
+
+/// "Link a folder…": picks folders to show in the browser.
+fn link_row(t: &Theme, ws: &WorkspaceHandle) -> Stateful<Div> {
+    let hover = t.control;
+    div()
+        .id("link-folder")
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .h(px(24.0))
+        .mx(px(4.0))
+        .mt(px(2.0))
+        .px(px(6.0))
+        .rounded(theme::RADIUS_SMALL)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .text_size(px(11.0))
+        .text_color(t.accent)
+        .child(crate::icons::icon(Icon::Plus, 12.0, t.accent))
+        .child("Link a folder…")
+        .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.prompt_link_folder(cx)))
 }
 
 /// The search field: a click starts typing; while typing it shows a caret.
@@ -409,11 +895,29 @@ fn chip(t: &Theme, label: &'static str, active: bool) -> Div {
         .child(label)
 }
 
+/// A smaller chip, for the grouping choice.
+fn mini_chip(t: &Theme, label: &'static str, active: bool) -> Div {
+    chip(t, label, active)
+        .h(px(17.0))
+        .px(px(6.0))
+        .text_size(px(10.0))
+}
+
+/// Filter chips: four must fit the browser's width on one line.
+fn filter_chip(t: &Theme, label: &'static str, active: bool) -> Div {
+    chip(t, label, active).px(px(6.0)).text_size(px(10.5))
+}
+
 /// The "+" at an item's right: adds a track playing it. Shown on hover of the row.
-fn add_button(t: &Theme, ws: &WorkspaceHandle, index: usize, kind: PluginKind) -> impl IntoElement {
+fn add_button(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    id: SharedString,
+    kind: PluginKind,
+) -> impl IntoElement {
     let hover = t.border;
     div()
-        .id(("add-plugin", index))
+        .id(SharedString::from(format!("add:{id}")))
         .flex()
         .items_center()
         .justify_center()

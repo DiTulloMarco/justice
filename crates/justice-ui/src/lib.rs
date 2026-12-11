@@ -22,6 +22,7 @@ mod midi;
 mod palette;
 pub mod panels;
 mod piano_roll;
+mod places;
 mod region;
 mod samples;
 mod step_grid;

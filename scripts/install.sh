@@ -38,7 +38,7 @@ install -d "$library"
 if [[ ! -d "$library/Justice Kit" ]]; then
   "$prefix/bin/justice" kit "$library/Justice Kit" >/dev/null
 fi
-echo "Sample library: $library (put WAV or FLAC files here)"
+echo "Sample library: $library (put WAV, FLAC, MP3, OGG, M4A or AIFF files here)"
 
 # Hyprland: Lua configs (Hyprland 0.5x, Omarchy) can follow focus; the older
 # hyprland.conf format cannot change settings per window, so it is left alone.

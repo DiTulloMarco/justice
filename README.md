@@ -46,8 +46,10 @@ make uninstall   # removes them; projects, settings and samples stay
 ```
 
 The sample library is `~/Music/Justice/Samples` (your desktop's music folder, if it
-has another name): put WAV or FLAC files there and they appear in the browser. The
-installer fills "Justice Kit" in it with the drum machine's own sounds.
+has another name): put WAV, FLAC, MP3, OGG, M4A or AIFF files there and they appear in
+the browser. The installer fills "Justice Kit" in it with the drum machine's own sounds.
+Other folders, such as your drum kits, can be linked into the browser with "Link a
+folder…" or by dropping them on it.
 
 ```sh
 ```

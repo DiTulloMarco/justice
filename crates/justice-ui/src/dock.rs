@@ -818,6 +818,9 @@ fn device_card(
 }
 
 /// A folded device: a narrow strip with its name down it; a click unfolds it.
+/// Width of a folded device card.
+const FOLDED_WIDTH: f32 = 104.0;
+
 fn folded_card(
     t: &Theme,
     ws: &WorkspaceHandle,
@@ -827,34 +830,42 @@ fn folded_card(
 ) -> AnyElement {
     let title: SharedString = title.into();
     let hover = t.control;
+    // A narrow card with the name written across it, cut short when long: GPUI cannot
+    // turn text sideways, and letters stacked one per line are hard to read.
     div()
         .id(("device-folded", device_number(key)))
         .flex()
         .flex_col()
         .flex_none()
-        .items_center()
-        .gap(px(4.0))
-        .w(px(26.0))
+        .w(px(FOLDED_WIDTH))
         .h(px(160.0))
-        .py(px(4.0))
         .rounded(theme::RADIUS)
         .bg(t.elevated)
         .border_1()
         .border_color(t.border)
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
-        .child(crate::icons::icon(Icon::ChevronRight, 11.0, t.text_muted))
-        .child(power_button(t, ws, project, key))
         .child(
             div()
                 .flex()
-                .flex_col()
                 .items_center()
-                .text_size(px(10.0))
-                .line_height(px(11.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(t.text)
-                .children(title.chars().map(|c| c.to_string())),
+                .gap(px(4.0))
+                .h(px(24.0))
+                .px(px(5.0))
+                .border_b_1()
+                .border_color(t.border)
+                .child(crate::icons::icon(Icon::ChevronRight, 11.0, t.text_muted))
+                .child(power_button(t, ws, project, key))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.text)
+                        .truncate()
+                        .child(title),
+                ),
         )
         .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
             this.toggle_folded(key, cx);
@@ -1057,6 +1068,14 @@ fn sampler_card(
             ws.listener(move |this, dragged: &crate::drag::Dragged, _, cx| {
                 if let crate::drag::Dragged::Sample(sample) = dragged {
                     this.set_sampler_sample(index, sample, cx);
+                }
+            }),
+        )
+        .drag_over::<gpui::ExternalPaths>(move |style, _, _, _| style.border_color(accent))
+        .on_drop(
+            ws.listener(move |this, paths: &gpui::ExternalPaths, _, cx| {
+                if let Some(sample) = this.first_dropped_sample(paths.paths(), cx) {
+                    this.set_sampler_sample(index, &sample, cx);
                 }
             }),
         )

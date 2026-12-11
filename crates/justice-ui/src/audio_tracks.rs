@@ -105,10 +105,13 @@ impl Workspace {
         self.waveforms = crate::waveform::Waveforms(Arc::new(map));
     }
 
-    /// A sample dropped on the timeline at window x: an audio clip there.
-    pub(crate) fn drop_sample_on_timeline(
+    /// Samples dropped on the timeline at window x: audio clips starting there, as one undo
+    /// step. The first goes on the lane under the pointer when that is an audio track; the
+    /// others (or all, elsewhere) each on a new audio track at the end, so stems dropped
+    /// together line up.
+    pub(crate) fn drop_samples_on_timeline(
         &mut self,
-        sample: &SampleFile,
+        samples: &[SampleFile],
         lane: Option<usize>,
         x: Pixels,
         cx: &mut Context<'_, Self>,
@@ -117,78 +120,100 @@ impl Workspace {
             return;
         };
         let start = self.tick_at(f32::from(x - bounds.origin.x), false).max(0.0) as u64;
-        let source = self.import_sample(sample, cx);
         let rate = self.project.sample_rate.get();
-        let Some(peaks) = Peaks::load(&self.resolve_sample(&source), rate) else {
-            self.notify_user(format!("{} could not be read.", sample.name), cx);
-            return;
-        };
-        let seconds = peaks.seconds();
-        let length = (seconds * self.ticks_per_second()).ceil().max(1.0) as u64;
-        let clip_id = ClipId::new(self.alloc_id());
-        let clip = Clip::Audio(AudioClip {
-            id: clip_id,
-            name: sample.name.clone(),
-            start_tick: start,
-            length_ticks: length,
-            source,
-            offset_frames: 0,
-            gain_db: 0.0,
-            fade_in_ms: 0.0,
-            fade_out_ms: 0.0,
-        });
-        let audio_lane = lane.filter(|&index| {
+        let mut audio_lane = lane.filter(|&index| {
             self.project
                 .tracks
                 .get(index)
                 .is_some_and(|track| track.kind == TrackKind::Audio)
         });
-        let (after, index) = match audio_lane {
-            Some(index) => {
-                let added = arrange::add_clip(&self.project.tracks, index, clip);
-                (
-                    self.clear_under(&added, &std::iter::once(clip_id).collect()),
-                    index,
-                )
+        let mut tracks = self.project.tracks.clone();
+        let mut placed: Vec<(ClipId, usize)> = Vec::new();
+        let mut waveforms: HashMap<_, _> = self.waveforms.0.as_ref().clone();
+        for sample in samples {
+            let source = self.import_sample(sample, cx);
+            // Read once here: its length sizes the clip, and it is the clip's waveform.
+            let Some(peaks) = Peaks::load(&self.resolve_sample(&source), rate) else {
+                self.notify_user(format!("{} could not be read.", sample.name), cx);
+                continue;
+            };
+            let length = (peaks.seconds() * self.ticks_per_second()).ceil().max(1.0) as u64;
+            waveforms.insert(source.clone(), Some(Arc::new(peaks)));
+            let clip_id = ClipId::new(self.alloc_id());
+            let clip = Clip::Audio(AudioClip {
+                id: clip_id,
+                name: sample.name.clone(),
+                start_tick: start,
+                length_ticks: length,
+                source,
+                offset_frames: 0,
+                gain_db: 0.0,
+                fade_in_ms: 0.0,
+                fade_out_ms: 0.0,
+            });
+            match audio_lane.take() {
+                Some(index) => {
+                    let added = arrange::add_clip(&tracks, index, clip);
+                    tracks = self.clear_under(&added, &std::iter::once(clip_id).collect());
+                    placed.push((clip_id, index));
+                }
+                None => {
+                    let index = tracks.len();
+                    let mut track = Track::new(
+                        TrackId::new(self.alloc_id()),
+                        crate::clips::unique_track_name_in(&tracks, &sample.name),
+                        TrackKind::Audio,
+                    );
+                    track.clips.push(clip);
+                    tracks = arrange::insert_track(&tracks, index, track);
+                    placed.push((clip_id, index));
+                }
             }
-            None => {
-                let index = self.project.tracks.len();
-                let mut track = Track::new(
-                    TrackId::new(self.alloc_id()),
-                    self.free_track_name("Audio"),
-                    TrackKind::Audio,
-                );
-                track.clips.push(clip);
-                (
-                    arrange::insert_track(&self.project.tracks, index, track),
-                    index,
-                )
-            }
+        }
+        let Some(&(_, first)) = placed.first() else {
+            return;
         };
-        if self.set_tracks(after, "Add Audio Clip", Coalesce::No, cx) {
-            self.clips.selection = Arc::new(std::iter::once(clip_id).collect());
-            self.select_track(index, cx);
+        self.waveforms = crate::waveform::Waveforms(Arc::new(waveforms));
+        let label = if placed.len() == 1 {
+            "Add Audio Clip"
+        } else {
+            "Add Audio Clips"
+        };
+        if self.set_tracks(tracks, label, Coalesce::No, cx) {
+            self.clips.selection = Arc::new(placed.iter().map(|(id, _)| *id).collect());
+            self.select_track(first, cx);
         }
     }
 
-    /// A sample dropped on the track headers: a sampler track playing it, after `after`
-    /// (or last).
-    pub(crate) fn add_sampler_track(
+    /// Samples dropped on the track headers: a sampler track playing each, after `after`
+    /// (or last), as one undo step.
+    pub(crate) fn add_sampler_tracks(
         &mut self,
-        sample: &SampleFile,
+        samples: &[SampleFile],
         after: Option<usize>,
         cx: &mut Context<'_, Self>,
     ) {
-        let source = self.import_sample(sample, cx);
-        let index = after.map_or(self.project.tracks.len(), |index| index + 1);
-        let track = Track::instrument(
-            TrackId::new(self.alloc_id()),
-            self.unique_track_name(&sample.name),
-            Instrument::Sampler(SamplerSettings::new(source)),
-        );
-        let after = arrange::insert_track(&self.project.tracks, index, track);
-        if self.set_tracks(after, "Add Sampler Track", Coalesce::No, cx) {
-            self.select_track(index, cx);
+        let first = after.map_or(self.project.tracks.len(), |index| index + 1);
+        let mut tracks = self.project.tracks.clone();
+        for (offset, sample) in samples.iter().enumerate() {
+            let source = self.import_sample(sample, cx);
+            let track = Track::instrument(
+                TrackId::new(self.alloc_id()),
+                crate::clips::unique_track_name_in(&tracks, &sample.name),
+                Instrument::Sampler(SamplerSettings::new(source)),
+            );
+            tracks = arrange::insert_track(&tracks, first + offset, track);
+        }
+        if samples.is_empty() {
+            return;
+        }
+        let label = if samples.len() == 1 {
+            "Add Sampler Track"
+        } else {
+            "Add Sampler Tracks"
+        };
+        if self.set_tracks(tracks, label, Coalesce::No, cx) {
+            self.select_track(first, cx);
             self.panels.show(crate::panels::PanelId::Devices);
         }
     }

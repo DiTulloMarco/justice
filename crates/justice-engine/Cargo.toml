@@ -16,6 +16,7 @@ justice-core.workspace = true
 justice-dsp.workspace = true
 hound.workspace = true
 claxon.workspace = true
+symphonia.workspace = true
 rtrb.workspace = true
 thiserror.workspace = true
 
