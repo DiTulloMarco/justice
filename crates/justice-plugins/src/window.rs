@@ -2,13 +2,21 @@
 //! with its own connection, that the plugin draws into as its parent.
 
 use crate::PluginError;
+use std::collections::HashSet;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use x11rb::connection::Connection;
 use x11rb::properties::WmSizeHints;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{
-    AtomEnum, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, EventMask, PropMode,
-    WindowClass,
+    AtomEnum, ChangeWindowAttributesAux, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux,
+    EventMask, KeyButMask, PropMode, WindowClass,
 };
+
+/// Key presses and releases.
+fn key_events() -> EventMask {
+    EventMask::KEY_PRESS | EventMask::KEY_RELEASE
+}
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
@@ -27,6 +35,37 @@ fn x11_error(error: impl std::fmt::Display) -> PluginError {
     PluginError::Editor(format!("X11: {error}"))
 }
 
+/// A key pressed or released in a plug-in's window, for Justice to act on as well: the
+/// plug-in's window has the keyboard while it is focused, but play/stop and the computer
+/// keyboard's notes should keep working.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForwardedKey {
+    /// GPUI's name for the key ("a", "space", "-", "left", "f1").
+    pub key: String,
+    /// Pressed (or repeated), else released.
+    pub down: bool,
+    /// An auto-repeat of a key already down.
+    pub repeat: bool,
+    pub shift: bool,
+    pub control: bool,
+    pub alt: bool,
+    pub platform: bool,
+}
+
+/// Keys from every editor window, in order, until the UI takes them.
+static FORWARDED: Mutex<Vec<ForwardedKey>> = Mutex::new(Vec::new());
+
+/// The keys pressed and released in plug-in windows since the last call.
+pub fn take_forwarded_keys() -> Vec<ForwardedKey> {
+    FORWARDED
+        .lock()
+        .map(|mut keys| std::mem::take(&mut *keys))
+        .unwrap_or_default()
+}
+
+/// How often the plug-in's own windows inside the editor are looked for again.
+const WATCH_EVERY: Duration = Duration::from_millis(300);
+
 /// An editor's window.
 pub struct X11Window {
     connection: RustConnection,
@@ -34,6 +73,14 @@ pub struct X11Window {
     delete: u32,
     size: (u32, u32),
     can_resize: bool,
+    /// Keysyms per keycode, from the server's keyboard mapping.
+    keysyms: Vec<u32>,
+    keysyms_per_code: usize,
+    min_keycode: u8,
+    /// Windows inside this one whose keys Justice also listens to (X11 lets several clients
+    /// select key events on one window).
+    watched: HashSet<u32>,
+    watched_at: Option<Instant>,
 }
 
 impl X11Window {
@@ -62,7 +109,7 @@ impl X11Window {
                 0,
                 &CreateWindowAux::new()
                     .background_pixel(root.black_pixel)
-                    .event_mask(EventMask::STRUCTURE_NOTIFY),
+                    .event_mask(EventMask::STRUCTURE_NOTIFY | key_events()),
             )
             .map_err(x11_error)?;
         let atom = |name: &str| -> Result<u32, PluginError> {
@@ -116,13 +163,19 @@ impl X11Window {
                 &[dialog],
             )
             .map_err(x11_error)?;
-        let this = Self {
+        let mut this = Self {
             connection,
             window,
             delete,
             size: (width, height),
             can_resize,
+            keysyms_per_code: 1,
+            keysyms: Vec::new(),
+            min_keycode: 0,
+            watched: HashSet::new(),
+            watched_at: None,
         };
+        this.read_keymap();
         this.fix_size(width, height);
         this.connection.map_window(window).map_err(x11_error)?;
         this.connection.flush().map_err(x11_error)?;
@@ -144,11 +197,129 @@ impl X11Window {
         }
     }
 
+    /// Reads the server's keycode-to-keysym table (again, after a layout change).
+    fn read_keymap(&mut self) {
+        let setup = self.connection.setup();
+        let (min, max) = (setup.min_keycode, setup.max_keycode);
+        if let Ok(Ok(mapping)) = self
+            .connection
+            .get_keyboard_mapping(min, max - min + 1)
+            .map(|cookie| cookie.reply())
+        {
+            self.min_keycode = min;
+            self.keysyms_per_code = usize::from(mapping.keysyms_per_keycode).max(1);
+            self.keysyms = mapping.keysyms;
+        }
+    }
+
+    /// Listens to key events on the windows the plug-in made inside this one.
+    fn watch_keys(&mut self) {
+        if self.watched_at.is_some_and(|at| at.elapsed() < WATCH_EVERY) {
+            return;
+        }
+        self.watched_at = Some(Instant::now());
+        let mut pending = vec![self.window];
+        let mut found = HashSet::new();
+        while let Some(window) = pending.pop() {
+            let Ok(Ok(tree)) = self
+                .connection
+                .query_tree(window)
+                .map(|cookie| cookie.reply())
+            else {
+                continue;
+            };
+            for child in tree.children {
+                found.insert(child);
+                pending.push(child);
+            }
+        }
+        for &child in found.difference(&self.watched) {
+            // The plug-in keeps its own selection; this adds Justice's.
+            let _ = self.connection.change_window_attributes(
+                child,
+                &ChangeWindowAttributesAux::new().event_mask(key_events()),
+            );
+        }
+        let _ = self.connection.flush();
+        self.watched = found;
+    }
+
+    /// GPUI's name for an X11 keycode, unshifted ("a", not "A"); `None` for modifier keys
+    /// and keys Justice has no use for.
+    fn key_name(&self, keycode: u8) -> Option<String> {
+        let index = usize::from(keycode.checked_sub(self.min_keycode)?) * self.keysyms_per_code;
+        let keysym = *self.keysyms.get(index)?;
+        let name = match keysym {
+            0x20 => "space",
+            0x21..=0x7e => {
+                let character = char::from_u32(keysym)?.to_ascii_lowercase();
+                return Some(character.to_string());
+            }
+            0xff08 => "backspace",
+            0xff09 => "tab",
+            0xff0d | 0xff8d => "enter",
+            0xff1b => "escape",
+            0xff50 => "home",
+            0xff51 => "left",
+            0xff52 => "up",
+            0xff53 => "right",
+            0xff54 => "down",
+            0xff55 => "pageup",
+            0xff56 => "pagedown",
+            0xff57 => "end",
+            0xffff => "delete",
+            0xffbe..=0xffc9 => return Some(format!("f{}", keysym - 0xffbe + 1)),
+            _ => return None,
+        };
+        Some(name.to_owned())
+    }
+
+    fn forward(&self, keycode: u8, state: KeyButMask, down: bool, repeat: bool) {
+        let Some(key) = self.key_name(keycode) else {
+            return;
+        };
+        let key = ForwardedKey {
+            key,
+            down,
+            repeat,
+            shift: state.contains(KeyButMask::SHIFT),
+            control: state.contains(KeyButMask::CONTROL),
+            alt: state.contains(KeyButMask::MOD1),
+            platform: state.contains(KeyButMask::MOD4),
+        };
+        if let Ok(mut keys) = FORWARDED.lock() {
+            keys.push(key);
+        }
+    }
+
     /// Reads the window's events.
     pub fn poll(&mut self) -> EditorEvent {
-        let mut result = EditorEvent::None;
+        self.watch_keys();
+        let mut events = Vec::new();
         while let Ok(Some(event)) = self.connection.poll_for_event() {
+            events.push(event);
+        }
+        let mut result = EditorEvent::None;
+        let mut events = events.into_iter().peekable();
+        while let Some(event) = events.next() {
             match event {
+                // Auto-repeat comes as a release and a press at the same moment.
+                Event::KeyRelease(release) => {
+                    let repeat = matches!(
+                        events.peek(),
+                        Some(Event::KeyPress(press))
+                            if press.detail == release.detail && press.time == release.time
+                    );
+                    if repeat {
+                        if let Some(Event::KeyPress(press)) = events.next() {
+                            self.forward(press.detail, press.state, true, true);
+                        }
+                    } else {
+                        self.forward(release.detail, release.state, false, false);
+                    }
+                }
+                Event::KeyPress(press) => self.forward(press.detail, press.state, true, false),
+                Event::MappingNotify(_) => self.read_keymap(),
                 Event::ClientMessage(message)
                     if message.window == self.window
                         && message.data.as_data32()[0] == self.delete =>

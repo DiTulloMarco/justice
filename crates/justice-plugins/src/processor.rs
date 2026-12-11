@@ -155,6 +155,7 @@ impl ClapProcessor {
 
 impl PluginProcessor for ClapProcessor {
     fn process(&mut self, events: &[PluginEvent], io: [&mut [f32]; 2]) {
+        let _no_denormals = crate::denormals::NoDenormals::new();
         let [left, right] = io;
         let frames = left.len().min(right.len()).min(INTERNAL_BLOCK_FRAMES);
         if self.processor.is_none() || frames == 0 {
