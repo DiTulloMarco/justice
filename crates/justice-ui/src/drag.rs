@@ -67,7 +67,7 @@ impl PluginKind {
 #[derive(Clone, Debug)]
 pub(crate) enum Dragged {
     Plugin(PluginKind),
-    /// An installed CLAP plugin.
+    /// An installed plugin (CLAP, VST3, VST2).
     Hosted(justice_plugins::PluginInfo),
     Sample(SampleFile),
 }

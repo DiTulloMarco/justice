@@ -1,4 +1,4 @@
-//! Third-party (CLAP) plugins in the workspace: finding them, running the ones the project
+//! Third-party plugins (CLAP, VST3, VST2) in the workspace: finding them, running the ones the project
 //! uses, their device cards and their editors.
 //!
 //! The plugin list comes from a scan in a child process (`justice plugins --json`), so a
@@ -16,9 +16,7 @@ use gpui::{
     ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, Pixels, SharedString, div,
     prelude::*, px,
 };
-use justice_core::{
-    Coalesce, Effect, EffectId, EffectKind, Instrument, PluginDevice, PluginFormat, TrackKind,
-};
+use justice_core::{Coalesce, Effect, EffectId, EffectKind, Instrument, PluginDevice, TrackKind};
 use justice_plugins::{ParamView, PluginHost, PluginInfo, PluginKind};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -38,6 +36,8 @@ pub(crate) struct PluginView {
     pub running: bool,
     /// It is installed (in the last scan).
     pub installed: bool,
+    /// Why it did not start, if it failed.
+    pub failure: Option<String>,
     /// It has an editor Justice can open, and whether it is open.
     pub editor: bool,
     pub editor_open: bool,
@@ -83,7 +83,7 @@ impl Hosted {
 /// The device a plugin becomes in the project.
 fn device_of(info: &PluginInfo) -> PluginDevice {
     PluginDevice {
-        format: PluginFormat::Clap,
+        format: info.format,
         plugin_id: info.id.clone(),
         name: info.name.clone(),
         vendor: info.vendor.clone(),
@@ -231,6 +231,7 @@ impl Workspace {
                     PluginView {
                         running: host.is_running(key),
                         installed: host.info(&device.plugin_id).is_some(),
+                        failure: host.failure(key, &device.plugin_id).map(str::to_owned),
                         editor,
                         editor_open: host.is_editor_open(key),
                         params,
@@ -427,7 +428,10 @@ pub(crate) fn plugin_body(
                 device.name
             )
         } else {
-            format!("{} did not start; this device is silent.", device.name)
+            match view.and_then(|view| view.failure.as_deref()) {
+                Some(reason) => format!("{reason}. This device is silent."),
+                None => format!("{} did not start; this device is silent.", device.name),
+            }
         };
         return body.child(note(text)).child(
             button(
@@ -458,7 +462,7 @@ pub(crate) fn plugin_body(
         let span = (param.max - param.min).max(f64::EPSILON);
         let normalized = ((param.value - param.min) / span) as f32;
         let label: String = param.name.chars().take(10).collect();
-        let text: String = param.text.chars().take(9).collect();
+        let text: String = param.text.chars().take(8).collect();
         let start = param.clone();
         let default = param.default;
         let id = param.id;

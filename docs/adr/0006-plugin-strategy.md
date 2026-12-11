@@ -46,6 +46,13 @@ The first CLAP host is `justice-plugins`, on `clack-host` 0.2:
 - **Editors** are embedded in an X11 window (XWayland) when the plugin supports it, else floating.
 - **State** is saved into the project as base64 and restored when the project opens. A plugin that is not installed plays silence and keeps its saved state untouched.
 
+**VST3 and VST2 (amendment, December 2026).** Most plug-ins users own are VST3 or VST2, so both joined CLAP behind the same `Instance` interface:
+
+- **VST3** on the `vst3` crate (MIT/Apache bindings generated from the now-MIT SDK). Justice implements the host side itself: component handler, parameter changes, event lists, memory streams, `IPlugFrame` and the Linux `IRunLoop`. State is the component's and the controller's, in one blob.
+- **VST2** on the `vst` crate (MIT, a clean-room implementation of the VST 2.4 ABI, no Steinberg code). VST2 is frozen and the crate unmaintained, so it gets no more than it needs. State is the plug-in's chunk, or its parameter values when it has no chunks. Shell plug-ins are not supported.
+- Paths: `$VST3_PATH`, `~/.vst3`, `/usr/lib/vst3`, `/usr/local/lib/vst3`; `$VST_PATH`, `~/.vst`, `/usr/lib/vst`, `/usr/local/lib/vst`. Files inside other formats' bundles (`.lv2`, `.vst3`) are not mistaken for VST2.
+- The same plug-in in two formats (a VST3 and a VST2 of one synth) does not start twice in one process: some share globals between their copies and crash. Out-of-process hosting will lift this.
+
 ## Consequences
 
 Positive:

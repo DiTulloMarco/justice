@@ -26,6 +26,7 @@ fn host() -> PluginHost {
         vendor: "Justice".into(),
         version: "1".into(),
         path: bundle(),
+        format: justice_plugins::PluginFormat::Clap,
         kind: PluginKind::Instrument,
         features: vec!["instrument".into()],
     }]);

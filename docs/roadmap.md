@@ -137,9 +137,10 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [~] Plugin editor windows: embedded X11 (through XWayland), else floating. Tried with Surge XT and LSP.
 - [~] Crash isolation and rescanning: scanning runs in a child process and can be repeated from the browser; running plugins are still in-process.
 - [ ] LV2 host
-- [ ] VST3 host (the SDK is MIT since 3.8; see ADR-0006)
+- [~] VST3 host (on the `vst3` bindings; the SDK is MIT since 3.8): scanning, instruments and effects, parameters, state, editors. Tried with Surge XT, Surge XT Effects and Vital. Missing: the same as CLAP.
+- [~] VST2 host (on the clean-room `vst` crate): scanning, instruments and effects, parameters, state (chunks or parameter values), editors. Tried with Vital. Missing: shell plug-ins (one library holding several plug-ins), plus the same as CLAP.
 
-**Exit criterion:** load a popular CLAP synth and a CLAP effect, automate them, save and restore state.
+**Exit criterion:** load a popular synth and effect in each format, automate them, save and restore state.
 
 ## M9 — Packaging and release
 

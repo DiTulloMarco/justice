@@ -213,9 +213,9 @@ fn list_plugins(json: bool) -> Result<()> {
         return Ok(());
     }
     if report.plugins.is_empty() {
-        println!("No CLAP plugins found. Justice looks in:");
-        for path in justice_plugins::default_paths() {
-            println!("  {}", path.display());
+        println!("No plugins found. Justice looks in:");
+        for (format, path) in justice_plugins::default_paths().iter() {
+            println!("  {}  ({})", path.display(), format.label());
         }
     }
     for plugin in &report.plugins {
@@ -223,10 +223,11 @@ fn list_plugins(json: bool) -> Result<()> {
             justice_plugins::PluginKind::Instrument => "instrument",
             justice_plugins::PluginKind::Effect => "effect",
         };
+        let format = plugin.format.label();
         if plugin.vendor.is_empty() {
-            println!("{}  ({kind})", plugin.name);
+            println!("{}  ({kind}, {format})", plugin.name);
         } else {
-            println!("{}  ({kind}, {})", plugin.name, plugin.vendor);
+            println!("{}  ({kind}, {format}, {})", plugin.name, plugin.vendor);
         }
         println!("  {}  {}", plugin.id, plugin.path.display());
     }

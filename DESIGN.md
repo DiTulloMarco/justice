@@ -108,7 +108,7 @@ Lists what can be added, never the project's own tracks, which the arrangement a
   - When the project has a folder, a dropped sample is copied into its `samples/` folder first (an identical file there is reused, a different one with the same name gets a number), so the project keeps working when moved or when the library changes. Otherwise it is linked by its absolute path.
   - Drop targets light up while something is dragged over them. Every drop is one undo step.
 
-- **CLAP plug-ins:** the CLAP plug-ins installed on the system (`~/.clap`, `/usr/lib/clap`, `$CLAP_PATH`), with "instrument" or "effect" as detail. Click or drag them like the built-ins: an instrument replaces the track's instrument (below the tracks it adds one), an effect joins the track's chain (below the tracks it goes nowhere). "Scan for plug-ins again" looks for new ones; the scan runs in a separate process, so a broken plug-in cannot crash Justice.
+- **Installed plug-ins:** the CLAP, VST3 and VST2 plug-ins installed on the system (`~/.clap`, `~/.vst3`, `~/.vst`, their `/usr/lib` folders, and `$CLAP_PATH`, `$VST3_PATH`, `$VST_PATH`), with kind and format as detail ("instrument · VST3"). A plug-in installed in several formats is listed once per format. Click or drag them like the built-ins: an instrument replaces the track's instrument (below the tracks it adds one), an effect joins the track's chain (below the tracks it goes nowhere). "Scan for plug-ins again" looks for new ones; the scan runs in a separate process, so a broken plug-in cannot crash Justice.
 
 ### Device presets
 The device header shows the preset its settings match ("Deep Bass") or "Custom" once a knob moves; a click opens the preset menu (`justice_core::presets`). Choosing one is one undo step.
@@ -194,7 +194,7 @@ MIDI Learn binds a controller (channel and CC number) to any parameter: right-cl
 
 ### Hosted plug-ins
 
-A CLAP plug-in gets an ordinary device card marked **CLAP**: **Open editor** shows the plug-in's own window (and its label turns to Close editor), and its first automatable parameters are knobs (4 when it has an editor, else 8; unassigned slots such as "M1: -" are skipped), showing the plug-in's own value text (drag to change, double-click to reset). A plug-in that is not installed shows a notice and **Scan again**; it plays silence and its saved settings are kept untouched. The plug-in's state is saved into the project with every save.
+A plug-in gets an ordinary device card marked with its format (**CLAP**, **VST3**, **VST2**): **Open editor** shows the plug-in's own window (and its label turns to Close editor), and its first automatable parameters are knobs (4 when it has an editor, else 8; unassigned slots such as "M1: -" are skipped), showing the plug-in's own value text (drag to change, double-click to reset). A plug-in that did not start says why (one already running in another format: "Vital is already open as VST3: use VST3 here too"). A plug-in that is not installed shows a notice and **Scan again**; it plays silence and its saved settings are kept untouched. The plug-in's state is saved into the project with every save.
 
 ### The piano
 

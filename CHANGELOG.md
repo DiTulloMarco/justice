@@ -87,6 +87,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - CI workflow for format, clippy, tests and release build.
 - CLAP plug-in hosting (`justice-plugins`, on `clack-host`): instruments and effects from the browser, by click or drag; device cards with the plug-in's editor and its first 8 parameters as knobs; state saved in the project; exports and `justice render` include plug-ins; `justice plugins` lists what is installed. Scanning runs in a child process.
 - `justice-test-plugin`: a small CLAP synth the host's tests load.
+- VST3 and VST2 plug-in hosting beside CLAP: scanned from `~/.vst3`, `/usr/lib/vst3`, `~/.vst`, `/usr/lib/vst` (and `$VST3_PATH`, `$VST_PATH`), listed in the browser with their format, loaded, saved and exported like CLAP plug-ins, with their editors. A plug-in installed in two formats can run in only one of them at a time, since some (Vital) crash when both copies run in one process; the card says which to use.
 
 ### Changed
 
