@@ -617,6 +617,21 @@ pub struct Project {
     /// edit copies only the track it changes ([`Project::track_mut`]).
     #[serde(default)]
     pub tracks: Vec<Arc<Track>>,
+    /// Controllers of MIDI keyboards and control surfaces bound to parameters (MIDI Learn).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub midi_map: Vec<MidiMapping>,
+}
+
+/// A MIDI controller bound to a parameter: moving it sets the parameter across its range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MidiMapping {
+    /// MIDI channel, 0..=15.
+    pub channel: u8,
+    /// Controller number, 0..=127.
+    pub controller: u8,
+    /// What it sets.
+    pub param: crate::param::Param,
 }
 
 const fn default_next_id() -> u64 {
@@ -635,6 +650,7 @@ impl Project {
             master: Master::default(),
             next_id: 1,
             tracks: Vec::new(),
+            midi_map: Vec::new(),
         }
     }
 

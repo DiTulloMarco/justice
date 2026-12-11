@@ -9,7 +9,8 @@
 use crate::{DrumPad, FilterKind, Instrument, Project, SubtractiveSettings, TrackId, Waveform};
 
 /// One adjustable value in a project.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Param {
     /// A track's volume, in decibels.
     TrackVolume(TrackId),
@@ -28,7 +29,8 @@ pub enum Param {
 }
 
 /// A parameter of the sampler.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SamplerParam {
     /// The note that plays the sample at its own pitch.
     Root,
@@ -43,7 +45,8 @@ pub enum SamplerParam {
 }
 
 /// A parameter of a drum machine pad.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum DrumParam {
     /// Level, in decibels.
     Level,
@@ -54,7 +57,8 @@ pub enum DrumParam {
 }
 
 /// A parameter of the subtractive synth.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SynthParam {
     /// Oscillator waveform (a choice).
     Waveform,

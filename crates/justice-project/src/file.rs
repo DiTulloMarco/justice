@@ -130,6 +130,22 @@ mod tests {
     }
 
     #[test]
+    fn midi_mappings_round_trip() {
+        use justice_core::{MidiMapping, Param, SynthParam};
+        let mut project = demo();
+        let track = project.tracks[0].id;
+        project.midi_map.push(MidiMapping {
+            channel: 0,
+            controller: 74,
+            param: Param::Synth(track, SynthParam::Cutoff),
+        });
+        let file = ProjectFile::new(project);
+        let json = file.to_json_pretty().expect("serialize");
+        assert!(json.contains("\"cutoff\""), "{json}");
+        assert_eq!(ProjectFile::from_json(&json).expect("deserialize"), file);
+    }
+
+    #[test]
     fn envelope_shape() {
         let file = ProjectFile::new(demo());
         let value = serde_json::to_value(&file).expect("serialize");

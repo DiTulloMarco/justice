@@ -163,7 +163,7 @@ A bottom-dock tab (F7, as in FL Studio; it can also float), opened by double-cli
 - **Notes** take the track colour, fainter when softer, with their pitch written on them when at least 30 px wide; selected notes are lit close to the text colour with a text-colour outline. The selection box is an accent outline over a faint accent fill. The playhead runs across the roll during playback.
 - **Notes menu** (a wrench icon in the header, left of Grid, followed by how many notes are selected when some are; a second click on it closes the menu, as for every menu; a floating piano roll has the same tools in its title bar): Select all, Quantize starts, Quantize lengths, Legato, Velocity ±10, Octave up/down, Duplicate, Delete, each with its shortcut. The first five act on the selection, or every note when none is selected, and say which; the rest need a selection and are greyed out without one. Menus mark commands in full text colour and choices (Grid, presets) muted with a check.
 - **Editing:** click empty grid to draw a note of the last used length, keep the button down to set its length (with notes selected, the click only deselects them); notes can go past the clip's end, which grows the clip to the bar that holds them; drag a note to move the selection (it moves as a block and stops at the clip's edges and the MIDI range); drag a note's right end to resize (column-resize cursor over it); hold Shift while dragging to duplicate instead (the originals stay, the selected copies move; one undo step); Shift-click to add to the selection; Ctrl-drag on empty grid selects the notes in a box (Shift-drag adds them); right-click to delete; Delete removes the selection, Ctrl+A selects every note; drag a stem in the velocity lane to set velocity. Moves and resizes snap to the visible grid, Alt for free. Each gesture is one undo step and is heard at once.
-- **Pressed keys light up:** a pitch sounding from the computer keyboard or the roll's own keys lights its key in the track colour and tints its row across the grid.
+- **Pressed keys light up:** a pitch sounding from the computer keyboard, a MIDI keyboard or the roll's own keys lights its key in the track colour and tints its row across the grid.
 - **Hearing:** clicking the keyboard column plays that pitch on the track's instrument, sliding plays the next; a note sounds while it is drawn or moved (at its new pitch).
 - **View:** Scroll moves through pitches, Shift+Scroll through time, Ctrl+Scroll zooms time at the pointer, Alt+Scroll zooms the rows (7–32 px). A clip opens fitted to its length plus a quarter (a beat at least) of room after its end, centred on its notes; drawing after the end lengthens the clip up to the next clip on the track.
 - **Grid:** "Grid 1/16 ▼" in the dock header opens the grid menu (as in the arrangement). The time grid runs under the velocity lane too.
@@ -182,6 +182,12 @@ A panel of its own (F8; a bottom-dock tab that can float), with its own open cli
 `justice_engine::sampler`: 16 voices playing one sample, mono. The root note plays it as recorded; each semitone resamples it by 2^(1/12), Tune adds fine semitones. A note sounds until it is released (then fades over Release, at least 2 ms so it never clicks) or the sample ends; Attack fades it in. The device shows the file's name and waveform, then Root, Tune and Gain, then Attack and Release.
 
 `justice_engine::audio_clips`: an audio track plays its clips from the file, from the clip's offset, with its gain and fades; nothing is played past the file's end. Playback depends only on the frame, so seeking, loops and any buffer size give the same samples as an export. Waveforms are reduced once per file to min/max pairs of 256 frames (`waveform.rs`) and drawn a 1 px column at a time, only where visible.
+
+### MIDI input and MIDI Learn
+
+`justice-midi` (ALSA sequencer; PipeWire exposes USB devices there too) opens one input port, "Justice: MIDI In", and connects every MIDI source to it, including ones plugged in later; a notice says when one connects or goes away, and `justice midi` lists them. There is no device to choose: every keyboard plays the selected track, as the computer keyboard does, with its velocity; the sustain pedal (CC 64) holds released notes until lifted. Notes reach the engine as soon as they arrive (the input thread's channel is awaited, not polled per frame) and light their keys in the piano roll and pads in the sequencer.
+
+MIDI Learn binds a controller (channel and CC number) to any parameter: right-click the control, Learn MIDI, move a knob or fader on the controller. The controller then sets the parameter across its whole range; one sweep is one undo step. Bindings live in the project (`midi_map`), are saved with it and are undoable; a controller drives one parameter, and binding it again moves it.
 
 ### The drum machine
 
@@ -225,6 +231,7 @@ A panel of its own (F8; a bottom-dock tab that can float), with its own open cli
 | Click the time display | Switch bars ↔ minutes:seconds |
 | Click M / S | Mute / solo the track (undoable) |
 | Drag a knob, fader or pan value up/down | Change it; Shift for 10× finer control, switchable mid-drag; one undo step per drag. A knob's full range is 200 px of travel; a fader's cap follows the pointer |
+| Right-click a knob, fader or selector | Its menu: Learn MIDI (then move a control on a MIDI controller; Esc cancels), Forget MIDI. A bound control shows an accent dot at its top right |
 | Scroll over a knob, fader, pan or selector | Step it (2% of the range, Shift 0.2%; one choice for selectors); quick successive scrolls are one undo step |
 | Double-click a knob, fader or pan value | Reset it to its default (0 dB for track faders, centre for pan) |
 | Click a selector (Wave, Type) | Next choice, wrapping around |
@@ -261,6 +268,7 @@ A panel of its own (F8; a bottom-dock tab that can float), with its own open cli
 | Piano roll: Alt+Up / Down | Velocity of the selection (or every note) ±10, within 1–127; quick steps are one undo step |
 | Piano roll: drag a velocity stem | Set the velocity of that note, or of the selection it belongs to |
 | Ctrl+M | Play the selected track from the computer keyboard, or stop (a "KEYS" chip in the top bar shows range and velocity) |
+| (MIDI keyboard) | Every connected MIDI keyboard plays the selected track, with velocity and the sustain pedal |
 | Keyboard on: \ Z X C V B N M , . / S D G H J L ; | White keys from C to the E above / the black keys between them (the key left of Z is `\` or `<` by layout) |
 | Keyboard on: Q W E R T Y U I O P / 2 3 5 6 7 9 0 | The same an octave up: white keys / black keys |
 | Keyboard on: - / =, [ / ] | Octave down / up, velocity down / up (steps of 20) |

@@ -1,0 +1,281 @@
+//! MIDI keyboards and controllers: every connected source plays the selected track, as the
+//! computer keyboard does. Notes go to the engine the moment they arrive (the input thread's
+//! channel is awaited, not polled per frame). The sustain pedal (CC 64) holds released notes
+//! until it is lifted.
+//!
+//! MIDI Learn: right-click a knob, fader or selector, choose Learn MIDI, and move a control
+//! on the keyboard: its controller then sets that parameter across its range. Bindings are
+//! saved with the project and undoable.
+
+use crate::app::Workspace;
+use gpui::Context;
+use justice_core::{Coalesce, Edit, MidiMapping, Param};
+use justice_midi::{LiveMidi, MidiEventKind, MidiMessage};
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+/// Controller moves closer together than this, on one parameter, are one undo step.
+const CC_GESTURE: Duration = Duration::from_millis(600);
+
+/// Controller number of the sustain pedal.
+const SUSTAIN: u8 = 64;
+
+/// MIDI input state kept by the workspace.
+#[derive(Default)]
+pub(crate) struct Midi {
+    /// Connected sources, by name.
+    pub sources: Vec<String>,
+    /// Notes held down, by source, channel and note: the track and pitch they sound on, and
+    /// whether the key is up but the pedal holds the note.
+    held: HashMap<(String, u8, u8), Held>,
+    /// Whether the sustain pedal is down, per source.
+    sustain: HashMap<String, bool>,
+    /// The parameter waiting for a controller to be moved (MIDI Learn).
+    pub learning: Option<Param>,
+    /// The parameter a controller last set, and when: one gesture is one undo step.
+    gesture: Option<(Param, Instant)>,
+}
+
+struct Held {
+    track: usize,
+    pitch: u8,
+    pedalled: bool,
+}
+
+impl Midi {
+    /// Pitches sounding on a track from MIDI, one bit each.
+    pub(crate) fn pressed_on(&self, track: usize) -> u128 {
+        self.held
+            .values()
+            .filter(|held| held.track == track)
+            .fold(0, |bits, held| bits | 1 << held.pitch)
+    }
+}
+
+impl Workspace {
+    /// Opens the MIDI input and listens to it for the life of the window. Without a MIDI
+    /// system Justice simply has no MIDI input.
+    pub(crate) fn start_midi(&mut self, cx: &mut Context<'_, Self>) {
+        let Ok(midi) = LiveMidi::start() else {
+            return;
+        };
+        let messages = midi.messages;
+        cx.spawn(async move |this, cx| {
+            while let Ok(message) = messages.recv().await {
+                if this
+                    .update(cx, |this, cx| this.on_midi(message, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn on_midi(&mut self, message: MidiMessage, cx: &mut Context<'_, Self>) {
+        match message {
+            MidiMessage::Connected(name) => {
+                self.notify_user(
+                    format!("MIDI: {name} connected. It plays the selected track."),
+                    cx,
+                );
+                self.midi.sources.push(name);
+            }
+            MidiMessage::Disconnected(name) => {
+                self.midi.sources.retain(|source| *source != name);
+                self.release_midi_source(&name);
+                self.notify_user(format!("MIDI: {name} disconnected."), cx);
+            }
+            MidiMessage::Event { source, kind } => self.on_midi_event(source, kind, cx),
+        }
+        cx.notify();
+    }
+
+    fn on_midi_event(&mut self, source: String, kind: MidiEventKind, cx: &mut Context<'_, Self>) {
+        match kind {
+            MidiEventKind::NoteOn {
+                channel,
+                note,
+                velocity,
+            } => {
+                let Some(track) = self.selected_track.filter(|&index| {
+                    self.project
+                        .tracks
+                        .get(index)
+                        .is_some_and(|track| track.instrument.is_some())
+                }) else {
+                    return;
+                };
+                // A key pressed again while the pedal holds it starts the note again.
+                if let Some(old) = self.midi.held.remove(&(source.clone(), channel, note)) {
+                    self.live_note(old.track, old.pitch, 0);
+                }
+                self.live_note(track, note, velocity);
+                self.midi.held.insert(
+                    (source, channel, note),
+                    Held {
+                        track,
+                        pitch: note,
+                        pedalled: false,
+                    },
+                );
+            }
+            MidiEventKind::NoteOff { channel, note, .. } => {
+                let key = (source.clone(), channel, note);
+                if self.midi.sustain.get(&source).copied().unwrap_or(false) {
+                    if let Some(held) = self.midi.held.get_mut(&key) {
+                        held.pedalled = true;
+                    }
+                } else if let Some(held) = self.midi.held.remove(&key) {
+                    self.live_note(held.track, held.pitch, 0);
+                }
+            }
+            MidiEventKind::ControlChange {
+                controller: SUSTAIN,
+                value,
+                ..
+            } => {
+                let down = value >= 64;
+                self.midi.sustain.insert(source.clone(), down);
+                if !down {
+                    let lifted: Vec<_> = self
+                        .midi
+                        .held
+                        .iter()
+                        .filter(|((from, ..), held)| *from == source && held.pedalled)
+                        .map(|(key, _)| key.clone())
+                        .collect();
+                    for key in lifted {
+                        if let Some(held) = self.midi.held.remove(&key) {
+                            self.live_note(held.track, held.pitch, 0);
+                        }
+                    }
+                }
+            }
+            MidiEventKind::ControlChange {
+                channel,
+                controller,
+                value,
+            } => {
+                if let Some(param) = self.midi.learning.take() {
+                    self.bind_midi(param, channel, controller, cx);
+                } else {
+                    self.apply_controller(channel, controller, value, cx);
+                }
+            }
+            MidiEventKind::PitchBend { .. } => {}
+        }
+    }
+
+    /// Waits for a controller to bind to `param`.
+    pub(crate) fn learn_midi(&mut self, param: Param, cx: &mut Context<'_, Self>) {
+        self.midi.learning = Some(param);
+        let what = param.label().trim_start_matches("Set ");
+        let message = if self.midi.sources.is_empty() {
+            format!(
+                "MIDI Learn: {what}. Connect a MIDI controller and move a knob or fader on it. Esc cancels."
+            )
+        } else {
+            format!(
+                "MIDI Learn: move a knob or fader on your controller to bind it to {what}. Esc cancels."
+            )
+        };
+        self.notify_device(message, cx);
+    }
+
+    /// Removes `param`'s binding.
+    pub(crate) fn forget_midi(&mut self, param: Param, cx: &mut Context<'_, Self>) {
+        let before = self.project.midi_map.clone();
+        let after: Vec<_> = before
+            .iter()
+            .copied()
+            .filter(|m| m.param != param)
+            .collect();
+        self.commit(
+            Edit::SetMidiMap {
+                label: "Forget MIDI",
+                before,
+                after,
+            },
+            Coalesce::No,
+            cx,
+        );
+    }
+
+    /// Binds a controller to `param`, replacing what either was bound to.
+    fn bind_midi(&mut self, param: Param, channel: u8, controller: u8, cx: &mut Context<'_, Self>) {
+        let before = self.project.midi_map.clone();
+        let mut after: Vec<_> = before
+            .iter()
+            .copied()
+            .filter(|m| m.param != param && (m.channel, m.controller) != (channel, controller))
+            .collect();
+        after.push(MidiMapping {
+            channel,
+            controller,
+            param,
+        });
+        self.commit(
+            Edit::SetMidiMap {
+                label: "Learn MIDI",
+                before,
+                after,
+            },
+            Coalesce::No,
+            cx,
+        );
+        let what = param.label().trim_start_matches("Set ");
+        self.notify_user(
+            format!("{what} follows CC {controller} on channel {}.", channel + 1),
+            cx,
+        );
+    }
+
+    /// Sets the parameters a controller is bound to.
+    fn apply_controller(
+        &mut self,
+        channel: u8,
+        controller: u8,
+        value: u8,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let targets: Vec<Param> = self
+            .project
+            .midi_map
+            .iter()
+            .filter(|m| (m.channel, m.controller) == (channel, controller))
+            .map(|m| m.param)
+            .collect();
+        let now = Instant::now();
+        for param in targets {
+            let coalesce = match self.midi.gesture {
+                Some((last, at)) if last == param && now - at < CC_GESTURE => {
+                    Coalesce::WithPrevious
+                }
+                _ => Coalesce::No,
+            };
+            let spec = param.spec();
+            let value = spec.from_normalized(f64::from(value) / 127.0);
+            self.set_param(param, value, coalesce, cx);
+            self.midi.gesture = Some((param, now));
+        }
+    }
+
+    /// Releases every note a source holds: it went away mid-note.
+    fn release_midi_source(&mut self, source: &str) {
+        let gone: Vec<_> = self
+            .midi
+            .held
+            .keys()
+            .filter(|(from, ..)| from == source)
+            .cloned()
+            .collect();
+        for key in gone {
+            if let Some(held) = self.midi.held.remove(&key) {
+                self.live_note(held.track, held.pitch, 0);
+            }
+        }
+        self.midi.sustain.remove(source);
+    }
+}

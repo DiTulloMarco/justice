@@ -16,6 +16,7 @@ mod grid;
 mod icons;
 mod menu;
 mod meters;
+mod midi;
 mod palette;
 pub mod panels;
 mod piano_roll;

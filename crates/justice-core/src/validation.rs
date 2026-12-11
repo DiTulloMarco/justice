@@ -17,6 +17,15 @@ use thiserror::Error;
 /// Errors produced when validating a project.
 #[derive(Clone, Debug, PartialEq, Error)]
 pub enum ValidationError {
+    /// A MIDI mapping's channel or controller is out of range, or the controller is bound
+    /// twice.
+    #[error("invalid MIDI mapping for channel {channel}, controller {controller}")]
+    InvalidMidiMapping {
+        /// MIDI channel.
+        channel: u8,
+        /// Controller number.
+        controller: u8,
+    },
     /// The project name is empty or only whitespace.
     #[error("project name must not be empty")]
     EmptyProjectName,
@@ -188,6 +197,19 @@ pub fn validate_project(project: &Project) -> Result<(), ValidationError> {
             next_id: project.next_id,
             max_id,
         });
+    }
+
+    let mut controllers = HashSet::new();
+    for mapping in &project.midi_map {
+        if mapping.channel > 15
+            || mapping.controller > 127
+            || !controllers.insert((mapping.channel, mapping.controller))
+        {
+            return Err(ValidationError::InvalidMidiMapping {
+                channel: mapping.channel,
+                controller: mapping.controller,
+            });
+        }
     }
 
     Ok(())
@@ -689,6 +711,33 @@ mod tests {
             Err(ValidationError::NextIdTooSmall {
                 next_id: 2,
                 max_id: 2,
+            })
+        );
+    }
+
+    #[test]
+    fn a_controller_is_bound_once() {
+        use crate::{MidiMapping, Param};
+        let mut project = base_project();
+        project.midi_map = vec![
+            MidiMapping {
+                channel: 0,
+                controller: 21,
+                param: Param::MasterVolume,
+            },
+            MidiMapping {
+                channel: 1,
+                controller: 21,
+                param: Param::MasterLimiter,
+            },
+        ];
+        assert_eq!(project.validate(), Ok(()));
+        project.midi_map[1].channel = 0;
+        assert_eq!(
+            project.validate(),
+            Err(ValidationError::InvalidMidiMapping {
+                channel: 0,
+                controller: 21
             })
         );
     }

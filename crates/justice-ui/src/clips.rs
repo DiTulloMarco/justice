@@ -503,6 +503,8 @@ impl Workspace {
     pub(crate) fn clear_selection(&mut self, cx: &mut Context<'_, Self>) {
         if self.menu.take().is_some() {
             // Escape closes an open menu first.
+        } else if self.midi.learning.take().is_some() {
+            self.notify_user("MIDI Learn cancelled.", cx);
         } else if self.has_selected_notes() {
             self.piano.selection = Arc::default();
         } else {

@@ -15,5 +15,6 @@ workspace = true
 justice-audio.workspace = true
 justice-core.workspace = true
 justice-engine.workspace = true
+justice-midi.workspace = true
 justice-project.workspace = true
 gpui.workspace = true

@@ -53,6 +53,8 @@ enum Command {
     },
     /// List the audio output devices and what each supports.
     Devices,
+    /// List the MIDI keyboards and controllers Justice connects to.
+    Midi,
     /// Play a project through the audio device chosen in the settings, without the interface.
     Play {
         /// Project folder or `.jstc` document. Defaults to the demo arrangement.
@@ -106,6 +108,7 @@ fn main() -> Result<()> {
         } => render_project(project, output, tail),
         Command::Info { project } => info_project(project),
         Command::Devices => devices(),
+        Command::Midi => midi_sources(),
         Command::Play {
             project,
             seconds,
@@ -179,6 +182,17 @@ fn new_project(
     println!("  tempo:  {:.2} BPM", project.tempo.bpm());
     println!("  rate:   {} Hz", project.sample_rate.get());
     println!("  tracks: {}", project.tracks.len());
+    Ok(())
+}
+
+fn midi_sources() -> Result<()> {
+    let sources = justice_midi::sources().context("could not read the MIDI sources")?;
+    if sources.is_empty() {
+        println!("No MIDI keyboards or controllers connected.");
+    }
+    for source in sources {
+        println!("{}  ({})", source.name, source.id);
+    }
     Ok(())
 }
 
