@@ -20,6 +20,8 @@ pub(crate) enum MenuKind {
     PianoGrid,
     /// The presets of the selected track's instrument.
     Presets,
+    /// Note commands of the piano roll.
+    Notes,
 }
 
 /// An open menu, anchored in window coordinates at its top-left corner.
@@ -35,6 +37,18 @@ pub(crate) enum MenuAction {
     Grid(MenuKind, GridMode),
     ToggleSnap,
     LoadPreset(usize),
+    Notes(NoteCommand),
+}
+
+/// A command of the piano roll's Notes menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NoteCommand {
+    SelectAll,
+    Quantize,
+    Edit(crate::piano_roll::NoteEdit),
+    Transpose(i32),
+    Duplicate,
+    Delete,
 }
 
 pub(crate) struct MenuItem {
@@ -44,10 +58,14 @@ pub(crate) struct MenuItem {
     pub checked: bool,
     /// A hairline above this item.
     pub separated: bool,
+    /// Greyed out and inert when false.
+    pub enabled: bool,
+    /// A command rather than a choice: its label reads in full text colour.
+    pub command: bool,
     pub action: MenuAction,
 }
 
-const WIDTH: f32 = 188.0;
+const WIDTH: f32 = 224.0;
 const ITEM_HEIGHT: f32 = 24.0;
 
 impl Workspace {
@@ -97,6 +115,8 @@ impl Workspace {
                     hint: Some("follows zoom".into()),
                     checked: current == GridMode::Adaptive,
                     separated: false,
+                    enabled: true,
+                    command: false,
                     action: MenuAction::Grid(kind, GridMode::Adaptive),
                 }];
                 items.extend(Division::ALL.into_iter().map(|division| MenuItem {
@@ -104,6 +124,8 @@ impl Workspace {
                     hint: None,
                     checked: current == GridMode::Fixed(division),
                     separated: false,
+                    enabled: true,
+                    command: false,
                     action: MenuAction::Grid(kind, GridMode::Fixed(division)),
                 }));
                 items.push(MenuItem {
@@ -111,9 +133,91 @@ impl Workspace {
                     hint: Some("Ctrl+4".into()),
                     checked: self.snap,
                     separated: true,
+                    enabled: true,
+                    command: false,
                     action: MenuAction::ToggleSnap,
                 });
                 items
+            }
+            MenuKind::Notes => {
+                use crate::piano_roll::NoteEdit;
+                let selected = self.has_selected_notes();
+                let scope = if selected { "selected" } else { "all" };
+                let item = |label: String, hint: &str, separated, enabled, command| MenuItem {
+                    label: label.into(),
+                    hint: Some(SharedString::from(hint.to_owned())),
+                    checked: false,
+                    separated,
+                    enabled,
+                    command: true,
+                    action: MenuAction::Notes(command),
+                };
+                vec![
+                    item(
+                        "Select all".into(),
+                        "Ctrl+A",
+                        false,
+                        true,
+                        NoteCommand::SelectAll,
+                    ),
+                    item(
+                        format!("Quantize starts ({scope})"),
+                        "Ctrl+U",
+                        true,
+                        true,
+                        NoteCommand::Quantize,
+                    ),
+                    item(
+                        format!("Quantize lengths ({scope})"),
+                        "Ctrl+Shift+U",
+                        false,
+                        true,
+                        NoteCommand::Edit(NoteEdit::QuantizeLengths),
+                    ),
+                    item(
+                        format!("Legato ({scope})"),
+                        "Ctrl+Shift+L",
+                        false,
+                        true,
+                        NoteCommand::Edit(NoteEdit::Legato),
+                    ),
+                    item(
+                        "Velocity +10".into(),
+                        "Alt+Up",
+                        true,
+                        true,
+                        NoteCommand::Edit(NoteEdit::Velocity(10)),
+                    ),
+                    item(
+                        "Velocity −10".into(),
+                        "Alt+Down",
+                        false,
+                        true,
+                        NoteCommand::Edit(NoteEdit::Velocity(-10)),
+                    ),
+                    item(
+                        "Octave up".into(),
+                        "Shift+Up",
+                        true,
+                        selected,
+                        NoteCommand::Transpose(12),
+                    ),
+                    item(
+                        "Octave down".into(),
+                        "Shift+Down",
+                        false,
+                        selected,
+                        NoteCommand::Transpose(-12),
+                    ),
+                    item(
+                        "Duplicate".into(),
+                        "Ctrl+D",
+                        false,
+                        selected,
+                        NoteCommand::Duplicate,
+                    ),
+                    item("Delete".into(), "Del", false, selected, NoteCommand::Delete),
+                ]
             }
             MenuKind::Presets => {
                 let current = self.selected_preset();
@@ -125,6 +229,8 @@ impl Workspace {
                         hint: Some(preset.kind.into()),
                         checked: current == Some(index),
                         separated: false,
+                        enabled: true,
+                        command: false,
                         action: MenuAction::LoadPreset(index),
                     })
                     .collect()
@@ -139,6 +245,18 @@ impl Workspace {
             MenuAction::Grid(_, mode) => self.arrangement_grid = mode,
             MenuAction::ToggleSnap => self.toggle_snap(cx),
             MenuAction::LoadPreset(index) => self.load_preset(index, false, cx),
+            MenuAction::Notes(command) => match command {
+                NoteCommand::SelectAll => self.select_all_notes(cx),
+                NoteCommand::Quantize => self.quantize_notes(cx),
+                NoteCommand::Edit(edit) => self.edit_notes(edit, cx),
+                NoteCommand::Transpose(semitones) => {
+                    self.move_selected_notes(0, semitones, cx);
+                }
+                NoteCommand::Duplicate => {
+                    self.duplicate_selected_notes(cx);
+                }
+                NoteCommand::Delete => self.delete_selected_notes(cx),
+            },
         }
         cx.notify();
     }
@@ -183,6 +301,14 @@ impl Workspace {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .children(items.into_iter().enumerate().map(|(index, item)| {
                 let action = item.action;
+                let enabled = item.enabled;
+                let label_color = if !enabled {
+                    t.text_disabled
+                } else if item.checked || item.command {
+                    t.text
+                } else {
+                    t.text_muted
+                };
                 div()
                     .when(item.separated, |row| {
                         row.mt(px(4.0))
@@ -200,8 +326,9 @@ impl Workspace {
                             .mx(px(4.0))
                             .px(px(6.0))
                             .rounded(theme::RADIUS_SMALL)
-                            .cursor_pointer()
-                            .hover(move |style| style.bg(hover))
+                            .when(enabled, |row| {
+                                row.cursor_pointer().hover(move |style| style.bg(hover))
+                            })
                             .text_size(px(12.0))
                             .child(
                                 div()
@@ -210,12 +337,7 @@ impl Workspace {
                                     .font_weight(FontWeight::BOLD)
                                     .child(if item.checked { "✓" } else { "" }),
                             )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .text_color(if item.checked { t.text } else { t.text_muted })
-                                    .child(item.label),
-                            )
+                            .child(div().flex_1().text_color(label_color).child(item.label))
                             .children(item.hint.map(|hint| {
                                 div()
                                     .text_size(px(10.0))
@@ -223,7 +345,9 @@ impl Workspace {
                                     .child(hint)
                             }))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.choose(action, cx);
+                                if enabled {
+                                    this.choose(action, cx);
+                                }
                             })),
                     )
             }));

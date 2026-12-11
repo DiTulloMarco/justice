@@ -112,6 +112,10 @@ pub enum Command {
     ClearSelection,
     /// Quantize note starts to the grid.
     Quantize,
+    /// Quantize note lengths to the grid.
+    QuantizeLengths,
+    /// Stretch each note to the next.
+    Legato,
 }
 
 /// Which list the sheet shows.

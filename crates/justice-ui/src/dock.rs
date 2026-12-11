@@ -197,21 +197,31 @@ impl Workspace {
                                 .gap(px(10.0))
                                 .when(active == PanelId::PianoRoll, |row| {
                                     let (beat, bar) = (self.ticks_per_beat(), self.ticks_per_bar());
-                                    row.child(crate::arrangement::grid_button(
-                                        t,
-                                        &crate::region::WorkspaceHandle::new(cx.weak_entity()),
-                                        "piano-grid",
-                                        crate::grid::label(
+                                    let selected_notes = self.piano.selection.len();
+                                    row.when(self.piano_clip().is_some(), |row| {
+                                        row.child(notes_button(
+                                            t,
+                                            &crate::region::WorkspaceHandle::new(cx.weak_entity()),
+                                            selected_notes,
+                                        ))
+                                    })
+                                    .child(
+                                        crate::arrangement::grid_button(
+                                            t,
+                                            &crate::region::WorkspaceHandle::new(cx.weak_entity()),
+                                            "piano-grid",
+                                            crate::grid::label(
+                                                self.piano_grid,
+                                                &self.piano.view,
+                                                beat,
+                                                bar,
+                                                14.0,
+                                            ),
                                             self.piano_grid,
-                                            &self.piano.view,
-                                            beat,
-                                            bar,
-                                            14.0,
+                                            self.snap,
+                                            crate::menu::MenuKind::PianoGrid,
                                         ),
-                                        self.piano_grid,
-                                        self.snap,
-                                        crate::menu::MenuKind::PianoGrid,
-                                    ))
+                                    )
                                 })
                                 .children(selected.map(|(_, track)| track_badge(t, track)))
                                 .child(self.panel_controls(active, t, cx)),
@@ -1314,4 +1324,32 @@ fn device_chain(
         .child(instrument)
         .child(signal_arrow(t))
         .child(effects_slot(t))
+}
+
+/// The piano roll's Notes menu button; it says how many notes are selected.
+fn notes_button(t: &Theme, ws: &WorkspaceHandle, selected: usize) -> gpui::Stateful<Div> {
+    let hover = t.control;
+    let label = match selected {
+        0 => "Notes".to_owned(),
+        n => format!("Notes · {n} selected"),
+    };
+    div()
+        .id("piano-notes")
+        .flex()
+        .items_center()
+        .gap(px(5.0))
+        .h(px(20.0))
+        .px(px(6.0))
+        .rounded(theme::RADIUS_SMALL)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .text_size(px(11.0))
+        .text_color(t.text)
+        .child(label)
+        .child(div().text_size(px(8.0)).child("▼"))
+        .on_click(
+            ws.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                this.toggle_menu(crate::menu::MenuKind::Notes, event, window, cx);
+            }),
+        )
 }

@@ -188,9 +188,106 @@ pub fn quantize(notes: &[Note], selected: &BTreeSet<NoteId>, step: u64) -> Vec<N
     )
 }
 
+/// Rounds note lengths to whole steps, at least one: the selection, or every note.
+pub fn quantize_lengths(notes: &[Note], selected: &BTreeSet<NoteId>, step: u64) -> Vec<Note> {
+    let step = step.max(1);
+    notes
+        .iter()
+        .map(|note| {
+            let mut note = note.clone();
+            if selected.is_empty() || selected.contains(&note.id) {
+                note.duration_ticks = ((note.duration_ticks + step / 2) / step).max(1) * step;
+            }
+            note
+        })
+        .collect()
+}
+
+/// Legato: each note (of the selection, or every note) lasts until the next of them starts;
+/// notes starting together (a chord) all reach the next start. The last ones keep their
+/// length.
+pub fn legato(notes: &[Note], selected: &BTreeSet<NoteId>) -> Vec<Note> {
+    let chosen = |note: &Note| selected.is_empty() || selected.contains(&note.id);
+    let mut starts: Vec<u64> = notes
+        .iter()
+        .filter(|note| chosen(note))
+        .map(|note| note.start_tick)
+        .collect();
+    starts.sort_unstable();
+    starts.dedup();
+    notes
+        .iter()
+        .map(|note| {
+            let mut note = note.clone();
+            if chosen(&note) {
+                let next = starts.partition_point(|start| *start <= note.start_tick);
+                if let Some(next) = starts.get(next) {
+                    note.duration_ticks = next - note.start_tick;
+                }
+            }
+            note
+        })
+        .collect()
+}
+
+/// Changes velocities by `delta`, kept within 1..=127: the selection, or every note.
+pub fn nudge_velocity(notes: &[Note], selected: &BTreeSet<NoteId>, delta: i32) -> Vec<Note> {
+    notes
+        .iter()
+        .map(|note| {
+            let mut note = note.clone();
+            if selected.is_empty() || selected.contains(&note.id) {
+                note.velocity = (i32::from(note.velocity) + delta).clamp(1, 127) as u8;
+            }
+            note
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legato_reaches_the_next_start_chords_together_and_the_last_keeps_its_length() {
+        let notes = vec![
+            note(1, 60, 0, 100),
+            note(2, 64, 0, 200),
+            note(3, 67, 960, 100),
+            note(4, 72, 1_920, 300),
+        ];
+        let after = legato(&notes, &BTreeSet::new());
+        let lengths: Vec<u64> = after.iter().map(|n| n.duration_ticks).collect();
+        assert_eq!(lengths, [960, 960, 960, 300]);
+
+        // Only the selection counts: note 3 is skipped over.
+        let after = legato(&notes, &ids(&[1, 4]));
+        assert_eq!(after[0].duration_ticks, 1_920);
+        assert_eq!(after[1].duration_ticks, 200);
+    }
+
+    #[test]
+    fn lengths_round_to_steps_and_never_vanish() {
+        let notes = vec![
+            note(1, 60, 0, 100),
+            note(2, 62, 0, 700),
+            note(3, 64, 0, 130),
+        ];
+        let after = quantize_lengths(&notes, &ids(&[1, 2]), 240);
+        let lengths: Vec<u64> = after.iter().map(|n| n.duration_ticks).collect();
+        assert_eq!(lengths, [240, 720, 130]);
+    }
+
+    #[test]
+    fn velocity_nudges_stay_in_range() {
+        let mut notes = vec![note(1, 60, 0, 100), note(2, 62, 0, 100)];
+        notes[0].velocity = 120;
+        notes[1].velocity = 5;
+        let up = nudge_velocity(&notes, &BTreeSet::new(), 10);
+        assert_eq!((up[0].velocity, up[1].velocity), (127, 15));
+        let down = nudge_velocity(&notes, &ids(&[2]), -10);
+        assert_eq!((down[0].velocity, down[1].velocity), (120, 1));
+    }
 
     #[test]
     fn duplicating_copies_the_block_to_the_next_bar_with_new_ids() {

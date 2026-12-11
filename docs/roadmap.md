@@ -79,7 +79,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 **Goal:** compose in the app.
 
 - [x] Piano roll: draw, move, resize, delete, velocity editing
-- [ ] Quantize, transpose, duplicate, legato
+- [x] Quantize, transpose, duplicate, legato
 - [ ] MIDI input and MIDI Learn
 - [x] Computer keyboard as MIDI input
 - [x] Synth parameter UI and presets
