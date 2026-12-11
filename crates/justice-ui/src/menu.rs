@@ -356,6 +356,9 @@ impl Workspace {
                 .id("menu-backdrop")
                 .absolute()
                 .inset_0()
+                // The click that closes the menu goes no further: on the button that opened
+                // it, it would open it again.
+                .occlude()
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
