@@ -1106,8 +1106,8 @@ impl Workspace {
                     // stray click must not leave a note behind.
                     self.piano.selection = Arc::default();
                 } else {
-                    // Draw a note at the grid step under the pointer and keep resizing it
-                    // while the button is down: the draw and its length are one undo step.
+                    // Draw a note at the grid step under the pointer and keep moving it
+                    // while the button is down: the draw and the move are one undo step.
                     let start = if free == self.snap {
                         tick.floor()
                     } else {
@@ -1118,22 +1118,18 @@ impl Workspace {
                     let length = self.piano.last_length.max(1);
                     let drawn = Note::new(id, pitch, DEFAULT_VELOCITY, start, length);
                     let after = notes::add(&notes, drawn, NO_END);
-                    let grab_end = after
-                        .iter()
-                        .find(|note| note.id == id)
-                        .map_or(start + length, |note| note.start_tick + note.duration_ticks);
                     self.set_piano_notes(after.clone(), "Draw Note", Coalesce::No, cx);
                     self.audition(Some(pitch));
                     self.piano.selection = Arc::new(BTreeSet::from([id]));
                     self.piano.base = Some(Arc::new(after));
-                    // Anchored as if the note's end were grabbed under the pointer: once it
-                    // moves, the end follows the pointer, whatever length the note began with.
+                    // Grabbed like an existing note: it moves with the pointer, keeping its
+                    // length. Its right end resizes it afterwards.
                     self.drag = Some(Drag::Notes {
-                        mode: NoteDrag::Resize,
-                        anchor_tick: grab_end as f64,
+                        mode: NoteDrag::Move,
+                        anchor_tick: tick,
                         anchor_pitch: pitch,
                         grab_start: start,
-                        grab_end,
+                        grab_end: start + length,
                         label: "Draw Note",
                         committed: true,
                     });
@@ -1396,7 +1392,7 @@ impl Workspace {
             label: "Draw Note", ..
         } = drag
         {
-            // A drawn note is selected only while its length is dragged: the next click on
+            // A drawn note is selected only while it is dragged: the next click on
             // empty grid must draw again, not deselect it.
             self.piano.selection = Arc::default();
         }

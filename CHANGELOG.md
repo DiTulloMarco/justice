@@ -54,7 +54,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The browser lists plug-ins, not presets, with a search field and All / Plug-ins / Samples filters; samples are found under ~/Music (or $JUSTICE_SAMPLES). Presets are picked from a menu in the device header.
 - The top bar shows time in seconds by default.
 - Synth presets (Deep Bass, Sub, Acid, Soft Pad, Glass Keys, Pluck, two leads, Air); tracks with automatic names take the preset's name.
-- Drawing a note and dragging sets its length from the pointer, whatever length the last note had; a drawn note is no longer left selected, so the next click draws again. Transposing notes with the arrow keys scrolls them into view.
+- Drawing a note and dragging moves it, keeping its length (drag its right end afterwards to resize); a drawn note is no longer left selected, so the next click draws again. Transposing notes with the arrow keys scrolls them into view.
 - Stopping playback scrolls the arrangement back to the start marker when following playback had scrolled it away.
 - Softer shapes: one radius scale (4, 6 and 9 px) for notes, chips, buttons, clips, cards and floating panels; velocity stems end in a round head (filled when selected); the playhead is a cursor with a rounded pointer on the ruler, in the arrangement and the piano roll.
 - Each bottom dock tab keeps its own height: going back from the piano roll to the device chain no longer leaves it oversized.
