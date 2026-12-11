@@ -1,4 +1,5 @@
-//! The step grid: how a drum track's clip is edited, in place of the piano roll.
+//! The step sequencer: how a drum track's clip is edited. A panel of its own (F8), with its
+//! own open clip, so a drum pattern and a melody can be edited side by side.
 //!
 //! A row per pad, a column per sixteenth. Click a step to turn it on or off; keep the
 //! button down and sweep to paint the same way; scroll over a step to change its velocity
@@ -10,14 +11,18 @@ use crate::{
     app::Workspace,
     arrangement::BoundsCell,
     drag::Dragged,
-    region::WorkspaceHandle,
+    panels::PanelId,
+    piano_roll::Target,
+    region::{ProjectRef, Props, WorkspaceHandle},
     theme::{self, Theme},
 };
 use gpui::{
-    AnyElement, Canvas, Context, MouseButton, MouseMoveEvent, Rgba, ScrollWheelEvent, canvas, div,
-    prelude::*, px,
+    AnyElement, App, Canvas, Context, MouseButton, MouseMoveEvent, Rgba, ScrollWheelEvent, Window,
+    canvas, div, prelude::*, px,
 };
-use justice_core::{Coalesce, DrumSettings, MidiClip, Note, NoteId, Project, TICKS_PER_QUARTER};
+use justice_core::{
+    ClipId, Coalesce, DrumSettings, MidiClip, Note, NoteId, Project, TICKS_PER_QUARTER, TrackId,
+};
 use std::time::{Duration, Instant};
 
 /// Ticks in one step: a sixteenth note.
@@ -35,7 +40,61 @@ const VELOCITY_STEP: i16 = 8;
 /// Scrolls over the same step this close together are one undo step.
 const WHEEL_COALESCE: Duration = Duration::from_millis(600);
 
-/// The step grid's own state, kept with the piano roll's.
+/// The sequencer panel's state: the clip it shows, and its gestures.
+#[derive(Default)]
+pub(crate) struct Sequencer {
+    pub target: Option<Target>,
+    pub steps: StepState,
+    pub bounds: BoundsCell,
+}
+
+/// Props of the sequencer region.
+#[derive(Clone, PartialEq)]
+pub(crate) struct SequencerProps {
+    pub project: ProjectRef,
+    pub target: Option<Target>,
+    /// Pitches sounding, one bit each: their pads light up.
+    pub pressed: u128,
+    pub bounds: BoundsCell,
+}
+
+impl Props for SequencerProps {
+    fn render(&self, t: &Theme, ws: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
+        let found = self.target.and_then(|target| {
+            let index = self
+                .project
+                .tracks
+                .iter()
+                .position(|track| track.id == target.track)?;
+            let clip = self.project.midi_clip(target.track, target.clip)?;
+            let drums = self.project.tracks[index].instrument.as_ref()?.drums()?;
+            Some((index, clip, drums))
+        });
+        match found {
+            Some((index, clip, drums)) => view(
+                t,
+                ws,
+                &self.project,
+                index,
+                clip,
+                drums,
+                self.pressed,
+                &self.bounds,
+            ),
+            None => div()
+                .flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .text_size(px(12.0))
+                .text_color(t.text_muted)
+                .child("Double-click a drum track's clip to edit its steps.")
+                .into_any_element(),
+        }
+    }
+}
+
+/// The step grid's gesture state.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct StepState {
     /// While the button is down after pressing a step: whether sweeping turns steps on.
@@ -303,9 +362,77 @@ pub(crate) fn overlay(
 impl Workspace {
     /// The open clip, its track's index and its drum settings, when it is a drum clip.
     pub(crate) fn step_clip(&self) -> Option<(usize, &MidiClip, &DrumSettings)> {
-        let (index, clip) = self.piano_clip()?;
+        let target = self.sequencer.target?;
+        let index = self
+            .project
+            .tracks
+            .iter()
+            .position(|track| track.id == target.track)?;
+        let clip = self.project.midi_clip(target.track, target.clip)?;
         let drums = self.project.tracks[index].instrument.as_ref()?.drums()?;
         Some((index, clip, drums))
+    }
+
+    /// Opens a clip where it is edited: a drum track's in the step sequencer, any other in
+    /// the piano roll.
+    pub(crate) fn open_clip(&mut self, track: TrackId, clip: ClipId, cx: &mut Context<'_, Self>) {
+        let drums = self
+            .project
+            .track(track)
+            .and_then(|track| track.instrument.as_ref())
+            .and_then(justice_core::Instrument::drums)
+            .is_some();
+        if drums {
+            self.open_sequencer(track, clip, cx);
+        } else {
+            self.open_piano_roll(track, clip, cx);
+        }
+    }
+
+    /// Shows a drum clip in the step sequencer, with the dock tall enough for its pads.
+    pub(crate) fn open_sequencer(
+        &mut self,
+        track: TrackId,
+        clip: ClipId,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.project.midi_clip(track, clip).is_none() {
+            return;
+        }
+        self.sequencer.target = Some(Target { track, clip });
+        let pads = self
+            .project
+            .track(track)
+            .and_then(|track| track.instrument.as_ref())
+            .and_then(justice_core::Instrument::drums)
+            .map_or(8, |drums| drums.pads.len());
+        // Tab strip, ruler and every pad, within under half the window.
+        let wanted = 30.0 + RULER_HEIGHT + pads as f32 * (ROW_HEIGHT + 2.0) + 24.0;
+        let roomy = wanted.min((self.viewport_height * 0.45).min(self.viewport_height - 200.0));
+        let tab = PanelId::Sequencer;
+        let height = self
+            .dock_heights
+            .get(&tab)
+            .copied()
+            .unwrap_or(0.0)
+            .max(roomy);
+        self.dock_heights.insert(tab, height);
+        self.panels.show(tab);
+        cx.notify();
+    }
+
+    /// Replaces the sequencer clip's notes as one edit.
+    fn set_step_notes(
+        &mut self,
+        notes: Vec<Note>,
+        label: &'static str,
+        coalesce: Coalesce,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        let Some(target) = self.sequencer.target else {
+            return false;
+        };
+        self.set_clip_notes(target, notes, label, coalesce, None, cx)
     }
 
     /// Sets a step on or off; false if it already was.
@@ -344,7 +471,7 @@ impl Workspace {
                 notes.remove(index);
             }
         }
-        self.set_piano_notes(notes, "Edit Steps", coalesce, cx)
+        self.set_step_notes(notes, "Edit Steps", coalesce, cx)
     }
 
     /// A press on a step: flips it, and sweeping with the button down sets others the same.
@@ -356,7 +483,7 @@ impl Workspace {
             return;
         };
         let on = in_cell(&clip.notes, pitch, step).next().is_none();
-        self.piano.steps.paint = Some(on);
+        self.sequencer.steps.paint = Some(on);
         self.set_step(pad, step, on, Coalesce::No, cx);
         if on {
             self.audition(Some(pitch));
@@ -365,13 +492,13 @@ impl Workspace {
     }
 
     fn sweep_step(&mut self, pad: usize, step: usize, cx: &mut Context<'_, Self>) {
-        if let Some(on) = self.piano.steps.paint {
+        if let Some(on) = self.sequencer.steps.paint {
             self.set_step(pad, step, on, Coalesce::WithPrevious, cx);
         }
     }
 
     fn end_step_paint(&mut self, cx: &mut Context<'_, Self>) {
-        self.piano.steps.paint = None;
+        self.sequencer.steps.paint = None;
         self.audition(None);
         cx.notify();
     }
@@ -394,14 +521,14 @@ impl Workspace {
             notes[index].velocity = velocity.clamp(1, 127) as u8;
         }
         let now = Instant::now();
-        let coalesce = match self.piano.steps.wheel {
+        let coalesce = match self.sequencer.steps.wheel {
             Some((p, s, last)) if p == pad && s == step && now - last < WHEEL_COALESCE => {
                 Coalesce::WithPrevious
             }
             _ => Coalesce::No,
         };
-        self.piano.steps.wheel = Some((pad, step, now));
-        self.set_piano_notes(notes, "Set Velocity", coalesce, cx);
+        self.sequencer.steps.wheel = Some((pad, step, now));
+        self.set_step_notes(notes, "Set Velocity", coalesce, cx);
     }
 }
 

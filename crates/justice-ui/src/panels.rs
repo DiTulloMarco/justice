@@ -21,11 +21,19 @@ pub enum PanelId {
     Mixer,
     /// The notes of one MIDI clip.
     PianoRoll,
+    /// The steps of one drum clip.
+    Sequencer,
 }
 
 impl PanelId {
     /// Every panel, in toolbar order.
-    pub const ALL: [Self; 4] = [Self::Browser, Self::Devices, Self::Mixer, Self::PianoRoll];
+    pub const ALL: [Self; 5] = [
+        Self::Browser,
+        Self::Devices,
+        Self::Mixer,
+        Self::Sequencer,
+        Self::PianoRoll,
+    ];
 
     /// Display name.
     #[must_use]
@@ -35,6 +43,7 @@ impl PanelId {
             Self::Devices => "Devices",
             Self::Mixer => "Mixer",
             Self::PianoRoll => "Piano Roll",
+            Self::Sequencer => "Sequencer",
         }
     }
 
@@ -43,7 +52,7 @@ impl PanelId {
     pub fn dock_slot(self) -> DockSlot {
         match self {
             Self::Browser => DockSlot::Left,
-            Self::Devices | Self::Mixer | Self::PianoRoll => DockSlot::Bottom,
+            Self::Devices | Self::Mixer | Self::PianoRoll | Self::Sequencer => DockSlot::Bottom,
         }
     }
 
@@ -62,6 +71,8 @@ impl PanelId {
             Self::Mixer => size(MIN_FLOAT_SIZE.width, px(190.0)),
             // Ruler, velocity lane and a few rows of notes.
             Self::PianoRoll => size(px(320.0), px(200.0)),
+            // The ruler and a few pads.
+            Self::Sequencer => size(px(320.0), px(160.0)),
             Self::Browser | Self::Devices => MIN_FLOAT_SIZE,
         }
     }
@@ -72,6 +83,7 @@ impl PanelId {
             Self::Devices => size(px(900.0), px(230.0)),
             Self::Mixer => size(px(560.0), px(260.0)),
             Self::PianoRoll => size(px(900.0), px(420.0)),
+            Self::Sequencer => size(px(900.0), px(300.0)),
         }
     }
 }
@@ -116,7 +128,7 @@ pub const MIN_FLOAT_SIZE: Size<Pixels> = Size {
 /// The layout of every panel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Panels {
-    states: [PanelState; 4],
+    states: [PanelState; 5],
     /// Which bottom-docked panel is in front.
     bottom_tab: PanelId,
     next_z: u32,
@@ -136,6 +148,7 @@ impl Default for Panels {
                 state(PanelId::Devices, true, 80.0),
                 state(PanelId::Mixer, false, 120.0),
                 state(PanelId::PianoRoll, false, 160.0),
+                state(PanelId::Sequencer, false, 200.0),
             ],
             bottom_tab: PanelId::Devices,
             next_z: 1,
@@ -150,6 +163,7 @@ impl Panels {
             PanelId::Devices => 1,
             PanelId::Mixer => 2,
             PanelId::PianoRoll => 3,
+            PanelId::Sequencer => 4,
         }
     }
 

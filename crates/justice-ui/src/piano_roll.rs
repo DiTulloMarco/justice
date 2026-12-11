@@ -95,7 +95,6 @@ pub(crate) struct PianoRoll {
     /// shrinks back, within the gesture, to no less than this.
     pub base_length: Option<u64>,
     /// The step grid's gesture state, when the clip is a drum clip.
-    pub steps: crate::step_grid::StepState,
     /// When Alt+Up/Down last changed velocities: steps in quick succession are one undo step.
     pub velocity_nudge: Option<std::time::Instant>,
 }
@@ -147,7 +146,6 @@ impl Default for PianoRoll {
             copies: Vec::new(),
             deselect_on_release: None,
             base_length: None,
-            steps: crate::step_grid::StepState::default(),
             velocity_nudge: None,
         }
     }
@@ -294,23 +292,6 @@ impl Props for PianoProps {
             let clip = self.project.midi_clip(target.track, target.clip)?;
             Some((index, clip.clone()))
         });
-        if let Some((index, clip)) = &found
-            && let Some(drums) = self.project.tracks[*index]
-                .instrument
-                .as_ref()
-                .and_then(justice_core::Instrument::drums)
-        {
-            return crate::step_grid::view(
-                t,
-                ws,
-                &self.project,
-                *index,
-                clip,
-                drums,
-                self.pressed,
-                &self.bounds,
-            );
-        }
         let Some((index, clip)) = found else {
             return div()
                 .flex()
@@ -972,17 +953,38 @@ impl Workspace {
         let (Some(target), Some((_, clip))) = (self.piano.target, self.piano_clip()) else {
             return false;
         };
+        // During a drag the clip grows from its length when the drag began.
+        let current = clip.length_ticks;
+        let start_length = self
+            .piano
+            .base
+            .is_some()
+            .then(|| *self.piano.base_length.get_or_insert(current));
+        self.set_clip_notes(target, after, label, coalesce, start_length, cx)
+    }
+
+    /// Replaces a clip's notes as one edit, growing the clip to the bar that holds its last
+    /// note (from `start_length`, else its length) but not over the next clip; false when
+    /// nothing changed.
+    pub(crate) fn set_clip_notes(
+        &mut self,
+        target: Target,
+        after: Vec<Note>,
+        label: &'static str,
+        coalesce: Coalesce,
+        start_length: Option<u64>,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        let Some(clip) = self.project.midi_clip(target.track, target.clip) else {
+            return false;
+        };
         if *clip.notes == after {
             return false;
         }
         // The clip grows to the bar that holds its last note, as an FL pattern does.
         let (current, before) = (clip.length_ticks, Arc::clone(&clip.notes));
         let clip_start = clip.start_tick;
-        let start_length = if self.piano.base.is_some() {
-            *self.piano.base_length.get_or_insert(current)
-        } else {
-            current
-        };
+        let start_length = start_length.unwrap_or(current);
         let bar = self.ticks_per_bar().max(1);
         let last_end = after
             .iter()

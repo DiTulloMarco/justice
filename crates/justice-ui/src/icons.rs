@@ -19,6 +19,10 @@ pub enum Icon {
     Mixer,
     /// Keys: the piano roll.
     Piano,
+    /// A grid of steps: the step sequencer.
+    Sequencer,
+    /// Wrench: note tools.
+    Wrench,
     /// Window with a docked bottom bar: dock this panel.
     Dock,
     /// Window lifted off a base: float this panel.
@@ -50,6 +54,8 @@ impl Icon {
             Self::Devices => "icons/devices.svg",
             Self::Mixer => "icons/mixer.svg",
             Self::Piano => "icons/piano.svg",
+            Self::Sequencer => "icons/sequencer.svg",
+            Self::Wrench => "icons/wrench.svg",
             Self::Dock => "icons/dock.svg",
             Self::Float => "icons/float.svg",
             Self::Close => "icons/close.svg",
@@ -140,6 +146,14 @@ const ASSETS: &[(&str, &[u8])] = &[
     (KNOB_TRACK, include_bytes!("../assets/icons/knob-track.svg")),
     (PLAYHEAD, include_bytes!("../assets/icons/playhead.svg")),
     ("icons/plus.svg", include_bytes!("../assets/icons/plus.svg")),
+    (
+        "icons/sequencer.svg",
+        include_bytes!("../assets/icons/sequencer.svg"),
+    ),
+    (
+        "icons/wrench.svg",
+        include_bytes!("../assets/icons/wrench.svg"),
+    ),
     (
         "icons/search.svg",
         include_bytes!("../assets/icons/search.svg"),

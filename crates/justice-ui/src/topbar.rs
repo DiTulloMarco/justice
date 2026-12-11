@@ -47,7 +47,7 @@ pub(crate) struct TopBarProps {
     /// The value field being dragged, drawn active.
     pub active_field: Option<Field>,
     /// Whether each panel in [`PanelId::ALL`] is visible.
-    pub visible: [bool; 4],
+    pub visible: [bool; 5],
     /// CPU load in whole percent.
     pub cpu: Option<u32>,
     /// The time display, a region of its own: it changes on every frame during playback.
@@ -256,6 +256,7 @@ impl TopBarProps {
                                     PanelId::Devices => Icon::Devices,
                                     PanelId::Mixer => Icon::Mixer,
                                     PanelId::PianoRoll => Icon::Piano,
+                                    PanelId::Sequencer => Icon::Sequencer,
                                 };
                                 panel_button(t, id, icon, visible).on_click(ws.listener(
                                     move |this, _, window, cx| {

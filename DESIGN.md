@@ -84,7 +84,8 @@ One window. The arrangement is always visible; every other panel can be opened a
 | Browser | icon, Alt+F8, Ctrl+Alt+B | left, 240 px | open, docked |
 | Devices | icon, F6, double-click a track | bottom dock tab, never floats | open, docked |
 | Mixer | icon, F9 | bottom dock tab | closed |
-| Piano roll **(planned, M4)** | icon, F7 | bottom dock tab | closed |
+| Piano roll | icon, F7 | bottom dock tab | closed |
+| Step sequencer | icon (a grid of steps), F8 | bottom dock tab | closed |
 | Plugin editors **(planned, M8)** | from the device card | always floating | closed |
 
 - **Toggling:** a click opens a closed panel; if the panel is open but hidden behind another (a background dock tab, or a floating panel underneath), the click brings it forward; otherwise it closes it.
@@ -97,7 +98,7 @@ Lists what can be added, never the project's own tracks, which the arrangement a
 
 - **Search** field on top (click and type; Enter keeps the text, Escape clears it). While it is edited it takes every key before shortcuts, so a space does not start playback.
 - **Filter chips:** All, Plug-ins, Samples.
-- **Plug-ins → Instruments:** Subtractive, Drums. A click loads it on the selected track, or adds a track when none is selected; **+** on hover adds a new track. A track still named automatically takes the new name. A new drum track starts with an empty two-bar pattern, open in the step grid.
+- **Plug-ins → Instruments:** Subtractive, Drums. A click loads it on the selected track, or adds a track when none is selected; **+** on hover adds a new track. A track still named automatically takes the new name. A new drum track starts with an empty two-bar pattern, open in the step sequencer.
 - **Samples:** the WAV and FLAC files in the sample library, `<music folder>/Justice/Samples` (`$JUSTICE_SAMPLES` overrides; `justice samples` prints it). The installer creates it with the drum machine's own sounds as a starter kit ("Justice Kit"); the browser creates it if missing, scans it shallowly and capped, and looks again when a filter chip is clicked.
 - **Drag and drop:** plug-ins and samples drag out of the browser as a small chip.
   - A plug-in on a track header or lane replaces that track's instrument; below the tracks or on "+ Add track" it adds a track at the end.
@@ -160,16 +161,16 @@ A bottom-dock tab (F7, as in FL Studio; it can also float), opened by double-cli
 
 - **Layout:** a keyboard column in neutral greys whatever the desktop theme's tint (C labelled, C4 = MIDI 60; a hairline where white keys meet at E–F and B–C), the note grid (15 px rows, black-key rows darker, a line under each octave, bar/beat/step lines, the area after the clip's end shaded), a bar ruler counted from the clip's start, and a 64 px velocity lane with a stem per note.
 - **Notes** take the track colour, fainter when softer, with their pitch written on them when at least 30 px wide; selected notes are lit close to the text colour with a text-colour outline. The selection box is an accent outline over a faint accent fill. The playhead runs across the roll during playback.
-- **Notes menu** (header, left of Grid; it says how many notes are selected): Select all, Quantize starts, Quantize lengths, Legato, Velocity ±10, Octave up/down, Duplicate, Delete, each with its shortcut. The first five act on the selection, or every note when none is selected, and say which; the rest need a selection and are greyed out without one. Menus mark commands in full text colour and choices (Grid, presets) muted with a check.
+- **Notes menu** (a wrench icon in the header, left of Grid, followed by how many notes are selected when some are; a floating piano roll has the same tools in its title bar): Select all, Quantize starts, Quantize lengths, Legato, Velocity ±10, Octave up/down, Duplicate, Delete, each with its shortcut. The first five act on the selection, or every note when none is selected, and say which; the rest need a selection and are greyed out without one. Menus mark commands in full text colour and choices (Grid, presets) muted with a check.
 - **Editing:** click empty grid to draw a note of the last used length, keep the button down to set its length (with notes selected, the click only deselects them); notes can go past the clip's end, which grows the clip to the bar that holds them; drag a note to move the selection (it moves as a block and stops at the clip's edges and the MIDI range); drag a note's right end to resize (column-resize cursor over it); hold Shift while dragging to duplicate instead (the originals stay, the selected copies move; one undo step); Shift-click to add to the selection; Ctrl-drag on empty grid selects the notes in a box (Shift-drag adds them); right-click to delete; Delete removes the selection, Ctrl+A selects every note; drag a stem in the velocity lane to set velocity. Moves and resizes snap to the visible grid, Alt for free. Each gesture is one undo step and is heard at once.
 - **Pressed keys light up:** a pitch sounding from the computer keyboard or the roll's own keys lights its key in the track colour and tints its row across the grid.
 - **Hearing:** clicking the keyboard column plays that pitch on the track's instrument, sliding plays the next; a note sounds while it is drawn or moved (at its new pitch).
 - **View:** Scroll moves through pitches, Shift+Scroll through time, Ctrl+Scroll zooms time at the pointer, Alt+Scroll zooms the rows (7–32 px). A clip opens fitted to its length plus a quarter (a beat at least) of room after its end, centred on its notes; drawing after the end lengthens the clip up to the next clip on the track.
 - **Grid:** "Grid 1/16 ▼" in the dock header opens the grid menu (as in the arrangement). The time grid runs under the velocity lane too.
 
-### Step grid
+### Step sequencer
 
-What the Piano Roll tab shows for a clip on a drum track (`step_grid.rs`): a row per pad, a column per sixteenth of the clip, numbered by bar and beat on top; every other beat is a shade lighter and a hairline marks each bar.
+A panel of its own (F8; a bottom-dock tab that can float), with its own open clip: double-clicking a drum track's clip opens it here, any other MIDI clip opens in the piano roll, so a pattern and a melody can be edited at once (float one of them to see both). Its header names the pattern's track. It shows (`step_grid.rs`): a row per pad, a column per sixteenth of the clip, numbered by bar and beat on top; every other beat is a shade lighter and a hairline marks each bar.
 
 - **Steps:** click to turn on or off; keep the button down and sweep to set others the same way (one undo step). Scroll over a step to make it louder or softer, by 8 velocity steps a notch (quick scrolls are one undo step). A step's fill is the track colour, brighter when louder.
 - **Pads:** press a pad's name to hear it; it lights while it sounds from the keyboard or the pointer. Drop a sample on it to play that instead.
@@ -248,6 +249,7 @@ What the Piano Roll tab shows for a clip on a drum track (`step_grid.rs`): a row
 | Ctrl+T, "Add track" under the headers | Add an instrument track (a Subtractive synth) after the selected one |
 | Ctrl+Delete | Delete the selected track |
 | F7 | Show or hide the piano roll |
+| F8 | Show or hide the step sequencer |
 | Drag the bottom dock's top edge | Resize the dock |
 | Piano roll: click, drag, drag the end, right-click | Draw (and lengthen), move, resize, delete notes; Shift-click adds to the selection; Alt: no snapping |
 | Piano roll: Delete or Backspace, Ctrl+A | Delete the selected notes, select every note (only while the piano roll is in view) |

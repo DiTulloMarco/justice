@@ -68,6 +68,8 @@ actions!(
         ToggleMixer,
         /// Show or hide the piano roll.
         TogglePianoRoll,
+        /// Show or hide the step sequencer.
+        ToggleSequencer,
         /// Delete the selected notes, or else the selected clips.
         DeleteNotes,
         /// Duplicate the selection after itself.
@@ -147,6 +149,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("f6", ToggleDevices, Some(CONTEXT)),
         KeyBinding::new("f9", ToggleMixer, Some(CONTEXT)),
         KeyBinding::new("f7", TogglePianoRoll, Some(CONTEXT)),
+        KeyBinding::new("f8", ToggleSequencer, Some(CONTEXT)),
         KeyBinding::new("delete", DeleteNotes, Some(CONTEXT)),
         KeyBinding::new("backspace", DeleteNotes, Some(CONTEXT)),
         KeyBinding::new("ctrl-a", SelectAllNotes, Some(CONTEXT)),
@@ -330,6 +333,12 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "F7",
         "Piano roll",
         Some(Command::TogglePanel(PanelId::PianoRoll)),
+    ),
+    shortcut(
+        "Panels",
+        "F8",
+        "Step sequencer",
+        Some(Command::TogglePanel(PanelId::Sequencer)),
     ),
     shortcut(
         "Panels",
@@ -957,6 +966,7 @@ pub(crate) struct Regions {
     pub devices: Entity<Region<DevicesProps>>,
     pub mixer: Entity<Region<MixerProps>>,
     pub piano: Entity<Region<crate::piano_roll::PianoProps>>,
+    pub sequencer: Entity<Region<crate::step_grid::SequencerProps>>,
 }
 
 /// The root view of the Justice window.
@@ -1034,6 +1044,8 @@ pub struct Workspace {
     regions: Option<Regions>,
     /// The piano roll's clip, view and note selection.
     pub(crate) piano: crate::piano_roll::PianoRoll,
+    /// The step sequencer: its own clip, independent of the piano roll's.
+    pub(crate) sequencer: crate::step_grid::Sequencer,
     /// Clip selection and the state of a clip drag.
     pub(crate) clips: crate::clips::ClipEdit,
     /// Height of the bottom dock, in pixels; its top edge can be dragged.
@@ -1150,6 +1162,7 @@ impl Workspace {
             handle: WorkspaceHandle::new(cx.weak_entity()),
             regions: None,
             piano: crate::piano_roll::PianoRoll::default(),
+            sequencer: crate::step_grid::Sequencer::default(),
             clips: crate::clips::ClipEdit::default(),
             dock_heights: std::collections::HashMap::new(),
             viewport_height: 0.0,
@@ -1936,6 +1949,12 @@ impl Workspace {
             scroll: self.mixer_scroll.clone(),
         };
         let piano = self.piano_props(self.project_ref(self.revisions.piano));
+        let sequencer = crate::step_grid::SequencerProps {
+            project: self.project_ref(self.revisions.piano),
+            target: self.sequencer.target,
+            pressed: self.pressed_pitches(),
+            bounds: self.sequencer.bounds.clone(),
+        };
 
         match &self.regions {
             Some(regions) => {
@@ -1947,6 +1966,7 @@ impl Workspace {
                 update_region(&regions.devices, devices, cx);
                 update_region(&regions.mixer, mixer, cx);
                 update_region(&regions.piano, piano, cx);
+                update_region(&regions.sequencer, sequencer, cx);
             }
             None => {
                 let ws = &self.handle;
@@ -1960,6 +1980,7 @@ impl Workspace {
                     devices: new_region(devices, ws, cx),
                     mixer: new_region(mixer, ws, cx),
                     piano: new_region(piano, ws, cx),
+                    sequencer: new_region(sequencer, ws, cx),
                 });
             }
         }
@@ -2162,6 +2183,10 @@ impl Render for Workspace {
             .on_action(cx.listener(on_command!(
                 TogglePianoRoll,
                 Command::TogglePanel(PanelId::PianoRoll)
+            )))
+            .on_action(cx.listener(on_command!(
+                ToggleSequencer,
+                Command::TogglePanel(PanelId::Sequencer)
             )))
             .on_action(cx.listener(on_command!(DeleteNotes, Command::DeleteNotes)))
             .on_action(cx.listener(on_command!(Duplicate, Command::Duplicate)))
