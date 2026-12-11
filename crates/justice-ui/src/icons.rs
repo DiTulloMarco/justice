@@ -43,6 +43,16 @@ pub enum Icon {
     Stop,
     /// Disc: record.
     Record,
+    /// Chevron down: an unfolded card (click folds it).
+    ChevronDown,
+    /// Chevron right: a folded card (click unfolds it).
+    ChevronRight,
+    /// Arrow left: move earlier.
+    ArrowLeft,
+    /// Arrow right: move later.
+    ArrowRight,
+    /// Power: a device on or off.
+    Power,
 }
 
 impl Icon {
@@ -66,6 +76,11 @@ impl Icon {
             Self::Play => "icons/play.svg",
             Self::Stop => "icons/stop.svg",
             Self::Record => "icons/record.svg",
+            Self::ChevronDown => "icons/chevron-down.svg",
+            Self::ChevronRight => "icons/chevron-right.svg",
+            Self::ArrowLeft => "icons/arrow-left.svg",
+            Self::ArrowRight => "icons/arrow-right.svg",
+            Self::Power => "icons/power.svg",
         }
     }
 }
@@ -147,6 +162,26 @@ const ASSETS: &[(&str, &[u8])] = &[
     (PLAYHEAD, include_bytes!("../assets/icons/playhead.svg")),
     ("icons/plus.svg", include_bytes!("../assets/icons/plus.svg")),
     (
+        "icons/chevron-down.svg",
+        include_bytes!("../assets/icons/chevron-down.svg"),
+    ),
+    (
+        "icons/chevron-right.svg",
+        include_bytes!("../assets/icons/chevron-right.svg"),
+    ),
+    (
+        "icons/arrow-left.svg",
+        include_bytes!("../assets/icons/arrow-left.svg"),
+    ),
+    (
+        "icons/arrow-right.svg",
+        include_bytes!("../assets/icons/arrow-right.svg"),
+    ),
+    (
+        "icons/power.svg",
+        include_bytes!("../assets/icons/power.svg"),
+    ),
+    (
         "icons/sequencer.svg",
         include_bytes!("../assets/icons/sequencer.svg"),
     ),
@@ -223,7 +258,12 @@ impl AssetSource for Assets {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 11] = [
+    const ALL: [Icon; 16] = [
+        Icon::ChevronDown,
+        Icon::ChevronRight,
+        Icon::ArrowLeft,
+        Icon::ArrowRight,
+        Icon::Power,
         Icon::Browser,
         Icon::Devices,
         Icon::Mixer,

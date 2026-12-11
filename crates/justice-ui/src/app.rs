@@ -627,7 +627,11 @@ impl Scope {
                 Param::TrackPan(_) | Param::MasterVolume | Param::MasterLimiter => {
                     only(false, true, false)
                 }
-                Param::Synth(..) | Param::Drum(..) | Param::Sampler(..) => only(false, false, true),
+                Param::Synth(..) | Param::Drum(..) | Param::Sampler(..) | Param::Piano(..) => {
+                    only(false, false, true)
+                }
+                // The mixer shows each effect's power.
+                Param::Effect(..) => only(false, true, true),
             },
             Edit::SetTracks { .. } | Edit::SetMidiMap { .. } => Self::ALL,
             // The arrangement previews the clip's notes.
@@ -1054,6 +1058,8 @@ pub struct Workspace {
     pub(crate) sequencer: crate::step_grid::Sequencer,
     /// MIDI keyboards and controllers.
     pub(crate) midi: crate::midi::Midi,
+    /// Device cards folded to a strip, by track and device.
+    pub(crate) folded_devices: crate::effects::Folded,
     /// Clip selection and the state of a clip drag.
     pub(crate) clips: crate::clips::ClipEdit,
     /// Height of the bottom dock, in pixels; its top edge can be dragged.
@@ -1172,6 +1178,7 @@ impl Workspace {
             piano: crate::piano_roll::PianoRoll::default(),
             sequencer: crate::step_grid::Sequencer::default(),
             midi: crate::midi::Midi::default(),
+            folded_devices: crate::effects::Folded::default(),
             clips: crate::clips::ClipEdit::default(),
             dock_heights: std::collections::HashMap::new(),
             viewport_height: 0.0,
@@ -1951,6 +1958,7 @@ impl Workspace {
             project: self.project_ref(self.revisions.devices),
             selected,
             waveforms: self.waveforms.clone(),
+            folded: self.folded_devices.clone(),
         };
         let mixer = MixerProps {
             project: self.project_ref(self.revisions.mixer),

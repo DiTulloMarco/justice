@@ -46,6 +46,7 @@ pub struct RenderedAudio {
 
 struct TrackRenderer {
     synth: Option<InstrumentPlayer>,
+    effects: crate::effects::EffectChain,
     audio: Vec<crate::audio_clips::AudioRegion>,
     gain: f32,
     pan_left: f32,
@@ -62,6 +63,8 @@ pub struct Renderer {
     master_gain: f32,
     limiter: Option<SoftLimiter>,
     track_buf: Vec<f32>,
+    /// A track's stereo signal, through its effects.
+    effect_buf: [Vec<f32>; 2],
 }
 
 impl Renderer {
@@ -103,8 +106,12 @@ impl Renderer {
 
             let audio = crate::audio_clips::regions(track, project, &mut samples);
             tracks.push(
-                (synth.is_some() || !audio.is_empty()).then_some(TrackRenderer {
+                (synth.is_some() || !audio.is_empty()).then(|| TrackRenderer {
                     synth,
+                    effects: crate::effects::EffectChain::new(
+                        project.sample_rate.as_f64() as f32,
+                        &track.effects,
+                    ),
                     audio,
                     gain,
                     pan_left,
@@ -128,6 +135,10 @@ impl Renderer {
             master_gain: db_to_linear(project.master.volume_db),
             limiter,
             track_buf: vec![0.0; INTERNAL_BLOCK_FRAMES],
+            effect_buf: [
+                vec![0.0; INTERNAL_BLOCK_FRAMES],
+                vec![0.0; INTERNAL_BLOCK_FRAMES],
+            ],
         })
     }
 
@@ -254,7 +265,10 @@ impl Renderer {
         }
 
         let Self {
-            tracks, track_buf, ..
+            tracks,
+            track_buf,
+            effect_buf,
+            ..
         } = self;
 
         for track in tracks.iter_mut().flatten() {
@@ -264,11 +278,15 @@ impl Renderer {
                 synth.render_add(buffer);
             }
             crate::audio_clips::render_add(&track.audio, frame, buffer);
-
-            for (index, sample) in buffer.iter().enumerate() {
-                left[index] += *sample * track.gain * track.pan_left;
-                right[index] += *sample * track.gain * track.pan_right;
-            }
+            let [effect_l, effect_r] = effect_buf;
+            mix_track(
+                buffer,
+                &mut track.effects,
+                [&mut effect_l[..frames], &mut effect_r[..frames]],
+                [track.gain * track.pan_left, track.gain * track.pan_right],
+                left,
+                right,
+            );
         }
     }
 
@@ -289,6 +307,39 @@ impl Renderer {
             EventKind::NoteOff { note_id, .. } => synth.note_off(note_id),
         }
     }
+}
+
+/// Adds a track's mono signal to the mix: through its effects (in stereo) when it has any,
+/// then at `gains` (volume times pan) per side. Returns the peaks it added, per side.
+pub(crate) fn mix_track(
+    mono: &[f32],
+    effects: &mut crate::effects::EffectChain,
+    stereo: [&mut [f32]; 2],
+    gains: [f32; 2],
+    left: &mut [f32],
+    right: &mut [f32],
+) -> [f32; 2] {
+    let mut peak = [0.0_f32; 2];
+    if effects.is_empty() {
+        for (index, sample) in mono.iter().enumerate() {
+            let (l, r) = (*sample * gains[0], *sample * gains[1]);
+            left[index] += l;
+            right[index] += r;
+            peak = [peak[0].max(l.abs()), peak[1].max(r.abs())];
+        }
+    } else {
+        let [effect_l, effect_r] = stereo;
+        effect_l.copy_from_slice(mono);
+        effect_r.copy_from_slice(mono);
+        effects.process(effect_l, effect_r);
+        for index in 0..mono.len() {
+            let (l, r) = (effect_l[index] * gains[0], effect_r[index] * gains[1]);
+            left[index] += l;
+            right[index] += r;
+            peak = [peak[0].max(l.abs()), peak[1].max(r.abs())];
+        }
+    }
+    peak
 }
 
 #[cfg(test)]

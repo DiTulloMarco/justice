@@ -2,11 +2,13 @@
 
 pub mod audio_clips;
 pub mod drums;
+pub mod effects;
 pub mod error;
 pub mod event;
 pub mod instrument;
 pub mod live;
 pub mod offline;
+pub mod piano;
 pub mod render;
 pub mod sample;
 pub mod sampler;

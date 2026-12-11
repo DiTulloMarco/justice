@@ -17,6 +17,9 @@ use thiserror::Error;
 /// Errors produced when validating a project.
 #[derive(Clone, Debug, PartialEq, Error)]
 pub enum ValidationError {
+    /// Two effects share an id.
+    #[error("duplicate effect id {0}")]
+    InvalidEffect(u64),
     /// A MIDI mapping's channel or controller is out of range, or the controller is bound
     /// twice.
     #[error("invalid MIDI mapping for channel {channel}, controller {controller}")]
@@ -176,6 +179,9 @@ pub fn validate_project(project: &Project) -> Result<(), ValidationError> {
         }
         max_id = max_id.max(track.id.get());
         validate_track(track, project.sample_rate)?;
+        for effect in &track.effects {
+            max_id = max_id.max(effect.id.get());
+        }
 
         for clip in &track.clips {
             if !clip_ids.insert(clip.id()) {
@@ -198,6 +204,8 @@ pub fn validate_project(project: &Project) -> Result<(), ValidationError> {
             max_id,
         });
     }
+
+    validate_settings(project)?;
 
     let mut controllers = HashSet::new();
     for mapping in &project.midi_map {
@@ -272,6 +280,42 @@ fn validate_track(track: &Track, sample_rate: SampleRate) -> Result<(), Validati
     Ok(())
 }
 
+/// Piano and effect settings must lie in their parameters' ranges; effect ids are unique.
+fn validate_settings(project: &Project) -> Result<(), ValidationError> {
+    use crate::{EffectParam, Instrument, Param, PianoParam};
+    let mut ids = HashSet::new();
+    for track in &project.tracks {
+        let mut params: Vec<Param> = Vec::new();
+        if let Some(Instrument::Piano(_)) = &track.instrument {
+            params.extend(PianoParam::ALL.map(|p| Param::Piano(track.id, p)));
+        }
+        for effect in &track.effects {
+            if !ids.insert(effect.id) {
+                return Err(ValidationError::InvalidEffect(effect.id.get()));
+            }
+            params.extend(
+                EffectParam::of(&effect.kind)
+                    .iter()
+                    .map(|p| Param::Effect(track.id, effect.id, *p)),
+            );
+        }
+        for param in params {
+            let spec = param.spec();
+            let value = param.get(project).unwrap_or(f64::NAN);
+            // Stored as f32: allow its rounding at the ends.
+            let slack = (spec.max - spec.min).abs() * 1.0e-6;
+            if !(value >= spec.min - slack && value <= spec.max + slack) {
+                return Err(ValidationError::InvalidInstrumentParameter {
+                    track: track.id,
+                    parameter: param.label(),
+                    value: value as f32,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 fn validate_instrument(
     track: TrackId,
     instrument: &Instrument,
@@ -293,6 +337,8 @@ fn validate_instrument(
             }
         }
         Instrument::Drums(drums) => validate_drums(track, drums)?,
+        // Checked against the parameter ranges in `validate_settings`.
+        Instrument::Piano(_) => {}
         Instrument::Sampler(sampler) => {
             if sampler.sample.trim().is_empty() || sampler.root > 127 {
                 return Err(ValidationError::InvalidInstrumentParameter {

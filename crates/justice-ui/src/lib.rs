@@ -11,6 +11,7 @@ mod computer_keys;
 mod controls;
 mod dock;
 mod drag;
+mod effects;
 pub mod format;
 mod grid;
 mod icons;

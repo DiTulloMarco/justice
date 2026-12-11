@@ -147,12 +147,17 @@ struct TrackProgram {
     /// Audio clips, on an audio track.
     audio: Vec<crate::audio_clips::AudioRegion>,
     source: Source,
+    /// The track's effects, and the previous program's chain to keep for them, if any.
+    effects: Vec<justice_core::Effect>,
+    keep_chain: Option<usize>,
 }
 
 /// Everything the audio thread plays, built on the UI thread.
 struct State {
     tracks: Vec<TrackProgram>,
     synths: Vec<Option<Box<InstrumentPlayer>>>,
+    /// Effect chains, by track; `None` for a track without effects.
+    chains: Vec<Option<Box<crate::effects::EffectChain>>>,
     events: Vec<ScheduledEvent>,
     /// Every note as one span, by start frame: what sounds at a given position.
     spans: Vec<NoteSpan>,
@@ -295,6 +300,8 @@ struct TrackSummary {
     /// [`InstrumentSpec::shape`]: a player is reused only for the same shape.
     shape: Option<(u8, u8)>,
     schedule: u64,
+    /// [`crate::effects::chain_shape`]: a chain is reused only for the same effects.
+    chain: u64,
 }
 
 /// The UI side of the live engine.
@@ -333,6 +340,7 @@ impl EngineHandle {
         let empty = Box::new(State {
             tracks: Vec::new(),
             synths: Vec::new(),
+            chains: Vec::new(),
             events: Vec::new(),
             spans: Vec::new(),
             frames_per_tick: 1.0,
@@ -357,6 +365,7 @@ impl EngineHandle {
             left: [0.0; INTERNAL_BLOCK_FRAMES],
             right: [0.0; INTERNAL_BLOCK_FRAMES],
             track_buf: [0.0; INTERNAL_BLOCK_FRAMES],
+            effect_buf: [[0.0; INTERNAL_BLOCK_FRAMES]; 2],
             read: INTERNAL_BLOCK_FRAMES,
             sample_rate: sample_rate.as_f64(),
         };
@@ -499,6 +508,7 @@ impl EngineHandle {
         let any_solo = project.tracks.iter().any(|track| track.solo);
         let mut tracks = Vec::with_capacity(project.tracks.len());
         let mut synths = Vec::with_capacity(project.tracks.len());
+        let mut chains = Vec::with_capacity(project.tracks.len());
         let mut summaries = Vec::with_capacity(project.tracks.len());
         for track in &project.tracks {
             let audible = if any_solo { track.solo } else { !track.mute };
@@ -513,7 +523,23 @@ impl EngineHandle {
                 id: track.id,
                 shape: settings.as_ref().map(InstrumentSpec::shape),
                 schedule: schedule_fingerprint(track),
+                chain: crate::effects::chain_shape(&track.effects),
             };
+            let keep_chain = if track.effects.is_empty() {
+                None
+            } else {
+                self.previous
+                    .iter()
+                    .position(|old| old.id == track.id && old.chain == summary.chain)
+            };
+            chains.push(
+                (!track.effects.is_empty() && keep_chain.is_none()).then(|| {
+                    Box::new(crate::effects::EffectChain::new(
+                        rate.as_f64() as f32,
+                        &track.effects,
+                    ))
+                }),
+            );
             let previous = self
                 .previous
                 .iter()
@@ -544,6 +570,8 @@ impl EngineHandle {
                 settings,
                 audio: crate::audio_clips::regions(track, &timed, &mut self.samples),
                 source,
+                effects: track.effects.clone(),
+                keep_chain,
             });
             summaries.push(summary);
         }
@@ -559,6 +587,7 @@ impl EngineHandle {
         self.send(Command::Swap(Box::new(State {
             tracks,
             synths,
+            chains,
             events,
             spans,
             frames_per_tick,
@@ -616,6 +645,8 @@ pub struct LivePlayer {
     left: [f32; INTERNAL_BLOCK_FRAMES],
     right: [f32; INTERNAL_BLOCK_FRAMES],
     track_buf: [f32; INTERNAL_BLOCK_FRAMES],
+    /// A track's stereo signal through its effects.
+    effect_buf: [[f32; INTERNAL_BLOCK_FRAMES]; 2],
     /// Frames of the current block already written to the device.
     read: usize,
     sample_rate: f64,
@@ -712,6 +743,13 @@ impl LivePlayer {
         let position = remap(self.position);
         let playing = self.playing;
         for (index, track) in next.tracks.iter().enumerate() {
+            if let Some(from) = track.keep_chain {
+                let mut chain = self.state.chains.get_mut(from).and_then(Option::take);
+                if let Some(chain) = chain.as_mut() {
+                    chain.set_settings(&track.effects);
+                }
+                next.chains[index] = chain;
+            }
             if let Source::Keep {
                 index: from,
                 release,
@@ -938,12 +976,19 @@ impl LivePlayer {
         let State {
             tracks,
             synths,
+            chains,
             meters,
             ..
         } = &mut *self.state;
-        for (index, (track, synth)) in tracks.iter().zip(synths.iter_mut()).enumerate() {
+        for (index, ((track, synth), chain)) in tracks
+            .iter()
+            .zip(synths.iter_mut())
+            .zip(chains.iter_mut())
+            .enumerate()
+        {
             let audio = frame.filter(|_| !track.audio.is_empty());
-            if synth.is_none() && audio.is_none() {
+            // A track with effects runs on while stopped: its echoes and reverb ring out.
+            if synth.is_none() && audio.is_none() && chain.is_none() {
                 continue;
             }
             let buffer = &mut self.track_buf[..frames];
@@ -954,14 +999,16 @@ impl LivePlayer {
             if let Some(start) = audio {
                 crate::audio_clips::render_add(&track.audio, start, buffer);
             }
-            let mut peak = [0.0_f32; 2];
-            for (i, sample) in buffer.iter().enumerate() {
-                let l = *sample * track.gain * track.pan_left;
-                let r = *sample * track.gain * track.pan_right;
-                left[i] += l;
-                right[i] += r;
-                peak = [peak[0].max(l.abs()), peak[1].max(r.abs())];
-            }
+            let mut none = crate::effects::EffectChain::default();
+            let [effect_l, effect_r] = &mut self.effect_buf;
+            let peak = crate::render::mix_track(
+                buffer,
+                chain.as_deref_mut().unwrap_or(&mut none),
+                [&mut effect_l[..frames], &mut effect_r[..frames]],
+                [track.gain * track.pan_left, track.gain * track.pan_right],
+                left,
+                right,
+            );
             if let Some(meter) = meters.peaks.get(index) {
                 raise_pair(meter, peak);
             }
@@ -1140,6 +1187,103 @@ mod tests {
         let stopped = handle.telemetry().position();
         player.process(&mut out, 2);
         assert_eq!(handle.telemetry().position(), stopped);
+    }
+
+    /// The demo with every effect on its first track and a piano on its second.
+    fn demo_with_effects() -> Project {
+        use justice_core::{
+            CompressorSettings, DelaySettings, Effect, EffectId, EffectKind, EqSettings,
+            Instrument, PianoSettings, ReverbSettings,
+        };
+        let mut project = demo();
+        let first = project.next_id;
+        let lead = Arc::make_mut(&mut project.tracks[0]);
+        lead.effects = vec![
+            Effect::new(
+                EffectId::new(first),
+                EffectKind::Eq(EqSettings {
+                    mid_gain_db: 6.0,
+                    ..EqSettings::default()
+                }),
+            ),
+            Effect::new(
+                EffectId::new(first + 1),
+                EffectKind::Compressor(CompressorSettings::default()),
+            ),
+            Effect::new(
+                EffectId::new(first + 2),
+                EffectKind::Delay(DelaySettings {
+                    ping_pong: true,
+                    ..DelaySettings::default()
+                }),
+            ),
+            Effect::new(
+                EffectId::new(first + 3),
+                EffectKind::Reverb(ReverbSettings::default()),
+            ),
+        ];
+        Arc::make_mut(&mut project.tracks[1]).instrument =
+            Some(Instrument::Piano(PianoSettings::default()));
+        project.next_id = first + 4;
+        project.validate().expect("valid");
+        project
+    }
+
+    #[test]
+    fn effects_and_the_piano_play_live_as_in_an_export() {
+        let project = demo_with_effects();
+        let frames = 48_000 * 2;
+        let offline = Renderer::new(&project, frames as u64)
+            .expect("renderer")
+            .render()
+            .expect("render")
+            .samples;
+        assert!(offline.iter().all(|s| s.is_finite()));
+        // The effects change the sound, and the reverb makes the sides differ.
+        assert_ne!(offline, play(&demo(), frames, 64));
+        assert!(offline.chunks(2).any(|f| (f[0] - f[1]).abs() > 1.0e-3));
+        for buffer in [37, 128, 1_000] {
+            assert_eq!(play(&project, frames, buffer), offline, "buffer {buffer}");
+        }
+    }
+
+    #[test]
+    fn a_reverb_rings_on_after_a_knob_change_and_after_stopping() {
+        let mut project = demo_with_effects();
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        handle.play(0.0);
+        let mut out = vec![0.0; 48_000];
+        player.process(&mut out, 2);
+
+        // A knob on the reverb keeps its tail: the chain is updated, not rebuilt.
+        let track = project.tracks[0].id;
+        let reverb = project.tracks[0].effects[3].id;
+        Param::Effect(track, reverb, justice_core::EffectParam::ReverbMix)
+            .set(&mut project, 0.6)
+            .expect("mix");
+        handle.set_project(&project);
+        handle.stop();
+        // Stopped: the notes are released, but echoes and reverb still sound half a second
+        // later, when the synth's own release is long over.
+        let tail = |player: &mut LivePlayer| {
+            let mut out = vec![0.0; 2 * 36_000];
+            player.process(&mut out, 2);
+            out[2 * 24_000..]
+                .iter()
+                .fold(0.0_f32, |m, s| m.max(s.abs()))
+        };
+        let wet = tail(&mut player);
+
+        let dry = demo();
+        let (mut handle, mut player) = EngineHandle::new(dry.sample_rate);
+        handle.set_project(&dry);
+        handle.play(0.0);
+        let mut out = vec![0.0; 48_000];
+        player.process(&mut out, 2);
+        handle.stop();
+        let dry = tail(&mut player);
+        assert!(wet > dry * 4.0 && wet > 1.0e-3, "{wet} vs {dry}");
     }
 
     #[test]

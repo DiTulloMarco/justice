@@ -421,7 +421,12 @@ impl Workspace {
     }
 
     /// Adds a track after the selected one, named after `base` ("Synth 2" if "Synth" exists).
-    fn add_track_with(&mut self, base: &str, instrument: Instrument, cx: &mut Context<'_, Self>) {
+    pub(crate) fn add_track_with(
+        &mut self,
+        base: &str,
+        instrument: Instrument,
+        cx: &mut Context<'_, Self>,
+    ) {
         let index = self
             .selected_track
             .map_or(self.project.tracks.len(), |index| index + 1);
