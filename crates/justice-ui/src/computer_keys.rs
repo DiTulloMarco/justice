@@ -134,7 +134,7 @@ pub(crate) fn pitch_name(pitch: u8) -> String {
 
 impl Workspace {
     /// Starts a live note on a track, through the engine.
-    fn live_note(&mut self, track: usize, pitch: u8, velocity: u8) {
+    pub(crate) fn live_note(&mut self, track: usize, pitch: u8, velocity: u8) {
         if let Some(audio) = self.transport.audio_mut() {
             if velocity == 0 {
                 audio.engine.note_off(track, pitch);
@@ -287,10 +287,14 @@ impl Workspace {
     /// Pitches sounding live on the piano roll's track, as a bit set: the computer keyboard's
     /// and the one the pointer holds.
     pub(crate) fn pressed_pitches(&self) -> u128 {
-        let Some((track, _)) = self.piano_clip() else {
-            return 0;
-        };
-        let mut pressed = self.keys.pressed_on(track);
+        self.piano_clip()
+            .map_or(0, |(track, _)| self.pressed_pitches_on(track))
+    }
+
+    /// Pitches sounding live on a track, as a bit set: from the computer keyboard, MIDI
+    /// keyboards and the pointer.
+    pub(crate) fn pressed_pitches_on(&self, track: usize) -> u128 {
+        let mut pressed = self.keys.pressed_on(track) | self.midi.pressed_on(track);
         if let Some((on, pitch)) = self.piano.audition
             && on == track
         {

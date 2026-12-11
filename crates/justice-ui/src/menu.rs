@@ -22,6 +22,8 @@ pub(crate) enum MenuKind {
     Presets,
     /// Note commands of the piano roll.
     Notes,
+    /// A knob's, fader's or selector's menu: MIDI Learn.
+    Control(justice_core::Param),
 }
 
 /// An open menu, anchored in window coordinates at its top-left corner.
@@ -38,6 +40,8 @@ pub(crate) enum MenuAction {
     ToggleSnap,
     LoadPreset(usize),
     Notes(NoteCommand),
+    LearnMidi(justice_core::Param),
+    ForgetMidi(justice_core::Param),
 }
 
 /// A command of the piano roll's Notes menu.
@@ -80,9 +84,22 @@ impl Workspace {
     ) {
         if self.menu.is_some_and(|menu| menu.kind == kind) {
             self.menu = None;
+            cx.notify();
         } else {
+            self.open_menu_at(kind, event.position(), window, cx);
+        }
+    }
+
+    /// Opens `kind` at a window position (a right-click's), replacing any open menu.
+    pub(crate) fn open_menu_at(
+        &mut self,
+        kind: MenuKind,
+        at: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        {
             // Below the pointer, or above it when the window ends first; kept inside it.
-            let at = event.position();
             let items = self.menu_items(kind);
             let separators = items.iter().filter(|item| item.separated).count();
             let height = px(items.len() as f32 * ITEM_HEIGHT + separators as f32 * 9.0 + 10.0);
@@ -219,6 +236,37 @@ impl Workspace {
                     item("Delete".into(), "Del", false, selected, NoteCommand::Delete),
                 ]
             }
+            MenuKind::Control(param) => {
+                let learning = self.midi.learning == Some(param);
+                let mut items = vec![MenuItem {
+                    label: if learning {
+                        "Learning: move a control…".into()
+                    } else {
+                        "Learn MIDI".into()
+                    },
+                    hint: Some(param.label().trim_start_matches("Set ").to_owned().into()),
+                    checked: learning,
+                    separated: false,
+                    enabled: true,
+                    command: true,
+                    action: MenuAction::LearnMidi(param),
+                }];
+                if let Some(mapping) = self.project.midi_map.iter().find(|m| m.param == param) {
+                    items.push(MenuItem {
+                        label: "Forget MIDI".into(),
+                        hint: Some(
+                            format!("CC {} · ch {}", mapping.controller, mapping.channel + 1)
+                                .into(),
+                        ),
+                        checked: false,
+                        separated: false,
+                        enabled: true,
+                        command: true,
+                        action: MenuAction::ForgetMidi(param),
+                    });
+                }
+                items
+            }
             MenuKind::Presets => {
                 let current = self.selected_preset();
                 justice_core::presets::presets()
@@ -245,6 +293,8 @@ impl Workspace {
             MenuAction::Grid(_, mode) => self.arrangement_grid = mode,
             MenuAction::ToggleSnap => self.toggle_snap(cx),
             MenuAction::LoadPreset(index) => self.load_preset(index, false, cx),
+            MenuAction::LearnMidi(param) => self.learn_midi(param, cx),
+            MenuAction::ForgetMidi(param) => self.forget_midi(param, cx),
             MenuAction::Notes(command) => match command {
                 NoteCommand::SelectAll => self.select_all_notes(cx),
                 NoteCommand::Quantize => self.quantize_notes(cx),

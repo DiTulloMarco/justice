@@ -12,5 +12,9 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+async-channel.workspace = true
 justice-core.workspace = true
 thiserror.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+alsa.workspace = true

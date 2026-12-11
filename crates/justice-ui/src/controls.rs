@@ -55,7 +55,17 @@ pub(crate) fn knob(
         ws,
         param,
         || KNOB_TRAVEL,
+        marker(t, project, param),
     )
+}
+
+/// The colour of the dot that marks a control bound to a MIDI controller, if it is.
+fn marker(t: &Theme, project: &Project, param: Param) -> Option<gpui::Rgba> {
+    project
+        .midi_map
+        .iter()
+        .any(|mapping| mapping.param == param)
+        .then_some(t.accent)
 }
 
 /// The mixer's pan knob for `param`: drag, scroll, double-click to centre.
@@ -75,6 +85,7 @@ pub(crate) fn pan_knob(
         ws,
         param,
         || KNOB_TRAVEL,
+        marker(t, project, param),
     )
 }
 
@@ -102,10 +113,34 @@ pub(crate) fn selector(
     div()
         .cursor_pointer()
         .on_mouse_down(MouseButton::Left, on_down)
+        .on_mouse_down(
+            MouseButton::Right,
+            ws.listener(move |this, event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                this.open_menu_at(
+                    crate::menu::MenuKind::Control(param),
+                    event.position,
+                    window,
+                    cx,
+                );
+            }),
+        )
         .on_scroll_wheel(ws.listener(move |this, event, window, cx| {
             this.wheel_param(param, event, window, cx);
         }))
+        .relative()
         .child(widgets::selector(t, label, name))
+        .when_some(marker(t, project, param), |element, color| {
+            element.child(
+                div()
+                    .absolute()
+                    .top(gpui::px(1.0))
+                    .right(gpui::px(1.0))
+                    .size(gpui::px(5.0))
+                    .rounded_full()
+                    .bg(color),
+            )
+        })
         .into_any_element()
 }
 
@@ -127,7 +162,13 @@ pub(crate) fn fader(
     let fader = widgets::fader(t, value as f32, move |height| {
         laid_out.set(height - widgets::FADER_CAP_HEIGHT);
     });
-    bind(div().h_full().child(fader), ws, param, move || travel.get())
+    bind(
+        div().h_full().child(fader),
+        ws,
+        param,
+        move || travel.get(),
+        marker(t, project, param),
+    )
 }
 
 /// A dragged text value, such as a strip's pan.
@@ -138,18 +179,44 @@ pub(crate) fn value_text(
     format: impl Fn(f64) -> String,
 ) -> Div {
     let value = param.get(project).unwrap_or(param.spec().default);
-    let element = bind(div().child(format(value)), ws, param, || KNOB_TRAVEL);
+    let element = bind(div().child(format(value)), ws, param, || KNOB_TRAVEL, None);
     div().child(element)
 }
 
-/// Makes `element` a control for `param`: drag, scroll and double-click reset.
+/// Makes `element` a control for `param`: drag, scroll, double-click reset, and a right-click
+/// menu (MIDI Learn).
 fn bind(
     element: Div,
     ws: &WorkspaceHandle,
     param: Param,
     travel: impl Fn() -> f32 + 'static,
+    marker: Option<gpui::Rgba>,
 ) -> AnyElement {
     element
+        .relative()
+        .when_some(marker, |element, color| {
+            element.child(
+                div()
+                    .absolute()
+                    .top(gpui::px(1.0))
+                    .right(gpui::px(1.0))
+                    .size(gpui::px(5.0))
+                    .rounded_full()
+                    .bg(color),
+            )
+        })
+        .on_mouse_down(
+            MouseButton::Right,
+            ws.listener(move |this, event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                this.open_menu_at(
+                    crate::menu::MenuKind::Control(param),
+                    event.position,
+                    window,
+                    cx,
+                );
+            }),
+        )
         .on_mouse_down(
             MouseButton::Left,
             ws.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -287,7 +354,7 @@ impl Workspace {
     }
 
     /// Commits a new value for a parameter. Returns true if the project changed.
-    fn set_param(
+    pub(crate) fn set_param(
         &mut self,
         param: Param,
         value: f64,

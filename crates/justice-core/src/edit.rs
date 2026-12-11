@@ -78,6 +78,15 @@ pub enum Edit {
         /// Tracks after the edit.
         after: Vec<Arc<Track>>,
     },
+    /// Replaces the MIDI controller bindings (MIDI Learn).
+    SetMidiMap {
+        /// What the change was ("Learn MIDI").
+        label: &'static str,
+        /// Bindings before the edit.
+        before: Vec<crate::MidiMapping>,
+        /// Bindings after the edit.
+        after: Vec<crate::MidiMapping>,
+    },
 }
 
 /// An edit could not be applied because its target no longer exists.
@@ -166,6 +175,11 @@ impl Edit {
                 ref after,
                 ..
             } => project.tracks.clone_from(pick(forward, before, after)),
+            Self::SetMidiMap {
+                ref before,
+                ref after,
+                ..
+            } => project.midi_map.clone_from(pick(forward, before, after)),
         }
         Ok(())
     }
@@ -181,7 +195,9 @@ impl Edit {
             Self::SetTrackSolo { after: true, .. } => "Solo Track",
             Self::SetTrackSolo { after: false, .. } => "Unsolo Track",
             Self::SetParam { param, .. } => param.label(),
-            Self::SetNotes { label, .. } | Self::SetTracks { label, .. } => label,
+            Self::SetNotes { label, .. }
+            | Self::SetTracks { label, .. }
+            | Self::SetMidiMap { label, .. } => label,
         }
     }
 
@@ -265,6 +281,7 @@ impl Edit {
                         .zip(after)
                         .all(|(a, b)| Arc::ptr_eq(a, b) || a == b)
             }
+            Self::SetMidiMap { before, after, .. } => before == after,
         }
     }
 }

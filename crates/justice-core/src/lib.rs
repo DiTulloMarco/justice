@@ -19,8 +19,8 @@ pub use edit::{Coalesce, Edit, EditError, History};
 pub use ids::{ClipId, DeviceId, EffectId, NoteId, SceneId, TrackId};
 pub use model::{
     AudioClip, Clip, DeviceSlot, DrumPad, DrumSettings, DrumSound, EnvelopeSettings, FilterKind,
-    FilterSettings, Instrument, MAX_DRUM_PADS, Master, MidiClip, Note, OscillatorSettings, Project,
-    SamplerSettings, SubtractiveSettings, Track, TrackKind, Waveform,
+    FilterSettings, Instrument, MAX_DRUM_PADS, Master, MidiClip, MidiMapping, Note,
+    OscillatorSettings, Project, SamplerSettings, SubtractiveSettings, Track, TrackKind, Waveform,
 };
 pub use param::{DrumParam, MissingParam, Param, SamplerParam, Scale, Spec, SynthParam};
 pub use time::{

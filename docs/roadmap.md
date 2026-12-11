@@ -74,13 +74,13 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 
 **Exit criterion:** 24-track demo plays for one hour at 48 kHz/128 without xruns; changing buffer size does not change rendered output.
 
-## M4 — MIDI editing and instruments (exit criterion met; MIDI input and sampler slicing continue)
+## M4 — MIDI editing and instruments (exit criterion met; sampler slicing continues)
 
 **Goal:** compose in the app.
 
 - [x] Piano roll: draw, move, resize, delete, velocity editing
 - [x] Quantize, transpose, duplicate, legato
-- [ ] MIDI input and MIDI Learn
+- [x] MIDI input and MIDI Learn
 - [x] Computer keyboard as MIDI input
 - [x] Synth parameter UI and presets
 - [x] Drum machine step sequencer (eight built-in sounds or samples per pad, a step grid, drag and drop from the browser)

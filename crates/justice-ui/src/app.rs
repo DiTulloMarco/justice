@@ -521,6 +521,12 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         Some(Command::ToggleComputerKeys),
     ),
     shortcut(
+        "Values",
+        "Right-click a knob or fader",
+        "MIDI Learn: bind a controller's knob or fader to it",
+        None,
+    ),
+    shortcut(
         "Keyboard",
         "\\ Z X C V B N M , .",
         "White keys from C; S D G H J L ; the black keys",
@@ -623,7 +629,7 @@ impl Scope {
                 }
                 Param::Synth(..) | Param::Drum(..) | Param::Sampler(..) => only(false, false, true),
             },
-            Edit::SetTracks { .. } => Self::ALL,
+            Edit::SetTracks { .. } | Edit::SetMidiMap { .. } => Self::ALL,
             // The arrangement previews the clip's notes.
             Edit::SetNotes { .. } => Self {
                 arrangement: true,
@@ -1046,6 +1052,8 @@ pub struct Workspace {
     pub(crate) piano: crate::piano_roll::PianoRoll,
     /// The step sequencer: its own clip, independent of the piano roll's.
     pub(crate) sequencer: crate::step_grid::Sequencer,
+    /// MIDI keyboards and controllers.
+    pub(crate) midi: crate::midi::Midi,
     /// Clip selection and the state of a clip drag.
     pub(crate) clips: crate::clips::ClipEdit,
     /// Height of the bottom dock, in pixels; its top edge can be dragged.
@@ -1163,6 +1171,7 @@ impl Workspace {
             regions: None,
             piano: crate::piano_roll::PianoRoll::default(),
             sequencer: crate::step_grid::Sequencer::default(),
+            midi: crate::midi::Midi::default(),
             clips: crate::clips::ClipEdit::default(),
             dock_heights: std::collections::HashMap::new(),
             viewport_height: 0.0,
@@ -1171,6 +1180,7 @@ impl Workspace {
         workspace.transport.set_song(&workspace.project);
         workspace.transport.sample_folder = sample_folder;
         workspace.refresh_waveforms();
+        workspace.start_midi(cx);
         if let Some(error) = audio_error {
             workspace.notify_device(error, cx);
         }
@@ -1952,7 +1962,9 @@ impl Workspace {
         let sequencer = crate::step_grid::SequencerProps {
             project: self.project_ref(self.revisions.piano),
             target: self.sequencer.target,
-            pressed: self.pressed_pitches(),
+            pressed: self
+                .step_clip()
+                .map_or(0, |(track, _, _)| self.pressed_pitches_on(track)),
             bounds: self.sequencer.bounds.clone(),
         };
 

@@ -3209,6 +3209,7 @@ dependencies = [
  "justice-audio",
  "justice-core",
  "justice-engine",
+ "justice-midi",
  "justice-project",
  "justice-ui",
  "predicates",
@@ -3259,6 +3260,8 @@ dependencies = [
 name = "justice-midi"
 version = "0.1.0"
 dependencies = [
+ "alsa",
+ "async-channel 2.5.0",
  "justice-core",
  "thiserror 2.0.21",
 ]
@@ -3290,6 +3293,7 @@ dependencies = [
  "justice-audio",
  "justice-core",
  "justice-engine",
+ "justice-midi",
  "justice-project",
 ]
 
