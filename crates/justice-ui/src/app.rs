@@ -1612,11 +1612,14 @@ impl Workspace {
             Command::OpenCommandPalette => self.open_palette(Mode::Commands, window, cx),
             Command::ShowShortcuts => self.open_palette(Mode::Shortcuts, window, cx),
             Command::AudioSettings => self.open_audio_settings(window, cx),
+            // Delete: the selected notes, else the selected clips, else the selected track.
             Command::DeleteNotes => {
                 if self.has_selected_notes() {
                     self.delete_selected_notes(cx);
-                } else {
+                } else if !self.clips.selection.is_empty() {
                     self.delete_selected_clips(cx);
+                } else {
+                    self.delete_selected_track(cx);
                 }
             }
             Command::DeleteClips => self.delete_selected_clips(cx),

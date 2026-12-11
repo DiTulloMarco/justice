@@ -26,6 +26,8 @@ pub(crate) enum MenuKind {
     Control(justice_core::Param),
     /// The effects that can join the selected track's chain.
     AddEffect,
+    /// A track's menu (right-click on its header): rename, delete.
+    Track(usize),
 }
 
 /// An open menu, anchored in window coordinates at its top-left corner.
@@ -45,6 +47,8 @@ pub(crate) enum MenuAction {
     LearnMidi(justice_core::Param),
     AddEffect(crate::effects::EffectType),
     ForgetMidi(justice_core::Param),
+    RenameTrack(usize),
+    DeleteTrack(usize),
 }
 
 /// A command of the piano roll's Notes menu.
@@ -239,6 +243,26 @@ impl Workspace {
                     item("Delete".into(), "Del", false, selected, NoteCommand::Delete),
                 ]
             }
+            MenuKind::Track(index) => vec![
+                MenuItem {
+                    label: "Rename".into(),
+                    hint: Some("F2".into()),
+                    checked: false,
+                    separated: false,
+                    enabled: true,
+                    command: true,
+                    action: MenuAction::RenameTrack(index),
+                },
+                MenuItem {
+                    label: "Delete track".into(),
+                    hint: Some("Del".into()),
+                    checked: false,
+                    separated: true,
+                    enabled: true,
+                    command: true,
+                    action: MenuAction::DeleteTrack(index),
+                },
+            ],
             MenuKind::AddEffect => crate::effects::EffectType::ALL
                 .into_iter()
                 .map(|effect| MenuItem {
@@ -309,6 +333,8 @@ impl Workspace {
             MenuAction::ToggleSnap => self.toggle_snap(cx),
             MenuAction::LoadPreset(index) => self.load_preset(index, false, cx),
             MenuAction::LearnMidi(param) => self.learn_midi(param, cx),
+            MenuAction::RenameTrack(index) => self.rename_track(index, cx),
+            MenuAction::DeleteTrack(index) => self.delete_track(index, cx),
             MenuAction::AddEffect(effect) => {
                 if let Some(index) = self.selected_track {
                     self.add_effect(index, effect, cx);

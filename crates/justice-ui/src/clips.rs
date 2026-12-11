@@ -485,15 +485,21 @@ impl Workspace {
 
     /// Deletes the selected track.
     pub(crate) fn delete_selected_track(&mut self, cx: &mut Context<'_, Self>) {
-        let Some(track) = self
-            .selected_track
-            .and_then(|index| self.project.tracks.get(index))
-            .map(|track| track.id)
-        else {
+        if let Some(index) = self.selected_track {
+            self.delete_track(index, cx);
+        }
+    }
+
+    /// Deletes a track (one undo step); the track now in its place is selected.
+    pub(crate) fn delete_track(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        let Some(track) = self.project.tracks.get(index).map(|track| track.id) else {
             return;
         };
         let after = arrange::remove_track(&self.project.tracks, track);
-        self.set_tracks(after, "Delete Track", Coalesce::No, cx);
+        let left = after.len();
+        if self.set_tracks(after, "Delete Track", Coalesce::No, cx) && left > 0 {
+            self.select_track(index.min(left - 1), cx);
+        }
     }
 
     /// Esc: clears the note selection if the piano roll has one, else the clip selection.

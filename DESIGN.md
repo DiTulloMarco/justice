@@ -273,9 +273,9 @@ A built-in instrument modelled on struck strings rather than recordings, so it c
 | Double-click an empty lane | Create a one-bar clip at that bar and open it in the piano roll |
 | Click a clip, Shift-click | Select it, add it to the selection (or remove it, if not dragged) |
 | Drag a clip, its right end | Move the selection in time and across tracks / resize it, on the grid (Alt: free); Shift while moving duplicates |
-| Ctrl+D, Delete, Esc | Duplicate the selected clips after themselves, delete them, clear the selection (notes first, when the piano roll has some selected) |
+| Ctrl+D, Delete, Esc | Duplicate the selected clips after themselves, delete them, clear the selection (notes first, when the piano roll has some selected). With no notes or clips selected, Delete deletes the selected track |
 | Ctrl+T, "Add track" under the headers | Add an instrument track (a Subtractive synth) after the selected one |
-| Ctrl+Delete | Delete the selected track |
+| Ctrl+Delete | Delete the selected track (also in a track header's right-click menu, with Rename) |
 | F7 | Show or hide the piano roll |
 | F8 | Show or hide the step sequencer |
 | Drag the bottom dock's top edge | Resize the dock |
