@@ -529,7 +529,7 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     shortcut(
         "Keyboard",
         "\\ Z X C V B N M , .",
-        "White keys from C; S D G H J L ; the black keys",
+        "White keys from C; A S F G H K L the black keys",
         None,
     ),
     shortcut(
