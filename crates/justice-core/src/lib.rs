@@ -21,8 +21,8 @@ pub use model::{
     AudioClip, Clip, CompressorSettings, DelaySettings, DeviceSlot, DrumPad, DrumSettings,
     DrumSound, Effect, EffectKind, EnvelopeSettings, EqSettings, FilterKind, FilterSettings,
     Instrument, MAX_DRUM_PADS, Master, MidiClip, MidiMapping, Note, OscillatorSettings,
-    PianoSettings, Project, ReverbSettings, SamplerSettings, SubtractiveSettings, Track, TrackKind,
-    Waveform,
+    PianoSettings, PluginDevice, PluginFormat, Project, ReverbSettings, SamplerSettings,
+    SubtractiveSettings, Track, TrackKind, Waveform,
 };
 pub use param::{
     DrumParam, EffectParam, MissingParam, Param, PianoParam, SamplerParam, Scale, Spec, SynthParam,

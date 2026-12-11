@@ -67,6 +67,8 @@ impl PluginKind {
 #[derive(Clone, Debug)]
 pub(crate) enum Dragged {
     Plugin(PluginKind),
+    /// An installed CLAP plugin.
+    Hosted(justice_plugins::PluginInfo),
     Sample(SampleFile),
 }
 
@@ -74,6 +76,7 @@ impl Dragged {
     fn label(&self) -> SharedString {
         match self {
             Self::Plugin(kind) => kind.name().into(),
+            Self::Hosted(info) => info.name.clone().into(),
             Self::Sample(sample) => sample.name.clone().into(),
         }
     }
@@ -140,6 +143,10 @@ impl Workspace {
             // An effect needs a track: below the tracks it goes nowhere.
             (Dragged::Plugin(kind), None) if kind.effect().is_some() => {}
             (Dragged::Plugin(kind), None) => self.add_plugin_track_last(*kind, cx),
+            (Dragged::Hosted(info), Some(index)) => self.load_hosted(info, Some(index), cx),
+            // An effect needs a track: below the tracks it goes nowhere.
+            (Dragged::Hosted(info), None) if info.kind == justice_plugins::PluginKind::Effect => {}
+            (Dragged::Hosted(info), None) => self.load_hosted(info, None, cx),
             (Dragged::Sample(sample), Some(index)) if self.is_drum_track(index) => {
                 self.add_sample_pad(index, sample, cx);
             }
@@ -162,6 +169,11 @@ impl Workspace {
                 Some(index) => self.load_plugin_on(*kind, index, cx),
                 None if kind.effect().is_some() => {}
                 None => self.add_plugin_track_last(*kind, cx),
+            },
+            Dragged::Hosted(info) => match lane {
+                Some(index) => self.load_hosted(info, Some(index), cx),
+                None if info.kind == justice_plugins::PluginKind::Effect => {}
+                None => self.load_hosted(info, None, cx),
             },
         }
     }

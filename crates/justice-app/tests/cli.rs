@@ -155,3 +155,59 @@ fn invalid_tempo_is_rejected() {
         .failure()
         .stderr(predicate::str::contains("invalid tempo"));
 }
+
+#[test]
+fn plugins_scans_the_clap_path_and_reports_bundles_that_fail() {
+    let directory = tempdir().expect("tempdir");
+    let plugins = directory.path().join("clap");
+    fs::create_dir_all(&plugins).expect("mkdir");
+    fs::write(plugins.join("Broken.clap"), b"not a library").expect("write");
+
+    let output = justice()
+        .args(["plugins", "--json"])
+        .env("CLAP_PATH", &plugins)
+        .env("HOME", directory.path())
+        .env("XDG_CACHE_HOME", directory.path().join("cache"))
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let report: serde_json::Value = serde_json::from_slice(&output).expect("json");
+    assert_eq!(report["plugins"].as_array().map(Vec::len), Some(0));
+    assert_eq!(report["failed"].as_array().map(Vec::len), Some(1));
+    assert!(
+        directory
+            .path()
+            .join("cache/justice/plugins.json")
+            .is_file()
+    );
+}
+
+#[test]
+fn render_plays_a_missing_plugin_as_silence_and_says_so() {
+    let directory = tempdir().expect("tempdir");
+    let root = directory.path().join("Song");
+    justice()
+        .args(["new", root.to_str().expect("utf-8 path"), "--demo"])
+        .assert()
+        .success();
+    let document = root.join("Song.jstc");
+    let mut project: serde_json::Value =
+        serde_json::from_slice(&fs::read(&document).expect("read")).expect("json");
+    project["project"]["tracks"][0]["instrument"] = serde_json::json!({
+        "type": "plugin",
+        "plugin_id": "org.example.missing",
+        "name": "Missing Synth",
+    });
+    fs::write(&document, serde_json::to_vec(&project).expect("json")).expect("write");
+
+    justice()
+        .args(["render", root.to_str().expect("utf-8 path")])
+        .env("CLAP_PATH", directory.path().join("none"))
+        .env("HOME", directory.path())
+        .env("XDG_CACHE_HOME", directory.path().join("cache"))
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Missing Synth is not installed"));
+}

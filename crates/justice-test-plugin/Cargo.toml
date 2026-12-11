@@ -1,0 +1,25 @@
+[package]
+name = "justice-test-plugin"
+description = "A small CLAP synth Justice's tests host (not shipped)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+# The plugin entry point is an exported symbol, which counts as `unsafe`.
+[lints.rust]
+unsafe_code = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+all = "warn"
+
+[dependencies]
+clack-plugin = "0.2.0"
+clack-extensions = { version = "0.2.0", features = ["clack-plugin", "audio-ports", "note-ports", "params", "state"] }

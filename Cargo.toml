@@ -10,6 +10,8 @@ members = [
     "crates/justice-ui",
     "crates/justice-app",
     "crates/justice-testkit",
+    "crates/justice-plugins",
+    "crates/justice-test-plugin",
 ]
 exclude = ["vendor/xattr"]
 default-members = ["crates/justice-app"]
@@ -35,6 +37,7 @@ justice-audio = { path = "crates/justice-audio" }
 justice-midi = { path = "crates/justice-midi" }
 justice-ui = { path = "crates/justice-ui" }
 justice-testkit = { path = "crates/justice-testkit" }
+justice-plugins = { path = "crates/justice-plugins" }
 
 alsa = "0.11.0"
 anyhow = "1.0.105"

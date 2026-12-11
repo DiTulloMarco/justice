@@ -302,6 +302,8 @@ struct TrackSummary {
     schedule: u64,
     /// [`crate::effects::chain_shape`]: a chain is reused only for the same effects.
     chain: u64,
+    /// The plugin instrument's slot: a player is reused only for the same plugin.
+    plugin: Option<usize>,
 }
 
 /// The UI side of the live engine.
@@ -315,6 +317,8 @@ pub struct EngineHandle {
     frames_per_tick: f64,
     /// Drum-pad samples, decoded at the engine's rate.
     samples: SampleCache,
+    /// Running plugins, by device.
+    plugins: crate::plugin::PluginSlots,
     /// Last transport command sent, and where it put the playhead.
     sent: u64,
     requested: u64,
@@ -378,6 +382,7 @@ impl EngineHandle {
             previous: Vec::new(),
             frames_per_tick: 1.0,
             samples: SampleCache::new(sample_rate.get()),
+            plugins: crate::plugin::PluginSlots::new(),
             sent: 0,
             requested: 0,
         };
@@ -492,6 +497,12 @@ impl EngineHandle {
         self.samples.forget(sample);
     }
 
+    /// The running plugins, by device. Call before [`EngineHandle::set_project`] whenever a
+    /// plugin is added, replaced or removed.
+    pub fn set_plugins(&mut self, plugins: crate::plugin::PluginSlots) {
+        self.plugins = plugins;
+    }
+
     /// Sends the project to the engine. Call after every change; cheap when little changed.
     pub fn set_project(&mut self, project: &Project) {
         self.collect_garbage();
@@ -514,16 +525,22 @@ impl EngineHandle {
             let audible = if any_solo { track.solo } else { !track.mute };
             let (pan_left, pan_right) = equal_power_pan(track.pan);
             let settings = match (&track.kind, &track.instrument) {
-                (TrackKind::Instrument, Some(instrument)) => {
-                    Some(InstrumentSpec::new(instrument, &mut self.samples))
-                }
+                (TrackKind::Instrument, Some(instrument)) => Some(
+                    InstrumentSpec::new(instrument, &mut self.samples)
+                        .with_plugin(self.plugins.get(&(track.id, None)).cloned()),
+                ),
                 _ => None,
             };
+            let plugin_of = |effect| self.plugins.get(&(track.id, Some(effect))).cloned();
             let summary = TrackSummary {
                 id: track.id,
                 shape: settings.as_ref().map(InstrumentSpec::shape),
                 schedule: schedule_fingerprint(track),
-                chain: crate::effects::chain_shape(&track.effects),
+                chain: crate::effects::chain_shape_with(&track.effects, plugin_of),
+                plugin: settings
+                    .as_ref()
+                    .and_then(|spec| spec.plugin.as_ref())
+                    .map(crate::plugin::PluginSlot::id),
             };
             let keep_chain = if track.effects.is_empty() {
                 None
@@ -534,16 +551,16 @@ impl EngineHandle {
             };
             chains.push(
                 (!track.effects.is_empty() && keep_chain.is_none()).then(|| {
-                    Box::new(crate::effects::EffectChain::new(
+                    Box::new(crate::effects::EffectChain::with_plugins(
                         rate.as_f64() as f32,
                         &track.effects,
+                        plugin_of,
                     ))
                 }),
             );
-            let previous = self
-                .previous
-                .iter()
-                .position(|old| old.id == track.id && old.shape == summary.shape);
+            let previous = self.previous.iter().position(|old| {
+                old.id == track.id && old.shape == summary.shape && old.plugin == summary.plugin
+            });
             let source = match (&settings, previous) {
                 (None, _) => Source::Silent,
                 (Some(_), Some(index)) => Source::Keep {
@@ -993,16 +1010,23 @@ impl LivePlayer {
             }
             let buffer = &mut self.track_buf[..frames];
             buffer.fill(0.0);
+            let [effect_l, effect_r] = &mut self.effect_buf;
+            let mut stereo_ready = false;
             if let Some(synth) = synth.as_mut() {
-                synth.render_add(buffer);
+                if synth.is_stereo() {
+                    synth.render_stereo(&mut effect_l[..frames], &mut effect_r[..frames]);
+                    stereo_ready = true;
+                } else {
+                    synth.render_add(buffer);
+                }
             }
             if let Some(start) = audio {
                 crate::audio_clips::render_add(&track.audio, start, buffer);
             }
             let mut none = crate::effects::EffectChain::default();
-            let [effect_l, effect_r] = &mut self.effect_buf;
             let peak = crate::render::mix_track(
                 buffer,
+                stereo_ready,
                 chain.as_deref_mut().unwrap_or(&mut none),
                 [&mut effect_l[..frames], &mut effect_r[..frames]],
                 [track.gain * track.pan_left, track.gain * track.pan_right],
@@ -1245,6 +1269,89 @@ mod tests {
         for buffer in [37, 128, 1_000] {
             assert_eq!(play(&project, frames, buffer), offline, "buffer {buffer}");
         }
+    }
+
+    /// The demo with its lead played by a test plugin, and a test plugin effect on its bass;
+    /// and fresh plugins for it (each run needs its own).
+    fn demo_with_plugins() -> (Project, impl Fn() -> crate::plugin::PluginSlots) {
+        use crate::plugin::{PluginSlot, PluginSlots, tests::SinePlugin};
+        use justice_core::{Effect, EffectId, EffectKind, Instrument, PluginDevice};
+        let mut project = demo();
+        let effect = EffectId::new(project.next_id);
+        project.next_id += 1;
+        let (lead, bass) = (project.tracks[0].id, project.tracks[1].id);
+        Arc::make_mut(&mut project.tracks[0]).instrument =
+            Some(Instrument::Plugin(PluginDevice::new("test.sine", "Sine")));
+        Arc::make_mut(&mut project.tracks[1])
+            .effects
+            .push(Effect::new(
+                effect,
+                EffectKind::Plugin(PluginDevice::new("test.sine", "Sine")),
+            ));
+        let slots = move || {
+            let mut slots = PluginSlots::new();
+            slots.insert(
+                (lead, None),
+                PluginSlot::new(Box::new(SinePlugin::new(48_000.0, 0.0))),
+            );
+            // The bass passes through at half level, with a sine for no notes: just the input.
+            slots.insert(
+                (bass, Some(effect)),
+                PluginSlot::new(Box::new(SinePlugin::new(48_000.0, 0.5))),
+            );
+            slots
+        };
+        (project, slots)
+    }
+
+    #[test]
+    fn plugins_play_live_as_in_an_export() {
+        let (project, slots) = demo_with_plugins();
+        let frames = 48_000 * 2;
+        let offline = Renderer::with_plugins(&project, frames as u64, None, &slots())
+            .expect("renderer")
+            .render()
+            .expect("render")
+            .samples;
+        assert!(offline.iter().all(|s| s.is_finite()));
+        // The plugin is heard: the lead is a different sound from the demo's.
+        assert_ne!(offline, play(&demo(), frames, 64));
+        for buffer in [37, 128, 1_000] {
+            let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+            handle.set_plugins(slots());
+            handle.set_project(&project);
+            handle.play(0.0);
+            let mut out = vec![0.0; frames * 2];
+            for chunk in out.chunks_mut(buffer * 2) {
+                player.process(chunk, 2);
+            }
+            assert_eq!(out, offline, "buffer {buffer}");
+        }
+    }
+
+    #[test]
+    fn a_plugin_without_a_slot_is_silent_and_an_edit_keeps_its_slot() {
+        let (mut project, slots) = demo_with_plugins();
+        // Only the lead plays, through no plugin at all: silence.
+        for track in project.tracks.iter_mut().skip(1) {
+            Arc::make_mut(track).mute = true;
+        }
+        assert!(play(&project, 4_800, 64).iter().all(|s| *s == 0.0));
+
+        // With its plugin, the lead sounds; a volume change keeps the same player, so the
+        // note goes on instead of restarting.
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_plugins(slots());
+        handle.set_project(&project);
+        handle.play(0.0);
+        let mut out = vec![0.0; 2 * 4_800];
+        player.process(&mut out, 2);
+        assert!(out.iter().any(|s| s.abs() > 1.0e-3));
+        Arc::make_mut(&mut project.tracks[0]).volume_db -= 1.0;
+        handle.set_project(&project);
+        let mut after = vec![0.0; 2 * 64];
+        player.process(&mut after, 2);
+        assert!(after.iter().any(|s| s.abs() > 1.0e-3));
     }
 
     #[test]

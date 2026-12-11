@@ -109,6 +109,8 @@ pub(crate) struct BrowserProps {
     /// The search field is being typed in.
     pub searching: bool,
     pub samples: Arc<Vec<SampleFile>>,
+    /// Installed CLAP plugins.
+    pub hosted: Arc<Vec<justice_plugins::PluginInfo>>,
     /// Where the search field is painted, while it is edited.
     pub field_bounds: BoundsCell,
 }
@@ -135,6 +137,19 @@ impl Props for BrowserProps {
         } else {
             Vec::new()
         };
+        let hosted: Vec<(usize, &justice_plugins::PluginInfo)> = if self.filter.shows_plugins() {
+            self.hosted
+                .iter()
+                .enumerate()
+                .filter(|(_, info)| {
+                    matches(&info.name)
+                        || matches(&info.vendor)
+                        || info.features.iter().any(|feature| matches(feature))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let samples: Vec<&SampleFile> = if self.filter.shows_samples() {
             self.samples
                 .iter()
@@ -143,7 +158,8 @@ impl Props for BrowserProps {
         } else {
             Vec::new()
         };
-        let nothing = plugins.is_empty() && effects.is_empty() && samples.is_empty();
+        let nothing =
+            plugins.is_empty() && effects.is_empty() && hosted.is_empty() && samples.is_empty();
 
         let mut list = div()
             .id("browser-list")
@@ -200,6 +216,46 @@ impl Props for BrowserProps {
                         }))
                 }))
                 .child(note(t, hint));
+        }
+        if self.filter.shows_plugins() && (!hosted.is_empty() || query.is_empty()) {
+            list = list.child(category(t, "CLAP plug-ins"));
+            if self.hosted.is_empty() {
+                list = list.child(note(
+                    t,
+                    "None installed. Justice looks in ~/.clap and /usr/lib/clap (and \
+                     $CLAP_PATH).",
+                ));
+            }
+            list = list.children(hosted.into_iter().map(|(index, info)| {
+                let theme = t.clone();
+                let detail = match info.kind {
+                    justice_plugins::PluginKind::Instrument => "instrument",
+                    justice_plugins::PluginKind::Effect => "effect",
+                };
+                let loaded = info.clone();
+                item(t, info.name.clone(), detail)
+                    .id(("clap", index))
+                    .on_drag(Dragged::Hosted(info.clone()), move |dragged, _, _, cx| {
+                        crate::drag::ghost(dragged, &theme, cx)
+                    })
+                    .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.load_hosted(&loaded, this.selected_track, cx);
+                    }))
+            }));
+            list = list.child(
+                div()
+                    .id("clap-rescan")
+                    .mx(px(10.0))
+                    .mt(px(2.0))
+                    .text_size(px(11.0))
+                    .text_color(t.accent)
+                    .cursor_pointer()
+                    .child("Scan for plug-ins again")
+                    .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
+                        this.rescan_plugins(cx);
+                        this.notify_user("Scanning for plug-ins…", cx);
+                    })),
+            );
         }
         if self.filter.shows_samples() && (!samples.is_empty() || query.is_empty()) {
             list = list.child(category(t, "Samples"));

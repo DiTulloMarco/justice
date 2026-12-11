@@ -45,7 +45,12 @@ impl EffectType {
     }
 
     pub(crate) fn name(self) -> &'static str {
-        self.kind().name()
+        match self {
+            Self::Eq => "EQ",
+            Self::Compressor => "Compressor",
+            Self::Delay => "Delay",
+            Self::Reverb => "Reverb",
+        }
     }
 
     /// What it does, in the browser.
@@ -222,6 +227,8 @@ pub(crate) fn effect_body(
             ),
             ("OUT", vec![knob(EffectParam::ReverbMix, "Mix", percent)]),
         ],
+        // A plugin's card body is `hosted::plugin_body`.
+        EffectKind::Plugin(_) => Vec::new(),
     };
     let count = sections.len();
     div()

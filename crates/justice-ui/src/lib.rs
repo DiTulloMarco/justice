@@ -14,6 +14,7 @@ mod drag;
 mod effects;
 pub mod format;
 mod grid;
+mod hosted;
 mod icons;
 mod menu;
 mod meters;

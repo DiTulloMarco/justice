@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use justice_audio::AudioSettings;
 use justice_core::{Project, SampleRate, Tempo, demo_project};
-use justice_engine::{render_project_folder, write_wav};
+use justice_engine::{render_with_plugins, write_wav};
 use justice_project::ProjectStore;
 use std::path::PathBuf;
 
@@ -55,6 +55,12 @@ enum Command {
     Devices,
     /// List the MIDI keyboards and controllers Justice connects to.
     Midi,
+    /// Scan for CLAP plugins and list them. The list is saved for the interface.
+    Plugins {
+        /// Print the result as JSON (the interface scans this way, in a child process).
+        #[arg(long)]
+        json: bool,
+    },
     /// Play a project through the audio device chosen in the settings, without the interface.
     Play {
         /// Project folder or `.jstc` document. Defaults to the demo arrangement.
@@ -109,6 +115,7 @@ fn main() -> Result<()> {
         Command::Info { project } => info_project(project),
         Command::Devices => devices(),
         Command::Midi => midi_sources(),
+        Command::Plugins { json } => list_plugins(json),
         Command::Play {
             project,
             seconds,
@@ -196,6 +203,69 @@ fn midi_sources() -> Result<()> {
     Ok(())
 }
 
+fn list_plugins(json: bool) -> Result<()> {
+    let report = justice_plugins::scan_report(&justice_plugins::default_paths());
+    if let Err(error) = justice_plugins::save_cache(&report.plugins) {
+        tracing::warn!("could not save the plugin list: {error}");
+    }
+    if json {
+        println!("{}", serde_json::to_string(&report)?);
+        return Ok(());
+    }
+    if report.plugins.is_empty() {
+        println!("No CLAP plugins found. Justice looks in:");
+        for path in justice_plugins::default_paths() {
+            println!("  {}", path.display());
+        }
+    }
+    for plugin in &report.plugins {
+        let kind = match plugin.kind {
+            justice_plugins::PluginKind::Instrument => "instrument",
+            justice_plugins::PluginKind::Effect => "effect",
+        };
+        if plugin.vendor.is_empty() {
+            println!("{}  ({kind})", plugin.name);
+        } else {
+            println!("{}  ({kind}, {})", plugin.name, plugin.vendor);
+        }
+        println!("  {}  {}", plugin.id, plugin.path.display());
+    }
+    for (bundle, error) in &report.failed {
+        println!("Could not load {}: {error}", bundle.display());
+    }
+    Ok(())
+}
+
+/// Starts the plugins a project uses, for an offline render (from the saved plugin list,
+/// scanning again if one is missing from it).
+fn project_plugins(project: &Project) -> justice_plugins::PluginHost {
+    let mut host = justice_plugins::PluginHost::new(project.sample_rate.as_f64());
+    let uses_plugins = project.tracks.iter().any(|track| {
+        track
+            .instrument
+            .as_ref()
+            .is_some_and(|instrument| instrument.plugin().is_some())
+            || track
+                .effects
+                .iter()
+                .any(|effect| matches!(effect.kind, justice_core::EffectKind::Plugin(_)))
+    });
+    if !uses_plugins {
+        return host;
+    }
+    let cached = justice_plugins::load_cache().unwrap_or_default();
+    host.set_catalog(cached);
+    host.sync(project);
+    if !host.take_errors().is_empty() {
+        host.set_catalog(justice_plugins::scan(&justice_plugins::default_paths()).0);
+        host.sync(project);
+        for error in host.take_errors() {
+            eprintln!("warning: {error}; it is silent in this render");
+        }
+    }
+    host
+}
+
 fn render_project(project: PathBuf, output: Option<PathBuf>, tail: f64) -> Result<()> {
     let (store, project) = ProjectStore::open(&project)
         .with_context(|| format!("could not open project at {}", project.display()))?;
@@ -214,8 +284,10 @@ fn render_project(project: PathBuf, output: Option<PathBuf>, tail: f64) -> Resul
             .with_context(|| format!("could not create {}", parent.display()))?;
     }
 
-    let audio = render_project_folder(&project, Some(store.root()), tail)
+    let plugins = project_plugins(&project);
+    let audio = render_with_plugins(&project, Some(store.root()), tail, &plugins.slots())
         .context("offline render failed")?;
+    drop(plugins);
     write_wav(&output, &audio).with_context(|| format!("could not write {}", output.display()))?;
 
     let stats = &audio.stats;

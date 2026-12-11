@@ -229,7 +229,7 @@ pub(crate) fn view(
             })
             .drag_over::<Dragged>(move |style, dragged, _, _| match dragged {
                 Dragged::Sample(_) => style.border_1().border_color(accent),
-                Dragged::Plugin(_) => style,
+                Dragged::Plugin(_) | Dragged::Hosted(_) => style,
             })
             .on_drop(ws.listener(move |this, dragged: &Dragged, _, cx| {
                 if let Dragged::Sample(sample) = dragged {

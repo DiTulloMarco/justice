@@ -1,0 +1,515 @@
+//! Third-party (CLAP) plugins in the workspace: finding them, running the ones the project
+//! uses, their device cards and their editors.
+//!
+//! The plugin list comes from a scan in a child process (`justice plugins --json`), so a
+//! plugin that crashes while loading takes only the scan down; the last list is kept for the
+//! next start. Running plugins live in a [`PluginHost`] on this thread: the workspace keeps it
+//! in step with the project after every change, and ticks it about 60 times a second for the
+//! plugins' own work (editor drawing, timers, parameter changes from their editors).
+
+use crate::app::{Drag, Workspace};
+use crate::effects::DeviceKey;
+use crate::region::WorkspaceHandle;
+use crate::theme::{self, Theme};
+use crate::widgets;
+use gpui::{
+    ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, Pixels, SharedString, div,
+    prelude::*, px,
+};
+use justice_core::{
+    Coalesce, Effect, EffectId, EffectKind, Instrument, PluginDevice, PluginFormat, TrackKind,
+};
+use justice_plugins::{ParamView, PluginHost, PluginInfo, PluginKind};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Parameters a plugin's card shows as knobs; its editor has them all.
+const CARD_PARAMS: usize = 8;
+/// Pointer travel, in pixels, across a parameter's range.
+const PARAM_TRAVEL: f32 = 200.0;
+/// How often a card's parameter values are read again while they change.
+const VIEW_REFRESH: Duration = Duration::from_millis(120);
+
+/// What a plugin device's card shows.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PluginView {
+    /// The plugin is running.
+    pub running: bool,
+    /// It is installed (in the last scan).
+    pub installed: bool,
+    /// It has an editor Justice can open, and whether it is open.
+    pub editor: bool,
+    pub editor_open: bool,
+    /// The first parameters, for knobs.
+    pub params: Vec<ParamView>,
+    /// How many parameters it has in all.
+    pub total: usize,
+}
+
+/// The workspace's plugins.
+pub(crate) struct Hosted {
+    pub(crate) host: PluginHost,
+    /// The installed plugins, for the browser.
+    pub(crate) catalog: Arc<Vec<PluginInfo>>,
+    /// Cards of the selected track's plugin devices.
+    pub(crate) views: Arc<HashMap<DeviceKey, PluginView>>,
+    stale: bool,
+    refreshed: Option<Instant>,
+    scanning: bool,
+}
+
+impl Hosted {
+    pub(crate) fn new(sample_rate: f64) -> Self {
+        let mut host = PluginHost::new(sample_rate);
+        let catalog = justice_plugins::load_cache().unwrap_or_default();
+        host.set_catalog(catalog.clone());
+        Self {
+            host,
+            catalog: Arc::new(catalog),
+            views: Arc::default(),
+            stale: true,
+            refreshed: None,
+            scanning: false,
+        }
+    }
+
+    /// The card views need reading again.
+    pub(crate) fn invalidate(&mut self) {
+        self.stale = true;
+    }
+}
+
+/// The device a plugin becomes in the project.
+fn device_of(info: &PluginInfo) -> PluginDevice {
+    PluginDevice {
+        format: PluginFormat::Clap,
+        plugin_id: info.id.clone(),
+        name: info.name.clone(),
+        vendor: info.vendor.clone(),
+        state: None,
+    }
+}
+
+impl Workspace {
+    /// Starts the project's plugins, the tick that serves them, and a fresh scan.
+    pub(crate) fn start_plugins(&mut self, cx: &mut Context<'_, Self>) {
+        self.sync_plugins();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+                if this.update(cx, |this, cx| this.plugin_tick(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        self.rescan_plugins(cx);
+    }
+
+    /// Starts and stops plugins to match the project; tells the engine when that changed.
+    /// Returns whether it did.
+    pub(crate) fn sync_plugins(&mut self) -> bool {
+        let changed = self.hosted.host.sync(&self.project);
+        if changed {
+            self.transport.set_plugins(self.hosted.host.slots());
+            self.hosted.invalidate();
+        }
+        changed
+    }
+
+    /// Scans for plugins again, in a child process.
+    pub(crate) fn rescan_plugins(&mut self, cx: &mut Context<'_, Self>) {
+        if self.hosted.scanning {
+            return;
+        }
+        let Ok(program) = std::env::current_exe() else {
+            return;
+        };
+        // Only the Justice binary knows `plugins --json` (not test runners).
+        let is_justice = program
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with("justice"));
+        if !is_justice || std::env::var_os("JUSTICE_NO_PLUGIN_SCAN").is_some() {
+            return;
+        }
+        self.hosted.scanning = true;
+        let task = cx
+            .background_executor()
+            .spawn(async move { justice_plugins::scan_isolated(&program) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.hosted.scanning = false;
+                match result {
+                    Ok(report) => {
+                        let found = report.plugins;
+                        if *this.hosted.catalog != found {
+                            this.hosted.host.set_catalog(found.clone());
+                            this.hosted.catalog = Arc::new(found);
+                            let position = this.transport.position(this.ticks_per_second());
+                            if this.sync_plugins() {
+                                this.transport.project_changed(&this.project, position);
+                            }
+                            this.hosted.invalidate();
+                        }
+                    }
+                    Err(error) => this.notify_user(error, cx),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The plugins' main-thread work, and what it changed.
+    fn plugin_tick(&mut self, cx: &mut Context<'_, Self>) {
+        let mut restarted = false;
+        if let Some(rate) = self
+            .transport
+            .audio()
+            .map(|audio| audio.engine.sample_rate().as_f64())
+        {
+            restarted |= self.hosted.host.set_sample_rate(rate);
+        }
+        let tick = self.hosted.host.tick();
+        if restarted || tick.slots_changed {
+            self.transport.set_plugins(self.hosted.host.slots());
+            let position = self.transport.position(self.ticks_per_second());
+            self.transport.project_changed(&self.project, position);
+            self.hosted.invalidate();
+        }
+        let errors = self.hosted.host.take_errors();
+        if !errors.is_empty() {
+            self.notify_user(errors.join("; "), cx);
+        }
+        if tick.dirty && !self.history.is_dirty() {
+            self.history.mark_unsaved();
+            cx.notify();
+        }
+        if tick.params_changed || tick.editor_closed {
+            self.hosted.invalidate();
+        }
+        let due = self
+            .hosted
+            .refreshed
+            .is_none_or(|at| at.elapsed() >= VIEW_REFRESH);
+        if self.hosted.stale && due && self.refresh_plugin_views() {
+            cx.notify();
+        }
+    }
+
+    /// Reads the selected track's plugin cards again. Returns whether they changed.
+    fn refresh_plugin_views(&mut self) -> bool {
+        self.hosted.stale = false;
+        self.hosted.refreshed = Some(Instant::now());
+        let mut views = HashMap::new();
+        if let Some(track) = self.selected_track.and_then(|i| self.project.tracks.get(i)) {
+            let mut devices: Vec<(DeviceKey, &PluginDevice)> = Vec::new();
+            if let Some(Instrument::Plugin(device)) = &track.instrument {
+                devices.push(((track.id, None), device));
+            }
+            for effect in &track.effects {
+                if let EffectKind::Plugin(device) = &effect.kind {
+                    devices.push(((track.id, Some(effect.id)), device));
+                }
+            }
+            for (key, device) in devices {
+                let host = &mut self.hosted.host;
+                let mut params = host.params(key);
+                let total = params.len();
+                params.truncate(CARD_PARAMS);
+                views.insert(
+                    key,
+                    PluginView {
+                        running: host.is_running(key),
+                        installed: host.info(&device.plugin_id).is_some(),
+                        editor: host.has_editor(key),
+                        editor_open: host.is_editor_open(key),
+                        params,
+                        total,
+                    },
+                );
+            }
+        }
+        if *self.hosted.views == views {
+            return false;
+        }
+        self.hosted.views = Arc::new(views);
+        true
+    }
+
+    /// Opens a plugin's editor, or closes it when open.
+    pub(crate) fn toggle_plugin_editor(&mut self, key: DeviceKey, cx: &mut Context<'_, Self>) {
+        if self.hosted.host.is_editor_open(key) {
+            self.hosted.host.close_editor(key);
+        } else {
+            let track = self.project.track(key.0);
+            let device = track.and_then(|track| match key.1 {
+                None => track.instrument.as_ref().and_then(Instrument::plugin),
+                Some(effect) => {
+                    track
+                        .effects
+                        .iter()
+                        .find(|e| e.id == effect)
+                        .and_then(|e| match &e.kind {
+                            EffectKind::Plugin(device) => Some(device),
+                            _ => None,
+                        })
+                }
+            });
+            let title = match (device, track) {
+                (Some(device), Some(track)) => format!("{} — {}", device.name, track.name),
+                _ => "Plugin".to_owned(),
+            };
+            if let Err(error) = self.hosted.host.open_editor(key, &title) {
+                self.notify_user(format!("The editor did not open: {error}"), cx);
+            }
+        }
+        self.hosted.invalidate();
+        self.refresh_plugin_views();
+        cx.notify();
+    }
+
+    /// Loads an installed plugin: an instrument onto track `index` (or a new track), an
+    /// effect at the end of its chain.
+    pub(crate) fn load_hosted(
+        &mut self,
+        info: &PluginInfo,
+        index: Option<usize>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let device = device_of(info);
+        match info.kind {
+            PluginKind::Instrument => {
+                let instrument_track = index.filter(|index| {
+                    self.project
+                        .tracks
+                        .get(*index)
+                        .is_some_and(|track| track.kind == TrackKind::Instrument)
+                });
+                let Some(index) = instrument_track else {
+                    self.add_track_with(&info.name, Instrument::Plugin(device), cx);
+                    self.panels.show(crate::panels::PanelId::Devices);
+                    return;
+                };
+                let mut after = self.project.tracks.clone();
+                let track = Arc::make_mut(&mut after[index]);
+                track.instrument = Some(Instrument::Plugin(device));
+                if crate::clips::is_automatic_name(&track.name) {
+                    track.name = self.free_track_name(&info.name);
+                }
+                if self.set_tracks(after, "Load Plugin", Coalesce::No, cx) {
+                    self.select_track(index, cx);
+                    self.panels.show(crate::panels::PanelId::Devices);
+                }
+            }
+            PluginKind::Effect => {
+                let Some(index) = index.or(self.selected_track) else {
+                    self.notify_user("Select a track to add the effect to.", cx);
+                    return;
+                };
+                if index >= self.project.tracks.len() {
+                    return;
+                }
+                let id = EffectId::new(self.alloc_id());
+                let mut after = self.project.tracks.clone();
+                Arc::make_mut(&mut after[index])
+                    .effects
+                    .push(Effect::new(id, EffectKind::Plugin(device)));
+                if self.set_tracks(after, "Add Effect", Coalesce::No, cx) {
+                    self.select_track(index, cx);
+                    self.panels.show(crate::panels::PanelId::Devices);
+                }
+            }
+        }
+    }
+
+    fn start_plugin_param_drag(&mut self, key: DeviceKey, param: &ParamView, y: Pixels) {
+        let span = (param.max - param.min).max(f64::EPSILON);
+        self.drag = Some(Drag::PluginParam {
+            key,
+            id: param.id,
+            min: param.min,
+            max: param.max,
+            stepped: param.stepped,
+            start_y: y,
+            start: ((param.value - param.min) / span).clamp(0.0, 1.0),
+        });
+    }
+
+    /// Follows a plugin knob drag: vertical travel sets the value.
+    pub(crate) fn drag_plugin_param(&mut self, y: Pixels, fine: bool, cx: &mut Context<'_, Self>) {
+        let Some(Drag::PluginParam {
+            key,
+            id,
+            min,
+            max,
+            stepped,
+            start_y,
+            start,
+        }) = self.drag
+        else {
+            return;
+        };
+        let speed = f64::from(PARAM_TRAVEL) * if fine { 10.0 } else { 1.0 };
+        let position = (start + f64::from(f32::from(start_y - y)) / speed).clamp(0.0, 1.0);
+        let mut value = min + position * (max - min);
+        if stepped {
+            value = value.round();
+        }
+        self.set_plugin_param(key, id, value, cx);
+    }
+
+    fn set_plugin_param(
+        &mut self,
+        key: DeviceKey,
+        id: u32,
+        value: f64,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.hosted.host.set_param(key, id, value);
+        // Shown at once; the plugin's own text for it follows with the next refresh.
+        let mut views = (*self.hosted.views).clone();
+        if let Some(param) = views
+            .get_mut(&key)
+            .and_then(|view| view.params.iter_mut().find(|param| param.id == id))
+        {
+            param.value = value;
+        }
+        self.hosted.views = Arc::new(views);
+        self.hosted.invalidate();
+        if !self.history.is_dirty() {
+            self.history.mark_unsaved();
+        }
+        cx.notify();
+    }
+}
+
+/// A plugin device's card body: its editor button and first parameters.
+pub(crate) fn plugin_body(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    key: DeviceKey,
+    device: &PluginDevice,
+    view: Option<&PluginView>,
+) -> Div {
+    let body = div()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .p(px(10.0))
+        .min_w(px(220.0));
+    let note = |text: String| {
+        div()
+            .max_w(px(240.0))
+            .text_size(px(11.0))
+            .text_color(t.text_muted)
+            .child(text)
+    };
+    let Some(view) = view.filter(|view| view.running) else {
+        let text = if view.is_some_and(|view| !view.installed) {
+            format!(
+                "{} is not installed, so this device is silent. Its settings are kept.",
+                device.name
+            )
+        } else {
+            format!("{} did not start; this device is silent.", device.name)
+        };
+        return body.child(note(text)).child(
+            button(
+                t,
+                ("plugin-rescan", crate::dock::device_number(key)),
+                "Scan again",
+            )
+            .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.rescan_plugins(cx))),
+        );
+    };
+    let mut body = body;
+    if view.editor {
+        let label = if view.editor_open {
+            "Close editor"
+        } else {
+            "Open editor"
+        };
+        body = body.child(
+            button(t, ("plugin-editor", crate::dock::device_number(key)), label).on_click(
+                ws.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_plugin_editor(key, cx);
+                }),
+            ),
+        );
+    }
+    let knobs = view.params.iter().enumerate().map(|(index, param)| {
+        let span = (param.max - param.min).max(f64::EPSILON);
+        let normalized = ((param.value - param.min) / span) as f32;
+        let label: String = param.name.chars().take(10).collect();
+        let text: String = param.text.chars().take(9).collect();
+        let start = param.clone();
+        let default = param.default;
+        let id = param.id;
+        div()
+            .id((
+                "plugin-param",
+                crate::dock::device_number(key) * 64 + index as u64,
+            ))
+            .child(widgets::knob(t, label, text, normalized, false))
+            .on_mouse_down(
+                MouseButton::Left,
+                ws.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    if event.click_count >= 2 {
+                        this.set_plugin_param(key, id, default, cx);
+                    } else {
+                        this.start_plugin_param_drag(key, &start, event.position.y);
+                    }
+                }),
+            )
+    });
+    body = body.child(
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(px(2.0))
+            .max_w(px(4.0 * 64.0))
+            .children(knobs),
+    );
+    let more = if view.total > view.params.len() {
+        format!(
+            "{} of {} parameters here; the editor has them all.",
+            view.params.len(),
+            view.total
+        )
+    } else if view.total == 0 {
+        "No parameters to show here.".to_owned()
+    } else {
+        String::new()
+    };
+    if !more.is_empty() {
+        body = body.child(note(more));
+    }
+    body
+}
+
+fn button(t: &Theme, id: (&'static str, u64), label: &'static str) -> gpui::Stateful<Div> {
+    let hover = t.elevated;
+    div()
+        .id(id)
+        .flex_none()
+        .px(px(10.0))
+        .py(px(4.0))
+        .rounded(theme::RADIUS)
+        .bg(t.control)
+        .border_1()
+        .border_color(t.border)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .text_size(px(11.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(t.text)
+        .child(SharedString::from(label))
+}
