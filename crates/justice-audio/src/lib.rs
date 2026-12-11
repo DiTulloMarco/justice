@@ -3,6 +3,8 @@
 pub mod config;
 pub mod cpal_backend;
 pub mod device;
+#[cfg(target_os = "linux")]
+mod rt_guard;
 pub mod settings;
 
 pub use config::{
@@ -12,4 +14,6 @@ pub use cpal_backend::{COMMON_SAMPLE_RATES, CpalBackend};
 pub use device::{
     AudioBackend, AudioDeviceInfo, AudioError, NullBackend, RunningStream, StreamEvent,
 };
+#[cfg(target_os = "linux")]
+pub use rt_guard::demotions;
 pub use settings::{AudioSettings, BUFFER_CHOICES, DeviceSettings, config_dir};
