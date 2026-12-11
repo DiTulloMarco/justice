@@ -174,8 +174,17 @@ fn plugins_scans_the_clap_path_and_reports_bundles_that_fail() {
         .stdout
         .clone();
     let report: serde_json::Value = serde_json::from_slice(&output).expect("json");
-    assert_eq!(report["plugins"].as_array().map(Vec::len), Some(0));
-    assert_eq!(report["failed"].as_array().map(Vec::len), Some(1));
+    // The system's own plugins (/usr/lib/clap) are scanned too: look only at this bundle.
+    let broken = plugins.join("Broken.clap");
+    let broken = broken.to_str().expect("utf-8 path");
+    let failed = report["failed"].as_array().expect("failed");
+    assert_eq!(
+        failed.iter().filter(|entry| entry[0] == broken).count(),
+        1,
+        "{failed:?}"
+    );
+    let found = report["plugins"].as_array().expect("plugins");
+    assert!(found.iter().all(|plugin| plugin["path"] != broken));
     assert!(
         directory
             .path()

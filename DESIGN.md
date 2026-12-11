@@ -194,7 +194,7 @@ MIDI Learn binds a controller (channel and CC number) to any parameter: right-cl
 
 ### Hosted plug-ins
 
-A CLAP plug-in gets an ordinary device card marked **CLAP**: **Open editor** shows the plug-in's own window (and its label turns to Close editor), and up to 8 of its automatable parameters are knobs, showing the plug-in's own value text (drag to change, double-click to reset). A plug-in that is not installed shows a notice and **Scan again**; it plays silence and its saved settings are kept untouched. The plug-in's state is saved into the project with every save.
+A CLAP plug-in gets an ordinary device card marked **CLAP**: **Open editor** shows the plug-in's own window (and its label turns to Close editor), and its first automatable parameters are knobs (4 when it has an editor, else 8; unassigned slots such as "M1: -" are skipped), showing the plug-in's own value text (drag to change, double-click to reset). A plug-in that is not installed shows a notice and **Scan again**; it plays silence and its saved settings are kept untouched. The plug-in's state is saved into the project with every save.
 
 ### The piano
 
