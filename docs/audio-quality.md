@@ -85,8 +85,9 @@ fails without the fix.
 ## Robustness and resources
 
 - [ ] **10. Plug-ins run inside Justice's process.**
-  - *Heard:* a plug-in that crashes or hangs (Vital did, occasionally) silences everything,
-    or the system stops Justice.
+  - *Heard:* a plug-in that crashes takes Justice down with it (Vital's own UI thread did
+    once, inside JUCE's X11 event handling). A plug-in that runs long no longer does: the audio
+    thread drops to normal priority for a second instead (`rt_guard`), which costs a dropout.
   - *Fix:* run plug-ins in a separate process with shared-memory audio (M8).
 
 - [ ] **11. Long files are held whole in memory.**

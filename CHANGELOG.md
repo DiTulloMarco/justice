@@ -119,6 +119,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A plug-in whose audio processing ran longer than one buffer, as Vital does right after a preset loads, made the system kill Justice (`SIGXCPU`, the real-time CPU limit rtkit requires). The audio thread now drops to normal priority for a second instead, which costs one dropout.
 - A freshly opened window drew the arrangement at one zoom while clicks and drops used another, until something else redrew it.
 - Mixer strips kept a fixed 92 px fader when the mixer was resized or docked taller: faders and their meters now take the strip's full height, and the drag distance follows. A floating mixer cannot be made shorter than its strips need.
 - Build against `libc` 0.2.180+ by forwarding the `xattr` 0.2 API to the maintained 1.x implementation.

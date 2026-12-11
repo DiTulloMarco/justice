@@ -208,10 +208,16 @@ impl AudioBackend for CpalBackend {
         let channel_count = usize::from(channels);
         let accepted = AudioConfig::new(sample_rate, frames, channels)?;
         let mut callback = make_callback(accepted);
+        #[cfg(target_os = "linux")]
+        crate::rt_guard::install(frames, rate);
         let stream = handle
             .build_output_stream(
                 config,
-                move |data: &mut [f32], _| callback(data, channel_count),
+                move |data: &mut [f32], _| {
+                    #[cfg(target_os = "linux")]
+                    crate::rt_guard::enter();
+                    callback(data, channel_count);
+                },
                 move |error: cpal::Error| match error.kind() {
                     // The stream was moved to the new default device and keeps playing.
                     ErrorKind::DeviceChanged => {}
