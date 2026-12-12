@@ -28,6 +28,8 @@ pub(crate) enum MenuKind {
     AddEffect,
     /// A track's menu (right-click on its header): rename, delete.
     Track(usize),
+    /// A clip's menu (right-click on it): duplicate, delete; an audio clip's volume.
+    Clip(justice_core::ClipId),
     /// The settings button at the top bar's left: audio settings, shortcuts, commands.
     App,
     /// The scale's root note, in the top bar.
@@ -55,6 +57,8 @@ pub(crate) enum MenuAction {
     ForgetMidi(justice_core::Param),
     RenameTrack(usize),
     DeleteTrack(usize),
+    /// An audio clip's volume back to 0 dB.
+    ResetClipGain(justice_core::ClipId),
     /// A command, as the palette would run it.
     Run(crate::palette::Command),
     /// The project's scale, or none.
@@ -257,6 +261,53 @@ impl Workspace {
                     item("Delete".into(), "Del", false, selected, NoteCommand::Delete),
                 ]
             }
+            MenuKind::Clip(id) => {
+                let audio_gain = self.project.tracks.iter().find_map(|track| {
+                    track.clips.iter().find_map(|clip| match clip {
+                        justice_core::Clip::Audio(audio) if audio.id == id => Some(audio.gain_db),
+                        _ => None,
+                    })
+                });
+                let several = self.clips.selection.len() > 1;
+                let mut items = vec![
+                    MenuItem {
+                        label: if several {
+                            "Duplicate clips"
+                        } else {
+                            "Duplicate"
+                        }
+                        .into(),
+                        hint: Some("Ctrl+D".into()),
+                        checked: false,
+                        separated: false,
+                        enabled: true,
+                        command: true,
+                        action: MenuAction::Run(crate::palette::Command::Duplicate),
+                    },
+                    MenuItem {
+                        label: if several { "Delete clips" } else { "Delete" }.into(),
+                        hint: Some("Del".into()),
+                        checked: false,
+                        separated: false,
+                        enabled: true,
+                        command: true,
+                        action: MenuAction::Run(crate::palette::Command::DeleteClips),
+                    },
+                ];
+                if let Some(db) = audio_gain {
+                    items.push(MenuItem {
+                        label: format!("Volume {}: reset to 0 dB", crate::clips::gain_label(db))
+                            .into(),
+                        hint: None,
+                        checked: false,
+                        separated: true,
+                        enabled: db.abs() >= 0.05,
+                        command: true,
+                        action: MenuAction::ResetClipGain(id),
+                    });
+                }
+                items
+            }
             MenuKind::Track(index) => vec![
                 MenuItem {
                     label: "Rename".into(),
@@ -457,6 +508,9 @@ impl Workspace {
             MenuAction::LoadPreset(index) => self.load_preset(index, false, cx),
             MenuAction::LearnMidi(param) => self.learn_midi(param, cx),
             MenuAction::RenameTrack(index) => self.rename_track(index, cx),
+            MenuAction::ResetClipGain(id) => {
+                self.set_clip_gain(id, 0.0, justice_core::Coalesce::No, cx);
+            }
             // On one of several selected tracks, the menu deletes them all.
             MenuAction::DeleteTrack(_) if !self.also_selected.is_empty() => {
                 self.delete_selected_track(cx);

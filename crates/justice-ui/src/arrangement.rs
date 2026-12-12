@@ -282,6 +282,10 @@ impl ArrangementProps {
             }))
             .on_mouse_down(MouseButton::Left, ws.listener(Workspace::on_timeline_click))
             .on_mouse_down(
+                MouseButton::Right,
+                ws.listener(Workspace::on_timeline_right_click),
+            )
+            .on_mouse_down(
                 MouseButton::Middle,
                 ws.listener(|this, event: &MouseDownEvent, _, _| {
                     this.pan_anchor = Some(event.position.x);
@@ -618,6 +622,34 @@ impl Workspace {
         }
     }
 
+    /// Right-click on a clip: select it (keeping a selection it is part of) and open its
+    /// menu.
+    pub(crate) fn on_timeline_right_click(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(bounds) = self.timeline_bounds.0.get() else {
+            return;
+        };
+        let x = f32::from(event.position.x - bounds.origin.x);
+        let Some(lane) = self.lane_under(event.position.y) else {
+            return;
+        };
+        let tick = self.timeline.x_to_tick(x).max(0.0) as u64;
+        let Some(clip) = justice_core::arrange::clip_at(&self.project.tracks, lane, tick) else {
+            return;
+        };
+        let id = clip.id();
+        if !self.clips.selection.contains(&id) {
+            self.clips.selection = Arc::new(std::collections::BTreeSet::from([id]));
+        }
+        self.clips.focused = true;
+        self.select_track(lane, cx);
+        self.open_menu_at(crate::menu::MenuKind::Clip(id), event.position, window, cx);
+    }
+
     pub(crate) fn on_timeline_click(
         &mut self,
         event: &MouseDownEvent,
@@ -637,6 +669,17 @@ impl Workspace {
             })
             .map(|lane| lane as usize)
             .filter(|lane| *lane < self.project.tracks.len());
+
+        // An audio clip's dB label: drag its volume, double-click for 0 dB.
+        if let Some(lane) = lane
+            && !event.modifiers.shift
+        {
+            let y_in_lane = f32::from(y - theme::STRIP_HEIGHT) + self.track_scroll
+                - lane as f32 * f32::from(theme::TRACK_ROW_HEIGHT);
+            if self.press_clip_gain(lane, x, y_in_lane, event.position.y, event.click_count, cx) {
+                return;
+            }
+        }
 
         if event.click_count == 1
             && let Some(anchor) = self.selection_edge_at(x)
@@ -1268,7 +1311,24 @@ fn paint_clip(
         gpui::BorderStyle::default(),
     ));
 
-    window.with_content_mask(Some(ContentMask { bounds: title }), |window| {
+    // An audio clip's volume, at the right of its title bar, where it is dragged.
+    let gain_label = match clip {
+        Clip::Audio(audio) if f32::from(bounds.size.width) >= crate::clips::GAIN_LABEL_MIN_CLIP => {
+            Some(audio.gain_db)
+        }
+        _ => None,
+    };
+    let name_mask = match gain_label {
+        Some(_) => Bounds::new(
+            title.origin,
+            size(
+                title.size.width - px(crate::clips::GAIN_LABEL_WIDTH),
+                title.size.height,
+            ),
+        ),
+        None => title,
+    };
+    window.with_content_mask(Some(ContentMask { bounds: name_mask }), |window| {
         paint_text(
             window,
             cx,
@@ -1280,6 +1340,44 @@ fn paint_clip(
             Align::Left,
         );
     });
+    if let Some(db) = gain_label {
+        // A chip in the title bar; at 0 dB its text is faint, so it reads as a control
+        // without competing with the name.
+        let chip = Bounds::new(
+            point(
+                bounds.right() - px(crate::clips::GAIN_LABEL_WIDTH - 2.0),
+                bounds.origin.y + px(2.0),
+            ),
+            size(
+                px(crate::clips::GAIN_LABEL_WIDTH - 5.0),
+                title_height - px(3.0),
+            ),
+        );
+        window.paint_quad(
+            fill(
+                chip,
+                Rgba {
+                    a: 0.22,
+                    ..t.canvas
+                },
+            )
+            .corner_radii(px(3.0)),
+        );
+        let text = Rgba {
+            a: if db.abs() < 0.05 { 0.6 } else { 1.0 },
+            ..ink
+        };
+        paint_text(
+            window,
+            cx,
+            &crate::clips::gain_label(db),
+            font,
+            px(10.0),
+            text,
+            point(chip.center().x, bounds.origin.y + px(1.5)),
+            Align::Center,
+        );
+    }
 
     // Audio: the file's waveform, at the clip's zoom.
     if let Clip::Audio(audio) = clip {
@@ -1293,13 +1391,15 @@ fn paint_clip(
         let ticks_per_px = audio.length_ticks as f64 / f64::from(bounds.size.width).max(1.0);
         let wave = widgets::mix_over(color, t.text, 0.55);
         window.with_content_mask(Some(ContentMask { bounds: body }), |window| {
-            crate::waveform::paint(
+            crate::waveform::paint_with_gain(
                 window,
                 body,
                 peaks,
                 audio.offset_frames as f64,
                 ticks_per_px * frames_per_tick,
                 wave,
+                // The waveform shrinks and grows with the clip's volume.
+                10_f32.powf(audio.gain_db / 20.0),
             );
         });
         return;

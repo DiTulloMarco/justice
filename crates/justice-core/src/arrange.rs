@@ -252,10 +252,14 @@ fn tail(clip: &MidiClip, cut: u64) -> MidiClip {
 /// back to where they start or made to begin where they end, and one they sit inside is
 /// split around them (the part after them is a new clip, with ids from `alloc`).
 #[must_use]
+///
+/// `frames_per_tick` (the project's sample rate and tempo) places the file inside an audio
+/// clip's later pieces: each starts as far into the file as it starts into the clip.
 pub fn clear_under(
     base: &[Arc<Track>],
     winners: &BTreeSet<ClipId>,
     mut alloc: impl FnMut() -> u64,
+    frames_per_tick: f64,
 ) -> Vec<Arc<Track>> {
     let mut tracks = base.to_vec();
     for track in &mut tracks {
@@ -311,13 +315,26 @@ pub fn clear_under(
                         }
                         Clip::Midi(piece)
                     }
-                    // Audio clips keep only their head until clip offsets are editable.
-                    Clip::Audio(audio) if index == 0 && from == audio.start_tick => {
+                    // Audio: each piece plays the part of the file under it. The fades
+                    // the cut makes are the engine's short edge fades.
+                    Clip::Audio(audio) => {
+                        let into = from - audio.start_tick;
                         let mut piece = audio.clone();
+                        piece.start_tick = from;
                         piece.length_ticks = to - from;
+                        piece.offset_frames = audio.offset_frames
+                            + (into as f64 * frames_per_tick).round().max(0.0) as u64;
+                        if into > 0 {
+                            piece.fade_in_ms = 0.0;
+                        }
+                        if to < audio.start_tick + audio.length_ticks {
+                            piece.fade_out_ms = 0.0;
+                        }
+                        if index > 0 {
+                            piece.id = ClipId::new(alloc());
+                        }
                         Clip::Audio(piece)
                     }
-                    Clip::Audio(_) => continue,
                 };
                 clips.push(piece);
             }
@@ -390,16 +407,72 @@ mod tests {
     fn a_dropped_clip_clears_the_space_under_it() {
         // Lane a: c10 0..960, c20 960..1920. Move c20 back by half a clip: c10 is cut short.
         let moved = move_clips(&tracks(), &ids(&[20]), -480, 0);
-        let after = clear_under(&moved, &ids(&[20]), || 99);
+        let after = clear_under(&moved, &ids(&[20]), || 99, 1.0);
         assert_eq!(spans(&after[0]), [(10, 0, 480), (20, 480, 1440)]);
         // Covering c10 entirely removes it.
         let over = move_clips(&tracks(), &ids(&[20]), -960, 0);
         assert_eq!(
-            spans(&clear_under(&over, &ids(&[20]), || 99)[0]),
+            spans(&clear_under(&over, &ids(&[20]), || 99, 1.0)[0]),
             [(20, 0, 960)]
         );
         // Untouched lanes are shared, not copied.
         assert!(Arc::ptr_eq(&after[1], &moved[1]));
+    }
+
+    #[test]
+    fn a_clip_dropped_inside_an_audio_clip_keeps_the_rest_of_the_file_after_it() {
+        let mut lane = Track::new(TrackId::new(1), "a", TrackKind::Audio);
+        let song = crate::AudioClip {
+            id: ClipId::new(10),
+            name: "song".to_owned(),
+            start_tick: 0,
+            length_ticks: 1920,
+            source: "samples/song.wav".to_owned(),
+            offset_frames: 100,
+            gain_db: -3.0,
+            fade_in_ms: 5.0,
+            fade_out_ms: 5.0,
+        };
+        let mut small = song.clone();
+        small.id = ClipId::new(20);
+        small.start_tick = 480;
+        small.length_ticks = 480;
+        lane.clips = vec![Clip::Audio(song), Clip::Audio(small)];
+        let mut next = 100;
+        // 25 frames a tick.
+        let after = clear_under(
+            &[Arc::new(lane)],
+            &ids(&[20]),
+            || {
+                next += 1;
+                next
+            },
+            25.0,
+        );
+        let pieces: Vec<_> = after[0]
+            .clips
+            .iter()
+            .map(|clip| match clip {
+                Clip::Audio(a) => (a.id.get(), a.start_tick, a.length_ticks, a.offset_frames),
+                Clip::Midi(_) => unreachable!(),
+            })
+            .collect();
+        assert_eq!(
+            pieces,
+            [
+                (10, 0, 480, 100),
+                (20, 480, 480, 100),
+                (101, 960, 960, 100 + 960 * 25)
+            ]
+        );
+        let Clip::Audio(tail) = &after[0].clips[2] else {
+            unreachable!()
+        };
+        // The cut has no fade-in of its own; the end keeps the clip's fade-out and volume.
+        assert_eq!(
+            (tail.fade_in_ms, tail.fade_out_ms, tail.gain_db),
+            (0.0, 5.0, -3.0)
+        );
     }
 
     #[test]
@@ -414,10 +487,15 @@ mod tests {
         Arc::make_mut(&mut small.notes).push(Note::new(NoteId::new(3), 64, 100, 0, 240));
         long.clips = vec![Clip::Midi(host), Clip::Midi(small)];
         let mut next = 100;
-        let after = clear_under(&[Arc::new(long)], &ids(&[20]), || {
-            next += 1;
-            next
-        });
+        let after = clear_under(
+            &[Arc::new(long)],
+            &ids(&[20]),
+            || {
+                next += 1;
+                next
+            },
+            1.0,
+        );
         let pieces = spans(&after[0]);
         assert_eq!(pieces[0], (10, 0, 480));
         assert_eq!(pieces[1], (20, 480, 960));

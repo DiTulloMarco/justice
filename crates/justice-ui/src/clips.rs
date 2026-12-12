@@ -52,6 +52,30 @@ pub(crate) struct ClipEdit {
     pub deselect_on_release: Option<ClipId>,
     /// The clips selected when a Shift+drag box began: the box adds to them.
     pub box_base: Arc<BTreeSet<ClipId>>,
+    /// The last press was in the arrangement, not the piano roll: Ctrl+D and Delete act on
+    /// the clips.
+    pub focused: bool,
+}
+
+/// Width of the dB label at the right of an audio clip's title bar, where its volume is
+/// dragged.
+pub(crate) const GAIN_LABEL_WIDTH: f32 = 56.0;
+/// An audio clip's title bar shows its volume only when at least this wide.
+pub(crate) const GAIN_LABEL_MIN_CLIP: f32 = 110.0;
+/// Clip volume range, in dB.
+pub(crate) const CLIP_GAIN_RANGE: (f32, f32) = (-60.0, 12.0);
+
+/// "0 dB", "+2.5 dB", "−6.0 dB"; "−∞" at the bottom of the range.
+pub(crate) fn gain_label(db: f32) -> String {
+    if db <= CLIP_GAIN_RANGE.0 {
+        "\u{2212}\u{221e} dB".to_owned()
+    } else if db.abs() < 0.05 {
+        "0 dB".to_owned()
+    } else if db > 0.0 {
+        format!("+{db:.1} dB")
+    } else {
+        format!("\u{2212}{:.1} dB", -db)
+    }
 }
 
 impl Workspace {
@@ -129,6 +153,106 @@ impl Workspace {
         )
     }
 
+    /// A press on an audio clip's dB label (`y_in_lane` from the lane's top): select the
+    /// clip and start dragging its volume; a double-click sets it back to 0 dB. False
+    /// anywhere else.
+    pub(crate) fn press_clip_gain(
+        &mut self,
+        lane: usize,
+        x: f32,
+        y_in_lane: f32,
+        y: Pixels,
+        click_count: usize,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        // The clip's title bar: 4 px below the lane's top, 15 px tall.
+        if !(4.0..19.0).contains(&y_in_lane) {
+            return false;
+        }
+        let tick = self.timeline.x_to_tick(x).max(0.0) as u64;
+        let Some(Clip::Audio(audio)) = arrange::clip_at(&self.project.tracks, lane, tick) else {
+            return false;
+        };
+        let x0 = self.timeline.tick_to_x(audio.start_tick as f64);
+        let x1 = self
+            .timeline
+            .tick_to_x((audio.start_tick + audio.length_ticks) as f64)
+            - 1.0;
+        if x1 - x0 < GAIN_LABEL_MIN_CLIP || x < x1 - GAIN_LABEL_WIDTH {
+            return false;
+        }
+        let (id, start_db) = (audio.id, audio.gain_db);
+        self.clips.selection = Arc::new(BTreeSet::from([id]));
+        self.clips.focused = true;
+        self.select_track(lane, cx);
+        if click_count >= 2 {
+            self.set_clip_gain(id, 0.0, Coalesce::No, cx);
+            return true;
+        }
+        self.drag = Some(Drag::ClipGain {
+            clip: id,
+            start_y: y,
+            start_db,
+            committed: false,
+        });
+        cx.notify();
+        true
+    }
+
+    /// Drags a clip's volume: 0.1 dB a pixel, 0.02 with Shift.
+    pub(crate) fn drag_clip_gain(&mut self, y: Pixels, fine: bool, cx: &mut Context<'_, Self>) {
+        let Some(Drag::ClipGain {
+            clip,
+            start_y,
+            start_db,
+            committed,
+        }) = self.drag
+        else {
+            return;
+        };
+        let per_px = if fine { 0.02 } else { 0.1 };
+        let db = start_db + f32::from(start_y - y) * per_px;
+        let coalesce = if committed {
+            Coalesce::WithPrevious
+        } else {
+            Coalesce::No
+        };
+        let changed = self.set_clip_gain(clip, db, coalesce, cx);
+        self.drag = Some(Drag::ClipGain {
+            clip,
+            start_y,
+            start_db,
+            committed: committed || changed,
+        });
+    }
+
+    /// Sets an audio clip's volume (rounded to 0.1 dB, within range); false if unchanged.
+    pub(crate) fn set_clip_gain(
+        &mut self,
+        id: ClipId,
+        db: f32,
+        coalesce: Coalesce,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        let db = ((db * 10.0).round() / 10.0).clamp(CLIP_GAIN_RANGE.0, CLIP_GAIN_RANGE.1);
+        let mut after = self.project.tracks.clone();
+        let mut changed = false;
+        for track in &mut after {
+            let Some(index) = track.clips.iter().position(|clip| clip.id() == id) else {
+                continue;
+            };
+            if let Clip::Audio(audio) = &track.clips[index]
+                && (audio.gain_db - db).abs() > f32::EPSILON
+                && let Clip::Audio(audio) = &mut Arc::make_mut(track).clips[index]
+            {
+                audio.gain_db = db;
+                changed = true;
+            }
+            break;
+        }
+        changed && self.set_tracks(after, "Clip Volume", coalesce, cx)
+    }
+
     /// A press on a lane: on a clip, select it and start moving or resizing it. Returns false
     /// when there is no clip under the pointer.
     pub(crate) fn press_clip(
@@ -152,6 +276,7 @@ impl Workspace {
             selection = BTreeSet::from([id]);
         }
         self.clips.selection = Arc::new(selection);
+        self.clips.focused = true;
         let (x0, x1) = (
             self.timeline.tick_to_x(start as f64),
             self.timeline.tick_to_x(end as f64),
@@ -463,10 +588,21 @@ impl Workspace {
         winners: &BTreeSet<ClipId>,
     ) -> Vec<Arc<Track>> {
         let mut next = self.project.next_id;
-        let after = arrange::clear_under(tracks, winners, || {
-            next += 1;
-            next - 1
-        });
+        let frames_per_tick = justice_core::ticks_to_frames(
+            justice_core::TICKS_PER_QUARTER * 1_000,
+            self.project.sample_rate,
+            self.project.tempo,
+        ) as f64
+            / (justice_core::TICKS_PER_QUARTER * 1_000) as f64;
+        let after = arrange::clear_under(
+            tracks,
+            winners,
+            || {
+                next += 1;
+                next - 1
+            },
+            frames_per_tick,
+        );
         Arc::make_mut(&mut self.project).next_id = next;
         after
     }
