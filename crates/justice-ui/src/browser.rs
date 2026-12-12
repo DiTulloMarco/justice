@@ -600,6 +600,7 @@ impl BrowserProps {
                 for (index, row) in members.into_iter().enumerate() {
                     let id = plugin_id(&row);
                     let element = div()
+                        .flex_none()
                         .ml(px(13.0))
                         .when(index == last, |row| row.mb(px(2.0)))
                         .border_l_1()
@@ -868,6 +869,7 @@ impl BrowserProps {
             .flex()
             .items_center()
             .gap(px(7.0))
+            .flex_none()
             .h(px(size.row()))
             .mx(px(4.0))
             // Under its folder's name: past the folder's indent and chevron.
@@ -1151,6 +1153,7 @@ fn group_header(
         .flex()
         .items_center()
         .gap(px(6.0))
+        .flex_none()
         .h(px(size.row()))
         .mx(px(4.0))
         .px(px(5.0))
@@ -1248,6 +1251,7 @@ fn folder_row(
         .flex()
         .items_center()
         .gap(px(6.0))
+        .flex_none()
         .h(px(size.row()))
         .mx(px(4.0))
         .pl(px(4.0 + INDENT * depth as f32))
@@ -1309,6 +1313,7 @@ fn link_row(t: &Theme, ws: &WorkspaceHandle) -> Stateful<Div> {
     let hover = t.control;
     div()
         .id("link-folder")
+        .flex_none()
         .flex()
         .items_center()
         .gap(px(6.0))
@@ -1465,6 +1470,7 @@ fn add_button(
 /// rule to the edge.
 fn category(t: &Theme, icon: Icon, hue: Hue, label: &'static str, count: Option<usize>) -> Div {
     div()
+        .flex_none()
         .flex()
         .items_center()
         .gap(px(7.0))
@@ -1488,6 +1494,7 @@ fn category(t: &Theme, icon: Icon, hue: Hue, label: &'static str, count: Option<
 
 fn note(t: &Theme, text: impl Into<SharedString>) -> Div {
     div()
+        .flex_none()
         .px(theme::PADDING)
         .pt(px(6.0))
         .text_size(px(10.0))
@@ -1501,6 +1508,7 @@ fn item(t: &Theme, size: RowSize, label: impl Into<SharedString>) -> Div {
         .group("browser-item")
         .flex()
         .items_center()
+        .flex_none()
         .h(px(size.row()))
         .mx(px(4.0))
         .px(px(6.0))
