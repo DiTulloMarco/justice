@@ -3276,6 +3276,7 @@ dependencies = [
  "justice-midi",
  "justice-plugins",
  "justice-project",
+ "justice-test-plugin",
  "justice-ui",
  "predicates",
  "serde_json",

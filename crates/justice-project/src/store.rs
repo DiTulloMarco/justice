@@ -10,6 +10,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Maximum number of backup documents kept per project.
 pub const MAX_BACKUPS: usize = 20;
+/// Automatic backups kept per project (separately from the backups saving makes).
+pub const MAX_AUTOSAVES: usize = 10;
+/// How automatic backups are named in `backups/`: `autosave-<milliseconds>.jstc`.
+const AUTOSAVE_PREFIX: &str = "autosave-";
 
 const ASSET_DIRS: [&str; 4] = ["samples", "renders", "backups", "cache"];
 
@@ -112,8 +116,77 @@ impl ProjectStore {
         &self.document
     }
 
-    /// Lists backup documents, oldest first.
+    /// Lists the backups saving made, oldest first (not the automatic ones).
     pub fn backups(&self) -> Result<Vec<PathBuf>, ProjectError> {
+        Ok(self
+            .backup_files()?
+            .into_iter()
+            .filter(|path| !is_autosave(path))
+            .collect())
+    }
+
+    /// Lists the automatic backups, oldest first.
+    pub fn autosaves(&self) -> Result<Vec<PathBuf>, ProjectError> {
+        Ok(self
+            .backup_files()?
+            .into_iter()
+            .filter(|path| is_autosave(path))
+            .collect())
+    }
+
+    /// Writes an automatic backup of `project` (with its unsaved changes) into `backups/`,
+    /// keeping the newest [`MAX_AUTOSAVES`]. The document itself is not touched.
+    pub fn autosave(&self, project: &Project) -> Result<PathBuf, ProjectError> {
+        let directory = self.root.join("backups");
+        fs::create_dir_all(&directory).map_err(|source| io(&directory, source))?;
+        let millis = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        let path = directory.join(format!("{AUTOSAVE_PREFIX}{millis:013}.jstc"));
+        let json = ProjectFile::new(project.clone()).to_json_pretty()?;
+        let temp = path.with_extension("jstc.tmp");
+        let mut handle = File::create(&temp).map_err(|source| io(&temp, source))?;
+        handle
+            .write_all(json.as_bytes())
+            .map_err(|source| io(&temp, source))?;
+        handle.sync_all().map_err(|source| io(&temp, source))?;
+        drop(handle);
+        fs::rename(&temp, &path).map_err(|source| io(&path, source))?;
+        let mut autosaves = self.autosaves()?;
+        while autosaves.len() > MAX_AUTOSAVES {
+            let oldest = autosaves.remove(0);
+            fs::remove_file(&oldest).map_err(|source| io(&oldest, source))?;
+        }
+        Ok(path)
+    }
+
+    /// The newest automatic backup written after the document was last saved: the changes
+    /// that would be lost after a crash. `None` when every change was saved.
+    #[must_use]
+    pub fn unsaved_autosave(&self) -> Option<(PathBuf, SystemTime)> {
+        let saved = fs::metadata(&self.document)
+            .and_then(|meta| meta.modified())
+            .ok()?;
+        let newest = self.autosaves().ok()?.pop()?;
+        let written = fs::metadata(&newest)
+            .and_then(|meta| meta.modified())
+            .ok()?;
+        (written > saved).then_some((newest, written))
+    }
+
+    /// Reads a backup (automatic or not) without changing the document.
+    pub fn read_backup(&self, backup: impl AsRef<Path>) -> Result<Project, ProjectError> {
+        let backup = backup.as_ref();
+        if !backup.exists() {
+            return Err(ProjectError::BackupNotFound(backup.to_path_buf()));
+        }
+        let json = fs::read_to_string(backup).map_err(|source| io(backup, source))?;
+        Ok(ProjectFile::from_json(&json)?.project)
+    }
+
+    /// Every `.jstc` in `backups/`, oldest first.
+    fn backup_files(&self) -> Result<Vec<PathBuf>, ProjectError> {
         let directory = self.root.join("backups");
         if !directory.exists() {
             return Ok(Vec::new());
@@ -194,6 +267,13 @@ impl ProjectStore {
         }
         Ok(())
     }
+}
+
+/// Whether a backup is an automatic one.
+fn is_autosave(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with(AUTOSAVE_PREFIX))
 }
 
 fn find_document(root: &Path) -> Result<Option<PathBuf>, ProjectError> {
@@ -365,5 +445,39 @@ mod tests {
         let store = ProjectStore::save_as(&root, &project).expect("save as");
         assert_eq!(store.root(), root);
         assert_eq!(store.load().expect("load"), project);
+    }
+
+    #[test]
+    fn autosaves_leave_the_document_and_are_kept_apart() {
+        let directory = tempdir().expect("tempdir");
+        let mut project = demo("Auto");
+        let store = ProjectStore::create(directory.path().join("Auto"), &project).expect("create");
+        let saved = fs::read_to_string(store.document_path()).expect("document");
+        assert!(store.unsaved_autosave().is_none(), "nothing unsaved yet");
+
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        project.name = "Auto, edited".to_owned();
+        for _ in 0..(MAX_AUTOSAVES + 3) {
+            store.autosave(&project).expect("autosave");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        // The document is untouched; the automatic backups are capped and not counted
+        // with the saved ones.
+        assert_eq!(
+            fs::read_to_string(store.document_path()).expect("document"),
+            saved
+        );
+        assert_eq!(store.autosaves().expect("autosaves").len(), MAX_AUTOSAVES);
+        assert!(store.backups().expect("backups").is_empty());
+        let (newest, _) = store.unsaved_autosave().expect("unsaved changes");
+        assert_eq!(
+            store.read_backup(&newest).expect("read").name,
+            "Auto, edited"
+        );
+
+        // Saving makes them old news.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        store.save(&project).expect("save");
+        assert!(store.unsaved_autosave().is_none());
     }
 }

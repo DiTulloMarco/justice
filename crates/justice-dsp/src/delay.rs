@@ -14,7 +14,7 @@ pub struct Delay {
     frames: f32,
     target: f32,
     feedback: f32,
-    mix: f32,
+    mix: crate::smooth::Smoothed,
     ping_pong: bool,
     /// Low-pass state in the feedback path, per channel: echoes darken as they repeat.
     tone: [f32; 2],
@@ -33,7 +33,7 @@ impl Delay {
             frames: 1.0,
             target: 1.0,
             feedback: 0.0,
-            mix: 0.0,
+            mix: crate::smooth::Smoothed::new(sample_rate),
             ping_pong: false,
             tone: [0.0; 2],
         }
@@ -47,7 +47,7 @@ impl Delay {
             self.ping_pong = ping_pong;
         }
         self.feedback = feedback.clamp(0.0, 0.98);
-        self.mix = mix.clamp(0.0, 1.0);
+        self.mix.set(mix.clamp(0.0, 1.0));
     }
 
     /// Jumps to the wanted time at once (a new delay, not a change).
@@ -84,7 +84,8 @@ impl Delay {
         self.left[self.write] = crate::math::flush_denormal(in_l);
         self.right[self.write] = crate::math::flush_denormal(in_r);
         self.write = (self.write + 1) % self.left.len();
-        (left + echo_l * self.mix, right + echo_r * self.mix)
+        let mix = self.mix.tick();
+        (left + echo_l * mix, right + echo_r * mix)
     }
 
     /// Clears the lines.

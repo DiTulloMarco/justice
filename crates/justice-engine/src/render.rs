@@ -316,12 +316,16 @@ impl Renderer {
                     &mut effect_r[..frames],
                 );
             }
+            // An export's settings never change: no glide.
+            let target = [track.gain * track.pan_left, track.gain * track.pan_right];
             mix_track(
                 buffer,
                 stereo_ready,
                 &mut track.effects,
                 [&mut effect_l[..frames], &mut effect_r[..frames]],
-                [track.gain * track.pan_left, track.gain * track.pan_right],
+                &mut target.clone(),
+                target,
+                1.0,
                 left,
                 right,
             );
@@ -348,23 +352,31 @@ impl Renderer {
 }
 
 /// Adds a track's mono signal to the mix: through its effects (in stereo) when it has any,
-/// then at `gains` (volume times pan) per side. Returns the peaks it added, per side.
+/// then at its volume times pan per side. `gains` is where that gain is now; it glides to
+/// `target` by `coefficient` per sample (live, after a fader or pan moved), so a change does
+/// not click. Returns the peaks it added, per side.
 ///
 /// `stereo_ready`: `stereo` already holds a stereo instrument's output; the mono signal is
 /// added to it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn mix_track(
     mono: &[f32],
     stereo_ready: bool,
     effects: &mut crate::effects::EffectChain,
     stereo: [&mut [f32]; 2],
-    gains: [f32; 2],
+    gains: &mut [f32; 2],
+    target: [f32; 2],
+    coefficient: f32,
     left: &mut [f32],
     right: &mut [f32],
 ) -> [f32; 2] {
+    use justice_dsp::smooth::step;
     let mut peak = [0.0_f32; 2];
     if effects.is_empty() && !stereo_ready {
         for (index, sample) in mono.iter().enumerate() {
-            let (l, r) = (*sample * gains[0], *sample * gains[1]);
+            let gain_l = step(&mut gains[0], target[0], coefficient);
+            let gain_r = step(&mut gains[1], target[1], coefficient);
+            let (l, r) = (*sample * gain_l, *sample * gain_r);
             left[index] += l;
             right[index] += r;
             peak = [peak[0].max(l.abs()), peak[1].max(r.abs())];
@@ -382,7 +394,9 @@ pub(crate) fn mix_track(
         }
         effects.process(effect_l, effect_r);
         for index in 0..mono.len() {
-            let (l, r) = (effect_l[index] * gains[0], effect_r[index] * gains[1]);
+            let gain_l = step(&mut gains[0], target[0], coefficient);
+            let gain_r = step(&mut gains[1], target[1], coefficient);
+            let (l, r) = (effect_l[index] * gain_l, effect_r[index] * gain_r);
             left[index] += l;
             right[index] += r;
             peak = [peak[0].max(l.abs()), peak[1].max(r.abs())];

@@ -38,7 +38,7 @@ fn x11_error(error: impl std::fmt::Display) -> PluginError {
 /// A key pressed or released in a plug-in's window, for Justice to act on as well: the
 /// plug-in's window has the keyboard while it is focused, but play/stop and the computer
 /// keyboard's notes should keep working.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ForwardedKey {
     /// GPUI's name for the key ("a", "space", "-", "left", "f1").
     pub key: String,
@@ -54,6 +54,13 @@ pub struct ForwardedKey {
 
 /// Keys from every editor window, in order, until the UI takes them.
 static FORWARDED: Mutex<Vec<ForwardedKey>> = Mutex::new(Vec::new());
+
+/// Adds a key from a plug-in window in a helper process.
+pub(crate) fn push_forwarded(key: ForwardedKey) {
+    if let Ok(mut keys) = FORWARDED.lock() {
+        keys.push(key);
+    }
+}
 
 /// The keys pressed and released in plug-in windows since the last call.
 pub fn take_forwarded_keys() -> Vec<ForwardedKey> {

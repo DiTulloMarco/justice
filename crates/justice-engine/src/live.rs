@@ -143,6 +143,10 @@ struct TrackProgram {
     gain: f32,
     pan_left: f32,
     pan_right: f32,
+    /// The gain per side the audio thread is playing at, gliding to volume times pan.
+    current: [f32; 2],
+    /// This track's index in the previous program, to carry its glide over.
+    same_track: Option<usize>,
     settings: Option<InstrumentSpec>,
     /// Audio clips, on an audio track.
     audio: Vec<crate::audio_clips::AudioRegion>,
@@ -386,6 +390,9 @@ impl EngineHandle {
             effect_buf: [[0.0; INTERNAL_BLOCK_FRAMES]; 2],
             read: INTERNAL_BLOCK_FRAMES,
             sample_rate: sample_rate.as_f64(),
+            master_current: 1.0,
+            glide: justice_dsp::smooth::coefficient(sample_rate.as_f64() as f32),
+            programs: 0,
         };
         let handle = Self {
             commands,
@@ -606,14 +613,19 @@ impl EngineHandle {
                 ))),
                 _ => None,
             });
+            let gain = if audible {
+                db_to_linear(track.volume_db)
+            } else {
+                0.0
+            };
             tracks.push(TrackProgram {
-                gain: if audible {
-                    db_to_linear(track.volume_db)
-                } else {
-                    0.0
-                },
+                gain,
                 pan_left,
                 pan_right,
+                // A new track starts where it is set; one already playing glides from where
+                // it was (set on the audio thread).
+                current: [gain * pan_left, gain * pan_right],
+                same_track: self.previous.iter().position(|old| old.id == track.id),
                 settings,
                 audio: crate::audio_clips::regions(track, &timed, &mut self.samples),
                 source,
@@ -699,6 +711,12 @@ pub struct LivePlayer {
     /// Frames of the current block already written to the device.
     read: usize,
     sample_rate: f64,
+    /// The master gain being played, gliding to the program's.
+    master_current: f32,
+    /// Per-sample step of a fader or pan glide.
+    glide: f32,
+    /// Programs swapped in so far.
+    programs: u32,
 }
 
 impl LivePlayer {
@@ -797,6 +815,20 @@ impl LivePlayer {
         };
         let position = remap(self.position);
         let playing = self.playing;
+        // Faders and pans glide from where they are; the master too, except into the first
+        // program (no glide from the empty one).
+        for track in &mut next.tracks {
+            if let Some(old) = track
+                .same_track
+                .and_then(|from| self.state.tracks.get(from))
+            {
+                track.current = old.current;
+            }
+        }
+        if self.programs == 0 {
+            self.master_current = next.master_gain;
+        }
+        self.programs = self.programs.saturating_add(1);
         for (index, track) in next.tracks.iter().enumerate() {
             if let Some(from) = track.keep_chain {
                 let mut chain = self.state.chains.get_mut(from).and_then(Option::take);
@@ -959,8 +991,9 @@ impl LivePlayer {
             }
         }
 
-        let gain = self.state.master_gain;
+        let target = self.state.master_gain;
         for index in 0..INTERNAL_BLOCK_FRAMES {
+            let gain = justice_dsp::smooth::step(&mut self.master_current, target, self.glide);
             let mut l = left[index] * gain;
             let mut r = right[index] * gain;
             if self.state.limiter_enabled {
@@ -1057,8 +1090,9 @@ impl LivePlayer {
             meters,
             ..
         } = &mut *self.state;
+        let glide = self.glide;
         for (index, ((track, synth), chain)) in tracks
-            .iter()
+            .iter_mut()
             .zip(synths.iter_mut())
             .zip(chains.iter_mut())
             .enumerate()
@@ -1100,7 +1134,9 @@ impl LivePlayer {
                 stereo_ready,
                 chain.as_deref_mut().unwrap_or(&mut none),
                 [&mut effect_l[..frames], &mut effect_r[..frames]],
+                &mut track.current,
                 [track.gain * track.pan_left, track.gain * track.pan_right],
+                glide,
                 left,
                 right,
             );
@@ -1202,6 +1238,60 @@ mod tests {
                 .zip(&offline)
                 .all(|(a, b)| (a - b).abs() < 1.0e-6)
         );
+    }
+
+    /// The largest change between two neighbouring output samples, per side.
+    fn largest_step(out: &[f32]) -> f32 {
+        out.chunks_exact(2)
+            .collect::<Vec<_>>()
+            .windows(2)
+            .map(|pair| {
+                (pair[1][0] - pair[0][0])
+                    .abs()
+                    .max((pair[1][1] - pair[0][1]).abs())
+            })
+            .fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn moving_a_fader_or_the_master_during_playback_glides() {
+        // A held pad; then its fader drops 40 dB and the master 12 dB at once, mid-note.
+        let mut project = demo();
+        project.master.limiter_enabled = false;
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        handle.play(0.0);
+        let mut before = vec![0.0; 2 * 24_000];
+        player.process(&mut before, 2);
+        let mut quieter = project.clone();
+        for track in &mut quieter.tracks {
+            Arc::make_mut(track).volume_db -= 40.0;
+            Arc::make_mut(track).pan = -1.0;
+        }
+        quieter.master.volume_db -= 12.0;
+        handle.set_project(&quieter);
+        let mut after = vec![0.0; 2 * 4_800];
+        player.process(&mut after, 2);
+        // Sample to sample, the cut is no bigger than the music's own movement.
+        let music = largest_step(&before[before.len() - 9_600..]);
+        let joined: Vec<f32> = before[before.len() - 9_600..]
+            .iter()
+            .chain(&after)
+            .copied()
+            .collect();
+        assert!(
+            largest_step(&joined) <= music * 1.05,
+            "a jump: {} against the music's {music}",
+            largest_step(&joined)
+        );
+        // And it got there: 100 ms later the level is down by about 52 dB.
+        let tail = after[after.len() - 960..]
+            .iter()
+            .fold(0.0_f32, |m, s| m.max(s.abs()));
+        let head = before[before.len() - 960..]
+            .iter()
+            .fold(0.0_f32, |m, s| m.max(s.abs()));
+        assert!(tail < head * 0.01, "{tail} vs {head}");
     }
 
     #[test]

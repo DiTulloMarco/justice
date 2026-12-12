@@ -7,14 +7,16 @@
 //! main-thread work (timers, editor drawing, parameter changes) there.
 //!
 //! Each format is a module that starts an [`Instance`]; the host does the rest the same way
-//! for all of them. Plugins run in the Justice process: one that crashes takes Justice with
-//! it (ADR-0006).
+//! for all of them. The app runs each plugin in a helper process ([`remote`],
+//! [`PluginHost::isolated`]): one that crashes or hangs silences its device instead of taking
+//! Justice down. Tests run them in this process ([`PluginHost::new`]).
 
 mod clap;
 mod denormals;
 pub mod editor;
 mod handlers;
 mod processor;
+pub mod remote;
 pub mod scan;
 mod vst2;
 mod vst3;
@@ -56,7 +58,7 @@ pub enum PluginError {
 }
 
 /// A plugin parameter, for a generic editor.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ParamView {
     /// The plugin's id for it.
     pub id: u32,
@@ -92,7 +94,7 @@ pub struct Tick {
 }
 
 /// What one plugin's main-thread work saw.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct InstanceTick {
     pub params_changed: bool,
     pub dirty: bool,
@@ -124,12 +126,24 @@ pub(crate) trait Instance {
     fn tick(&mut self, now: Instant) -> InstanceTick;
     /// Stops it for good: closes its editor and silences its audio side.
     fn retire(&mut self);
+    /// Why it stopped on its own (a helper process that crashed or hung), if it did.
+    fn crashed(&self) -> Option<&str> {
+        None
+    }
+    /// The state it last reported, for a reload after a crash.
+    fn last_state(&self) -> Option<Vec<u8>> {
+        None
+    }
+    /// How many frames late its output is.
+    fn latency(&self) -> u32 {
+        0
+    }
 }
 
 /// Plugin libraries, loaded once and kept while Justice runs (plugins expect their library
 /// to outlive every instance, and some do not survive being unloaded).
 #[derive(Default)]
-struct Libraries {
+pub(crate) struct Libraries {
     clap: HashMap<PathBuf, clack_host::prelude::PluginEntry>,
     vst3: HashMap<PathBuf, Arc<vst3::Module>>,
     vst2: HashMap<PathBuf, Arc<vst2::Library>>,
@@ -156,6 +170,22 @@ pub struct PluginHost {
     /// The last state of devices taken out of the project, by device and plugin: undoing
     /// the removal brings the plugin back as it was.
     kept: HashMap<(DeviceKey, String), Vec<u8>>,
+    /// Devices whose helper crashed or hung, with the state it last reported; they stay
+    /// silent until reloaded.
+    crashed: HashMap<DeviceKey, (String, Option<Vec<u8>>)>,
+    isolation: Isolation,
+}
+
+/// Where plugins run.
+enum Isolation {
+    /// In this process (tests, and when asked to).
+    InProcess,
+    /// Each in a helper process: `program plugin-host`.
+    Helper {
+        program: PathBuf,
+        /// Live playback (blocks have a deadline) rather than an offline render.
+        realtime: bool,
+    },
 }
 
 impl PluginHost {
@@ -170,7 +200,45 @@ impl PluginHost {
             errors: Vec::new(),
             failed: HashMap::new(),
             kept: HashMap::new(),
+            crashed: HashMap::new(),
+            isolation: Isolation::InProcess,
         }
+    }
+
+    /// A host running each plugin in its own helper process, `program plugin-host` (which
+    /// must call [`remote::serve`]): a plugin that crashes or hangs takes only its helper
+    /// down. `realtime`: for live playback, where a late block is dropped; offline renders
+    /// wait for every block.
+    #[must_use]
+    pub fn isolated(sample_rate: f64, program: PathBuf, realtime: bool) -> Self {
+        let mut host = Self::new(sample_rate);
+        host.isolation = Isolation::Helper { program, realtime };
+        host
+    }
+
+    /// Whether the device's plugin crashed (and can be reloaded).
+    #[must_use]
+    pub fn is_crashed(&self, key: DeviceKey) -> bool {
+        self.crashed.contains_key(&key)
+    }
+
+    /// Lets a crashed device start again, with the state its plugin last reported; the next
+    /// [`PluginHost::sync`] starts it.
+    pub fn reload(&mut self, key: DeviceKey) {
+        if let Some((plugin_id, state)) = self.crashed.remove(&key) {
+            self.failed.remove(&(key, plugin_id.clone()));
+            if let Some(state) = state {
+                self.kept.insert((key, plugin_id), state);
+            }
+        }
+    }
+
+    /// How many frames late the device's output is (its plugin's latency).
+    #[must_use]
+    pub fn latency(&self, key: DeviceKey) -> u32 {
+        self.loaded
+            .get(&key)
+            .map_or(0, |loaded| loaded.instance.latency())
     }
 
     /// The plugins found by the last scan.
@@ -243,6 +311,11 @@ impl PluginHost {
             })
             .map(|(key, _)| *key)
             .collect();
+        self.crashed.retain(|key, (plugin_id, _)| {
+            wanted
+                .get(key)
+                .is_some_and(|device| device.plugin_id == *plugin_id)
+        });
         let mut changed = !stale.is_empty();
         for key in stale {
             self.retire(key, true);
@@ -322,9 +395,11 @@ impl PluginHost {
             .ok_or_else(|| PluginError::NotInstalled(device.name.clone()))?;
         // The same plugin from another library (its VST3 and its VST2, say) is a second copy
         // of its code in the process; many plugins share hidden state between copies and
-        // crash. One format per plugin at a time.
+        // crash. One format per plugin at a time, unless each runs in its own helper.
+        let shared_process = matches!(self.isolation, Isolation::InProcess);
         if let Some(other) = self.loaded.values().find(|loaded| {
-            loaded.path != info.path
+            shared_process
+                && loaded.path != info.path
                 && loaded.name.eq_ignore_ascii_case(&info.name)
                 && loaded.vendor.eq_ignore_ascii_case(&info.vendor)
         }) {
@@ -336,44 +411,11 @@ impl PluginHost {
             )));
         }
         let rate = self.sample_rate;
-        let instance: Box<dyn Instance> = match info.format {
-            PluginFormat::Clap => {
-                let entry = match self.libraries.clap.get(&info.path) {
-                    Some(entry) => entry.clone(),
-                    None => {
-                        let entry = clap::load_entry(&info.path)?;
-                        self.libraries.clap.insert(info.path.clone(), entry.clone());
-                        entry
-                    }
-                };
-                Box::new(clap::ClapInstance::start(&entry, &info, rate, state)?)
-            }
-            PluginFormat::Vst3 => {
-                let module = match self.libraries.vst3.get(&info.path) {
-                    Some(module) => Arc::clone(module),
-                    None => {
-                        let module = Arc::new(vst3::Module::load(&info.path)?);
-                        self.libraries
-                            .vst3
-                            .insert(info.path.clone(), Arc::clone(&module));
-                        module
-                    }
-                };
-                Box::new(vst3::Vst3Instance::start(&module, &info, rate, state)?)
-            }
-            PluginFormat::Vst2 => {
-                let library = match self.libraries.vst2.get(&info.path) {
-                    Some(library) => Arc::clone(library),
-                    None => {
-                        let library = Arc::new(vst2::Library::load(&info.path)?);
-                        self.libraries
-                            .vst2
-                            .insert(info.path.clone(), Arc::clone(&library));
-                        library
-                    }
-                };
-                Box::new(vst2::Vst2Instance::start(&library, &info, rate, state)?)
-            }
+        let instance: Box<dyn Instance> = match &self.isolation {
+            Isolation::InProcess => start_local(&mut self.libraries, &info, rate, state)?,
+            Isolation::Helper { program, realtime } => Box::new(remote::RemoteInstance::start(
+                program, &info, rate, state, *realtime,
+            )?),
         };
         Ok(Loaded {
             plugin_id: info.id,
@@ -404,11 +446,16 @@ impl PluginHost {
         }
         self.kept.clear();
         self.failed.clear();
+        self.crashed.clear();
     }
 
     /// The device's state, base64, as the plugin saves it now.
     pub fn state(&mut self, key: DeviceKey) -> Option<String> {
-        let bytes = self.loaded.get_mut(&key)?.instance.save_state()?;
+        let bytes = match self.loaded.get_mut(&key) {
+            Some(loaded) => loaded.instance.save_state()?,
+            // A crashed device keeps what its plugin last reported.
+            None => self.crashed.get(&key)?.1.clone()?,
+        };
         Some(BASE64.encode(bytes))
     }
 
@@ -483,6 +530,7 @@ impl PluginHost {
         let mut tick = Tick::default();
         let now = Instant::now();
         let mut restart = Vec::new();
+        let mut lost = Vec::new();
         for (key, loaded) in &mut self.loaded {
             let seen = loaded.instance.tick(now);
             tick.params_changed |= seen.params_changed;
@@ -491,6 +539,28 @@ impl PluginHost {
             if seen.restart {
                 restart.push(*key);
             }
+            if loaded.instance.crashed().is_some() {
+                lost.push(*key);
+            }
+        }
+        for key in lost {
+            let Some(mut loaded) = self.loaded.remove(&key) else {
+                continue;
+            };
+            let reason = loaded.instance.crashed().unwrap_or("crashed").to_owned();
+            let state = loaded.instance.last_state();
+            loaded.instance.retire();
+            self.errors.push(format!(
+                "{} {reason}; its device is silent until you reload it",
+                loaded.name
+            ));
+            self.failed.insert(
+                (key, loaded.plugin_id.clone()),
+                format!("{} {reason}", loaded.name),
+            );
+            self.crashed.insert(key, (loaded.plugin_id, state));
+            tick.slots_changed = true;
+            tick.editor_closed = true;
         }
         for key in restart {
             self.restart(key);
@@ -504,6 +574,54 @@ impl Drop for PluginHost {
     fn drop(&mut self) {
         self.clear();
     }
+}
+
+/// Starts a plugin in this process, loading its library once.
+pub(crate) fn start_local(
+    libraries: &mut Libraries,
+    info: &PluginInfo,
+    rate: f64,
+    state: Option<&[u8]>,
+) -> Result<Box<dyn Instance>, PluginError> {
+    Ok(match info.format {
+        PluginFormat::Clap => {
+            let entry = match libraries.clap.get(&info.path) {
+                Some(entry) => entry.clone(),
+                None => {
+                    let entry = clap::load_entry(&info.path)?;
+                    libraries.clap.insert(info.path.clone(), entry.clone());
+                    entry
+                }
+            };
+            Box::new(clap::ClapInstance::start(&entry, info, rate, state)?)
+        }
+        PluginFormat::Vst3 => {
+            let module = match libraries.vst3.get(&info.path) {
+                Some(module) => Arc::clone(module),
+                None => {
+                    let module = Arc::new(vst3::Module::load(&info.path)?);
+                    libraries
+                        .vst3
+                        .insert(info.path.clone(), Arc::clone(&module));
+                    module
+                }
+            };
+            Box::new(vst3::Vst3Instance::start(&module, info, rate, state)?)
+        }
+        PluginFormat::Vst2 => {
+            let library = match libraries.vst2.get(&info.path) {
+                Some(library) => Arc::clone(library),
+                None => {
+                    let library = Arc::new(vst2::Library::load(&info.path)?);
+                    libraries
+                        .vst2
+                        .insert(info.path.clone(), Arc::clone(&library));
+                    library
+                }
+            };
+            Box::new(vst2::Vst2Instance::start(&library, info, rate, state)?)
+        }
+    })
 }
 
 /// Every plugin device in a project.

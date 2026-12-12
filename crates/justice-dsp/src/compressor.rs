@@ -10,7 +10,7 @@ pub struct Compressor {
     ratio: f32,
     attack: f32,
     release: f32,
-    makeup: f32,
+    makeup: crate::smooth::Smoothed,
     /// Gain reduction, in dB (zero or negative).
     reduction_db: f32,
 }
@@ -28,7 +28,7 @@ impl Compressor {
             ratio: 1.0,
             attack: 0.0,
             release: 0.0,
-            makeup: 1.0,
+            makeup: crate::smooth::Smoothed::new(sample_rate),
             reduction_db: 0.0,
         };
         compressor.set(0.0, 1.0, 10.0, 100.0, 0.0);
@@ -49,7 +49,7 @@ impl Compressor {
         self.ratio = ratio.max(1.0);
         self.attack = coefficient(attack_ms);
         self.release = coefficient(release_ms);
-        self.makeup = db_to_linear(makeup_db);
+        self.makeup.set(db_to_linear(makeup_db));
     }
 
     /// The gain reduction now, in dB (zero or negative).
@@ -84,7 +84,7 @@ impl Compressor {
             self.release
         };
         self.reduction_db = target + coefficient * (self.reduction_db - target);
-        let gain = db_to_linear(self.reduction_db) * self.makeup;
+        let gain = db_to_linear(self.reduction_db) * self.makeup.tick();
         (left * gain, right * gain)
     }
 

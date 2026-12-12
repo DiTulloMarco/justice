@@ -38,6 +38,8 @@ pub(crate) struct PluginView {
     pub installed: bool,
     /// Why it did not start, if it failed.
     pub failure: Option<String>,
+    /// It crashed or hung, and can be reloaded.
+    pub crashed: bool,
     /// It has an editor Justice can open, and whether it is open.
     pub editor: bool,
     pub editor_open: bool,
@@ -57,11 +59,29 @@ pub(crate) struct Hosted {
     stale: bool,
     refreshed: Option<Instant>,
     scanning: bool,
+    /// Late plug-in blocks already logged.
+    late_reported: u64,
 }
 
 impl Hosted {
     pub(crate) fn new(sample_rate: f64) -> Self {
-        let mut host = PluginHost::new(sample_rate);
+        // Each plug-in in a helper process (`justice plugin-host`), so one that crashes or
+        // hangs silences its device instead of taking Justice down. Only the Justice binary
+        // has the helper (not test runners).
+        let is_justice = std::env::current_exe().is_ok_and(|program| {
+            program
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("justice"))
+        });
+        let mut host = if is_justice && std::env::var_os("JUSTICE_PLUGINS_IN_PROCESS").is_none() {
+            PluginHost::isolated(
+                sample_rate,
+                std::path::PathBuf::from("/proc/self/exe"),
+                true,
+            )
+        } else {
+            PluginHost::new(sample_rate)
+        };
         let catalog = justice_plugins::load_cache().unwrap_or_default();
         host.set_catalog(catalog.clone());
         Self {
@@ -71,6 +91,7 @@ impl Hosted {
             stale: true,
             refreshed: None,
             scanning: false,
+            late_reported: 0,
         }
     }
 
@@ -228,6 +249,11 @@ impl Workspace {
             restarted |= self.hosted.host.set_sample_rate(rate);
         }
         let tick = self.hosted.host.tick();
+        let late = justice_plugins::remote::late_blocks();
+        if late > self.hosted.late_reported {
+            eprintln!("justice: {late} plug-in blocks late so far");
+            self.hosted.late_reported = late;
+        }
         if restarted || tick.slots_changed {
             self.transport.set_plugins(self.hosted.host.slots());
             let position = self.transport.position(self.ticks_per_second());
@@ -237,6 +263,9 @@ impl Workspace {
         let errors = self.hosted.host.take_errors();
         if !errors.is_empty() {
             self.notify_user(errors.join("; "), cx);
+        }
+        if tick.dirty {
+            self.autosave.plugins_changed = true;
         }
         if tick.dirty && !self.history.is_dirty() {
             self.history.mark_unsaved();
@@ -284,6 +313,7 @@ impl Workspace {
                         running: host.is_running(key),
                         installed: host.info(&device.plugin_id).is_some(),
                         failure: host.failure(key, &device.plugin_id).map(str::to_owned),
+                        crashed: host.is_crashed(key),
                         editor,
                         editor_open: host.is_editor_open(key),
                         params,
@@ -297,6 +327,21 @@ impl Workspace {
         }
         self.hosted.views = Arc::new(views);
         true
+    }
+
+    /// Starts a crashed plugin again, with the state it last reported.
+    pub(crate) fn reload_plugin(&mut self, key: DeviceKey, cx: &mut Context<'_, Self>) {
+        self.hosted.host.reload(key);
+        if self.sync_plugins() {
+            let position = self.transport.position(self.ticks_per_second());
+            self.transport.project_changed(&self.project, position);
+        }
+        let errors = self.hosted.host.take_errors();
+        if !errors.is_empty() {
+            self.notify_user(errors.join("; "), cx);
+        }
+        self.refresh_plugin_views();
+        cx.notify();
     }
 
     /// Opens a plugin's editor, or closes it when open.
@@ -485,6 +530,19 @@ pub(crate) fn plugin_body(
                 None => format!("{} did not start; this device is silent.", device.name),
             }
         };
+        if view.is_some_and(|view| view.crashed) {
+            return body.child(note(text)).child(
+                button(
+                    t,
+                    ("plugin-reload", crate::dock::device_number(key)),
+                    "Reload",
+                )
+                .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.reload_plugin(key, cx);
+                })),
+            );
+        }
         return body.child(note(text)).child(
             button(
                 t,

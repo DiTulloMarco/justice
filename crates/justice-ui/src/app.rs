@@ -1063,6 +1063,11 @@ pub struct Workspace {
     revisions: Revisions,
     pub(crate) store: Option<Arc<ProjectStore>>,
     pub(crate) history: History,
+    /// Justice's own settings (auto-backup).
+    pub(crate) app_settings: crate::recovery::AppSettings,
+    pub(crate) autosave: crate::recovery::Autosave,
+    /// A backup offered after Justice closed unexpectedly.
+    pub(crate) recovery: Option<crate::recovery::Offer>,
     pub(crate) timeline: Timeline,
     /// Vertical scroll of the track lanes, in pixels.
     pub(crate) track_scroll: f32,
@@ -1256,6 +1261,9 @@ impl Workspace {
             revisions: Revisions::default(),
             store: store.map(Arc::new),
             history: History::default(),
+            app_settings: crate::recovery::AppSettings::load(),
+            autosave: crate::recovery::Autosave::default(),
+            recovery: None,
             timeline: Timeline::new(32.0, TICKS_PER_QUARTER),
             track_scroll: 0.0,
             transport: Transport::new(audio),
@@ -1330,6 +1338,16 @@ impl Workspace {
         workspace.refresh_waveforms();
         workspace.start_midi(cx);
         workspace.start_plugins(cx);
+        // A session marker, and a backup to offer if an earlier session crashed.
+        let root = workspace
+            .store
+            .as_ref()
+            .map(|store| store.root().to_path_buf());
+        let crashed = crate::recovery::begin_session(root.as_deref());
+        workspace.recovery = crate::recovery::find_offer(&crashed);
+        cx.on_app_quit(|_, _| async { crate::recovery::end_session() })
+            .detach();
+        workspace.start_autosave(cx);
         workspace.refresh_places();
         if let Some(error) = audio_error {
             workspace.notify_device(error, cx);
@@ -2605,7 +2623,8 @@ impl Render for Workspace {
                     )
                     .children(self.bottom_dock(t, cx))
                     .children(self.floating_panels(t, cx))
-                    .children(self.toast_view(t)),
+                    .children(self.toast_view(t))
+                    .children(self.recovery_view(t, cx)),
             )
             .children(self.command_center(t, cx))
             .children(self.audio_sheet_view(t, cx))
@@ -2614,7 +2633,9 @@ impl Render for Workspace {
 }
 
 /// Opens the Justice window for a project, optionally backed by a project folder for saving.
-pub fn run(project: Project, store: Option<ProjectStore>) {
+/// Opens Justice's window on `project`. `recovered`: the project comes from a backup, so it
+/// starts with unsaved changes.
+pub fn run(project: Project, store: Option<ProjectStore>, recovered: bool) {
     Application::new()
         .with_assets(crate::icons::Assets)
         .run(move |cx: &mut App| {
@@ -2636,7 +2657,19 @@ pub fn run(project: Project, store: Option<ProjectStore>) {
                         app_id: Some("justice".to_owned()),
                         ..Default::default()
                     },
-                    |_, cx| cx.new(|cx| Workspace::new(project, store, cx)),
+                    |_, cx| {
+                        cx.new(|cx| {
+                            let mut workspace = Workspace::new(project, store, cx);
+                            if recovered {
+                                workspace.history.mark_unsaved();
+                                workspace.notify_user(
+                                    "Opened the automatic backup: save to keep it.",
+                                    cx,
+                                );
+                            }
+                            workspace
+                        })
+                    },
                 )
                 .expect("failed to open the Justice window");
 
