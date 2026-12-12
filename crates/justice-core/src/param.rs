@@ -194,6 +194,9 @@ fn effect_field(kind: &mut EffectKind, param: EffectParam) -> Option<&mut f32> {
     })
 }
 
+/// The smallest part of a sample between the sampler's start and end, as a fraction.
+const MIN_SPAN: f32 = 0.005;
+
 /// A parameter of the sampler.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -208,6 +211,10 @@ pub enum SamplerParam {
     Attack,
     /// Fade-out after the note, in milliseconds.
     Release,
+    /// Where notes start in the sample, as a fraction of its length.
+    Start,
+    /// Where notes stop in the sample, as a fraction of its length.
+    End,
 }
 
 /// A parameter of a drum machine pad.
@@ -444,6 +451,8 @@ impl Param {
                 SamplerParam::Gain => Spec::linear(-60.0, 12.0, 0.0),
                 SamplerParam::Attack => time(0.0),
                 SamplerParam::Release => time(80.0),
+                SamplerParam::Start => Spec::linear(0.0, 1.0, 0.0),
+                SamplerParam::End => Spec::linear(0.0, 1.0, 1.0),
             },
             Self::Piano(_, param) => match param {
                 PianoParam::Tone => Spec::linear(-1.0, 1.0, 0.0).bipolar(),
@@ -494,6 +503,8 @@ impl Param {
                 SamplerParam::Gain => "Set Sampler Gain",
                 SamplerParam::Attack => "Set Sampler Attack",
                 SamplerParam::Release => "Set Sampler Release",
+                SamplerParam::Start => "Set Sample Start",
+                SamplerParam::End => "Set Sample End",
             },
             Self::Piano(_, param) => match param {
                 PianoParam::Tone => "Set Piano Tone",
@@ -544,6 +555,8 @@ impl Param {
                     SamplerParam::Gain => f64::from(s.gain_db),
                     SamplerParam::Attack => f64::from(s.attack_ms),
                     SamplerParam::Release => f64::from(s.release_ms),
+                    SamplerParam::Start => f64::from(s.start),
+                    SamplerParam::End => f64::from(s.end),
                 }
             }
             Self::Piano(track, param) => {
@@ -628,6 +641,9 @@ impl Param {
                     SamplerParam::Gain => s.gain_db = v,
                     SamplerParam::Attack => s.attack_ms = v,
                     SamplerParam::Release => s.release_ms = v,
+                    // Start stays before end, with a sliver of sample between them.
+                    SamplerParam::Start => s.start = v.clamp(0.0, (s.end - MIN_SPAN).max(0.0)),
+                    SamplerParam::End => s.end = v.clamp((s.start + MIN_SPAN).min(1.0), 1.0),
                 }
             }
             Self::Piano(track, param) => {

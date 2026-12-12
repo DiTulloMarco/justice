@@ -13,7 +13,8 @@ use crate::{
     places::{BrowserSettings, Entry, GroupBy, Place},
     region::{Props, WorkspaceHandle},
     samples::SampleFile,
-    theme::{self, Theme},
+    theme::{self, Hue, Theme},
+    widgets::mix_over,
 };
 use gpui::{
     AnyElement, App, ClickEvent, Div, ExternalPaths, FontWeight, MouseButton, SharedString,
@@ -42,6 +43,16 @@ impl BrowserFilter {
             Self::Instruments => "Instruments",
             Self::Effects => "Effects",
             Self::Samples => "Samples",
+        }
+    }
+
+    /// The colour of the chip when chosen.
+    fn hue(self) -> Hue {
+        match self {
+            Self::All => Hue::BuiltIn,
+            Self::Instruments => Hue::Instrument,
+            Self::Effects => Hue::Effect,
+            Self::Samples => Hue::Sample,
         }
     }
 
@@ -249,6 +260,20 @@ impl Section {
             Self::Effects => "effects",
         }
     }
+
+    fn hue(self) -> Hue {
+        match self {
+            Self::Instruments => Hue::Instrument,
+            Self::Effects => Hue::Effect,
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Self::Instruments => Icon::Piano,
+            Self::Effects => Icon::Sparkles,
+        }
+    }
 }
 
 /// What a plug-in row does when clicked or dragged.
@@ -262,6 +287,8 @@ enum Action {
 struct Row {
     name: SharedString,
     detail: SharedString,
+    /// The colour of its format's tag.
+    hue: Hue,
     group: String,
     action: Action,
 }
@@ -285,6 +312,10 @@ pub(crate) struct BrowserProps {
     pub listings: Arc<HashMap<PathBuf, Arc<Vec<Entry>>>>,
     /// The sample playing as a preview.
     pub previewing: Option<PathBuf>,
+    /// The sample selected: a click on it again plays it again from the start.
+    pub selected_sample: Option<PathBuf>,
+    /// Small waveforms of the samples, as they are made.
+    pub thumbnails: Arc<HashMap<PathBuf, Arc<Vec<f32>>>>,
     /// Where the search field is painted, while it is edited.
     pub field_bounds: BoundsCell,
 }
@@ -307,6 +338,7 @@ impl BrowserProps {
             .map(|plugin| Row {
                 name: plugin.name.into(),
                 detail: "built-in".into(),
+                hue: Hue::BuiltIn,
                 group: match by {
                     GroupBy::Type => plugin.group.to_owned(),
                     GroupBy::Maker => BUILT_IN_MAKER.to_owned(),
@@ -326,6 +358,11 @@ impl BrowserProps {
             .map(|info| Row {
                 name: info.name.clone().into(),
                 detail: info.format.label().into(),
+                hue: match info.format.label() {
+                    "CLAP" => Hue::Clap,
+                    "VST3" => Hue::Vst3,
+                    _ => Hue::Vst2,
+                },
                 group: match by {
                     GroupBy::Type => hosted_type(info).to_owned(),
                     GroupBy::Maker if info.vendor.trim().is_empty() => "Unknown maker".to_owned(),
@@ -358,18 +395,30 @@ impl BrowserProps {
             }
         }
         groups.sort_by_key(|(name, _)| group_rank(name, by, section));
-        let mut out = vec![category(t, section.title()).into_any_element()];
+        let hue = section.hue();
+        let total: usize = groups.iter().map(|(_, members)| members.len()).sum();
+        let mut out =
+            vec![category(t, section.icon(), hue, section.title(), Some(total)).into_any_element()];
         for (name, mut members) in groups {
             members.sort_by_key(|row| row.name.to_lowercase());
             let count = members.len();
             let key = format!("{}:{}:{name}", section.key(), group_by_key(by));
             let open = searching || self.settings.group_open(&key, count);
-            out.push(group_header(t, ws, &key, &name, count, open, searching).into_any_element());
+            out.push(
+                group_header(t, ws, &key, &name, count, open, searching, hue).into_any_element(),
+            );
             if open {
-                out.extend(
-                    members
-                        .into_iter()
-                        .map(|row| self.plugin_row(t, ws, row).into_any_element()),
+                // The group's members hang from a guide line in the section's colour.
+                out.push(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .ml(px(13.0))
+                        .mb(px(2.0))
+                        .border_l_1()
+                        .border_color(mix_over(t.panel, t.hue(hue), 0.45))
+                        .children(members.into_iter().map(|row| self.plugin_row(t, ws, row)))
+                        .into_any_element(),
                 );
             }
         }
@@ -394,7 +443,10 @@ impl BrowserProps {
     fn plugin_row(&self, t: &Theme, ws: &WorkspaceHandle, row: Row) -> Stateful<Div> {
         let theme = t.clone();
         let id = SharedString::from(format!("plugin:{}:{}:{}", row.group, row.name, row.detail));
-        let base = item(t, row.name, row.detail).pl(px(18.0)).id(id.clone());
+        let base = item(t, row.name)
+            .pl(px(8.0))
+            .child(format_tag(t, row.detail, row.hue))
+            .id(id.clone());
         match row.action {
             Action::Builtin(kind) => {
                 let effect = kind.effect().is_some();
@@ -449,7 +501,10 @@ impl BrowserProps {
             if found.is_empty() {
                 return out;
             }
-            out.push(category(t, "Samples").into_any_element());
+            out.push(
+                category(t, Icon::Wave, Hue::Sample, "Samples", Some(found.len()))
+                    .into_any_element(),
+            );
             out.extend(found.into_iter().map(|sample| {
                 let folder = sample
                     .path
@@ -460,7 +515,7 @@ impl BrowserProps {
             }));
             return out;
         }
-        out.push(category(t, "Samples").into_any_element());
+        out.push(category(t, Icon::Wave, Hue::Sample, "Samples", None).into_any_element());
         for place in self.places.iter() {
             let open = self.settings.open_folders.contains(&place.path);
             out.push(
@@ -475,9 +530,10 @@ impl BrowserProps {
         out.push(
             note(
                 t,
-                "Click a sample to hear it. Drag it onto the timeline for an audio clip, onto \
-                 the track list for a sampler, or onto a drum pad. Files and folders can be dropped here from \
-                 your file manager too.",
+                "Click a sample to hear it, again to hear it from the start; double-click adds \
+                 it as a track at the playhead. Drag it onto the timeline for an audio clip, \
+                 onto the track list for a sampler, or onto a drum pad. Files and folders can \
+                 be dropped here from your file manager too.",
             )
             .into_any_element(),
         );
@@ -524,8 +580,9 @@ impl BrowserProps {
 }
 
 impl BrowserProps {
-    /// A sample in the tree (or in search results, with its folder as the detail): a click
-    /// previews it, a drag takes it to a track. The one previewing is lit.
+    /// A sample in the tree (or in search results, with its folder under its name): a click
+    /// selects it and plays it, a double-click adds it as a track, a drag takes it to a track.
+    /// Its name keeps the extension, faded; a small waveform shows its shape.
     fn sample_row(
         &self,
         t: &Theme,
@@ -536,21 +593,131 @@ impl BrowserProps {
     ) -> Stateful<Div> {
         let theme = t.clone();
         let playing = self.previewing.as_deref() == Some(sample.path.as_path());
+        let selected = self.selected_sample.as_deref() == Some(sample.path.as_path());
         let clicked = sample.clone();
-        item(t, sample.name.clone(), detail)
-            // Under its folder's name: past the folder's indent and chevron.
-            .pl(px(4.0 + INDENT * depth as f32 + 15.0))
-            .when(playing, |row| row.text_color(t.accent))
+        let hover = t.control;
+        let wave_color = if playing {
+            t.accent
+        } else {
+            mix_over(t.panel, t.hue(Hue::Sample), 0.85)
+        };
+        let extension = sample
+            .path
+            .extension()
+            .map(|e| format!(".{}", e.to_string_lossy()))
+            .unwrap_or_default();
+        let searched = depth == 0 && !detail.is_empty() && detail != sample.kind;
+        let name = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.0))
+            .child(
+                div()
+                    .flex()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(
+                        div()
+                            .text_color(if playing { t.accent } else { t.text })
+                            .child(sample.name.clone()),
+                    )
+                    .child(div().text_color(t.text_disabled).child(extension)),
+            )
+            .when(searched, |name| {
+                name.child(
+                    div()
+                        .text_size(px(10.0))
+                        .text_color(t.text_muted)
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(detail.clone()),
+                )
+            });
+        let thumbnail = self.thumbnails.get(&sample.path).cloned();
+        div()
             .id(SharedString::from(format!(
                 "sample:{}",
                 sample.path.display()
             )))
+            .group("browser-item")
+            .flex()
+            .items_center()
+            .gap(px(7.0))
+            .h(px(if searched { 36.0 } else { 30.0 }))
+            .mx(px(4.0))
+            // Under its folder's name: past the folder's indent and chevron.
+            .pl(px(4.0 + INDENT * depth as f32 + 15.0))
+            .pr(px(6.0))
+            .rounded(theme::RADIUS_SMALL)
+            .cursor_pointer()
+            .text_size(px(12.0))
+            .when(selected, |row| {
+                row.bg(mix_over(t.panel, t.accent, 0.16))
+                    .border_l_2()
+                    .border_color(t.accent)
+            })
+            .when(!selected, |row| row.hover(move |style| style.bg(hover)))
+            .child(crate::icons::icon(
+                Icon::Wave,
+                12.0,
+                if playing {
+                    t.accent
+                } else {
+                    t.hue_ink(Hue::Sample)
+                },
+            ))
+            .child(name)
+            .child(
+                div().flex_none().w(px(56.0)).h(px(18.0)).child(
+                    canvas(
+                        |_, _, _| {},
+                        move |bounds, (), window, _| {
+                            if let Some(columns) = &thumbnail {
+                                paint_thumbnail(window, bounds, columns, wave_color);
+                            }
+                        },
+                    )
+                    .size_full(),
+                ),
+            )
             .on_drag(Dragged::Sample(sample.clone()), move |dragged, _, _, cx| {
                 crate::drag::ghost(dragged, &theme, cx)
             })
-            .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
-                this.preview_sample(&clicked, cx);
+            .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
+                this.click_sample(&clicked, event.click_count(), cx);
             }))
+    }
+}
+
+/// A sample's thumbnail: one rounded bar per column, as tall as its loudest moment.
+fn paint_thumbnail(
+    window: &mut Window,
+    bounds: gpui::Bounds<gpui::Pixels>,
+    columns: &[f32],
+    color: gpui::Rgba,
+) {
+    if columns.is_empty() {
+        return;
+    }
+    let width = f32::from(bounds.size.width);
+    let height = f32::from(bounds.size.height);
+    let step = width / columns.len() as f32;
+    let middle = f32::from(bounds.origin.y) + height / 2.0;
+    for (index, level) in columns.iter().enumerate() {
+        let bar = (level * height).max(1.0);
+        window.paint_quad(gpui::fill(
+            gpui::Bounds::new(
+                gpui::point(
+                    bounds.origin.x + px(index as f32 * step),
+                    px(middle - bar / 2.0),
+                ),
+                gpui::size(px((step - 0.5).max(0.6)), px(bar)),
+            ),
+            color,
+        ));
     }
 }
 
@@ -591,14 +758,23 @@ impl Props for BrowserProps {
                     .into_any_element(),
                 );
             }
+            let hover = t.control;
             rows.push(
                 div()
                     .id("clap-rescan")
-                    .mx(px(10.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .h(px(24.0))
+                    .mx(px(4.0))
                     .mt(px(4.0))
+                    .px(px(6.0))
+                    .rounded(theme::RADIUS_SMALL)
                     .text_size(px(11.0))
                     .text_color(t.accent)
                     .cursor_pointer()
+                    .hover(move |style| style.bg(hover))
+                    .child(crate::icons::icon(Icon::Search, 12.0, t.accent))
                     .child("Scan for plug-ins again")
                     .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
                         this.rescan_plugins(cx);
@@ -644,9 +820,9 @@ impl Props for BrowserProps {
                 self.searching,
                 &self.field_bounds,
             ))
-            .child(div().flex().gap(px(2.0)).px(px(8.0)).pb(px(6.0)).children(
+            .child(div().flex().gap(px(2.0)).px(px(8.0)).pb(px(8.0)).children(
                 BrowserFilter::ALL.into_iter().map(|filter| {
-                    filter_chip(t, filter.label(), filter == self.filter)
+                    chip(t, filter.label(), filter == self.filter, filter.hue())
                         .id(filter.label())
                         .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
                             this.browser_filter = filter;
@@ -661,28 +837,40 @@ impl Props for BrowserProps {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(4.0))
+                        .gap(px(8.0))
                         .px(px(10.0))
-                        .pb(px(6.0))
-                        .text_size(px(10.0))
+                        .pb(px(8.0))
+                        .text_size(px(10.5))
                         .text_color(t.text_muted)
-                        .child("Group plug-ins by")
-                        .children([GroupBy::Type, GroupBy::Maker].into_iter().map(|choice| {
-                            mini_chip(
-                                t,
-                                match choice {
-                                    GroupBy::Type => "Type",
-                                    GroupBy::Maker => "Maker",
-                                },
-                                choice == by,
-                            )
-                            .id(group_by_key(choice))
-                            .on_click(ws.listener(
-                                move |this, _: &ClickEvent, _, cx| {
-                                    this.set_group_by(choice, cx);
-                                },
-                            ))
-                        })),
+                        .child("Group by")
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(2.0))
+                                .p(px(2.0))
+                                .rounded(theme::RADIUS)
+                                .bg(t.canvas)
+                                .border_1()
+                                .border_color(t.border)
+                                .children([GroupBy::Type, GroupBy::Maker].into_iter().map(
+                                    |choice| {
+                                        segment(
+                                            t,
+                                            match choice {
+                                                GroupBy::Type => "Type",
+                                                GroupBy::Maker => "Maker",
+                                            },
+                                            choice == by,
+                                        )
+                                        .id(group_by_key(choice))
+                                        .on_click(
+                                            ws.listener(move |this, _: &ClickEvent, _, cx| {
+                                                this.set_group_by(choice, cx);
+                                            }),
+                                        )
+                                    },
+                                )),
+                        ),
                 )
             })
             .child(div().h(px(1.0)).flex_none().bg(t.border))
@@ -691,7 +879,8 @@ impl Props for BrowserProps {
     }
 }
 
-/// A plug-in group's header: a chevron, the group, how many it holds.
+/// A plug-in group's header: a chevron, the group, and how many it holds in a pill.
+#[allow(clippy::too_many_arguments)]
 fn group_header(
     t: &Theme,
     ws: &WorkspaceHandle,
@@ -700,6 +889,7 @@ fn group_header(
     count: usize,
     open: bool,
     searching: bool,
+    hue: Hue,
 ) -> Stateful<Div> {
     let hover = t.control;
     let toggle = key.to_owned();
@@ -707,14 +897,14 @@ fn group_header(
         .id(SharedString::from(format!("group:{key}")))
         .flex()
         .items_center()
-        .gap(px(4.0))
-        .h(px(22.0))
+        .gap(px(6.0))
+        .h(px(26.0))
         .mx(px(4.0))
-        .px(px(4.0))
+        .px(px(5.0))
         .rounded(theme::RADIUS_SMALL)
-        .text_size(px(11.0))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(t.text)
+        .text_size(px(12.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(if open { t.text } else { t.text_muted })
         .when(!searching, |row| {
             row.cursor_pointer()
                 .hover(move |style| style.bg(hover))
@@ -728,8 +918,12 @@ fn group_header(
             } else {
                 Icon::ChevronRight
             },
-            11.0,
-            t.text_muted,
+            10.0,
+            if open {
+                t.hue_ink(hue)
+            } else {
+                t.text_disabled
+            },
         ))
         .child(
             div()
@@ -738,14 +932,39 @@ fn group_header(
                 .truncate()
                 .child(name.to_owned()),
         )
-        .child(
-            div()
-                .flex_none()
-                .text_size(px(10.0))
-                .font_weight(FontWeight::NORMAL)
-                .text_color(t.text_muted)
-                .child(count.to_string()),
-        )
+        .child(pill(
+            t,
+            count.to_string(),
+            if open { Some(hue) } else { None },
+        ))
+}
+
+/// A small rounded count or tag: tinted with `hue`, or quiet without one.
+fn pill(t: &Theme, text: impl Into<SharedString>, hue: Option<Hue>) -> Div {
+    let (bg, ink) = match hue {
+        Some(hue) => (mix_over(t.panel, t.hue(hue), 0.22), t.hue_ink(hue)),
+        None => (t.elevated, t.text_muted),
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(px(16.0))
+        .px(px(6.0))
+        .rounded(px(8.0))
+        .bg(bg)
+        .text_size(px(10.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(ink)
+        .child(text.into())
+}
+
+/// A plug-in's format, as a tag in that format's colour.
+fn format_tag(t: &Theme, text: SharedString, hue: Hue) -> Div {
+    pill(t, text, Some(hue))
+        .ml(px(6.0))
+        .rounded(px(4.0))
+        .px(px(5.0))
 }
 
 /// A folder in the samples tree; a linked folder at the top also offers to unlink it.
@@ -767,8 +986,8 @@ fn folder_row(
         .group("browser-item")
         .flex()
         .items_center()
-        .gap(px(4.0))
-        .h(px(22.0))
+        .gap(px(6.0))
+        .h(px(26.0))
         .mx(px(4.0))
         .pl(px(4.0 + INDENT * depth as f32))
         .pr(px(4.0))
@@ -776,7 +995,7 @@ fn folder_row(
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
         .text_size(px(12.0))
-        .text_color(t.text)
+        .text_color(if open { t.text } else { t.text_muted })
         .when(depth == 0, |row| row.font_weight(FontWeight::SEMIBOLD))
         .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
             this.toggle_folder(&toggle, cx);
@@ -787,8 +1006,13 @@ fn folder_row(
             } else {
                 Icon::ChevronRight
             },
-            11.0,
-            t.text_muted,
+            10.0,
+            t.text_disabled,
+        ))
+        .child(crate::icons::icon(
+            if open { Icon::FolderOpen } else { Icon::Folder },
+            14.0,
+            t.hue_ink(Hue::Folder),
         ))
         .child(
             div()
@@ -898,17 +1122,22 @@ fn search_field(
         .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.edit_search(cx)))
 }
 
-fn chip(t: &Theme, label: &'static str, active: bool) -> Div {
+/// A filter chip, lit in its kind's colour when chosen.
+fn chip(t: &Theme, label: &'static str, active: bool, hue: Hue) -> Div {
     let hover = t.control;
     div()
         .px(px(8.0))
-        .h(px(20.0))
+        .h(px(22.0))
         .flex()
         .items_center()
-        .rounded(px(10.0))
+        .rounded(px(11.0))
         .text_size(px(11.0))
         .cursor_pointer()
-        .when(active, |chip| chip.bg(t.accent).text_color(t.on_accent))
+        .when(active, |chip| {
+            chip.bg(mix_over(t.panel, t.hue(hue), 0.3))
+                .text_color(t.hue_ink(hue))
+                .font_weight(FontWeight::MEDIUM)
+        })
         .when(!active, |chip| {
             chip.text_color(t.text_muted)
                 .hover(move |style| style.bg(hover))
@@ -916,17 +1145,24 @@ fn chip(t: &Theme, label: &'static str, active: bool) -> Div {
         .child(label)
 }
 
-/// A smaller chip, for the grouping choice.
-fn mini_chip(t: &Theme, label: &'static str, active: bool) -> Div {
-    chip(t, label, active)
-        .h(px(17.0))
-        .px(px(6.0))
-        .text_size(px(10.0))
-}
-
-/// Filter chips: four must fit the browser's width on one line.
-fn filter_chip(t: &Theme, label: &'static str, active: bool) -> Div {
-    chip(t, label, active).px(px(6.0)).text_size(px(10.5))
+/// One side of the grouping switch.
+fn segment(t: &Theme, label: &'static str, active: bool) -> Div {
+    let hover = t.control;
+    div()
+        .flex()
+        .items_center()
+        .h(px(18.0))
+        .px(px(8.0))
+        .rounded(px(4.0))
+        .text_size(px(10.5))
+        .cursor_pointer()
+        .when(active, |segment| segment.bg(t.control).text_color(t.text))
+        .when(!active, |segment| {
+            segment
+                .text_color(t.text_muted)
+                .hover(move |style| style.bg(hover))
+        })
+        .child(label)
 }
 
 /// The "+" at an item's right: adds a track playing it. Shown on hover of the row.
@@ -960,17 +1196,29 @@ fn add_button(
         }))
 }
 
-fn category(t: &Theme, label: &'static str) -> Div {
+/// A section's title: its icon in the section's colour, the name, how many it holds, and a
+/// rule to the edge.
+fn category(t: &Theme, icon: Icon, hue: Hue, label: &'static str, count: Option<usize>) -> Div {
     div()
         .flex()
         .items_center()
-        .h(px(24.0))
-        .mt(px(6.0))
+        .gap(px(7.0))
+        .h(px(30.0))
+        .mt(px(8.0))
         .px(theme::PADDING)
-        .text_size(px(10.0))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(t.text_muted)
+        .text_size(px(11.0))
+        .font_weight(FontWeight::BOLD)
+        .text_color(t.text)
+        .child(crate::icons::icon(icon, 13.0, t.hue_ink(hue)))
         .child(label)
+        .children(count.map(|count| {
+            div()
+                .text_size(px(10.0))
+                .font_weight(FontWeight::NORMAL)
+                .text_color(t.text_disabled)
+                .child(count.to_string())
+        }))
+        .child(div().flex_1().h(px(1.0)).ml(px(4.0)).bg(t.border))
 }
 
 fn note(t: &Theme, text: impl Into<SharedString>) -> Div {
@@ -982,13 +1230,13 @@ fn note(t: &Theme, text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-fn item(t: &Theme, label: impl Into<SharedString>, badge: impl Into<SharedString>) -> Div {
+fn item(t: &Theme, label: impl Into<SharedString>) -> Div {
     let hover = t.control;
     div()
         .group("browser-item")
         .flex()
         .items_center()
-        .h(px(24.0))
+        .h(px(26.0))
         .mx(px(4.0))
         .px(px(6.0))
         .rounded(theme::RADIUS_SMALL)
@@ -1003,13 +1251,5 @@ fn item(t: &Theme, label: impl Into<SharedString>, badge: impl Into<SharedString
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .child(label.into()),
-        )
-        .child(
-            div()
-                .flex_none()
-                .ml(px(6.0))
-                .text_size(px(10.0))
-                .text_color(t.text_muted)
-                .child(badge.into()),
         )
 }

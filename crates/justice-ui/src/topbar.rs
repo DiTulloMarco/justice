@@ -10,12 +10,13 @@ use crate::{
     palette::Command,
     panels::PanelId,
     region::{self, Props, Region, WorkspaceHandle},
+    text_input::TextTarget,
     theme::{self, Theme},
     widgets,
 };
 use gpui::{
-    AnyElement, App, Context, CursorStyle, Div, Entity, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ScrollWheelEvent, SharedString, Stateful, StyleRefinement, Window, div,
+    AnyElement, App, ClickEvent, Context, CursorStyle, Div, Entity, MouseButton, MouseDownEvent,
+    MouseMoveEvent, ScrollWheelEvent, SharedString, Stateful, StyleRefinement, Window, canvas, div,
     prelude::*, px,
 };
 use justice_core::{Coalesce, Edit, Tempo, TimeSignature};
@@ -46,6 +47,12 @@ pub(crate) struct TopBarProps {
     pub denominator: u8,
     /// The value field being dragged, drawn active.
     pub active_field: Option<Field>,
+    /// The settings menu is open: its button is lit.
+    pub app_menu_open: bool,
+    /// The value field being typed in, with its text so far.
+    pub typing: Option<(Field, SharedString, bool)>,
+    /// Where the typed field is painted, so a click outside it ends the edit.
+    pub field_bounds: crate::arrangement::BoundsCell,
     /// Whether each panel in [`PanelId::ALL`] is visible.
     pub visible: [bool; 5],
     /// CPU load in whole percent.
@@ -65,7 +72,7 @@ impl Props for TopBarProps {
             .bg(t.panel)
             .border_b_1()
             .border_color(t.border)
-            .child(self.left_section(t))
+            .child(self.left_section(t, ws))
             .child(self.transport_section(t, ws))
             .child(self.panel_section(t, ws))
             .into_any_element()
@@ -77,11 +84,41 @@ impl TopBarProps {
     /// unsaved state are in the window title; the command palette is Ctrl+P.
     ///
     /// While the computer keyboard plays notes, a chip says so, with its range and velocity.
-    fn left_section(&self, t: &Theme) -> Div {
+    fn left_section(&self, t: &Theme, ws: &WorkspaceHandle) -> Div {
+        let hover = t.control;
+        let open = self.app_menu_open;
         div()
             .flex()
             .items_center()
+            .gap(px(10.0))
             .w(px(SIDE_WIDTH))
+            .child(
+                // Settings and the shortcuts table, in a menu.
+                div()
+                    .id("app-menu")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(30.0))
+                    .rounded(theme::RADIUS)
+                    .border_1()
+                    .border_color(if open { t.accent } else { t.border })
+                    .bg(if open {
+                        widgets::menu_open(t)
+                    } else {
+                        t.canvas
+                    })
+                    .cursor_pointer()
+                    .when(!open, |button| button.hover(move |style| style.bg(hover)))
+                    .child(icons::icon(
+                        Icon::Gear,
+                        15.0,
+                        if open { t.accent } else { t.text_muted },
+                    ))
+                    .on_click(ws.listener(|this, event: &ClickEvent, window, cx| {
+                        this.toggle_menu(crate::menu::MenuKind::App, event, window, cx);
+                    })),
+            )
             .children(self.keyboard.clone().map(|label| {
                 div()
                     .flex()
@@ -94,6 +131,7 @@ impl TopBarProps {
                     .border_1()
                     .border_color(t.accent)
                     .text_size(px(10.0))
+                    .child(icons::icon(Icon::Keyboard, 13.0, t.accent))
                     .child(
                         div()
                             .font_weight(gpui::FontWeight::BOLD)
@@ -276,7 +314,13 @@ impl TopBarProps {
         text: SharedString,
         ws: &WorkspaceHandle,
     ) -> Stateful<Div> {
-        let active = self.active_field == Some(field);
+        let typing = self
+            .typing
+            .as_ref()
+            .filter(|(typed, _, _)| *typed == field)
+            .map(|(_, text, selected)| (text.clone(), *selected));
+        let active = self.active_field == Some(field) || typing.is_some();
+        let cell = self.field_bounds.0.clone();
         let id = match field {
             Field::Tempo => "tempo",
             Field::Numerator => "numerator",
@@ -299,9 +343,23 @@ impl TopBarProps {
             .text_size(px(16.0))
             .font_family(theme::mono_font())
             .text_color(t.text)
+            .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
+                // Double-click: type the value instead of dragging it.
+                if event.click_count() >= 2 {
+                    this.edit_field(field, cx);
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 ws.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    if this
+                        .text_edit
+                        .as_ref()
+                        .is_some_and(|edit| edit.target == TextTarget::Field(field))
+                    {
+                        cx.stop_propagation();
+                        return;
+                    }
                     this.drag = Some(Drag::Value {
                         field,
                         start_y: event.position.y,
@@ -333,7 +391,17 @@ impl TopBarProps {
                     cx.stop_propagation();
                 }),
             )
-            .child(text)
+            .map(|cell_div| match typing {
+                Some((typed, selected)) => cell_div
+                    .cursor(CursorStyle::IBeam)
+                    .child(widgets::edited_text(t, typed, selected, 16.0))
+                    .child(
+                        canvas(move |b, _, _| cell.set(Some(b)), |_, (), _, _| {})
+                            .absolute()
+                            .inset_0(),
+                    ),
+                None => cell_div.child(text),
+            })
     }
 }
 
@@ -449,6 +517,39 @@ impl Workspace {
                 .position(|d| *d == signature.denominator())
                 .unwrap_or(2) as f64,
         }
+    }
+
+    /// Applies a value typed into a field; one that does not fit says why.
+    pub(crate) fn type_field(&mut self, field: Field, text: &str, cx: &mut Context<'_, Self>) {
+        let text = text.replace(',', ".");
+        let Ok(value) = text.parse::<f64>() else {
+            if !text.is_empty() {
+                self.notify_user(format!("“{text}” is not a number"), cx);
+            }
+            return;
+        };
+        let value = match field {
+            Field::Tempo if !(Tempo::MIN..=Tempo::MAX).contains(&value) => {
+                self.notify_user(
+                    format!("Tempo goes from {} to {} BPM", Tempo::MIN, Tempo::MAX),
+                    cx,
+                );
+                return;
+            }
+            Field::Numerator if !(1.0..=32.0).contains(&value) || value.fract() != 0.0 => {
+                self.notify_user("Beats per bar go from 1 to 32", cx);
+                return;
+            }
+            Field::Denominator => {
+                let Some(index) = DENOMINATORS.iter().position(|d| f64::from(*d) == value) else {
+                    self.notify_user("The beat note is 1, 2, 4, 8, 16 or 32", cx);
+                    return;
+                };
+                index as f64
+            }
+            Field::Tempo | Field::Numerator => value,
+        };
+        self.set_field(field, value, true, Coalesce::No, cx);
     }
 
     /// Commits a new value for a field. Returns true if the project changed.

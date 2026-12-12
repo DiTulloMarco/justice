@@ -43,6 +43,10 @@ Views never use colour literals. They read a `Theme` (crate `justice-ui`, `theme
 
 Surfaces are mixed from `background` towards `foreground` rather than read from `lighter_background`, whose meaning differs between dark and light themes. Mute chips use `meter_warn`; solo chips use `accent`.
 
+**Kinds have colours** (`Theme::hue`, taken from the track colours so they follow the theme): instruments blue, effects magenta, samples cyan, folders yellow; plug-in formats built-in (accent), CLAP green, VST3 blue, VST2 orange. They mark section icons, filter chips, group counts and guide lines, format tags and the device cards' kind tags. On a panel they are lifted 30% towards `text` (`hue_ink`) so dark hues still read.
+
+**State shows in colour:** a button whose menu is open is washed with the accent (`widgets::menu_open`); a selected track's header is washed with its own colour, fading from its tab; a device card's header carries its track's colour the same way.
+
 ---
 
 ## 3. Typography
@@ -56,7 +60,7 @@ Surfaces are mixed from `background` towards `foreground` rather than read from 
 ## 4. Layout and panels
 
 ### Icons
-SVG files in `crates/justice-ui/assets/icons/`, compiled into the binary and drawn with GPUI's `svg()`, which uses the shape as a mask and paints it in a theme colour, so the colours in the files do not matter. One style for the whole set: a 24 × 24 viewBox, 1.75 px strokes with round caps and joins, no fills except the transport glyphs. Toolbar icons are drawn at 17 px, frame buttons at 12 px. A new icon is a new file, an entry in `ASSETS` and a variant of `Icon` (`icons.rs`); a test checks that every variant is embedded.
+SVG files in `crates/justice-ui/assets/icons/`, compiled into the binary and drawn with GPUI's `svg()`, which uses the shape as a mask and paints it in a theme colour, so the colours in the files do not matter. One style for the whole set: a 24 × 24 viewBox, 1.75 px strokes with round caps and joins, no fills except the transport glyphs. Toolbar icons are drawn at 17 px, frame buttons at 12 px. A new icon is a new file, an entry in `ASSETS` and a variant of `Icon` (`icons.rs`); a test checks that every variant is embedded. Icons taken from Lucide (ISC) are listed in `assets/icons/LICENSE-lucide.txt` with its notice; any other borrowed icon must come under a licence compatible with ADR-0005 and be credited the same way.
 
 
 One window. The arrangement is always visible; every other panel can be opened and closed, and the browser and mixer can also float (ADR-0015). The device chain is always docked.
@@ -74,8 +78,8 @@ One window. The arrangement is always visible; every other panel can be opened a
 ```
 
 ### Top bar
-- **Left:** empty, balancing the right side so the transport stays centred. The project name, with a dot while there are unsaved changes, is the window title (`Demo • — Justice`); the command palette is Ctrl+P.
-- **Centre:** one transport display on the `canvas` colour, 34 px high, 6 px radius, divided by hairlines: stop, play, record and loop icons (play and loop tinted with the accent while on, record with `record` while armed; arming only lights the button until capture arrives in M5), **tempo** with a `bpm` unit, **time signature** (both edited in place, see §8), and the **position** in 17 px monospace with a quiet `bars` or `time` label; it shows `BAR.BEAT.16TH` or `M:SS.mmm` and switches on click.
+- **Left:** the **settings button** (a gear): a menu with Audio settings… (Ctrl+,), Keyboard shortcuts (Ctrl+K) and All commands… (Ctrl+P); lit while open. The section balances the right side so the transport stays centred. The project name, with a dot while there are unsaved changes, is the window title (`Demo • — Justice`); the command palette is Ctrl+P.
+- **Centre:** one transport display on the `canvas` colour, 34 px high, 6 px radius, divided by hairlines: stop, play, record and loop icons (play and loop tinted with the accent while on, record with `record` while armed; arming only lights the button until capture arrives in M5), **tempo** with a `bpm` unit, **time signature** (both edited in place, see §8: dragged, scrolled, or typed after a double-click), and the **position** in 17 px monospace with a quiet `bars` or `time` label; it shows `BAR.BEAT.16TH` or `M:SS.mmm` and switches on click.
 - **Right:** a segmented group in the same style as the transport, one icon button per panel (Browser, Devices, Mixer), tinted with the accent while the panel is visible, then the **CPU** meter (the audio thread's load while the engine runs, process CPU without an audio device; green, amber from 60%, red from 85%).
 
 ### Panels
@@ -100,13 +104,14 @@ Lists what can be added, never the project's own tracks, which the arrangement a
 - **Filter chips:** All, Instruments, Effects, Samples, on one line.
 - **Instruments** and **Effects** are separate sections, each holding the built-ins and the installed plug-ins together, in groups:
   - **Group plug-ins by** Type or Maker (a choice under the chips, remembered). By type, instruments fall in Drums, Samplers, Keys, Synths; effects in EQ, Dynamics, Reverb, Delay, Modulation, Distortion, Filter, Pitch, Analysis, Mastering, Utility, from the plug-in's own tags (CLAP features, VST3 categories, the VST2 category); anything else in Other, last. By maker, Justice's built-ins come first, then makers A–Z.
-  - Each group has a header with a chevron and its count; a click opens or closes it. Groups of up to 8 start open, bigger ones closed; what the user changes is remembered. While searching, every group with a match shows open.
+  - Each section has a title with its icon in its colour, its count, and a rule to the edge. Each group has a header with a chevron and its count in a pill (in the section's colour while open); a click opens or closes it, and an open group's plug-ins hang from a guide line in that colour. Each plug-in shows its format as a coloured tag. Groups of up to 8 start open, bigger ones closed; what the user changes is remembered. While searching, every group with a match shows open.
   - An instrument click loads it on the selected track, or adds a track when none is selected; **+** on hover adds a new track. A track still named automatically takes the new name. A new drum track starts with an empty two-bar pattern, open in the step sequencer. An effect click adds it to the selected track's chain.
 - **Samples:** folder trees, one per place: **Library**, `<music folder>/Justice/Samples` (`$JUSTICE_SAMPLES` overrides; `justice samples` prints it), which the installer fills with the drum machine's own sounds ("Justice Kit"), then each **linked folder**.
-  - A folder opens to its subfolders, then its audio files (WAV, FLAC, MP3, OGG, M4A/AAC, AIFF), each sorted by name; hidden ones are left out. A folder is read when it opens, and again when a filter chip is clicked.
+  - Folders show a folder icon (open or closed), samples a waveform icon, their name with the extension faded, and a small waveform of the file (48 columns, made in the background as folders open; files over 40 MB get none). A folder opens to its subfolders, then its audio files (WAV, FLAC, MP3, OGG, M4A/AAC, AIFF), each sorted by name; hidden ones are left out. A folder is read when it opens, and again when a filter chip is clicked.
   - **Link a folder…** opens the desktop's folder picker; dropping folders on the browser from the file manager links them too. A linked folder's × (on hover) unlinks it; its files are untouched.
-  - While searching, the samples of every place that match are listed flat, with their folder as detail.
-  - **A click on a sample previews it:** it plays from its start, over the mix and whether or not the transport runs, and its name turns `accent` while it sounds. Another click on it stops it; a click on another sample replaces it. The file is decoded off the UI thread.
+  - While searching, the samples of every place that match are listed flat, with their folder under their name.
+  - **A click on a sample selects it and previews it:** it plays from its start, over the mix and whether or not the transport runs, and its name and waveform turn `accent` while it sounds. The selected sample has an accent wash and bar. Another click on it plays it again from the start (the last file previewed stays decoded, so this is immediate); a click on another sample replaces it. The file is decoded off the UI thread.
+  - **A double-click adds it as a track:** an audio track playing it from the playhead, on the grid.
   - Linked folders and which folders are open are remembered in `browser.json`, beside `audio.json`.
 - **Drag and drop:** plug-ins and samples drag out of the browser as a small chip.
   - A plug-in on a track header or lane replaces that track's instrument; below the tracks or on "+ Add track" it adds a track at the end.
@@ -124,7 +129,7 @@ Lists what can be added, never the project's own tracks, which the arrangement a
 The device header shows the preset its settings match ("Deep Bass") or "Custom" once a knob moves; a click opens the preset menu (`justice_core::presets`). Choosing one is one undo step.
 
 ### Menus
-Dropdowns (grid, presets) open under the pointer, or above it when the window ends first, and stay inside the window. Escape or a click outside closes them.
+Dropdowns (grid, presets, notes, effects, settings) open under the pointer, or above it when the window ends first, and stay inside the window. Escape or a click outside closes them.
 
 ## 5. Command palette and shortcuts guide
 
@@ -179,7 +184,7 @@ A bottom-dock tab (F7, as in FL Studio; it can also float), opened by double-cli
 - **Pressed keys light up:** a pitch sounding from the computer keyboard, a MIDI keyboard or the roll's own keys lights its key in the track colour and tints its row across the grid.
 - **Hearing:** clicking the keyboard column plays that pitch on the track's instrument, sliding plays the next; a note sounds while it is drawn or moved (at its new pitch).
 - **View:** Scroll moves through pitches, Shift+Scroll through time, Ctrl+Scroll zooms time at the pointer, Alt+Scroll zooms the rows (7–32 px). A clip opens fitted to its length plus a quarter (a beat at least) of room after its end, centred on its notes; drawing after the end lengthens the clip up to the next clip on the track.
-- **Grid:** "Grid 1/16 ▼" in the dock header opens the grid menu (as in the arrangement). The time grid runs under the velocity lane too.
+- **Grid:** the magnet and step in the dock header open the grid menu (as in the arrangement). The time grid runs under the velocity lane too.
 
 ### Step sequencer
 
@@ -192,9 +197,9 @@ A panel of its own (F8; a bottom-dock tab that can float), with its own open cli
 
 ### The sampler and audio clips
 
-`justice_engine::sampler`: 16 voices playing one sample, mono. The root note plays it as recorded; each semitone resamples it by 2^(1/12), Tune adds fine semitones. A note sounds until it is released (then fades over Release, at least 2 ms so it never clicks) or the sample ends; Attack fades it in. The device shows the file's name and waveform, then Root, Tune and Gain, then Attack and Release.
+`justice_engine::sampler`: 16 voices playing one sample, mono. The root note plays it as recorded; each semitone resamples it by 2^(1/12), Tune adds fine semitones. Notes play the part between **Start** and **End** (fractions of the file, kept at least 0.5% apart). A note sounds until it is released (then fades over Release, at least 2 ms so it never clicks) or reaches End (released there, so it fades too); Attack fades it in. The device shows the file's name and waveform, with Start and End as accent lines whose tabs sit inside the region and the parts left out shaded: a press on the waveform takes the nearer point to the pointer and drags it (one undo step), a double-click gives the whole file back. Then Start and End as knobs, Root, Tune and Gain, then Attack and Release.
 
-`justice_engine::audio_clips`: an audio track plays its clips from the file, from the clip's offset, with its gain and fades; nothing is played past the file's end. Playback depends only on the frame, so seeking, loops and any buffer size give the same samples as an export. Waveforms are reduced once per file to min/max pairs of 256 frames (`waveform.rs`) and drawn a 1 px column at a time, only where visible.
+`justice_engine::audio_clips`: an audio track plays its clips from the file, from the clip's offset, with its gain and fades; nothing is played past the file's end. Playback depends only on the frame, so seeking, loops and any buffer size give the same samples as an export. Waveforms are reduced once per file to min/max pairs and an RMS level per 256 frames (`waveform.rs`) and drawn a 1 px column at a time, only where visible: the peaks faint, the body (RMS) solid inside them, over a hairline at zero.
 
 ### MIDI input and MIDI Learn
 
@@ -221,7 +226,7 @@ A built-in instrument modelled on struck strings rather than recordings, so it c
 - **Painting:** one GPUI `canvas`. In paint order: lanes (selected lane tinted with `accent` at 7%), shading after the arrangement end, grid lines (bars in `border`, beats at 55%, the grid step at 30%, and a finer layer between at 13% where it stays at least 5 px apart, so scrolling has texture), clips, ruler. Only visible ticks and clips are drawn. The playhead is painted over the arrangement by the workspace, so playback does not redraw the arrangement.
 - **Clips:** 6 px radius (`theme::RADIUS`); clips never overlap: one dropped, duplicated or resized over others clears the space under it (a covered clip goes, an overlapped one is cut back or starts later, one it sits inside is split), live during the drag and in the same undo step; body in the track colour at 38% over `canvas`, 1 px border in the track colour (`text` when the track is selected), 15 px title strip in full track colour with the 11 px name in `on_clip`. MIDI clips show rounded note bars, the track colour lifted 35% towards `text`, scaled to the clip's own pitch range.
 - **Shading after the end:** `text` at 3% (dark themes) or 6% (light), so it reads as "outside the song" without muddying light themes.
-- **Grid:** 1/16 by default. "Grid 1/16 ▼" in the arrangement header opens the grid menu: Adaptive (the finest step whose lines are at least 12 px apart, following the zoom), 1 bar, 1/2, 1/4, 1/8, 1/16, 1/32, and **Snap to grid** (Ctrl+4, for every view; Alt inverts it while held). A fixed grid that would crowd is drawn at a multiple but still snaps to its step. Without snapping the button reads "1/16 · no snap".
+- **Grid:** 1/16 by default. The magnet icon and the step ("1/16") in the arrangement header open the grid menu: Adaptive (the finest step whose lines are at least 12 px apart, following the zoom), 1 bar, 1/2, 1/4, 1/8, 1/16, 1/32, and **Snap to grid** (Ctrl+4, for every view; Alt inverts it while held). A fixed grid that would crowd is drawn at a multiple but still snaps to its step. The magnet is lit (accent) while the pointer snaps; without snapping it and the step fade and the step reads "1/16 · off".
 - **Track headers:** double-click the name (or F2) to rename; Enter keeps, Escape gives up, one undo step. A track out of the mix (muted, or another track is soloed) has its colour bar and name dimmed, here and in the mixer.
 - **End of the song:** with no loop set, playback that reaches the end of the last clip (whole bars) starts again from the top, sample-accurately.
 - **Ruler:** bar numbers spaced at least 36 px apart, tick marks at labelled bars. Clicking places the start marker, snapped to the grid; hold Alt to bypass snapping.
@@ -249,6 +254,7 @@ A built-in instrument modelled on struck strings rather than recordings, so it c
 | Alt+F8 or Ctrl+Alt+B, F6, F9 | Toggle browser, devices, mixer |
 | Drag tempo or signature up/down | Change it; Shift for 0.01 BPM steps; one undo step per drag |
 | Scroll over tempo or signature | Step it; Shift for fine tempo steps; quick successive scrolls are one undo step |
+| Double-click tempo or either signature digit | Type it: the value starts selected, so typing replaces it; Enter (or a click elsewhere) applies it, Escape gives up. Out-of-range values are refused with a notice (the beat note is 1, 2, 4, 8, 16 or 32) |
 | Click the time display | Switch bars ↔ minutes:seconds |
 | Click M / S | Mute / solo the track (undoable) |
 | Drag a knob, fader or pan value up/down | Change it; Shift for 10× finer control, switchable mid-drag; one undo step per drag. A knob's full range is 200 px of travel; a fader's cap follows the pointer |
@@ -302,7 +308,7 @@ Playback goes through the live engine, which drives the playhead through telemet
 
 - **Faders:** -inf at the bottom of the travel (now -60 dB), and typed values after a double-click on the readout.
 - **Parameters:** a hover tooltip with the full name and value, and MIDI Learn.
-- **Editing (M4):** B draw tool, Delete, Ctrl+D linked duplicate, Alt+D unique duplicate (ADR-0013), typing a tempo value after a double-click.
+- **Editing (M4):** B draw tool, Delete, Ctrl+D linked duplicate, Alt+D unique duplicate (ADR-0013).
 - **Vertical zoom (M4):** Alt+Scroll; lane height becomes adjustable.
 
 ### States

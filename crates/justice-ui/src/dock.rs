@@ -269,7 +269,13 @@ impl Workspace {
             .when(id == PanelId::PianoRoll, |row| {
                 let (beat, bar) = (self.ticks_per_beat(), self.ticks_per_bar());
                 row.when(self.piano_clip().is_some(), |row| {
-                    row.child(notes_button(t, &ws, self.piano.selection.len()))
+                    row.child(notes_button(
+                        t,
+                        &ws,
+                        self.piano.selection.len(),
+                        self.menu
+                            .is_some_and(|menu| menu.kind == crate::menu::MenuKind::Notes),
+                    ))
                 })
                 .child(crate::arrangement::grid_button(
                     t,
@@ -279,6 +285,8 @@ impl Workspace {
                     self.piano_grid,
                     self.snap,
                     crate::menu::MenuKind::PianoGrid,
+                    self.menu
+                        .is_some_and(|menu| menu.kind == crate::menu::MenuKind::PianoGrid),
                 ))
             })
             .children(track.map(|track| track_badge(t, track)))
@@ -726,6 +734,17 @@ fn device_card(
             .unwrap_or(1.0)
             >= 0.5
     });
+    // The header carries its track's colour, so a card says whose it is.
+    let track_color = project
+        .tracks
+        .iter()
+        .find(|track| track.id == key.0)
+        .map_or(t.accent, |track| t.track_color(track));
+    let hue = if key.1.is_some() {
+        theme::Hue::Effect
+    } else {
+        theme::Hue::Instrument
+    };
     let mut bar = div()
         .flex()
         .flex_none()
@@ -733,7 +752,11 @@ fn device_card(
         .gap(px(4.0))
         .h(px(22.0))
         .px(px(4.0))
-        .bg(t.control)
+        .bg(gpui::linear_gradient(
+            90.0,
+            gpui::linear_color_stop(widgets::mix_over(t.control, track_color, 0.28), 0.0),
+            gpui::linear_color_stop(t.control, 0.6),
+        ))
         .border_b_1()
         .border_color(t.border)
         .child(
@@ -761,8 +784,15 @@ fn device_card(
         .child(div().flex_1().min_w(px(8.0)))
         .child(
             div()
-                .text_size(px(9.0))
-                .text_color(t.text_muted)
+                .flex()
+                .items_center()
+                .h(px(14.0))
+                .px(px(5.0))
+                .rounded(px(3.0))
+                .bg(widgets::mix_over(t.control, t.hue(hue), 0.3))
+                .text_size(px(8.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.hue_ink(hue))
                 .child(kind),
         );
     if let Some(effect) = key.1 {
@@ -894,7 +924,13 @@ pub(crate) fn section(t: &Theme, label: &'static str, controls: Vec<AnyElement>)
 
 /// The device's preset, as a dropdown: the factory preset its settings match, or "Custom"
 /// once a knob has moved.
-fn preset_button(t: &Theme, ws: &WorkspaceHandle, project: &Project, track: TrackId) -> AnyElement {
+fn preset_button(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    track: TrackId,
+    open: bool,
+) -> AnyElement {
     let settings = project
         .tracks
         .iter()
@@ -920,7 +956,11 @@ fn preset_button(t: &Theme, ws: &WorkspaceHandle, project: &Project, track: Trac
         .ml(px(4.0))
         .px(px(6.0))
         .rounded(theme::RADIUS_SMALL)
-        .bg(t.elevated)
+        .bg(if open {
+            widgets::menu_open(t)
+        } else {
+            t.elevated
+        })
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
         .text_size(px(10.0))
@@ -934,7 +974,13 @@ fn preset_button(t: &Theme, ws: &WorkspaceHandle, project: &Project, track: Trac
         .into_any_element()
 }
 
-fn subtractive_card(t: &Theme, ws: &WorkspaceHandle, project: &Project, track: TrackId) -> Div {
+fn subtractive_card(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    track: TrackId,
+    presets_open: bool,
+) -> Div {
     let p = |param| Param::Synth(track, param);
     let knob = |param, label, format: fn(f64) -> String| {
         controls::knob(t, ws, project, p(param), label, format)
@@ -947,7 +993,7 @@ fn subtractive_card(t: &Theme, ws: &WorkspaceHandle, project: &Project, track: T
         (track, None),
         "Subtractive",
         "INSTRUMENT",
-        Some(preset_button(t, ws, project, track)),
+        Some(preset_button(t, ws, project, track, presets_open)),
     )
     .child(
         div()
@@ -1049,6 +1095,15 @@ fn sampler_card(
     let peaks = waveforms.0.get(&sampler.sample).cloned().flatten();
     let (color, accent, canvas_bg) = (t.accent, t.accent, t.canvas);
     let missing = peaks.is_none();
+    let (start, end) = (sampler.start, sampler.end);
+    let shade = gpui::Rgba {
+        a: 0.62,
+        ..t.canvas
+    };
+    // Where the waveform was painted: a press there picks the nearer point and drags it.
+    let wave_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>> =
+        std::rc::Rc::default();
+    let painted = wave_bounds.clone();
     let wave = div()
         .id("sampler-wave")
         .relative()
@@ -1079,14 +1134,100 @@ fn sampler_card(
                 }
             }),
         )
+        .cursor(gpui::CursorStyle::ResizeLeftRight)
+        .on_mouse_down(
+            MouseButton::Left,
+            ws.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                let Some(bounds) = wave_bounds.get() else {
+                    return;
+                };
+                cx.stop_propagation();
+                let width = bounds.size.width;
+                let at = f32::from(event.position.x - bounds.left()) / f32::from(width).max(1.0);
+                // A double-click gives the whole sample back.
+                if event.click_count >= 2 {
+                    this.set_param(
+                        Param::Sampler(track, justice_core::SamplerParam::Start),
+                        0.0,
+                        justice_core::Coalesce::No,
+                        cx,
+                    );
+                    this.set_param(
+                        Param::Sampler(track, justice_core::SamplerParam::End),
+                        1.0,
+                        justice_core::Coalesce::WithPrevious,
+                        cx,
+                    );
+                    return;
+                }
+                let param = if (at - start).abs() <= (at - end).abs() {
+                    justice_core::SamplerParam::Start
+                } else {
+                    justice_core::SamplerParam::End
+                };
+                let param = Param::Sampler(track, param);
+                let changed = this.set_param(
+                    param,
+                    f64::from(at.clamp(0.0, 1.0)),
+                    justice_core::Coalesce::No,
+                    cx,
+                );
+                this.drag = Some(crate::app::Drag::SampleEdge {
+                    param,
+                    left: bounds.left(),
+                    width,
+                    committed: changed,
+                });
+                cx.notify();
+            }),
+        )
         .child(
             gpui::canvas(
-                |_, _, _| {},
+                move |bounds, _, _| painted.set(Some(bounds)),
                 move |bounds, (), window, _| {
-                    if let Some(peaks) = &peaks {
-                        let frames_per_px =
-                            peaks.frames as f64 / f64::from(bounds.size.width).max(1.0);
-                        crate::waveform::paint(window, bounds, peaks, 0.0, frames_per_px, color);
+                    let Some(peaks) = &peaks else {
+                        return;
+                    };
+                    let frames_per_px = peaks.frames as f64 / f64::from(bounds.size.width).max(1.0);
+                    crate::waveform::paint(window, bounds, peaks, 0.0, frames_per_px, color);
+                    // What is left out, shaded; each point a line with a tab to grab.
+                    let width = f32::from(bounds.size.width);
+                    let x_at = |fraction: f32| bounds.left() + px(fraction * width);
+                    let span = |from: gpui::Pixels, to: gpui::Pixels| {
+                        gpui::Bounds::from_corners(
+                            gpui::point(from, bounds.top()),
+                            gpui::point(to, bounds.bottom()),
+                        )
+                    };
+                    window.paint_quad(gpui::fill(span(bounds.left(), x_at(start)), shade));
+                    window.paint_quad(gpui::fill(span(x_at(end), bounds.right()), shade));
+                    for (fraction, top) in [(start, true), (end, false)] {
+                        let x = x_at(fraction).min(bounds.right() - px(2.0));
+                        window.paint_quad(gpui::fill(
+                            gpui::Bounds::new(
+                                gpui::point(x, bounds.top()),
+                                gpui::size(px(2.0), bounds.size.height),
+                            ),
+                            accent,
+                        ));
+                        // The tab sits on the inner side: start's at the top, end's at the
+                        // bottom.
+                        let tab_x = if top { x } else { x - px(8.0) };
+                        let tab_y = if top {
+                            bounds.top()
+                        } else {
+                            bounds.bottom() - px(10.0)
+                        };
+                        window.paint_quad(
+                            gpui::fill(
+                                gpui::Bounds::new(
+                                    gpui::point(tab_x, tab_y),
+                                    gpui::size(px(10.0), px(10.0)),
+                                ),
+                                accent,
+                            )
+                            .corner_radii(px(2.0)),
+                        );
                     }
                 },
             )
@@ -1126,6 +1267,14 @@ fn sampler_card(
                     )
                     .child(wave),
             )
+            .child(section(
+                t,
+                "REGION",
+                vec![
+                    knob(justice_core::SamplerParam::Start, "Start", percent),
+                    knob(justice_core::SamplerParam::End, "End", percent),
+                ],
+            ))
             .child(section(
                 t,
                 "PLAY",
@@ -1299,8 +1448,9 @@ fn percent(value: f64) -> String {
 }
 
 /// The end of the chain: a click lists the effects to add.
-fn effects_slot(t: &Theme, ws: &WorkspaceHandle) -> Stateful<Div> {
+fn effects_slot(t: &Theme, ws: &WorkspaceHandle, open: bool) -> Stateful<Div> {
     let hover = t.control;
+    let ink = if open { t.accent } else { t.text_muted };
     div()
         .id("add-effect")
         .flex()
@@ -1313,16 +1463,12 @@ fn effects_slot(t: &Theme, ws: &WorkspaceHandle) -> Stateful<Div> {
         .h(px(160.0))
         .rounded(theme::RADIUS)
         .border_1()
-        .border_color(t.border)
+        .border_color(if open { t.accent } else { t.border })
+        .when(open, |slot| slot.bg(widgets::menu_open(t)))
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
-        .child(crate::icons::icon(Icon::Plus, 16.0, t.text_muted))
-        .child(
-            div()
-                .text_size(px(10.0))
-                .text_color(t.text_muted)
-                .child("Effect"),
-        )
+        .child(crate::icons::icon(Icon::Plus, 16.0, ink))
+        .child(div().text_size(px(10.0)).text_color(ink).child("Effect"))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(ws.listener(|this, event: &ClickEvent, window, cx| {
             this.toggle_menu(crate::menu::MenuKind::AddEffect, event, window, cx);
@@ -1550,6 +1696,8 @@ pub(crate) struct DevicesProps {
     pub folded: crate::effects::Folded,
     /// Cards of the selected track's plugins.
     pub plugins: std::sync::Arc<std::collections::HashMap<DeviceKey, crate::hosted::PluginView>>,
+    /// The menu open, so the button that opened it is lit.
+    pub open_menu: Option<crate::menu::MenuKind>,
 }
 
 impl Props for DevicesProps {
@@ -1567,11 +1715,13 @@ impl Props for DevicesProps {
                 &self.waveforms,
                 &self.folded,
                 &self.plugins,
+                self.open_menu,
             ))
             .into_any_element()
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn device_chain(
     t: &Theme,
     ws: &WorkspaceHandle,
@@ -1580,6 +1730,7 @@ fn device_chain(
     waveforms: &crate::waveform::Waveforms,
     folded: &crate::effects::Folded,
     plugins: &std::collections::HashMap<DeviceKey, crate::hosted::PluginView>,
+    open_menu: Option<crate::menu::MenuKind>,
 ) -> Stateful<Div> {
     let Some(track) = selected.and_then(|index| project.tracks.get(index)) else {
         return div()
@@ -1602,7 +1753,13 @@ fn device_chain(
         folded_card(t, ws, project, instrument_key, instrument_title)
     } else {
         match &track.instrument {
-            Some(Instrument::Subtractive(_)) => subtractive_card(t, ws, project, track.id),
+            Some(Instrument::Subtractive(_)) => subtractive_card(
+                t,
+                ws,
+                project,
+                track.id,
+                open_menu == Some(crate::menu::MenuKind::Presets),
+            ),
             Some(Instrument::Drums(drums)) => drums_card(t, ws, project, index, track.id, drums),
             Some(Instrument::Sampler(sampler)) => {
                 sampler_card(t, ws, project, index, track.id, sampler, waveforms)
@@ -1670,7 +1827,11 @@ fn device_chain(
     // Effects dragged from the browser land at the end of this chain.
     chain
         .child(signal_arrow(t))
-        .child(effects_slot(t, ws))
+        .child(effects_slot(
+            t,
+            ws,
+            open_menu == Some(crate::menu::MenuKind::AddEffect),
+        ))
         .drag_over::<crate::drag::Dragged>(|style, _, _, _| style)
         .on_drop(ws.listener(
             move |this, dragged: &crate::drag::Dragged, _, cx| match dragged {
@@ -1685,7 +1846,12 @@ fn device_chain(
 }
 
 /// The piano roll's Notes menu button; it says how many notes are selected.
-fn notes_button(t: &Theme, ws: &WorkspaceHandle, selected: usize) -> gpui::Stateful<Div> {
+fn notes_button(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    selected: usize,
+    open: bool,
+) -> gpui::Stateful<Div> {
     let hover = t.control;
     div()
         .id("piano-notes")
@@ -1696,10 +1862,15 @@ fn notes_button(t: &Theme, ws: &WorkspaceHandle, selected: usize) -> gpui::State
         .px(px(5.0))
         .rounded(theme::RADIUS_SMALL)
         .cursor_pointer()
-        .hover(move |style| style.bg(hover))
+        .when(open, |button| button.bg(widgets::menu_open(t)))
+        .when(!open, |button| button.hover(move |style| style.bg(hover)))
         .text_size(px(11.0))
-        .text_color(t.text_muted)
-        .child(crate::icons::icon(crate::icons::Icon::Wrench, 14.0, t.text))
+        .text_color(if open { t.accent } else { t.text_muted })
+        .child(crate::icons::icon(
+            crate::icons::Icon::Wrench,
+            14.0,
+            if open { t.accent } else { t.text },
+        ))
         // How many notes the commands act on, when not all of them.
         .when(selected > 0, |button| button.child(selected.to_string()))
         .on_click(

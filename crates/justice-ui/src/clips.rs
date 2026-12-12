@@ -109,7 +109,7 @@ impl Workspace {
     }
 
     /// Snaps a tick to the visible grid unless `free`.
-    fn snap_tick(&self, tick: f64, free: bool) -> f64 {
+    pub(crate) fn snap_tick(&self, tick: f64, free: bool) -> f64 {
         if free == self.snap {
             return tick.max(0.0);
         }

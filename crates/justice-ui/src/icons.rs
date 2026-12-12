@@ -53,6 +53,13 @@ pub enum Icon {
     ArrowRight,
     /// Power: a device on or off.
     Power,
+    Gear,
+    Magnet,
+    Folder,
+    FolderOpen,
+    Wave,
+    Sparkles,
+    Keyboard,
 }
 
 impl Icon {
@@ -81,6 +88,13 @@ impl Icon {
             Self::ArrowLeft => "icons/arrow-left.svg",
             Self::ArrowRight => "icons/arrow-right.svg",
             Self::Power => "icons/power.svg",
+            Self::Gear => "icons/gear.svg",
+            Self::Magnet => "icons/magnet.svg",
+            Self::Folder => "icons/folder.svg",
+            Self::FolderOpen => "icons/folder-open.svg",
+            Self::Wave => "icons/wave.svg",
+            Self::Sparkles => "icons/sparkles.svg",
+            Self::Keyboard => "icons/keyboard.svg",
         }
     }
 }
@@ -158,6 +172,28 @@ fn knob_arc_svg(path: &str) -> Option<String> {
 
 /// Every embedded asset, by path.
 const ASSETS: &[(&str, &[u8])] = &[
+    ("icons/gear.svg", include_bytes!("../assets/icons/gear.svg")),
+    (
+        "icons/magnet.svg",
+        include_bytes!("../assets/icons/magnet.svg"),
+    ),
+    (
+        "icons/folder.svg",
+        include_bytes!("../assets/icons/folder.svg"),
+    ),
+    (
+        "icons/folder-open.svg",
+        include_bytes!("../assets/icons/folder-open.svg"),
+    ),
+    ("icons/wave.svg", include_bytes!("../assets/icons/wave.svg")),
+    (
+        "icons/sparkles.svg",
+        include_bytes!("../assets/icons/sparkles.svg"),
+    ),
+    (
+        "icons/keyboard.svg",
+        include_bytes!("../assets/icons/keyboard.svg"),
+    ),
     (KNOB_TRACK, include_bytes!("../assets/icons/knob-track.svg")),
     (PLAYHEAD, include_bytes!("../assets/icons/playhead.svg")),
     ("icons/plus.svg", include_bytes!("../assets/icons/plus.svg")),
@@ -258,7 +294,14 @@ impl AssetSource for Assets {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 16] = [
+    const ALL: [Icon; 23] = [
+        Icon::Gear,
+        Icon::Magnet,
+        Icon::Folder,
+        Icon::FolderOpen,
+        Icon::Wave,
+        Icon::Sparkles,
+        Icon::Keyboard,
         Icon::ChevronDown,
         Icon::ChevronRight,
         Icon::ArrowLeft,

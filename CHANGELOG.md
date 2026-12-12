@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Tempo and time signature can be typed: double-click the value.
+- A settings button at the top bar's left opens audio settings, the keyboard shortcuts and all commands.
+- The Sampler plays a region of its sample: drag Start and End on its waveform (or turn their knobs); a double-click gives back the whole file.
+- The browser shows a small waveform of each sample. A click selects a sample and plays it, another click plays it again from the start, a double-click adds it as an audio track at the playhead.
 - Cargo workspace with `core`, `dsp`, `engine`, `project`, `audio`, `midi`, `ui`, `app` and `testkit` crates.
 - Project model with validation, IDs, musical time and a demo project.
 - Subtractive synth DSP: polyBLEP oscillators, ADSR envelope, TPT state-variable filter.
@@ -106,6 +110,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- A fresher look: kinds of things have colours (instruments, effects, samples, folders, plug-in formats), the browser has icons, larger rows, coloured counts and format tags; a button whose menu is open is lit; selected tracks and device headers carry the track's colour. The grid button is a magnet. Waveforms show their body (RMS) solid inside faint peaks.
 - Every synth knob and selector, track fader and pan, the master fader and the limiter can be edited: drag, scroll, double-click to reset, all undoable.
 - Envelope decay and release times are the time to fall 60 dB, as on most synths; before, a 250 ms release rang for 2.7 s. Released voices are freed at -80 dB.
 - The synth voice renders in blocks: with 200 tracks, export is about 3× faster (8.5 s of audio in 2.2 s, was 6.2 s) and live playback fits a 256-frame buffer.

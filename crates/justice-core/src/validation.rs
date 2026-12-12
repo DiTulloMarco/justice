@@ -381,6 +381,14 @@ fn validate_instrument(
                 });
             }
             validate_instrument_value(track, "tune", f64::from(sampler.tune), -24.0, 24.0)?;
+            validate_instrument_value(track, "start", f64::from(sampler.start), 0.0, 1.0)?;
+            validate_instrument_value(
+                track,
+                "end",
+                f64::from(sampler.end),
+                f64::from(sampler.start),
+                1.0,
+            )?;
             validate_instrument_value(track, "gain_db", f64::from(sampler.gain_db), -60.0, 12.0)?;
             validate_instrument_value(
                 track,

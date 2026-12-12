@@ -120,6 +120,26 @@ impl Workspace {
             return;
         };
         let start = self.tick_at(f32::from(x - bounds.origin.x), false).max(0.0) as u64;
+        self.place_samples(samples, lane, start, cx);
+    }
+
+    /// A sample double-clicked in the browser: an audio track playing it from the playhead,
+    /// on the grid.
+    pub(crate) fn add_sample_track(&mut self, sample: &SampleFile, cx: &mut Context<'_, Self>) {
+        let position = self.transport.position(self.ticks_per_second()).max(0.0);
+        let start = self.snap_tick(position, false) as u64;
+        self.place_samples(std::slice::from_ref(sample), None, start, cx);
+    }
+
+    /// Audio clips of `samples` starting at `start`: on track `lane` when it is an audio track,
+    /// otherwise each on a new audio track. One undo step.
+    fn place_samples(
+        &mut self,
+        samples: &[SampleFile],
+        lane: Option<usize>,
+        start: u64,
+        cx: &mut Context<'_, Self>,
+    ) {
         let rate = self.project.sample_rate.get();
         let mut audio_lane = lane.filter(|&index| {
             self.project

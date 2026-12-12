@@ -165,6 +165,12 @@ pub(crate) enum Entry {
 
 /// The most rows one folder shows: a folder of thousands of files still opens at once.
 const MAX_ENTRIES: usize = 2000;
+/// Thumbnails are made at a low rate: they only need the shape.
+const THUMBNAIL_RATE: u32 = 11_025;
+/// Columns of a thumbnail.
+pub(crate) const THUMBNAIL_COLUMNS: usize = 48;
+/// Files larger than this get no thumbnail: decoding them only for it costs seconds.
+const THUMBNAIL_MAX_BYTES: u64 = 40 * 1024 * 1024;
 
 /// A folder's subfolders then its audio files, each sorted by name; hidden ones left out.
 /// An unreadable folder lists nothing.
@@ -324,20 +330,38 @@ impl Workspace {
         }
     }
 
-    /// Plays a sample from the browser (a click on it); a click on the one playing stops it.
-    /// The file is decoded off the UI thread, so a long one does not freeze the window.
-    pub(crate) fn preview_sample(&mut self, sample: &SampleFile, cx: &mut Context<'_, Self>) {
+    /// A click on a sample in the browser: selects it and plays it from the start, also
+    /// when it is already playing. A double-click adds it as an audio track at the playhead.
+    pub(crate) fn click_sample(
+        &mut self,
+        sample: &SampleFile,
+        clicks: usize,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if clicks >= 2 {
+            self.stop_preview(cx);
+            self.add_sample_track(sample, cx);
+            return;
+        }
+        self.browser_selected = Some(sample.path.clone());
+        self.preview_sample(sample, cx);
+    }
+
+    /// Stops the preview playing, if any.
+    pub(crate) fn stop_preview(&mut self, cx: &mut Context<'_, Self>) {
         self.preview_generation += 1;
-        let generation = self.preview_generation;
-        let same = self.previewing.as_deref() == Some(sample.path.as_path());
         if let Some(audio) = self.transport.audio_mut() {
             audio.engine.preview(None);
         }
-        if same {
-            self.previewing = None;
-            cx.notify();
-            return;
-        }
+        self.previewing = None;
+        cx.notify();
+    }
+
+    /// Plays a sample once through the output, from its start. The file is decoded in the
+    /// background; the last one stays decoded, so playing it again starts at once.
+    pub(crate) fn preview_sample(&mut self, sample: &SampleFile, cx: &mut Context<'_, Self>) {
+        self.stop_preview(cx);
+        let generation = self.preview_generation;
         let Some(rate) = self
             .transport
             .audio()
@@ -347,39 +371,57 @@ impl Workspace {
             return;
         };
         self.previewing = Some(sample.path.clone());
-        cx.notify();
+        if let Some((path, buffer)) = &self.preview_cache
+            && *path == sample.path
+            && !buffer.is_empty()
+        {
+            let buffer = buffer.clone();
+            self.play_preview(buffer, rate, generation, cx);
+            return;
+        }
         let path = sample.path.clone();
         let name = sample.name.clone();
         let decoding = cx
             .background_executor()
             .spawn(async move { justice_engine::load_sample(&path, rate) });
+        let path = sample.path.clone();
         cx.spawn(async move |this, cx| {
             let decoded = decoding.await;
-            let length = this
-                .update(cx, |this, cx| {
-                    if this.preview_generation != generation {
-                        return None;
+            this.update(cx, |this, cx| {
+                if this.preview_generation != generation {
+                    return;
+                }
+                match decoded {
+                    Ok(buffer) => {
+                        let buffer = Arc::new(buffer);
+                        this.preview_cache = Some((path, buffer.clone()));
+                        this.play_preview(buffer, rate, generation, cx);
                     }
-                    match decoded {
-                        Ok(buffer) => {
-                            let seconds = buffer.len() as f64 / f64::from(rate);
-                            if let Some(audio) = this.transport.audio_mut() {
-                                audio.engine.preview(Some(Arc::new(buffer)));
-                            }
-                            Some(seconds)
-                        }
-                        Err(error) => {
-                            this.previewing = None;
-                            this.notify_user(format!("{name} could not be read: {error}"), cx);
-                            None
-                        }
+                    Err(error) => {
+                        this.previewing = None;
+                        this.notify_user(format!("{name} could not be read: {error}"), cx);
                     }
-                })
-                .ok()
-                .flatten();
-            let Some(seconds) = length else {
-                return;
-            };
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Sends a decoded preview to the output and clears the playing mark when it ends.
+    fn play_preview(
+        &mut self,
+        buffer: Arc<justice_engine::SampleBuffer>,
+        rate: u32,
+        generation: u64,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let seconds = buffer.len() as f64 / f64::from(rate.max(1));
+        if let Some(audio) = self.transport.audio_mut() {
+            audio.engine.preview(Some(buffer));
+        }
+        cx.notify();
+        cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs_f64(seconds))
                 .await;
@@ -390,6 +432,55 @@ impl Workspace {
                 }
             })
             .ok();
+        })
+        .detach();
+    }
+
+    /// Makes the small waveforms of the samples in open folders that have none yet, in the
+    /// background, one file at a time; the browser fills in as they arrive.
+    pub(crate) fn request_thumbnails(&mut self, cx: &mut Context<'_, Self>) {
+        let wanted: Vec<PathBuf> = self
+            .folder_listings
+            .values()
+            .flat_map(|entries| entries.iter())
+            .filter_map(|entry| match entry {
+                Entry::Sample(sample) => Some(sample.path.clone()),
+                Entry::Folder { .. } => None,
+            })
+            .filter(|path| !self.thumbnails_asked.contains(path))
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        self.thumbnails_asked.extend(wanted.iter().cloned());
+        cx.spawn(async move |this, cx| {
+            for path in wanted {
+                let read = path.clone();
+                let thumbnail = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let small = std::fs::metadata(&read)
+                            .is_ok_and(|meta| meta.len() <= THUMBNAIL_MAX_BYTES);
+                        small
+                            .then(|| justice_engine::load_sample(&read, THUMBNAIL_RATE).ok())
+                            .flatten()
+                            .map(|buffer| crate::waveform::thumbnail(&buffer, THUMBNAIL_COLUMNS))
+                    })
+                    .await;
+                let alive = this
+                    .update(cx, |this, cx| {
+                        if let Some(thumbnail) = thumbnail {
+                            let mut map = this.thumbnails.as_ref().clone();
+                            map.insert(path, Arc::new(thumbnail));
+                            this.thumbnails = Arc::new(map);
+                            cx.notify();
+                        }
+                    })
+                    .is_ok();
+                if !alive {
+                    return;
+                }
+            }
         })
         .detach();
     }

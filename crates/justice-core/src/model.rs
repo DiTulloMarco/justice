@@ -307,6 +307,16 @@ pub struct SamplerSettings {
     pub attack_ms: f32,
     /// Fade-out after each note ends, in milliseconds, 0..=20000.
     pub release_ms: f32,
+    /// Where each note starts in the sample, as a fraction of its length, 0..=1.
+    #[serde(default)]
+    pub start: f32,
+    /// Where each note stops in the sample, as a fraction of its length; after `start`.
+    #[serde(default = "full_length")]
+    pub end: f32,
+}
+
+fn full_length() -> f32 {
+    1.0
 }
 
 impl SamplerSettings {
@@ -320,6 +330,8 @@ impl SamplerSettings {
             gain_db: 0.0,
             attack_ms: 0.0,
             release_ms: 80.0,
+            start: 0.0,
+            end: 1.0,
         }
     }
 }

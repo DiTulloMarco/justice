@@ -28,6 +28,8 @@ pub(crate) enum MenuKind {
     AddEffect,
     /// A track's menu (right-click on its header): rename, delete.
     Track(usize),
+    /// The settings button at the top bar's left: audio settings, shortcuts, commands.
+    App,
 }
 
 /// An open menu, anchored in window coordinates at its top-left corner.
@@ -49,6 +51,8 @@ pub(crate) enum MenuAction {
     ForgetMidi(justice_core::Param),
     RenameTrack(usize),
     DeleteTrack(usize),
+    /// A command, as the palette would run it.
+    Run(crate::palette::Command),
 }
 
 /// A command of the piano roll's Notes menu.
@@ -263,6 +267,28 @@ impl Workspace {
                     action: MenuAction::DeleteTrack(index),
                 },
             ],
+            MenuKind::App => {
+                use crate::palette::Command;
+                let item = |label: &str, hint: &str, separated, command| MenuItem {
+                    label: SharedString::from(label.to_owned()),
+                    hint: Some(SharedString::from(hint.to_owned())),
+                    checked: false,
+                    separated,
+                    enabled: true,
+                    command: true,
+                    action: MenuAction::Run(command),
+                };
+                vec![
+                    item("Audio settings…", "Ctrl+,", false, Command::AudioSettings),
+                    item(
+                        "Keyboard shortcuts",
+                        "Ctrl+K",
+                        false,
+                        Command::ShowShortcuts,
+                    ),
+                    item("All commands…", "Ctrl+P", true, Command::OpenCommandPalette),
+                ]
+            }
             MenuKind::AddEffect => crate::effects::EffectType::ALL
                 .into_iter()
                 .map(|effect| MenuItem {
@@ -325,9 +351,17 @@ impl Workspace {
         }
     }
 
-    fn choose(&mut self, action: MenuAction, cx: &mut Context<'_, Self>) {
+    fn choose(&mut self, action: MenuAction, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.menu = None;
         match action {
+            // After the click that chose it is done: a sheet the command opens takes the
+            // focus, and the click must not land on it.
+            MenuAction::Run(command) => {
+                let this = cx.entity();
+                window.defer(cx, move |window, cx| {
+                    this.update(cx, |this, cx| this.run_command(command, window, cx));
+                });
+            }
             MenuAction::Grid(MenuKind::PianoGrid, mode) => self.piano_grid = mode,
             MenuAction::Grid(_, mode) => self.arrangement_grid = mode,
             MenuAction::ToggleSnap => self.toggle_snap(cx),
@@ -440,9 +474,9 @@ impl Workspace {
                                     .text_color(t.text_disabled)
                                     .child(hint)
                             }))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 if enabled {
-                                    this.choose(action, cx);
+                                    this.choose(action, window, cx);
                                 }
                             })),
                     )
