@@ -9,3 +9,4 @@ pub mod limiter;
 pub mod math;
 pub mod oscillator;
 pub mod reverb;
+pub mod smooth;

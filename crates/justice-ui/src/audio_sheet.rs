@@ -307,11 +307,15 @@ impl Workspace {
             (Some(audio), Some(config)) => (
                 audio.stream.device.name.clone(),
                 format!(
-                    "{} Hz · {} frames ({:.1} ms) · {} dropouts",
+                    "{} Hz · {} frames ({:.1} ms) · {} dropouts{}",
                     config.sample_rate.get(),
                     config.buffer_frames,
                     config.buffer_millis(),
                     audio.engine.telemetry().xruns(),
+                    match justice_plugins::remote::late_blocks() {
+                        0 => String::new(),
+                        late => format!(" · {late} late plug-in blocks"),
+                    },
                 ),
             ),
             _ => (

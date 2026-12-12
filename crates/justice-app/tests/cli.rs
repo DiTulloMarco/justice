@@ -220,3 +220,129 @@ fn render_plays_a_missing_plugin_as_silence_and_says_so() {
         .success()
         .stderr(predicate::str::contains("Missing Synth is not installed"));
 }
+
+/// The test synth (`justice-test-plugin`) as a CLAP bundle in `folder`, from the build.
+fn install_test_synth(folder: &std::path::Path) {
+    let program = std::path::PathBuf::from(env!("CARGO_BIN_EXE_justice"));
+    let deps = program.parent().expect("target folder").join("deps");
+    let library = deps.join("libjustice_test_plugin.so");
+    assert!(
+        library.is_file(),
+        "build justice-test-plugin first: {}",
+        library.display()
+    );
+    fs::create_dir_all(folder).expect("clap folder");
+    fs::copy(&library, folder.join("TestSynth.clap")).expect("copy the test synth");
+}
+
+/// A demo project whose Bass track plays the test synth, plus `extra` notes on it.
+fn test_synth_song(root: &std::path::Path, extra: &[serde_json::Value]) {
+    justice()
+        .args(["new", root.to_str().expect("utf-8 path"), "--demo"])
+        .assert()
+        .success();
+    let document = root.join(format!(
+        "{}.jstc",
+        root.file_name().expect("name").to_string_lossy()
+    ));
+    let mut project: serde_json::Value =
+        serde_json::from_slice(&fs::read(&document).expect("read")).expect("json");
+    let tracks = project["project"]["tracks"].as_array_mut().expect("tracks");
+    let bass = tracks
+        .iter_mut()
+        .find(|track| track["name"] == "Bass")
+        .expect("a Bass track");
+    bass["instrument"] = serde_json::json!({
+        "type": "plugin",
+        "format": "clap",
+        "plugin_id": "org.justice.test-synth",
+        "name": "Test Synth",
+    });
+    let notes = bass["clips"][0]["notes"].as_array_mut().expect("notes");
+    notes.extend(extra.iter().cloned());
+    project["project"]["next_id"] = serde_json::json!(100_000);
+    fs::write(&document, serde_json::to_vec(&project).expect("json")).expect("write");
+}
+
+fn render_frames(
+    directory: &std::path::Path,
+    root: &std::path::Path,
+    output: &std::path::Path,
+    in_process: bool,
+) -> Vec<u8> {
+    let mut command = justice();
+    command
+        .args(["render", root.to_str().expect("utf-8 path"), "-o"])
+        .arg(output)
+        .env("CLAP_PATH", directory.join("clap"))
+        .env("HOME", directory)
+        .env("XDG_CACHE_HOME", directory.join("cache"));
+    if in_process {
+        command.env("JUSTICE_PLUGINS_IN_PROCESS", "1");
+    } else {
+        command.env_remove("JUSTICE_PLUGINS_IN_PROCESS");
+    }
+    command.assert().success();
+    let bytes = fs::read(output).expect("rendered file");
+    // The samples, after the 44-byte header Justice writes.
+    bytes[44..].to_vec()
+}
+
+#[test]
+fn a_plugin_in_its_helper_process_sounds_as_in_justice_itself() {
+    let directory = tempdir().expect("tempdir");
+    install_test_synth(&directory.path().join("clap"));
+    let root = directory.path().join("Song");
+    test_synth_song(&root, &[]);
+    let helper = render_frames(
+        directory.path(),
+        &root,
+        &directory.path().join("a.wav"),
+        false,
+    );
+    let local = render_frames(
+        directory.path(),
+        &root,
+        &directory.path().join("b.wav"),
+        true,
+    );
+    assert_eq!(helper.len(), local.len());
+    assert!(
+        helper == local,
+        "the helper's render differs from the in-process one"
+    );
+    assert!(helper.iter().any(|byte| *byte != 0), "silent render");
+}
+
+#[test]
+fn a_plugin_that_crashes_takes_only_its_helper_down() {
+    let directory = tempdir().expect("tempdir");
+    install_test_synth(&directory.path().join("clap"));
+    let clean = directory.path().join("Clean");
+    test_synth_song(&clean, &[]);
+    // The test synth aborts its process on key 0; here at 4 s (tick 7680 at 120 BPM).
+    let crash = directory.path().join("Crash");
+    test_synth_song(
+        &crash,
+        &[serde_json::json!({
+            "id": 99_999, "pitch": 0, "velocity": 100, "start_tick": 7680, "duration_ticks": 100
+        })],
+    );
+    let expected = render_frames(
+        directory.path(),
+        &clean,
+        &directory.path().join("a.wav"),
+        false,
+    );
+    let crashed = render_frames(
+        directory.path(),
+        &crash,
+        &directory.path().join("b.wav"),
+        false,
+    );
+    assert_eq!(expected.len(), crashed.len());
+    // Up to the crash the song is the same; after it the synth is silent.
+    let crash_byte = 4 * 48_000 * 2 * 3;
+    assert!(expected[..crash_byte] == crashed[..crash_byte]);
+    assert!(expected[crash_byte..] != crashed[crash_byte..]);
+}

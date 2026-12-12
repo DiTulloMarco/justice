@@ -23,6 +23,7 @@ mod palette;
 pub mod panels;
 mod piano_roll;
 mod places;
+mod recovery;
 mod region;
 mod samples;
 mod step_grid;

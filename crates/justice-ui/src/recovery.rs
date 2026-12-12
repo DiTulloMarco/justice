@@ -1,0 +1,354 @@
+//! Automatic backups and crash recovery.
+//!
+//! - **Auto-backup**: while the project has unsaved changes, it is written to
+//!   `backups/autosave-<time>.jstc` in its folder every few minutes (the user's choice in the
+//!   settings menu: off, 1, 2, 5, 10 or 30; 5 by default). The document is never touched;
+//!   the newest 10 are kept.
+//! - **Crash recovery**: each running Justice leaves a marker, `sessions/<pid>.json` in the
+//!   settings folder, naming its project, and removes it when it quits. A marker whose
+//!   process is gone means Justice closed unexpectedly: if that project has an automatic
+//!   backup newer than its last save, the next start offers to open it. Opening it starts
+//!   Justice again on the project with the backup's contents as unsaved changes; the saved
+//!   document stays as it was until the user saves.
+
+use crate::app::Workspace;
+use crate::theme::{self, Theme};
+use gpui::{ClickEvent, Context, Div, SharedString, div, prelude::*, px};
+use justice_project::ProjectStore;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
+
+/// The intervals offered, in minutes; 0 is off.
+pub(crate) const AUTOSAVE_CHOICES: [u32; 6] = [0, 1, 2, 5, 10, 30];
+/// How often the workspace checks whether a backup is due.
+const CHECK_EVERY: Duration = Duration::from_secs(10);
+
+/// Settings that are Justice's own (not the audio's or the browser's).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct AppSettings {
+    /// Minutes between automatic backups; 0 turns them off.
+    pub autosave_minutes: u32,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            autosave_minutes: 5,
+        }
+    }
+}
+
+impl AppSettings {
+    fn path() -> Option<PathBuf> {
+        Some(justice_audio::config_dir()?.join("settings.json"))
+    }
+
+    pub(crate) fn load() -> Self {
+        Self::path()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn save(&self) {
+        let Some(path) = Self::path() else {
+            return;
+        };
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).ok();
+        }
+        if let Ok(text) = serde_json::to_string_pretty(self) {
+            std::fs::write(path, text).ok();
+        }
+    }
+}
+
+/// The settings-menu label for an interval.
+pub(crate) fn autosave_label(minutes: u32) -> String {
+    match minutes {
+        0 => "Auto-backup: off".to_owned(),
+        1 => "Auto-backup: every minute".to_owned(),
+        _ => format!("Auto-backup: every {minutes} minutes"),
+    }
+}
+
+/// What a session marker records.
+#[derive(Debug, Serialize, Deserialize)]
+struct Marker {
+    /// The project folder, if the session had one (not the built-in demo).
+    project: Option<PathBuf>,
+}
+
+fn sessions_dir() -> Option<PathBuf> {
+    Some(justice_audio::config_dir()?.join("sessions"))
+}
+
+fn alive(pid: u32) -> bool {
+    Path::new(&format!("/proc/{pid}")).exists()
+}
+
+/// Leaves this session's marker, and returns the project folders of earlier sessions that
+/// did not end (their markers are removed: each is offered once).
+pub(crate) fn begin_session(project: Option<&Path>) -> Vec<PathBuf> {
+    let Some(dir) = sessions_dir() else {
+        return Vec::new();
+    };
+    let mut crashed = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(pid) = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .and_then(|stem| stem.parse::<u32>().ok())
+            else {
+                continue;
+            };
+            if pid == std::process::id() || alive(pid) {
+                continue;
+            }
+            let marker = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| serde_json::from_str::<Marker>(&text).ok());
+            std::fs::remove_file(&path).ok();
+            if let Some(project) = marker.and_then(|marker| marker.project) {
+                crashed.push(project);
+            }
+        }
+    }
+    std::fs::create_dir_all(&dir).ok();
+    let marker = Marker {
+        project: project.map(Path::to_path_buf),
+    };
+    if let Ok(text) = serde_json::to_string(&marker) {
+        std::fs::write(dir.join(format!("{}.json", std::process::id())), text).ok();
+    }
+    crashed
+}
+
+/// Removes this session's marker: Justice is quitting normally.
+pub(crate) fn end_session() {
+    if let Some(dir) = sessions_dir() {
+        std::fs::remove_file(dir.join(format!("{}.json", std::process::id()))).ok();
+    }
+}
+
+/// A backup offered after a crash.
+#[derive(Clone, Debug)]
+pub(crate) struct Offer {
+    pub project: PathBuf,
+    pub name: String,
+    pub backup: PathBuf,
+    pub written: SystemTime,
+}
+
+/// The first crashed project that has changes newer than its last save.
+pub(crate) fn find_offer(crashed: &[PathBuf]) -> Option<Offer> {
+    crashed.iter().find_map(|root| {
+        let (store, project) = ProjectStore::open(root).ok()?;
+        let (backup, written) = store.unsaved_autosave()?;
+        Some(Offer {
+            project: store.root().to_path_buf(),
+            name: project.name,
+            backup,
+            written,
+        })
+    })
+}
+
+/// How long ago, in words: "2 minutes ago".
+fn ago(time: SystemTime) -> String {
+    let minutes = SystemTime::now()
+        .duration_since(time)
+        .unwrap_or_default()
+        .as_secs()
+        / 60;
+    match minutes {
+        0 => "less than a minute ago".to_owned(),
+        1 => "a minute ago".to_owned(),
+        2..=89 => format!("{minutes} minutes ago"),
+        90..=2879 => format!("{} hours ago", (minutes + 30) / 60),
+        _ => format!("{} days ago", minutes / 1440),
+    }
+}
+
+/// Automatic backup state of a workspace.
+#[derive(Default)]
+pub(crate) struct Autosave {
+    /// The project as last backed up, to skip a backup when nothing changed since.
+    last: Option<Arc<justice_core::Project>>,
+    /// A plugin changed its state since the last backup (that is not in the project yet).
+    pub(crate) plugins_changed: bool,
+    pub(crate) last_at: Option<Instant>,
+    pub(crate) running: bool,
+}
+
+impl Workspace {
+    /// Starts the timer that writes automatic backups.
+    pub(crate) fn start_autosave(&mut self, cx: &mut Context<'_, Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(CHECK_EVERY).await;
+                if this
+                    .update(cx, |this, cx| this.autosave_if_due(cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Writes a backup when the interval has passed and there are unsaved changes.
+    fn autosave_if_due(&mut self, cx: &mut Context<'_, Self>) {
+        let minutes = self.app_settings.autosave_minutes;
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        if minutes == 0 || self.autosave.running || !self.history.is_dirty() {
+            return;
+        }
+        let interval = Duration::from_secs(u64::from(minutes) * 60);
+        // The first backup comes one interval after the first change, not at once.
+        let since = *self.autosave.last_at.get_or_insert_with(Instant::now);
+        if since.elapsed() < interval {
+            return;
+        }
+        let same = self
+            .autosave
+            .last
+            .as_ref()
+            .is_some_and(|last| Arc::ptr_eq(last, &self.project));
+        if same && !self.autosave.plugins_changed {
+            return;
+        }
+        // Plugins keep their settings themselves: read them into the copy being written.
+        let mut project = (*self.project).clone();
+        self.hosted.host.store_states(&mut project);
+        self.autosave.last = Some(Arc::clone(&self.project));
+        self.autosave.plugins_changed = false;
+        self.autosave.last_at = Some(Instant::now());
+        self.autosave.running = true;
+        let task = cx
+            .background_executor()
+            .spawn(async move { store.autosave(&project) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.autosave.running = false;
+                if let Err(error) = result {
+                    this.notify_user(format!("The automatic backup failed: {error}"), cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Changes how often backups are written (the settings menu).
+    pub(crate) fn set_autosave_minutes(&mut self, minutes: u32, cx: &mut Context<'_, Self>) {
+        self.app_settings.autosave_minutes = minutes;
+        self.app_settings.save();
+        self.autosave.last_at = Some(Instant::now());
+        cx.notify();
+    }
+
+    /// Opens the offered backup: Justice starts again on its project, with the backup's
+    /// contents as unsaved changes.
+    pub(crate) fn restore_offer(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(offer) = self.recovery.clone() else {
+            return;
+        };
+        if self.history.is_dirty() {
+            self.notify_user(
+                "Save or undo your changes first: opening the backup starts Justice again.",
+                cx,
+            );
+            return;
+        }
+        let started = std::process::Command::new("/proc/self/exe")
+            .arg("ui")
+            .arg(&offer.project)
+            .arg("--recover")
+            .arg(&offer.backup)
+            .spawn();
+        match started {
+            Ok(_) => cx.quit(),
+            Err(error) => self.notify_user(format!("Could not open the backup: {error}"), cx),
+        }
+    }
+
+    pub(crate) fn dismiss_offer(&mut self, cx: &mut Context<'_, Self>) {
+        self.recovery = None;
+        cx.notify();
+    }
+
+    /// The banner offering a backup after a crash.
+    pub(crate) fn recovery_view(&self, t: &Theme, cx: &mut Context<'_, Self>) -> Option<Div> {
+        let offer = self.recovery.as_ref()?;
+        let text = SharedString::from(format!(
+            "Justice closed unexpectedly. “{}” has an automatic backup from {} with changes \
+             that were not saved.",
+            offer.name,
+            ago(offer.written)
+        ));
+        let button = |id: &'static str, label: &'static str, primary: bool| {
+            div()
+                .id(id)
+                .flex_none()
+                .px(px(10.0))
+                .py(px(4.0))
+                .rounded(theme::RADIUS)
+                .text_size(px(12.0))
+                .when(primary, |b| b.bg(t.accent).text_color(t.canvas))
+                .when(!primary, |b| {
+                    b.bg(t.control)
+                        .text_color(t.text)
+                        .border_1()
+                        .border_color(t.border)
+                })
+                .child(label)
+        };
+        Some(
+            div()
+                .absolute()
+                .top(px(56.0))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .w(px(640.0))
+                        .px(px(14.0))
+                        .py(px(8.0))
+                        .rounded(theme::RADIUS_LARGE)
+                        .bg(t.elevated)
+                        .border_1()
+                        .border_color(t.accent)
+                        .shadow_lg()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .text_size(px(12.0))
+                                .text_color(t.text)
+                                .child(text),
+                        )
+                        .child(button("recovery-open", "Open backup", true).on_click(
+                            cx.listener(|this, _: &ClickEvent, _, cx| this.restore_offer(cx)),
+                        ))
+                        .child(button("recovery-dismiss", "Not now", false).on_click(
+                            cx.listener(|this, _: &ClickEvent, _, cx| this.dismiss_offer(cx)),
+                        )),
+                ),
+        )
+    }
+}

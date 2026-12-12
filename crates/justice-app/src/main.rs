@@ -55,6 +55,9 @@ enum Command {
     Devices,
     /// List the MIDI keyboards and controllers Justice connects to.
     Midi,
+    /// Runs one plug-in for a Justice process (started by Justice, not by hand).
+    #[command(hide = true)]
+    PluginHost,
     /// Scan for CLAP plugins and list them. The list is saved for the interface.
     Plugins {
         /// Print the result as JSON (the interface scans this way, in a child process).
@@ -86,6 +89,10 @@ enum Command {
     Ui {
         /// Project folder or `.jstc` document. Defaults to the demo arrangement.
         project: Option<PathBuf>,
+        /// Open this backup of the project instead of its saved document, as unsaved
+        /// changes (crash recovery).
+        #[arg(long, requires = "project")]
+        recover: Option<PathBuf>,
     },
 }
 
@@ -116,6 +123,9 @@ fn main() -> Result<()> {
         Command::Devices => devices(),
         Command::Midi => midi_sources(),
         Command::Plugins { json } => list_plugins(json),
+        Command::PluginHost => std::process::exit(justice_plugins::remote::serve(|rate| {
+            justice_audio::promote_audio_thread(justice_engine::INTERNAL_BLOCK_FRAMES as u32, rate);
+        })),
         Command::Play {
             project,
             seconds,
@@ -128,7 +138,7 @@ fn main() -> Result<()> {
             println!("{}", library.display());
             Ok(())
         }
-        Command::Ui { project } => ui(project),
+        Command::Ui { project, recover } => ui(project, recover),
     }
 }
 
@@ -239,8 +249,14 @@ fn list_plugins(json: bool) -> Result<()> {
 
 /// Starts the plugins a project uses, for an offline render (from the saved plugin list,
 /// scanning again if one is missing from it).
-fn project_plugins(project: &Project) -> justice_plugins::PluginHost {
-    let mut host = justice_plugins::PluginHost::new(project.sample_rate.as_f64());
+fn project_plugins(project: &Project, realtime: bool) -> justice_plugins::PluginHost {
+    // Each plug-in in a helper process: one that crashes stops only itself.
+    let rate = project.sample_rate.as_f64();
+    let mut host = if std::env::var_os("JUSTICE_PLUGINS_IN_PROCESS").is_some() {
+        justice_plugins::PluginHost::new(rate)
+    } else {
+        justice_plugins::PluginHost::isolated(rate, PathBuf::from("/proc/self/exe"), realtime)
+    };
     let uses_plugins = project.tracks.iter().any(|track| {
         track
             .instrument
@@ -285,9 +301,14 @@ fn render_project(project: PathBuf, output: Option<PathBuf>, tail: f64) -> Resul
             .with_context(|| format!("could not create {}", parent.display()))?;
     }
 
-    let plugins = project_plugins(&project);
+    let mut plugins = project_plugins(&project, false);
     let audio = render_with_plugins(&project, Some(store.root()), tail, &plugins.slots())
         .context("offline render failed")?;
+    // A plug-in that crashed during the render is silent from then on: say so.
+    plugins.tick();
+    for error in plugins.take_errors() {
+        eprintln!("warning: {error}");
+    }
     drop(plugins);
     write_wav(&output, &audio).with_context(|| format!("could not write {}", output.display()))?;
 
@@ -334,6 +355,9 @@ fn play(path: Option<PathBuf>, seconds: Option<f64>, looped: bool, every: f64) -
         config.buffer_millis()
     );
     audio.engine.set_sample_folder(folder);
+    // Its plug-ins, each in a helper process, live: a late block is dropped, not waited for.
+    let mut plugins = project_plugins(&project, true);
+    audio.engine.set_plugins(plugins.slots());
     audio.engine.set_project(&project);
     if looped {
         audio
@@ -354,15 +378,25 @@ fn play(path: Option<PathBuf>, seconds: Option<f64>, looped: bool, every: f64) -
         load = load.max(telemetry.take_load());
         let (position, xruns) = (telemetry.position(), telemetry.xruns());
         audio.engine.collect_garbage();
+        let seen = plugins.tick();
+        for error in plugins.take_errors() {
+            eprintln!("warning: {error}");
+        }
+        if seen.slots_changed {
+            audio.engine.set_plugins(plugins.slots());
+            audio.engine.set_project(&project);
+        }
         let elapsed = start.elapsed().as_secs_f64();
         if elapsed >= next_report {
             next_report += every;
             max_load = max_load.max(load);
             println!(
-                "  {elapsed:8.2} s  position {:6.2} s  peak {peak:5.3}  load {:4.1}%  xruns {}",
+                "  {elapsed:8.2} s  position {:6.2} s  peak {peak:5.3}  load {:4.1}%  xruns {}  \
+                 late plug-in blocks {}",
                 position as f64 / f64::from(config.sample_rate.get()),
                 load * 100.0,
-                xruns
+                xruns,
+                justice_plugins::remote::late_blocks()
             );
             (peak, load) = (0.0, 0.0);
         }
@@ -371,10 +405,12 @@ fn play(path: Option<PathBuf>, seconds: Option<f64>, looped: bool, every: f64) -
     audio.engine.stop();
     std::thread::sleep(std::time::Duration::from_millis(300));
     println!(
-        "played {:.0} s: {xruns} xruns, peak load {:.1}%",
+        "played {:.0} s: {xruns} xruns, {} late plug-in blocks, peak load {:.1}%",
         start.elapsed().as_secs_f64(),
+        justice_plugins::remote::late_blocks(),
         max_load * 100.0
     );
+    drop(plugins);
     Ok(())
 }
 
@@ -442,11 +478,16 @@ fn info_project(path: PathBuf) -> Result<()> {
     Ok(())
 }
 
-fn ui(project: Option<PathBuf>) -> Result<()> {
+fn ui(project: Option<PathBuf>, recover: Option<PathBuf>) -> Result<()> {
     let (project, store) = match project {
         Some(path) => {
-            let (store, project) = ProjectStore::open(&path)
+            let (store, mut project) = ProjectStore::open(&path)
                 .with_context(|| format!("could not open project at {}", path.display()))?;
+            if let Some(backup) = &recover {
+                project = store
+                    .read_backup(backup)
+                    .with_context(|| format!("could not read the backup {}", backup.display()))?;
+            }
             (project, Some(store))
         }
         None => (
@@ -459,6 +500,6 @@ fn ui(project: Option<PathBuf>) -> Result<()> {
         ),
     };
 
-    justice_ui::run(project, store);
+    justice_ui::run(project, store, recover.is_some());
     Ok(())
 }

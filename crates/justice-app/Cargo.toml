@@ -30,6 +30,8 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+# Built as a .clap for the plug-in tests.
+justice-test-plugin = { path = "../justice-test-plugin" }
 assert_cmd.workspace = true
 predicates.workspace = true
 tempfile.workspace = true

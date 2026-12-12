@@ -70,7 +70,7 @@ pub struct Reverb {
     sample_rate: f32,
     feedback: f32,
     damp: f32,
-    mix: f32,
+    mix: crate::smooth::Smoothed,
 }
 
 impl Reverb {
@@ -99,7 +99,7 @@ impl Reverb {
             sample_rate,
             feedback: 0.8,
             damp: 0.5,
-            mix: 0.0,
+            mix: crate::smooth::Smoothed::new(sample_rate),
         }
     }
 
@@ -110,7 +110,7 @@ impl Reverb {
         self.predelay_frames =
             ((predelay_ms.clamp(0.0, MAX_PREDELAY_MS) * 0.001 * self.sample_rate) as usize)
                 .min(self.predelay.len() - 1);
-        self.mix = mix.clamp(0.0, 1.0);
+        self.mix.set(mix.clamp(0.0, 1.0));
     }
 
     /// Processes one stereo frame.
@@ -134,11 +134,9 @@ impl Reverb {
             *out = sum;
         }
         // Equal-power dry/wet.
-        let dry = (1.0 - self.mix * self.mix).sqrt().max(1.0 - self.mix);
-        (
-            left * dry + wet[0] * self.mix,
-            right * dry + wet[1] * self.mix,
-        )
+        let mix = self.mix.tick();
+        let dry = (1.0 - mix * mix).sqrt().max(1.0 - mix);
+        (left * dry + wet[0] * mix, right * dry + wet[1] * mix)
     }
 
     /// Clears the lines.

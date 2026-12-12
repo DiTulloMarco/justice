@@ -1,6 +1,9 @@
 //! A small CLAP synth for Justice's tests: a sine per held key at
 //! `0.2 × velocity × level`, in stereo, with one parameter (Level) and its state.
 //!
+//! Key 0 (C-1) is a crash on purpose: the plugin aborts its process, for testing that a
+//! crashing plugin takes only its helper process down.
+//!
 //! Built as a `.clap` bundle (`cargo build -p justice-test-plugin`, then copy
 //! `libjustice_test_plugin.so` to `TestSynth.clap`) it can be loaded by Justice too.
 
@@ -30,6 +33,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 pub const PLUGIN_ID: &str = "org.justice.test-synth";
 /// The Level parameter's id.
 pub const LEVEL: u32 = 1;
+/// The key that makes the plugin abort its process.
+pub const CRASH_KEY: u16 = 0;
 
 /// A test synth: a sine per held key at `0.2 × velocity × level`, in stereo.
 pub struct TestSynth;
@@ -143,6 +148,9 @@ impl<'a> PluginAudioProcessor<'a, Shared, MainThread<'a>> for Processor<'a> {
                 match event.as_core_event() {
                     Some(CoreEventSpace::NoteOn(on)) => {
                         if let Match::Specific(key) = on.key() {
+                            if key == CRASH_KEY {
+                                std::process::abort();
+                            }
                             self.voices.push((key, 0.0, on.velocity() as f32));
                         }
                     }

@@ -16,4 +16,14 @@ pub use device::{
 };
 #[cfg(target_os = "linux")]
 pub use rt_guard::demotions;
+
+/// Gives the calling thread real-time priority for audio in blocks of `frames` at `rate`
+/// (through rtkit), guarded like the main audio thread against one long block: for the audio
+/// thread of a plug-in's helper process. Without rtkit it keeps normal priority.
+pub fn promote_audio_thread(frames: u32, rate: u32) {
+    if audio_thread_priority::promote_current_thread_to_real_time(frames, rate).is_ok() {
+        rt_guard::install(frames, rate);
+        rt_guard::enter();
+    }
+}
 pub use settings::{AudioSettings, BUFFER_CHOICES, DeviceSettings, config_dir};

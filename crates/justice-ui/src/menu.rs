@@ -61,6 +61,8 @@ pub(crate) enum MenuAction {
     SetScale(Option<justice_core::scale::Scale>),
     /// How big the browser's entries are.
     BrowserRowSize(crate::places::RowSize),
+    /// Minutes between automatic backups (0: off).
+    AutosaveMinutes(u32),
 }
 
 /// A command of the piano roll's Notes menu.
@@ -348,6 +350,19 @@ impl Workspace {
                         action: MenuAction::BrowserRowSize(size),
                     },
                 ));
+                // How often the project is backed up automatically.
+                let minutes = self.app_settings.autosave_minutes;
+                items.extend(crate::recovery::AUTOSAVE_CHOICES.iter().enumerate().map(
+                    |(index, &choice)| MenuItem {
+                        label: SharedString::from(crate::recovery::autosave_label(choice)),
+                        hint: None,
+                        checked: choice == minutes,
+                        separated: index == 0,
+                        enabled: true,
+                        command: false,
+                        action: MenuAction::AutosaveMinutes(choice),
+                    },
+                ));
                 items
             }
             MenuKind::AddEffect => crate::effects::EffectType::ALL
@@ -418,6 +433,7 @@ impl Workspace {
             // After the click that chose it is done: a sheet the command opens takes the
             // focus, and the click must not land on it.
             MenuAction::BrowserRowSize(size) => self.set_browser_row_size(size, cx),
+            MenuAction::AutosaveMinutes(minutes) => self.set_autosave_minutes(minutes, cx),
             MenuAction::SetScale(scale) => {
                 let before = self.project.scale;
                 self.commit(
