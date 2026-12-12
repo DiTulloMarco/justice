@@ -20,7 +20,8 @@ use crate::sample::{SampleBuffer, SampleCache};
 use justice_core::{
     Clip, NoteId, Project, SampleRate, TICKS_PER_QUARTER, TrackId, TrackKind, ticks_to_frames,
 };
-use justice_dsp::limiter::SoftLimiter;
+use justice_dsp::limiter::{DEFAULT_CEILING_DB, Limiter};
+use justice_dsp::loudness::Loudness;
 use justice_dsp::math::{db_to_linear, equal_power_pan};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::collections::hash_map::DefaultHasher;
@@ -51,6 +52,26 @@ pub struct Telemetry {
     xruns: AtomicU64,
     /// Sequence number of the last transport command the audio thread applied.
     applied: AtomicU64,
+    /// The master's loudness, as `f32` bits: momentary, short-term and integrated LUFS, RMS
+    /// and true peak (dB), and the limiter's gain reduction (dB).
+    loudness: [AtomicU32; 6],
+}
+
+/// The master's loudness, as the audio thread last measured it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MasterLoudness {
+    /// LUFS over the last 400 ms.
+    pub momentary: f32,
+    /// LUFS over the last 3 s.
+    pub short_term: f32,
+    /// Gated LUFS since playback started.
+    pub integrated: f32,
+    /// RMS over the last 400 ms, dBFS.
+    pub rms_db: f32,
+    /// Highest true peak since playback started, dBTP.
+    pub true_peak_db: f32,
+    /// How far the limiter is turning the master down, dB (0 or less).
+    pub gain_reduction_db: f32,
 }
 
 impl Telemetry {
@@ -69,6 +90,44 @@ impl Telemetry {
     /// Left and right master peaks since the last call, and resets them.
     pub fn take_master_peak(&self) -> [f32; 2] {
         take(&self.master_peak)
+    }
+
+    /// The master's loudness meters.
+    #[must_use]
+    pub fn loudness(&self) -> MasterLoudness {
+        let [
+            momentary,
+            short_term,
+            integrated,
+            rms_db,
+            true_peak_db,
+            gain_reduction_db,
+        ] = self
+            .loudness
+            .each_ref()
+            .map(|value| f32::from_bits(value.load(Ordering::Relaxed)));
+        MasterLoudness {
+            momentary,
+            short_term,
+            integrated,
+            rms_db,
+            true_peak_db,
+            gain_reduction_db,
+        }
+    }
+
+    fn publish_loudness(&self, meter: &Loudness, limiter: &Limiter) {
+        let reading = meter.reading();
+        for (slot, value) in self.loudness.iter().zip([
+            reading.momentary,
+            reading.short_term,
+            reading.integrated,
+            reading.rms_db,
+            reading.true_peak_db,
+            limiter.gain_reduction_db(),
+        ]) {
+            slot.store(value.to_bits(), Ordering::Relaxed);
+        }
     }
 
     /// Highest audio-thread load since the last call (1.0 = the whole deadline), and resets it.
@@ -147,6 +206,14 @@ struct TrackProgram {
     current: [f32; 2],
     /// This track's index in the previous program, to carry its glide over.
     same_track: Option<usize>,
+    /// Its audio clips fading out from where playback left them (stop, loop, jump): the
+    /// frame they continue from, and frames faded so far.
+    tail: Option<(u64, u32)>,
+    /// Its audio clips fading in where playback resumed mid-clip: that frame, and frames
+    /// faded so far.
+    head: Option<(u64, u32)>,
+    /// Waits for the project's slowest plugin (see [`crate::latency`]).
+    delay: crate::latency::Delay,
     settings: Option<InstrumentSpec>,
     /// Audio clips, on an audio track.
     audio: Vec<crate::audio_clips::AudioRegion>,
@@ -172,6 +239,8 @@ struct State {
     master_gain: f32,
     limiter_enabled: bool,
     meters: Arc<TrackMeters>,
+    /// The metronome waits for the plugins' latency like the tracks.
+    click_delay: crate::latency::Delay,
 }
 
 /// Which tracks [`LivePlayer::chase`] restarts notes on.
@@ -370,6 +439,7 @@ impl EngineHandle {
             master_gain: 1.0,
             limiter_enabled: false,
             meters: meters.clone(),
+            click_delay: crate::latency::Delay::default(),
         });
         let player = LivePlayer {
             commands: command_rx,
@@ -383,7 +453,8 @@ impl EngineHandle {
             metronome: false,
             click: Click::default(),
             preview: None,
-            limiter: SoftLimiter::new(0.999),
+            limiter: Limiter::new(sample_rate.as_f64() as f32, DEFAULT_CEILING_DB),
+            loudness: Loudness::new(sample_rate.as_f64() as f32),
             left: [0.0; INTERNAL_BLOCK_FRAMES],
             right: [0.0; INTERNAL_BLOCK_FRAMES],
             track_buf: [0.0; INTERNAL_BLOCK_FRAMES],
@@ -392,6 +463,9 @@ impl EngineHandle {
             sample_rate: sample_rate.as_f64(),
             master_current: 1.0,
             glide: justice_dsp::smooth::coefficient(sample_rate.as_f64() as f32),
+            stop_fade: (crate::audio_clips::STOP_FADE_SECONDS * sample_rate.as_f64()).round()
+                as u32,
+            delay_buf: [[0.0; INTERNAL_BLOCK_FRAMES]; 2],
             programs: 0,
         };
         let handle = Self {
@@ -554,11 +628,12 @@ impl EngineHandle {
         timed.sample_rate = rate;
 
         let any_solo = project.tracks.iter().any(|track| track.solo);
+        let (delays, latency) = crate::latency::compensation(project, &self.plugins);
         let mut tracks = Vec::with_capacity(project.tracks.len());
         let mut synths = Vec::with_capacity(project.tracks.len());
         let mut chains = Vec::with_capacity(project.tracks.len());
         let mut summaries = Vec::with_capacity(project.tracks.len());
-        for track in &project.tracks {
+        for (track, delay) in project.tracks.iter().zip(delays) {
             let audible = if any_solo { track.solo } else { !track.mute };
             let (pan_left, pan_right) = equal_power_pan(track.pan);
             let settings = match (&track.kind, &track.instrument) {
@@ -625,6 +700,9 @@ impl EngineHandle {
                 // A new track starts where it is set; one already playing glides from where
                 // it was (set on the audio thread).
                 current: [gain * pan_left, gain * pan_right],
+                tail: None,
+                head: None,
+                delay: crate::latency::Delay::new(delay),
                 same_track: self.previous.iter().position(|old| old.id == track.id),
                 settings,
                 audio: crate::audio_clips::regions(track, &timed, &mut self.samples),
@@ -655,6 +733,10 @@ impl EngineHandle {
             master_gain: db_to_linear(project.master.volume_db),
             limiter_enabled: project.master.limiter_enabled,
             meters: self.meters.clone(),
+            // The metronome joins after the limiter: it waits for the limiter's look-ahead too.
+            click_delay: crate::latency::Delay::new(
+                latency + justice_dsp::limiter::latency_at(rate.as_f64() as f32) as u32,
+            ),
         })));
     }
 
@@ -702,7 +784,9 @@ pub struct LivePlayer {
     /// The metronome is on, and its click now sounding.
     metronome: bool,
     click: Click,
-    limiter: SoftLimiter,
+    /// Always in the path, so its look-ahead delay never changes; limits when enabled.
+    limiter: Limiter,
+    loudness: Loudness,
     left: [f32; INTERNAL_BLOCK_FRAMES],
     right: [f32; INTERNAL_BLOCK_FRAMES],
     track_buf: [f32; INTERNAL_BLOCK_FRAMES],
@@ -715,6 +799,10 @@ pub struct LivePlayer {
     master_current: f32,
     /// Per-sample step of a fader or pan glide.
     glide: f32,
+    /// Frames audio clips fade over when playback stops, loops or jumps mid-clip.
+    stop_fade: u32,
+    /// A delayed track's mix, before its delay.
+    delay_buf: [[f32; INTERNAL_BLOCK_FRAMES]; 2],
     /// Programs swapped in so far.
     programs: u32,
 }
@@ -763,14 +851,21 @@ impl LivePlayer {
             };
             match command {
                 Command::Play { from, seq } => {
+                    if !self.playing {
+                        // A new run: the integrated loudness and the peak start over.
+                        self.loudness.reset();
+                    }
                     self.release_all();
+                    self.fade_audio_out();
                     self.seek(from);
+                    self.fade_audio_in(from);
                     self.chase(from, Chase::All);
                     self.playing = true;
                     self.telemetry.applied.store(seq, Ordering::Release);
                 }
                 Command::Stop { seq } => {
                     self.release_all();
+                    self.fade_audio_out();
                     self.playing = false;
                     self.telemetry.applied.store(seq, Ordering::Release);
                 }
@@ -820,10 +915,18 @@ impl LivePlayer {
         for track in &mut next.tracks {
             if let Some(old) = track
                 .same_track
-                .and_then(|from| self.state.tracks.get(from))
+                .and_then(|from| self.state.tracks.get_mut(from))
             {
                 track.current = old.current;
+                // An unchanged delay keeps what it holds (the old, empty one is freed with
+                // the old program).
+                if old.delay.frames() == track.delay.frames() {
+                    std::mem::swap(&mut track.delay, &mut old.delay);
+                }
             }
+        }
+        if self.state.click_delay.frames() == next.click_delay.frames() {
+            std::mem::swap(&mut self.state.click_delay, &mut next.click_delay);
         }
         if self.programs == 0 {
             self.master_current = next.master_gain;
@@ -934,6 +1037,29 @@ impl LivePlayer {
         }
     }
 
+    /// Audio clips sounding now fade out over a few milliseconds instead of stopping dead:
+    /// playback stops, loops or jumps.
+    fn fade_audio_out(&mut self) {
+        if !self.playing {
+            return;
+        }
+        let position = self.position;
+        for track in &mut self.state.tracks {
+            if !track.audio.is_empty() {
+                track.tail = Some((position, 0));
+            }
+        }
+    }
+
+    /// Audio clips that playback lands in the middle of fade in.
+    fn fade_audio_in(&mut self, from: u64) {
+        for track in &mut self.state.tracks {
+            if !track.audio.is_empty() {
+                track.head = Some((from, 0));
+            }
+        }
+    }
+
     /// Releases the schedule's notes; notes played live sound until their key is let go.
     fn release_all(&mut self) {
         for synth in self.state.synths.iter_mut().flatten() {
@@ -986,7 +1112,9 @@ impl LivePlayer {
                 && self.position == end
             {
                 self.release_all();
+                self.fade_audio_out();
                 self.seek(start);
+                self.fade_audio_in(start);
                 self.chase(start, Chase::All);
             }
         }
@@ -994,19 +1122,25 @@ impl LivePlayer {
         let target = self.state.master_gain;
         for index in 0..INTERNAL_BLOCK_FRAMES {
             let gain = justice_dsp::smooth::step(&mut self.master_current, target, self.glide);
-            let mut l = left[index] * gain;
-            let mut r = right[index] * gain;
-            if self.state.limiter_enabled {
-                l = self.limiter.process(l);
-                r = self.limiter.process(r);
-            }
-            self.left[index] = if l.is_finite() { l } else { 0.0 };
-            self.right[index] = if r.is_finite() { r } else { 0.0 };
+            let l = left[index] * gain;
+            let r = right[index] * gain;
+            let (l, r) = self.limiter.process(
+                if l.is_finite() { l } else { 0.0 },
+                if r.is_finite() { r } else { 0.0 },
+                self.state.limiter_enabled,
+            );
+            self.loudness.process(l, r);
+            self.left[index] = l;
+            self.right[index] = r;
         }
+        self.telemetry
+            .publish_loudness(&self.loudness, &self.limiter);
 
-        // The metronome, after the master: its level does not follow the mix.
+        // The metronome, after the master: its level does not follow the mix. It waits for
+        // the plugins' latency like the tracks.
         let mut next_beat = 0;
-        for index in 0..INTERNAL_BLOCK_FRAMES {
+        let [mut click_l, mut click_r] = [[0.0_f32; INTERNAL_BLOCK_FRAMES]; 2];
+        for (index, (left, right)) in click_l.iter_mut().zip(click_r.iter_mut()).enumerate() {
             if next_beat < beat_count && beats[next_beat].0 == index {
                 self.click
                     .start(beats[next_beat].1, self.sample_rate as f32);
@@ -1014,10 +1148,18 @@ impl LivePlayer {
             }
             if self.click.is_sounding() {
                 let sample = self.click.next();
-                self.left[index] += sample;
-                self.right[index] += sample;
+                *left = sample;
+                *right = sample;
             }
         }
+        let mut click = [click_l, click_r];
+        crate::render::add_delayed(
+            &mut self.state.click_delay,
+            &mut click,
+            INTERNAL_BLOCK_FRAMES,
+            &mut self.left,
+            &mut self.right,
+        );
 
         // A previewed sample, after the master too: it is heard the same at any mix level.
         if let Some((sample, next)) = self.preview.as_mut() {
@@ -1090,7 +1232,9 @@ impl LivePlayer {
             meters,
             ..
         } = &mut *self.state;
+        let delay_buf = &mut self.delay_buf;
         let glide = self.glide;
+        let edge = self.stop_fade;
         for (index, ((track, synth), chain)) in tracks
             .iter_mut()
             .zip(synths.iter_mut())
@@ -1099,7 +1243,7 @@ impl LivePlayer {
         {
             let audio = frame.filter(|_| !track.audio.is_empty());
             // A track with effects runs on while stopped: its echoes and reverb ring out.
-            if synth.is_none() && audio.is_none() && chain.is_none() {
+            if synth.is_none() && audio.is_none() && chain.is_none() && track.tail.is_none() {
                 continue;
             }
             let buffer = &mut self.track_buf[..frames];
@@ -1114,21 +1258,65 @@ impl LivePlayer {
                     synth.render_add(buffer);
                 }
             }
-            if let Some(start) = audio {
+            if (audio.is_some() || track.tail.is_some()) && !stereo_ready {
                 // Audio clips are stereo: they join the pair the effects run on.
-                if !stereo_ready {
-                    effect_l[..frames].fill(0.0);
-                    effect_r[..frames].fill(0.0);
-                    stereo_ready = true;
+                effect_l[..frames].fill(0.0);
+                effect_r[..frames].fill(0.0);
+                stereo_ready = true;
+            }
+            if let Some(start) = audio {
+                let (out_l, out_r) = (&mut effect_l[..frames], &mut effect_r[..frames]);
+                match track.head {
+                    Some((resume, done)) if done < edge => {
+                        // Clips that began before the resume point fade in; later ones play
+                        // from their own start.
+                        crate::audio_clips::render_add_where(
+                            &track.audio,
+                            start,
+                            out_l,
+                            out_r,
+                            |region| region.start >= resume,
+                        );
+                        crate::audio_clips::render_ramped(
+                            &track.audio,
+                            start,
+                            crate::audio_clips::Ramp::In {
+                                resume,
+                                done,
+                                length: edge,
+                            },
+                            out_l,
+                            out_r,
+                        );
+                        track.head = Some((resume, done + frames as u32));
+                    }
+                    _ => {
+                        track.head = None;
+                        crate::audio_clips::render_add(&track.audio, start, out_l, out_r);
+                    }
                 }
-                crate::audio_clips::render_add(
+            }
+            if let Some((at, done)) = track.tail {
+                crate::audio_clips::render_ramped(
                     &track.audio,
-                    start,
+                    at,
+                    crate::audio_clips::Ramp::Out { done, length: edge },
                     &mut effect_l[..frames],
                     &mut effect_r[..frames],
                 );
+                let done = done + frames as u32;
+                track.tail = (done < edge).then_some((at + frames as u64, done));
             }
             let mut none = crate::effects::EffectChain::default();
+            let delayed = track.delay.frames() > 0;
+            let [delay_l, delay_r] = &mut *delay_buf;
+            let (out_l, out_r) = if delayed {
+                delay_l[..frames].fill(0.0);
+                delay_r[..frames].fill(0.0);
+                (&mut delay_l[..frames], &mut delay_r[..frames])
+            } else {
+                (&mut left[..frames], &mut right[..frames])
+            };
             let peak = crate::render::mix_track(
                 buffer,
                 stereo_ready,
@@ -1137,9 +1325,12 @@ impl LivePlayer {
                 &mut track.current,
                 [track.gain * track.pan_left, track.gain * track.pan_right],
                 glide,
-                left,
-                right,
+                out_l,
+                out_r,
             );
+            if delayed {
+                crate::render::add_delayed(&mut track.delay, delay_buf, frames, left, right);
+            }
             if let Some(meter) = meters.peaks.get(index) {
                 raise_pair(meter, peak);
             }
@@ -1175,15 +1366,32 @@ mod tests {
         )
     }
 
-    fn play(project: &Project, frames: usize, buffer: usize) -> Vec<f32> {
-        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
-        handle.set_project(project);
+    /// How late live output is behind an export: the master limiter's look-ahead.
+    fn master_latency() -> usize {
+        justice_dsp::limiter::latency_at(48_000.0)
+    }
+
+    /// Plays `frames` from the start in `buffer`-frame callbacks, lined up with an export
+    /// (the limiter's look-ahead dropped from the start).
+    fn play_from(
+        handle: &mut EngineHandle,
+        player: &mut LivePlayer,
+        frames: usize,
+        buffer: usize,
+    ) -> Vec<f32> {
         handle.play(0.0);
-        let mut out = vec![0.0; frames * 2];
+        let mut out = vec![0.0; (frames + master_latency()) * 2];
         for chunk in out.chunks_mut(buffer * 2) {
             player.process(chunk, 2);
         }
+        out.drain(..master_latency() * 2);
         out
+    }
+
+    fn play(project: &Project, frames: usize, buffer: usize) -> Vec<f32> {
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(project);
+        play_from(&mut handle, &mut player, frames, buffer)
     }
 
     #[test]
@@ -1251,6 +1459,81 @@ mod tests {
                     .max((pair[1][1] - pair[0][1]).abs())
             })
             .fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn audio_clips_fade_when_playback_starts_stops_or_loops_inside_them() {
+        use justice_core::{AudioClip, ClipId, Track, TrackKind};
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("tone.wav");
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 48_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        // Two seconds of a loud 220 Hz sine.
+        let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+        for i in 0..96_000 {
+            let phase = i as f32 * 220.0 * std::f32::consts::TAU / 48_000.0;
+            writer
+                .write_sample((phase.sin() * 26_000.0) as i16)
+                .unwrap();
+        }
+        writer.finalize().unwrap();
+        let mut project = demo();
+        let mut track = Track::new(TrackId::new(900), "Audio", TrackKind::Audio);
+        track.clips.push(Clip::Audio(AudioClip {
+            id: ClipId::new(901),
+            name: "Tone".into(),
+            start_tick: 0,
+            length_ticks: 4 * TICKS_PER_QUARTER,
+            source: path.display().to_string(),
+            offset_frames: 0,
+            gain_db: 0.0,
+            fade_in_ms: 0.0,
+            fade_out_ms: 0.0,
+        }));
+        project.tracks = vec![track.into()];
+        project.next_id = 902;
+        project.master.limiter_enabled = false;
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        // The tone's own largest step between samples.
+        let tone = 0.8 * 220.0 * std::f32::consts::TAU / 48_000.0;
+
+        // Start in the middle of the clip, away from a zero crossing (frame 12240: a tenth
+        // into a cycle), and stop 4800 frames later (again a tenth in).
+        handle.play(0.51 * TICKS_PER_QUARTER as f64);
+        let mut start = vec![0.0; 2 * 4_800];
+        player.process(&mut start, 2);
+        assert!(
+            largest_step(&start) <= tone * 1.1,
+            "start: {}",
+            largest_step(&start)
+        );
+
+        // Stop in the middle: it fades out instead of cutting.
+        handle.stop();
+        let mut stop = vec![0.0; 2 * 4_800];
+        player.process(&mut stop, 2);
+        let joined: Vec<f32> = start.iter().chain(&stop).copied().collect();
+        assert!(
+            largest_step(&joined) <= tone * 1.1,
+            "stop: {}",
+            largest_step(&joined)
+        );
+
+        // A loop over half a beat wraps mid-sine, again and again, without a jump.
+        handle.set_loop(Some((0.0, 0.37 * TICKS_PER_QUARTER as f64)));
+        handle.play(0.0);
+        let mut looping = vec![0.0; 2 * 48_000];
+        player.process(&mut looping, 2);
+        assert!(
+            largest_step(&looping[2 * 4_800..]) <= tone * 1.1,
+            "loop: {}",
+            largest_step(&looping[2 * 4_800..])
+        );
     }
 
     #[test]
@@ -1489,6 +1772,85 @@ mod tests {
         assert!(left.max(right) < 1.0e-4, "released: {left} {right}");
     }
 
+    /// A plugin effect that only delays its input by `frames`, and says so.
+    struct LatePlugin {
+        line: std::collections::VecDeque<[f32; 2]>,
+    }
+
+    impl crate::plugin::PluginProcessor for LatePlugin {
+        fn process(&mut self, _events: &[crate::plugin::PluginEvent], io: [&mut [f32]; 2]) {
+            let [left, right] = io;
+            for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+                self.line.push_back([*l, *r]);
+                let [out_l, out_r] = self.line.pop_front().unwrap_or_default();
+                *l = out_l;
+                *r = out_r;
+            }
+        }
+    }
+
+    #[test]
+    fn a_late_plugin_is_compensated_live_and_in_an_export() {
+        use crate::plugin::{PluginSlot, PluginSlots};
+        use justice_core::{Effect, EffectId, EffectKind, PluginDevice};
+        const LATE: u32 = 300;
+        let mut project = demo();
+        project.master.limiter_enabled = false;
+        let effect = EffectId::new(project.next_id);
+        project.next_id += 1;
+        let bass = project.tracks[1].id;
+        Arc::make_mut(&mut project.tracks[1])
+            .effects
+            .push(Effect::new(
+                effect,
+                EffectKind::Plugin(PluginDevice::new("test.late", "Late")),
+            ));
+        let late = || {
+            let slot = PluginSlot::new(Box::new(LatePlugin {
+                line: std::iter::repeat_n([0.0; 2], LATE as usize).collect(),
+            }));
+            slot.set_latency(LATE);
+            let mut slots = PluginSlots::new();
+            slots.insert((bass, Some(effect)), slot);
+            slots
+        };
+        // Without the plugin, the same notes in the same places.
+        let mut plain = project.clone();
+        Arc::make_mut(&mut plain.tracks[1]).effects.clear();
+        let frames = 96_000;
+        let expected = Renderer::new(&plain, frames)
+            .expect("renderer")
+            .render()
+            .expect("render")
+            .samples;
+        let exported = Renderer::with_plugins(&project, frames, None, &late())
+            .expect("renderer")
+            .render()
+            .expect("render")
+            .samples;
+        assert_eq!(exported.len(), expected.len());
+        let worst = exported
+            .iter()
+            .zip(&expected)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f32::max);
+        assert!(worst < 1.0e-6, "the export lines up: off by {worst}");
+
+        // Live, the whole mix is late by the plugin's latency, every track alike.
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_plugins(late());
+        handle.set_project(&project);
+        let live = play_from(&mut handle, &mut player, frames as usize, 256);
+        let shift = LATE as usize * 2;
+        assert!(live[..shift].iter().all(|s| *s == 0.0));
+        let worst = live[shift..]
+            .iter()
+            .zip(&expected)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f32::max);
+        assert!(worst < 1.0e-6, "live lines up: off by {worst}");
+    }
+
     #[test]
     fn plugins_play_live_as_in_an_export() {
         let (project, slots) = demo_with_plugins();
@@ -1505,11 +1867,7 @@ mod tests {
             let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
             handle.set_plugins(slots());
             handle.set_project(&project);
-            handle.play(0.0);
-            let mut out = vec![0.0; frames * 2];
-            for chunk in out.chunks_mut(buffer * 2) {
-                player.process(chunk, 2);
-            }
+            let out = play_from(&mut handle, &mut player, frames, buffer);
             assert_eq!(out, offline, "buffer {buffer}");
         }
     }

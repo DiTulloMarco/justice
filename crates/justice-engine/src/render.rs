@@ -9,7 +9,8 @@ use crate::event::{EventKind, ScheduledEvent, build_events};
 use crate::instrument::{InstrumentPlayer, InstrumentSpec};
 use crate::sample::SampleCache;
 use justice_core::{Project, TrackKind};
-use justice_dsp::limiter::SoftLimiter;
+use justice_dsp::limiter::{DEFAULT_CEILING_DB, Limiter};
+use justice_dsp::loudness::Loudness;
 use justice_dsp::math::{db_to_linear, equal_power_pan};
 use std::path::PathBuf;
 
@@ -33,6 +34,10 @@ pub struct RenderStats {
     pub nan_samples: u64,
     /// Number of samples at or above full scale after the limiter.
     pub clipped_samples: u64,
+    /// Integrated loudness (EBU R128), LUFS; `-inf` for silence.
+    pub loudness: f32,
+    /// Highest true peak, dBTP.
+    pub true_peak_db: f32,
 }
 
 /// Interleaved stereo audio plus render statistics.
@@ -51,6 +56,8 @@ struct TrackRenderer {
     gain: f32,
     pan_left: f32,
     pan_right: f32,
+    /// Waits for the project's slowest plugin (see [`crate::latency`]).
+    delay: crate::latency::Delay,
 }
 
 /// A compiled render graph for a project.
@@ -61,10 +68,16 @@ pub struct Renderer {
     events: Vec<ScheduledEvent>,
     next_event: usize,
     master_gain: f32,
-    limiter: Option<SoftLimiter>,
+    /// Always in the path (its look-ahead delay is trimmed off); limits when enabled.
+    limiter: Limiter,
+    limiter_enabled: bool,
     track_buf: Vec<f32>,
     /// A track's stereo signal, through its effects.
     effect_buf: [Vec<f32>; 2],
+    /// A delayed track's mix, before its delay.
+    delay_buf: [Vec<f32>; 2],
+    /// The mix's plugin latency: rendered on past the end and trimmed off the start.
+    latency: u64,
 }
 
 impl Renderer {
@@ -102,8 +115,9 @@ impl Renderer {
 
         let any_solo = project.tracks.iter().any(|track| track.solo);
         let mut tracks = Vec::with_capacity(project.tracks.len());
+        let (delays, latency) = crate::latency::compensation(project, plugins);
 
-        for track in &project.tracks {
+        for (track, delay) in project.tracks.iter().zip(delays) {
             let audible = if any_solo { track.solo } else { !track.mute };
             let gain = if audible {
                 db_to_linear(track.volume_db)
@@ -134,15 +148,14 @@ impl Renderer {
                     gain,
                     pan_left,
                     pan_right,
+                    delay: crate::latency::Delay::new(delay),
                 }),
             );
         }
 
         let events = build_events(project, total_frames);
-        let limiter = project
-            .master
-            .limiter_enabled
-            .then(|| SoftLimiter::new(0.999));
+        let limiter = Limiter::new(project.sample_rate.as_f64() as f32, DEFAULT_CEILING_DB);
+        let latency = u64::from(latency) + limiter.latency() as u64;
 
         Ok(Self {
             sample_rate: project.sample_rate.get(),
@@ -152,11 +165,17 @@ impl Renderer {
             next_event: 0,
             master_gain: db_to_linear(project.master.volume_db),
             limiter,
+            limiter_enabled: project.master.limiter_enabled,
             track_buf: vec![0.0; INTERNAL_BLOCK_FRAMES],
             effect_buf: [
                 vec![0.0; INTERNAL_BLOCK_FRAMES],
                 vec![0.0; INTERNAL_BLOCK_FRAMES],
             ],
+            delay_buf: [
+                vec![0.0; INTERNAL_BLOCK_FRAMES],
+                vec![0.0; INTERNAL_BLOCK_FRAMES],
+            ],
+            latency,
         })
     }
 
@@ -179,10 +198,14 @@ impl Renderer {
         let mut sum_sq = 0.0_f64;
         let mut nan_samples = 0_u64;
         let mut clipped_samples = 0_u64;
+        let mut loudness = Loudness::new(self.sample_rate as f32);
 
+        // With plugin latency the mix comes out late: render that much further and drop as
+        // much from the start, so the export lines up with the arrangement.
+        let rendered = self.total_frames + self.latency;
         let mut block_start = 0_u64;
-        while block_start < self.total_frames {
-            let block_len = ((self.total_frames - block_start) as usize).min(INTERNAL_BLOCK_FRAMES);
+        while block_start < rendered {
+            let block_len = ((rendered - block_start) as usize).min(INTERNAL_BLOCK_FRAMES);
             let block_end = block_start + block_len as u64;
 
             let mut left = [0.0_f32; INTERNAL_BLOCK_FRAMES];
@@ -220,12 +243,13 @@ impl Renderer {
             }
 
             for index in 0..block_len {
-                let mut l = left[index] * self.master_gain;
-                let mut r = right[index] * self.master_gain;
-
-                if let Some(limiter) = self.limiter.as_mut() {
-                    l = limiter.process(l);
-                    r = limiter.process(r);
+                let (mut l, mut r) = self.limiter.process(
+                    left[index] * self.master_gain,
+                    right[index] * self.master_gain,
+                    self.limiter_enabled,
+                );
+                if block_start + (index as u64) < self.latency {
+                    continue;
                 }
 
                 if !l.is_finite() {
@@ -248,6 +272,7 @@ impl Renderer {
                 }
 
                 sum_sq += f64::from(l) * f64::from(l) + f64::from(r) * f64::from(r);
+                loudness.process(l, r);
                 samples.push(l);
                 samples.push(r);
             }
@@ -272,6 +297,8 @@ impl Renderer {
                 rms,
                 nan_samples,
                 clipped_samples,
+                loudness: loudness.reading().integrated,
+                true_peak_db: loudness.reading().true_peak_db,
             },
         })
     }
@@ -286,6 +313,7 @@ impl Renderer {
             tracks,
             track_buf,
             effect_buf,
+            delay_buf,
             ..
         } = self;
 
@@ -318,6 +346,15 @@ impl Renderer {
             }
             // An export's settings never change: no glide.
             let target = [track.gain * track.pan_left, track.gain * track.pan_right];
+            let delayed = track.delay.frames() > 0;
+            let [delay_l, delay_r] = delay_buf;
+            let (out_l, out_r) = if delayed {
+                delay_l[..frames].fill(0.0);
+                delay_r[..frames].fill(0.0);
+                (&mut delay_l[..frames], &mut delay_r[..frames])
+            } else {
+                (&mut left[..frames], &mut right[..frames])
+            };
             mix_track(
                 buffer,
                 stereo_ready,
@@ -326,9 +363,12 @@ impl Renderer {
                 &mut target.clone(),
                 target,
                 1.0,
-                left,
-                right,
+                out_l,
+                out_r,
             );
+            if delayed {
+                add_delayed(&mut track.delay, delay_buf, frames, left, right);
+            }
         }
     }
 
@@ -358,6 +398,29 @@ impl Renderer {
 ///
 /// `stereo_ready`: `stereo` already holds a stereo instrument's output; the mono signal is
 /// added to it.
+/// Runs a track's mix (in `scratch`) through its compensating delay and adds it to the
+/// master pair.
+pub(crate) fn add_delayed(
+    delay: &mut crate::latency::Delay,
+    scratch: &mut [impl AsMut<[f32]>; 2],
+    frames: usize,
+    left: &mut [f32],
+    right: &mut [f32],
+) {
+    let [scratch_l, scratch_r] = scratch;
+    let (scratch_l, scratch_r) = (
+        &mut scratch_l.as_mut()[..frames],
+        &mut scratch_r.as_mut()[..frames],
+    );
+    delay.process(scratch_l, scratch_r);
+    for (out, add) in left.iter_mut().zip(scratch_l.iter()) {
+        *out += add;
+    }
+    for (out, add) in right.iter_mut().zip(scratch_r.iter()) {
+        *out += add;
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn mix_track(
     mono: &[f32],

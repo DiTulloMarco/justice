@@ -138,6 +138,8 @@ pub(crate) trait Instance {
     fn latency(&self) -> u32 {
         0
     }
+    /// Asks the plugin for its latency again (some only know it once they have processed).
+    fn refresh_latency(&mut self) {}
 }
 
 /// Plugin libraries, loaded once and kept while Justice runs (plugins expect their library
@@ -417,6 +419,8 @@ impl PluginHost {
                 program, &info, rate, state, *realtime,
             )?),
         };
+        // The engine reads it when the project is sent: it must be there from the start.
+        instance.slot().set_latency(instance.latency());
         Ok(Loaded {
             plugin_id: info.id,
             name: info.name,
@@ -525,6 +529,18 @@ impl PluginHost {
         }
     }
 
+    /// Lets every plugin settle before an export: each processes a block of silence, then
+    /// says its latency (some plugins only work it out once they run).
+    pub fn settle(&mut self) {
+        for loaded in self.loaded.values_mut() {
+            let slot = loaded.instance.slot();
+            let (mut left, mut right) = ([0.0_f32; 64], [0.0_f32; 64]);
+            slot.process(&[], [&mut left, &mut right]);
+            loaded.instance.refresh_latency();
+            slot.set_latency(loaded.instance.latency());
+        }
+    }
+
     /// Does the plugins' main-thread work. Call about 60 times a second on the UI thread.
     pub fn tick(&mut self) -> Tick {
         let mut tick = Tick::default();
@@ -533,6 +549,13 @@ impl PluginHost {
         let mut lost = Vec::new();
         for (key, loaded) in &mut self.loaded {
             let seen = loaded.instance.tick(now);
+            // A new latency moves the other tracks: the project goes to the engine again.
+            let latency = loaded.instance.latency();
+            let slot = loaded.instance.slot();
+            if slot.latency() != latency {
+                slot.set_latency(latency);
+                tick.slots_changed = true;
+            }
             tick.params_changed |= seen.params_changed;
             tick.dirty |= seen.dirty;
             tick.editor_closed |= seen.editor_closed;

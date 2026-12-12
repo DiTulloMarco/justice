@@ -34,6 +34,8 @@ pub(crate) struct ClapInstance {
     params_in: rtrb::Producer<(u32, f64)>,
     params_out: rtrb::Consumer<(u32, f64)>,
     editor: Option<Editor>,
+    /// Its latency, read when it starts and on every tick.
+    latency: u32,
 }
 
 impl ClapInstance {
@@ -94,6 +96,7 @@ impl ClapInstance {
                 },
             )
             .map_err(|error| PluginError::Start(error.to_string()))?;
+        let latency = read_latency(&mut instance);
         let (params_in, params_in_rx) = rtrb::RingBuffer::new(1_024);
         let (params_out_tx, params_out) = rtrb::RingBuffer::new(4_096);
         let processor = ClapProcessor::new(
@@ -111,13 +114,30 @@ impl ClapInstance {
             params_in,
             params_out,
             editor: None,
+            latency,
         })
     }
+}
+
+/// The plugin's latency in frames (0 when it reports none).
+fn read_latency(instance: &mut PluginInstance<JusticeHost>) -> u32 {
+    let handle = instance.plugin_handle();
+    handle
+        .get_extension::<clack_extensions::latency::PluginLatency>()
+        .map_or(0, |ext| ext.get(&handle))
 }
 
 impl Instance for ClapInstance {
     fn slot(&self) -> PluginSlot {
         self.slot.clone()
+    }
+
+    fn latency(&self) -> u32 {
+        self.latency
+    }
+
+    fn refresh_latency(&mut self) {
+        self.latency = read_latency(&mut self.instance);
     }
 
     fn save_state(&mut self) -> Option<Vec<u8>> {
@@ -206,6 +226,7 @@ impl Instance for ClapInstance {
 
     fn tick(&mut self, now: Instant) -> InstanceTick {
         let mut tick = InstanceTick::default();
+        self.latency = read_latency(&mut self.instance);
         let signals = Arc::clone(&self.signals);
         if Signals::take(&signals.callback) {
             self.instance.call_on_main_thread_callback();

@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Plug-ins run in helper processes: one that crashes silences only its device, which offers Reload; Justice and the project stay open.
+- Plug-in latency compensation for CLAP, VST3 and VST2: the other tracks and the metronome wait for the slowest plug-in, and exports line up with the grid.
+- Auto-backup every 1, 2, 5, 10 or 30 minutes (or off), and crash recovery: after an unexpected exit, the next start offers the newest backup.
+- Loudness meters on the master strip: short-term and integrated LUFS, true peak and the limiter's gain reduction. `justice render` prints loudness and true peak.
+- The master limiter looks 1.5 ms ahead, links both channels, adapts its release, and keeps true peaks under −1 dBTP instead of clipping softly.
+- Faders, pans, mute, the master level, delay and reverb mix, compressor makeup and the synth's cutoff glide instead of jumping. Audio clips fade at cut edges and when playback stops, loops or jumps inside them. A repeated or stolen synth voice carries on instead of restarting from silence.
 - Arrow keys move through the browser after a click in it; Right plays the sample it is on, Enter loads a plug-in or adds a sample.
 - Shift+drag from empty space in the arrangement draws a box that selects the clips it touches.
 - Shift+arrows in the piano roll move every note when none is selected.

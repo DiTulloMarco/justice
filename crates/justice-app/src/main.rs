@@ -280,6 +280,8 @@ fn project_plugins(project: &Project, realtime: bool) -> justice_plugins::Plugin
             eprintln!("warning: {error}; it is silent in this render");
         }
     }
+    // Latencies some plug-ins only know once they run, for the compensation.
+    host.settle();
     host
 }
 
@@ -318,6 +320,8 @@ fn render_project(project: PathBuf, output: Option<PathBuf>, tail: f64) -> Resul
     println!("  frames:   {}", stats.frames);
     println!("  peak:     {:.4}", stats.peak);
     println!("  rms:      {:.4}", stats.rms);
+    println!("  loudness: {:.1} LUFS integrated", stats.loudness);
+    println!("  true peak: {:.1} dBTP", stats.true_peak_db);
     if stats.nan_samples > 0 {
         println!(
             "  warning:  {} non-finite samples were silenced",
