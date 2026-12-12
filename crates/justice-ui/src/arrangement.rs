@@ -385,6 +385,11 @@ pub(crate) fn visible_rows(scroll: f32, height: f32, tracks: usize) -> Range<usi
 ///
 /// One element with a few quads: during playback this, the clock and the window chrome are all
 /// that is drawn again on each frame, and dragging a selection redraws only this.
+/// A Shift+drag selection box: its two corners (a tick, a height under the ruler) and the
+/// track scroll they are measured against.
+pub(crate) type ClipBox = ((f64, f32), (f64, f32), f32);
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn overlay(
     t: &Theme,
     timeline: Timeline,
@@ -392,8 +397,12 @@ pub(crate) fn overlay(
     selection: Option<(f64, f64)>,
     looping: bool,
     resizing: bool,
+    // A Shift+drag selection box: its two corners (tick, height under the ruler) and the
+    // track scroll they are measured against.
+    clip_box: Option<ClipBox>,
     bounds: &BoundsCell,
 ) -> Canvas<Vec<Hitbox>> {
+    let box_ink = t.text;
     let cell = bounds.0.clone();
     let prepaint_cell = bounds.0.clone();
     let color = t.record;
@@ -440,6 +449,27 @@ pub(crate) fn overlay(
                 if x1 > x0 {
                     paint_range(window, bounds, x0, x1, range, looping);
                 }
+            }
+            if let Some((from, to, scroll)) = clip_box {
+                let height = f32::from(bounds.size.height);
+                let ruler = f32::from(theme::STRIP_HEIGHT);
+                let x = |tick: f64| timeline.tick_to_x(tick).clamp(0.0, width);
+                let y = |at: f32| (at - scroll + ruler).clamp(ruler, height);
+                let (x0, x1) = (x(from.0.min(to.0)), x(from.0.max(to.0)));
+                let (y0, y1) = (y(from.1.min(to.1)), y(from.1.max(to.1)));
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    window.paint_quad(quad(
+                        Bounds::from_corners(
+                            point(bounds.origin.x + px(x0), bounds.origin.y + px(y0)),
+                            point(bounds.origin.x + px(x1), bounds.origin.y + px(y1)),
+                        ),
+                        px(2.0),
+                        Rgba { a: 0.08, ..box_ink },
+                        px(1.0),
+                        Rgba { a: 0.6, ..box_ink },
+                        gpui::BorderStyle::default(),
+                    ));
+                });
             }
             let x = timeline.tick_to_x(tick);
             if !(0.0..=width).contains(&x) {
@@ -653,6 +683,32 @@ impl Workspace {
             // button down to drag it.
             self.locate(self.tick_at(x, free), cx);
             self.drag = Some(Drag::Cursor);
+            return;
+        }
+
+        // Shift+drag from empty space (a lane or below the tracks): a selection box.
+        let on_clip = lane.is_some_and(|lane| {
+            justice_core::arrange::clip_at(
+                &self.project.tracks,
+                lane,
+                self.timeline.x_to_tick(x).max(0.0) as u64,
+            )
+            .is_some()
+        });
+        if event.modifiers.shift && !on_clip {
+            let at = (
+                self.timeline.x_to_tick(x).max(0.0),
+                f32::from(y - theme::STRIP_HEIGHT) + self.track_scroll,
+            );
+            self.drag = Some(Drag::ClipBox { from: at, to: at });
+            self.clips.box_base = Arc::clone(&self.clips.selection);
+            if let Some(lane) = lane {
+                // Keep the clips: Shift adds to them.
+                let clips = Arc::clone(&self.clips.selection);
+                self.select_track(lane, cx);
+                self.clips.selection = clips;
+            }
+            cx.notify();
             return;
         }
 

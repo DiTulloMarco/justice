@@ -80,6 +80,16 @@ actions!(
         DeleteTrack,
         /// Clear the selection.
         ClearSelection,
+        /// Move the selected notes, or all of them when none is selected, a semitone up.
+        ShiftNotesUp,
+        /// … a semitone down.
+        ShiftNotesDown,
+        /// … a grid step earlier.
+        ShiftNotesLeft,
+        /// … a grid step later.
+        ShiftNotesRight,
+        /// Enter in the browser: load the plug-in, add the sample, open or close the folder.
+        ActivateBrowserEntry,
         /// Move the selected notes an octave up.
         OctaveUp,
         /// Move the selected notes an octave down.
@@ -157,8 +167,12 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-t", AddTrack, Some(CONTEXT)),
         KeyBinding::new("ctrl-delete", DeleteTrack, Some(CONTEXT)),
         KeyBinding::new("escape", ClearSelection, Some(CONTEXT)),
-        KeyBinding::new("shift-up", OctaveUp, Some(CONTEXT)),
-        KeyBinding::new("shift-down", OctaveDown, Some(CONTEXT)),
+        KeyBinding::new("ctrl-up", OctaveUp, Some(CONTEXT)),
+        KeyBinding::new("ctrl-down", OctaveDown, Some(CONTEXT)),
+        KeyBinding::new("shift-up", ShiftNotesUp, Some(CONTEXT)),
+        KeyBinding::new("shift-down", ShiftNotesDown, Some(CONTEXT)),
+        KeyBinding::new("shift-left", ShiftNotesLeft, Some(CONTEXT)),
+        KeyBinding::new("shift-right", ShiftNotesRight, Some(CONTEXT)),
         KeyBinding::new("left", NudgeLeft, Some(CONTEXT)),
         KeyBinding::new("right", NudgeRight, Some(CONTEXT)),
         KeyBinding::new("ctrl-u", Quantize, Some(CONTEXT)),
@@ -173,6 +187,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-+", ZoomIn, Some(CONTEXT)),
         KeyBinding::new("ctrl--", ZoomOut, Some(CONTEXT)),
         KeyBinding::new("ctrl-0", ZoomToFit, Some(CONTEXT)),
+        KeyBinding::new("enter", ActivateBrowserEntry, Some(CONTEXT)),
         KeyBinding::new("up", SelectPreviousTrack, Some(CONTEXT)),
         KeyBinding::new("down", SelectNextTrack, Some(CONTEXT)),
         KeyBinding::new("ctrl-z", Undo, Some(CONTEXT)),
@@ -439,7 +454,13 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     shortcut(
         "Piano Roll",
         "Up / Down",
-        "Transpose the selected notes a semitone (Shift: an octave)",
+        "Transpose the selected notes a semitone (Ctrl: an octave)",
+        None,
+    ),
+    shortcut(
+        "Piano Roll",
+        "Shift+arrows",
+        "Move the selected notes, or every note when none is selected, a semitone or a grid step",
         None,
     ),
     shortcut(
@@ -752,6 +773,13 @@ pub enum Drag {
         /// Panel size at the start.
         start_size: gpui::Size<Pixels>,
     },
+    /// Shift+drag from empty space in the arrangement: a box that adds the clips it touches.
+    ClipBox {
+        /// Where the press was: a tick, and a height from the top of the first lane.
+        from: (f64, f32),
+        /// Where the pointer is now, in the same terms.
+        to: (f64, f32),
+    },
     /// Drawing a new MIDI clip on an empty part of a lane: press, drag to its length.
     DrawClip {
         lane: usize,
@@ -1061,6 +1089,16 @@ pub struct Workspace {
     pub(crate) preview_cache: Option<(std::path::PathBuf, Arc<justice_engine::SampleBuffer>)>,
     /// The sample selected in the browser.
     pub(crate) browser_selected: Option<std::path::PathBuf>,
+    /// The browser entry the arrow keys move from (its element id), and whether the browser
+    /// has the keyboard: it does after a press inside it, until a press elsewhere.
+    pub(crate) browser_cursor: Option<SharedString>,
+    pub(crate) browser_focused: bool,
+    /// Where the browser is painted, to tell presses inside it from others.
+    pub(crate) browser_bounds: crate::arrangement::BoundsCell,
+    /// The browser's list: scrolled to keep the cursor in view.
+    pub(crate) browser_scroll: crate::browser::ListScroll,
+    /// Each entry's position among the list's rows, from the last render.
+    pub(crate) browser_rows: crate::browser::RowIndex,
     /// Small waveforms of the browser's samples, made in the background.
     pub(crate) thumbnails: Arc<std::collections::HashMap<std::path::PathBuf, Arc<Vec<f32>>>>,
     /// Samples whose thumbnail is being made or could not be.
@@ -1233,6 +1271,11 @@ impl Workspace {
             preview_generation: 0,
             preview_cache: None,
             browser_selected: None,
+            browser_cursor: None,
+            browser_focused: false,
+            browser_bounds: crate::arrangement::BoundsCell::default(),
+            browser_scroll: crate::browser::ListScroll::default(),
+            browser_rows: crate::browser::RowIndex::default(),
             thumbnails: Arc::default(),
             thumbnails_asked: std::collections::HashSet::new(),
             thumbnails_seen: 0,
@@ -1934,6 +1977,7 @@ impl Workspace {
             Drag::Notes { .. } => self.drag_piano(event, cx),
             Drag::Clips { .. } => self.drag_clips(event, cx),
             Drag::DrawClip { .. } => self.drag_draw_clip(event, cx),
+            Drag::ClipBox { .. } => self.drag_clip_box(event, cx),
             Drag::ResizeDock {
                 start_y,
                 start_height,
@@ -2093,12 +2137,10 @@ impl Workspace {
         }
     }
 
-    /// Hands every region its props; each re-renders only if they changed.
-    fn sync_regions(&mut self, position: f64, cx: &mut Context<'_, Self>) {
-        let clock = self.clock_props(position);
-        let arrangement = self.arrangement_props();
+    /// What the browser shows: also walked by its arrow keys.
+    pub(crate) fn browser_props(&self) -> BrowserProps {
         let selected = self.selected_track;
-        let browser = BrowserProps {
+        BrowserProps {
             target: selected
                 .and_then(|index| self.project.tracks.get(index))
                 .map(|track| SharedString::from(track.name.clone())),
@@ -2117,7 +2159,19 @@ impl Workspace {
             selected_sample: self.browser_selected.clone(),
             thumbnails: self.thumbnails.clone(),
             field_bounds: self.text_bounds.clone(),
-        };
+            cursor: self.browser_cursor.clone().filter(|_| self.browser_focused),
+            bounds: self.browser_bounds.clone(),
+            scroll: self.browser_scroll.clone(),
+            row_index: self.browser_rows.clone(),
+        }
+    }
+
+    /// Hands every region its props; each re-renders only if they changed.
+    fn sync_regions(&mut self, position: f64, cx: &mut Context<'_, Self>) {
+        let clock = self.clock_props(position);
+        let arrangement = self.arrangement_props();
+        let selected = self.selected_track;
+        let browser = self.browser_props();
         let devices = DevicesProps {
             project: self.project_ref(self.revisions.devices),
             selected,
@@ -2188,9 +2242,20 @@ impl Workspace {
     fn drag_listener(&self) -> impl IntoElement {
         let on_move = self.handle.listener(Self::on_mouse_move);
         let text_bounds = self.text_bounds.clone();
+        let browser_bounds = self.browser_bounds.clone();
         let on_down = self
             .handle
             .listener(move |this, event: &MouseDownEvent, _, cx| {
+                // The browser takes the arrow keys after a press inside it, and gives them
+                // back after a press anywhere else.
+                let inside = browser_bounds
+                    .0
+                    .get()
+                    .is_some_and(|bounds| bounds.contains(&event.position));
+                if inside != this.browser_focused {
+                    this.browser_focused = inside;
+                    cx.notify();
+                }
                 if this.text_edit.is_some()
                     && !text_bounds
                         .0
@@ -2405,15 +2470,35 @@ impl Render for Workspace {
             .on_action(cx.listener(on_command!(ShowShortcuts, Command::ShowShortcuts)))
             .on_action(cx.listener(on_command!(OpenAudioSettings, Command::AudioSettings)))
             .on_action(cx.listener(|this, _: &OctaveUp, _, cx| {
-                this.move_selected_notes(0, 12, cx);
+                this.move_notes_or_all(0, 12, cx);
             }))
             .on_action(cx.listener(|this, _: &OctaveDown, _, cx| {
-                this.move_selected_notes(0, -12, cx);
+                this.move_notes_or_all(0, -12, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShiftNotesUp, _, cx| {
+                this.move_notes_or_all(0, 1, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShiftNotesDown, _, cx| {
+                this.move_notes_or_all(0, -1, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShiftNotesLeft, _, cx| {
+                this.move_notes_or_all(-1, 0, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShiftNotesRight, _, cx| {
+                this.move_notes_or_all(1, 0, cx);
             }))
             .on_action(cx.listener(|this, _: &NudgeLeft, _, cx| {
+                if this.browser_focused {
+                    this.browser_key(crate::places::BrowserKey::Left, cx);
+                    return;
+                }
                 this.move_selected_notes(-1, 0, cx);
             }))
             .on_action(cx.listener(|this, _: &NudgeRight, _, cx| {
+                if this.browser_focused {
+                    this.browser_key(crate::places::BrowserKey::Right, cx);
+                    return;
+                }
                 this.move_selected_notes(1, 0, cx);
             }))
             .on_action(cx.listener(on_command!(Quantize, Command::Quantize)))
@@ -2431,7 +2516,17 @@ impl Render for Workspace {
                     this.rename_track(index, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &ActivateBrowserEntry, _, cx| {
+                if this.browser_focused {
+                    this.browser_key(crate::places::BrowserKey::Enter, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &SelectPreviousTrack, _, cx| {
+                // The browser, when it has the keyboard, takes the arrows.
+                if this.browser_focused {
+                    this.browser_key(crate::places::BrowserKey::Up, cx);
+                    return;
+                }
                 // With notes selected in the piano roll, Up and Down transpose them.
                 if this.move_selected_notes(0, 1, cx) {
                     return;
@@ -2442,6 +2537,10 @@ impl Render for Workspace {
                 this.select_track(index, cx);
             }))
             .on_action(cx.listener(|this, _: &SelectNextTrack, _, cx| {
+                if this.browser_focused {
+                    this.browser_key(crate::places::BrowserKey::Down, cx);
+                    return;
+                }
                 if this.move_selected_notes(0, -1, cx) {
                     return;
                 }
@@ -2493,6 +2592,12 @@ impl Render for Workspace {
                             self.selection,
                             self.looping,
                             matches!(self.drag, Some(Drag::Select { resizing: true, .. })),
+                            match &self.drag {
+                                Some(Drag::ClipBox { from, to, .. }) => {
+                                    Some((*from, *to, self.track_scroll))
+                                }
+                                _ => None,
+                            },
                             &self.timeline_bounds,
                         )
                         .absolute()

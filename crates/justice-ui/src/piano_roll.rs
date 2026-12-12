@@ -1310,6 +1310,38 @@ impl Workspace {
         true
     }
 
+    /// Shift+arrows (and Ctrl+Up/Down): moves the selected notes, or every note of the open
+    /// clip when none is selected, which stay unselected.
+    pub(crate) fn move_notes_or_all(
+        &mut self,
+        steps: i64,
+        semitones: i32,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        if self.has_selected_notes() {
+            return self.move_selected_notes(steps, semitones, cx);
+        }
+        if !self.panels.is_visible(crate::panels::PanelId::PianoRoll) {
+            return false;
+        }
+        let Some((_, clip)) = self.piano_clip() else {
+            return false;
+        };
+        if clip.notes.is_empty() {
+            return false;
+        }
+        let all: BTreeSet<NoteId> = clip.notes.iter().map(|note| note.id).collect();
+        let ticks = steps * self.piano_step() as i64;
+        let after = notes::shift(&clip.notes, &all, ticks, semitones, NO_END);
+        let label = if semitones == 0 {
+            "Move Notes"
+        } else {
+            "Transpose Notes"
+        };
+        self.set_piano_notes(after, label, Coalesce::No, cx);
+        true
+    }
+
     /// Duplicates the selected notes into the next bar (Ctrl+D); false when none is selected.
     pub(crate) fn duplicate_selected_notes(&mut self, cx: &mut Context<'_, Self>) -> bool {
         if !self.has_selected_notes() {

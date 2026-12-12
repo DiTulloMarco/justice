@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Arrow keys move through the browser after a click in it; Enter loads a plug-in or adds a sample.
+- Shift+drag from empty space in the arrangement draws a box that selects the clips it touches.
+- Shift+arrows in the piano roll move every note when none is selected.
+- The browser's entry size (Small, Medium, Large) is chosen in the settings menu.
 - A project scale, picked in the top bar ("A min"); the piano roll lights its notes' rows and marks its keys.
 - Press and drag on an empty part of an instrument lane to draw a new clip of that length.
 - Shift+click track headers to select several tracks; Delete removes them together.
@@ -114,6 +118,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Browser entries all have one height at a size; search results keep their folder on the same line.
+- Octave up/down in the piano roll is Ctrl+Up/Down (Shift+arrows now move by a semitone or a grid step).
 - New tracks are added at the end of the list.
 - A selected clip has a clear white ring and a lit title.
 - Waveforms are drawn as smooth filled shapes with more contrast, on a curve that keeps quiet parts visible.

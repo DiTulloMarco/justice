@@ -10,7 +10,7 @@ use crate::{
     arrangement::BoundsCell,
     drag::{Dragged, PluginKind},
     icons::Icon,
-    places::{BrowserSettings, Entry, GroupBy, Place},
+    places::{BrowserSettings, Entry, GroupBy, Place, RowSize},
     region::{Props, WorkspaceHandle},
     samples::SampleFile,
     theme::{self, Hue, Theme},
@@ -20,9 +20,89 @@ use gpui::{
     AnyElement, App, ClickEvent, Div, ExternalPaths, FontWeight, MouseButton, SharedString,
     Stateful, Window, canvas, div, prelude::*, px,
 };
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
+
+/// The browser list's scroll position, shared with the workspace so the arrow keys can keep
+/// the cursor in view. Never a reason to re-render.
+#[derive(Clone, Default)]
+pub(crate) struct ListScroll(pub gpui::ScrollHandle);
+
+impl PartialEq for ListScroll {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// Each entry's position among the list's rows, written by the last render.
+#[derive(Clone, Default)]
+pub(crate) struct RowIndex(pub Rc<RefCell<HashMap<SharedString, usize>>>);
+
+impl PartialEq for RowIndex {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// An entry the arrow keys can land on, in the order the browser shows them.
+#[derive(Clone)]
+pub(crate) struct Nav {
+    pub id: SharedString,
+    /// How deep it hangs: a group or top folder is 0.
+    pub depth: usize,
+    pub item: NavItem,
+}
+
+#[derive(Clone)]
+pub(crate) enum NavItem {
+    Group {
+        key: String,
+        count: usize,
+        open: bool,
+    },
+    Plugin(Action),
+    Folder {
+        path: PathBuf,
+        open: bool,
+    },
+    Sample(SampleFile),
+}
+
+fn group_id(key: &str) -> SharedString {
+    SharedString::from(format!("group:{key}"))
+}
+
+fn folder_id(path: &Path) -> SharedString {
+    SharedString::from(format!("folder:{}", path.display()))
+}
+
+pub(crate) fn sample_id(path: &Path) -> SharedString {
+    SharedString::from(format!("sample:{}", path.display()))
+}
+
+fn plugin_id(row: &Row) -> SharedString {
+    SharedString::from(format!("plugin:{}:{}:{}", row.group, row.name, row.detail))
+}
+
+/// The list being built: its rows, and where each entry landed among them.
+struct Rows {
+    elements: Vec<AnyElement>,
+    index: HashMap<SharedString, usize>,
+}
+
+impl Rows {
+    fn push(&mut self, element: impl IntoElement) {
+        self.elements.push(element.into_any_element());
+    }
+
+    fn entry(&mut self, id: SharedString, element: impl IntoElement) {
+        self.index.insert(id, self.elements.len());
+        self.elements.push(element.into_any_element());
+    }
+}
 
 /// Which kinds of items the browser lists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -278,7 +358,7 @@ impl Section {
 
 /// What a plug-in row does when clicked or dragged.
 #[derive(Clone)]
-enum Action {
+pub(crate) enum Action {
     Builtin(PluginKind),
     Hosted(justice_plugins::PluginInfo),
 }
@@ -316,6 +396,12 @@ pub(crate) struct BrowserProps {
     pub thumbnails: Arc<HashMap<PathBuf, Arc<Vec<f32>>>>,
     /// Where the search field is painted, while it is edited.
     pub field_bounds: BoundsCell,
+    /// The entry the arrow keys are on, while the browser has the keyboard.
+    pub cursor: Option<SharedString>,
+    /// Where the browser is painted.
+    pub bounds: BoundsCell,
+    pub scroll: ListScroll,
+    pub row_index: RowIndex,
 }
 
 impl BrowserProps {
@@ -365,6 +451,111 @@ impl BrowserProps {
         builtin.chain(hosted).collect()
     }
 
+    /// A section's rows in groups, sorted: groups by rank, members by name.
+    fn groups(&self, section: Section, matches: &dyn Fn(&str) -> bool) -> Vec<(String, Vec<Row>)> {
+        let by = self.settings.group_by;
+        let mut groups: Vec<(String, Vec<Row>)> = Vec::new();
+        for row in self.rows(section, matches) {
+            match groups.iter_mut().find(|(name, _)| *name == row.group) {
+                Some((_, members)) => members.push(row),
+                None => groups.push((row.group.clone(), vec![row])),
+            }
+        }
+        groups.sort_by_key(|(name, _)| group_rank(name, by, section));
+        for (_, members) in &mut groups {
+            members.sort_by_key(|row| row.name.to_lowercase());
+        }
+        groups
+    }
+
+    fn group_key(&self, section: Section, name: &str) -> String {
+        format!(
+            "{}:{}:{name}",
+            section.key(),
+            group_by_key(self.settings.group_by)
+        )
+    }
+
+    /// The entries the arrow keys walk, in the order the browser shows them.
+    pub(crate) fn nav_entries(&self) -> Vec<Nav> {
+        let query = self.query.to_lowercase();
+        let searching = !query.is_empty();
+        let matches = |text: &str| query.is_empty() || text.to_lowercase().contains(&query);
+        let mut out = Vec::new();
+        for (section, shown) in [
+            (Section::Instruments, self.filter.shows_instruments()),
+            (Section::Effects, self.filter.shows_effects()),
+        ] {
+            if !shown {
+                continue;
+            }
+            for (name, members) in self.groups(section, &matches) {
+                let key = self.group_key(section, &name);
+                let count = members.len();
+                let open = searching || self.settings.group_open(&key, count);
+                out.push(Nav {
+                    id: group_id(&key),
+                    depth: 0,
+                    item: NavItem::Group { key, count, open },
+                });
+                if open {
+                    out.extend(members.into_iter().map(|row| Nav {
+                        id: plugin_id(&row),
+                        depth: 1,
+                        item: NavItem::Plugin(row.action),
+                    }));
+                }
+            }
+        }
+        if self.filter.shows_samples() {
+            if searching {
+                out.extend(
+                    self.samples
+                        .iter()
+                        .filter(|sample| matches(&sample.name))
+                        .map(|sample| Nav {
+                            id: sample_id(&sample.path),
+                            depth: 0,
+                            item: NavItem::Sample(sample.clone()),
+                        }),
+                );
+            } else {
+                for place in self.places.iter() {
+                    self.folder_nav(&place.path, 0, &mut out);
+                }
+            }
+        }
+        out
+    }
+
+    fn folder_nav(&self, folder: &Path, depth: usize, out: &mut Vec<Nav>) {
+        let open = self.settings.open_folders.contains(folder);
+        out.push(Nav {
+            id: folder_id(folder),
+            depth,
+            item: NavItem::Folder {
+                path: folder.to_path_buf(),
+                open,
+            },
+        });
+        if !open || depth >= MAX_TREE_DEPTH {
+            return;
+        }
+        let Some(entries) = self.listings.get(folder) else {
+            return;
+        };
+        for entry in entries.iter() {
+            match entry {
+                Entry::Folder { path, .. } => self.folder_nav(path, depth + 1, out),
+                Entry::Sample(sample) => out.push(Nav {
+                    id: sample_id(&sample.path),
+                    depth: depth + 1,
+                    item: NavItem::Sample(sample.clone()),
+                }),
+            }
+        }
+    }
+
     /// A plug-in section: its groups, each with a header that opens and closes it.
     fn section(
         &self,
@@ -373,45 +564,49 @@ impl BrowserProps {
         section: Section,
         searching: bool,
         matches: &dyn Fn(&str) -> bool,
-    ) -> Vec<AnyElement> {
-        let rows = self.rows(section, matches);
-        if rows.is_empty() && searching {
-            return Vec::new();
+        out: &mut Rows,
+    ) {
+        let groups = self.groups(section, matches);
+        if groups.is_empty() && searching {
+            return;
         }
-        let by = self.settings.group_by;
-        let mut groups: Vec<(String, Vec<Row>)> = Vec::new();
-        for row in rows {
-            match groups.iter_mut().find(|(name, _)| *name == row.group) {
-                Some((_, members)) => members.push(row),
-                None => groups.push((row.group.clone(), vec![row])),
-            }
-        }
-        groups.sort_by_key(|(name, _)| group_rank(name, by, section));
         let hue = section.hue();
+        let size = self.settings.row_size;
         let total: usize = groups.iter().map(|(_, members)| members.len()).sum();
-        let mut out =
-            vec![category(t, section.icon(), hue, section.title(), Some(total)).into_any_element()];
-        for (name, mut members) in groups {
-            members.sort_by_key(|row| row.name.to_lowercase());
+        out.push(category(
+            t,
+            section.icon(),
+            hue,
+            section.title(),
+            Some(total),
+        ));
+        let guide = mix_over(t.panel, t.hue(hue), 0.45);
+        for (name, members) in groups {
             let count = members.len();
-            let key = format!("{}:{}:{name}", section.key(), group_by_key(by));
+            let key = self.group_key(section, &name);
             let open = searching || self.settings.group_open(&key, count);
-            out.push(
-                group_header(t, ws, &key, &name, count, open, searching, hue).into_any_element(),
+            let id = group_id(&key);
+            let focused = self.cursor.as_ref() == Some(&id);
+            out.entry(
+                id,
+                group_header(
+                    t, ws, size, &key, &name, count, open, searching, hue, focused,
+                ),
             );
             if open {
-                // The group's members hang from a guide line in the section's colour.
-                out.push(
-                    div()
-                        .flex()
-                        .flex_col()
+                // The group's members hang from a guide line in the section's colour; each is
+                // a row of the list of its own, so the arrow keys can scroll to it.
+                let last = members.len().saturating_sub(1);
+                for (index, row) in members.into_iter().enumerate() {
+                    let id = plugin_id(&row);
+                    let element = div()
                         .ml(px(13.0))
-                        .mb(px(2.0))
+                        .when(index == last, |row| row.mb(px(2.0)))
                         .border_l_1()
-                        .border_color(mix_over(t.panel, t.hue(hue), 0.45))
-                        .children(members.into_iter().map(|row| self.plugin_row(t, ws, row)))
-                        .into_any_element(),
-                );
+                        .border_color(guide)
+                        .child(self.plugin_row(t, ws, row));
+                    out.entry(id, element);
+                }
             }
         }
         let hint = match (section, &self.target) {
@@ -428,16 +623,24 @@ impl BrowserProps {
                 "Select a track, then click to add it; or drag onto a track.".to_owned()
             }
         };
-        out.push(note(t, hint).into_any_element());
-        out
+        out.push(note(t, hint));
     }
 
     fn plugin_row(&self, t: &Theme, ws: &WorkspaceHandle, row: Row) -> Stateful<Div> {
         let theme = t.clone();
-        let id = SharedString::from(format!("plugin:{}:{}:{}", row.group, row.name, row.detail));
-        let base = item(t, row.name)
+        let id = plugin_id(&row);
+        let focused = self.cursor.as_ref() == Some(&id);
+        let cursor = id.clone();
+        let base = item(t, self.settings.row_size, row.name)
             .pl(px(8.0))
+            .when(focused, |row| cursor_style(t, row))
             .child(format_tag(t, row.detail))
+            .on_mouse_down(
+                MouseButton::Left,
+                ws.listener(move |this, _, _, _| {
+                    this.browser_cursor = Some(cursor.clone());
+                }),
+            )
             .id(id.clone());
         match row.action {
             Action::Builtin(kind) => {
@@ -482,8 +685,8 @@ impl BrowserProps {
         ws: &WorkspaceHandle,
         searching: bool,
         matches: &dyn Fn(&str) -> bool,
-    ) -> Vec<AnyElement> {
-        let mut out = Vec::new();
+        out: &mut Rows,
+    ) {
         if searching {
             let found: Vec<&SampleFile> = self
                 .samples
@@ -491,45 +694,60 @@ impl BrowserProps {
                 .filter(|sample| matches(&sample.name))
                 .collect();
             if found.is_empty() {
-                return out;
+                return;
             }
-            out.push(
-                category(t, Icon::Wave, Hue::Sample, "Samples", Some(found.len()))
-                    .into_any_element(),
-            );
-            out.extend(found.into_iter().map(|sample| {
+            out.push(category(
+                t,
+                Icon::Wave,
+                Hue::Sample,
+                "Samples",
+                Some(found.len()),
+            ));
+            for sample in found {
                 let folder = sample
                     .path
                     .parent()
                     .map(crate::places::folder_name)
                     .unwrap_or_default();
-                self.sample_row(t, ws, sample, folder, 0).into_any_element()
-            }));
-            return out;
+                out.entry(
+                    sample_id(&sample.path),
+                    self.sample_row(t, ws, sample, folder, 0),
+                );
+            }
+            return;
         }
-        out.push(category(t, Icon::Wave, Hue::Sample, "Samples", None).into_any_element());
+        out.push(category(t, Icon::Wave, Hue::Sample, "Samples", None));
         for place in self.places.iter() {
             let open = self.settings.open_folders.contains(&place.path);
-            out.push(
-                folder_row(t, ws, &place.name, &place.path, 0, open, place.linked)
-                    .into_any_element(),
+            let id = folder_id(&place.path);
+            let focused = self.cursor.as_ref() == Some(&id);
+            out.entry(
+                id,
+                folder_row(
+                    t,
+                    ws,
+                    self.settings.row_size,
+                    &place.name,
+                    &place.path,
+                    0,
+                    open,
+                    place.linked,
+                    focused,
+                ),
             );
             if open {
-                self.folder_children(t, ws, &place.path, 1, &mut out);
+                self.folder_children(t, ws, &place.path, 1, out);
             }
         }
-        out.push(link_row(t, ws).into_any_element());
-        out.push(
-            note(
-                t,
-                "Click a sample to hear it, again to hear it from the start; double-click adds \
-                 it as a track at the playhead. Drag it onto the timeline for an audio clip, \
-                 onto the track list for a sampler, or onto a drum pad. Files and folders can \
-                 be dropped here from your file manager too.",
-            )
-            .into_any_element(),
-        );
-        out
+        out.push(link_row(t, ws));
+        out.push(note(
+            t,
+            "Click a sample to hear it, again to hear it from the start; double-click adds it \
+             as a track at the playhead. Drag it onto the timeline for an audio clip, onto the \
+             track list for a sampler, or onto a drum pad. Files and folders can be dropped \
+             here from your file manager too. Arrow keys move through the list once you click \
+             in it; Enter adds a sample or loads a plug-in.",
+        ));
     }
 
     fn folder_children(
@@ -538,7 +756,7 @@ impl BrowserProps {
         ws: &WorkspaceHandle,
         folder: &Path,
         depth: usize,
-        out: &mut Vec<AnyElement>,
+        out: &mut Rows,
     ) {
         let Some(entries) = self.listings.get(folder) else {
             return;
@@ -547,34 +765,43 @@ impl BrowserProps {
             out.push(
                 note(t, "No folders or audio files here.")
                     .pl(px(INDENT * depth as f32 + 18.0))
-                    .pt(px(2.0))
-                    .into_any_element(),
+                    .pt(px(2.0)),
             );
         }
         for entry in entries.iter() {
             match entry {
                 Entry::Folder { name, path } => {
                     let open = self.settings.open_folders.contains(path);
-                    out.push(folder_row(t, ws, name, path, depth, open, false).into_any_element());
+                    let id = folder_id(path);
+                    let focused = self.cursor.as_ref() == Some(&id);
+                    out.entry(
+                        id,
+                        folder_row(
+                            t,
+                            ws,
+                            self.settings.row_size,
+                            name,
+                            path,
+                            depth,
+                            open,
+                            false,
+                            focused,
+                        ),
+                    );
                     if open && depth < MAX_TREE_DEPTH {
                         self.folder_children(t, ws, path, depth + 1, out);
                     }
                 }
                 Entry::Sample(sample) => {
-                    out.push(
-                        self.sample_row(t, ws, sample, sample.kind.clone(), depth)
-                            .into_any_element(),
+                    out.entry(
+                        sample_id(&sample.path),
+                        self.sample_row(t, ws, sample, sample.kind.clone(), depth),
                     );
                 }
             }
         }
     }
-}
 
-impl BrowserProps {
-    /// A sample in the tree (or in search results, with its folder under its name): a click
-    /// selects it and plays it, a double-click adds it as a track, a drag takes it to a track.
-    /// Its name keeps the extension, faded; a small waveform shows its shape.
     fn sample_row(
         &self,
         t: &Theme,
@@ -598,36 +825,39 @@ impl BrowserProps {
             .extension()
             .map(|e| format!(".{}", e.to_string_lossy()))
             .unwrap_or_default();
+        let size = self.settings.row_size;
         let searched = depth == 0 && !detail.is_empty() && detail != sample.kind;
+        // One line at every size: while searching, the folder follows the name, quieter.
         let name = div()
             .flex()
-            .flex_col()
             .flex_1()
             .min_w(px(0.0))
+            .overflow_hidden()
+            .whitespace_nowrap()
             .child(
                 div()
-                    .flex()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(
-                        div()
-                            .text_color(if playing { t.accent } else { t.text })
-                            .child(sample.name.clone()),
-                    )
-                    .child(div().text_color(t.text_disabled).child(extension)),
+                    .flex_none()
+                    .text_color(if playing { t.accent } else { t.text })
+                    .child(sample.name.clone()),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(t.text_disabled)
+                    .child(extension),
             )
             .when(searched, |name| {
                 name.child(
                     div()
-                        .text_size(px(10.0))
+                        .min_w(px(0.0))
+                        .ml(px(6.0))
+                        .text_size(px(size.text() - 1.5))
                         .text_color(t.text_muted)
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
+                        .truncate()
                         .child(detail.clone()),
                 )
             });
+        let (thumb_w, thumb_h) = size.thumbnail();
         let thumbnail = self.thumbnails.get(&sample.path).cloned();
         div()
             .id(SharedString::from(format!(
@@ -638,14 +868,14 @@ impl BrowserProps {
             .flex()
             .items_center()
             .gap(px(7.0))
-            .h(px(if searched { 36.0 } else { 30.0 }))
+            .h(px(size.row()))
             .mx(px(4.0))
             // Under its folder's name: past the folder's indent and chevron.
             .pl(px(4.0 + INDENT * depth as f32 + 15.0))
             .pr(px(6.0))
             .rounded(theme::RADIUS_SMALL)
             .cursor_pointer()
-            .text_size(px(12.0))
+            .text_size(px(size.text()))
             .when(selected, |row| {
                 row.bg(mix_over(t.panel, t.accent, 0.16))
                     .border_l_2()
@@ -654,7 +884,7 @@ impl BrowserProps {
             .when(!selected, |row| row.hover(move |style| style.bg(hover)))
             .child(crate::icons::icon(
                 Icon::Wave,
-                12.0,
+                size.icon() - 2.0,
                 if playing {
                     t.accent
                 } else {
@@ -663,7 +893,7 @@ impl BrowserProps {
             ))
             .child(name)
             .child(
-                div().flex_none().w(px(56.0)).h(px(18.0)).child(
+                div().flex_none().w(px(thumb_w)).h(px(thumb_h)).child(
                     canvas(
                         |_, _, _| {},
                         move |bounds, (), window, _| {
@@ -677,6 +907,10 @@ impl BrowserProps {
             )
             .on_drag(Dragged::Sample(sample.clone()), move |dragged, _, _, cx| {
                 crate::drag::ghost(dragged, &theme, cx)
+            })
+            .on_mouse_down(MouseButton::Left, {
+                let cursor = sample_id(&sample.path);
+                ws.listener(move |this, _, _, _| this.browser_cursor = Some(cursor.clone()))
             })
             .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
                 this.click_sample(&clicked, event.click_count(), cx);
@@ -731,12 +965,15 @@ impl Props for BrowserProps {
         let searching = !query.is_empty();
         let matches = |text: &str| query.is_empty() || text.to_lowercase().contains(&query);
 
-        let mut rows: Vec<AnyElement> = Vec::new();
+        let mut rows = Rows {
+            elements: Vec::new(),
+            index: HashMap::new(),
+        };
         if self.filter.shows_instruments() {
-            rows.extend(self.section(t, ws, Section::Instruments, searching, &matches));
+            self.section(t, ws, Section::Instruments, searching, &matches, &mut rows);
         }
         if self.filter.shows_effects() {
-            rows.extend(self.section(t, ws, Section::Effects, searching, &matches));
+            self.section(t, ws, Section::Effects, searching, &matches, &mut rows);
         }
         let shows_plugins = self.filter.shows_instruments() || self.filter.shows_effects();
         if shows_plugins && !searching {
@@ -776,14 +1013,17 @@ impl Props for BrowserProps {
             );
         }
         if self.filter.shows_samples() {
-            rows.extend(self.samples_section(t, ws, searching, &matches));
+            self.samples_section(t, ws, searching, &matches, &mut rows);
         }
-        if rows.is_empty() && searching {
-            rows.push(note(t, format!("Nothing matches “{}”.", self.query)).into_any_element());
+        if rows.elements.is_empty() && searching {
+            rows.push(note(t, format!("Nothing matches “{}”.", self.query)));
         }
 
+        *self.row_index.0.borrow_mut() = std::mem::take(&mut rows.index);
+        let rows = rows.elements;
         let list = div()
             .id("browser-list")
+            .track_scroll(&self.scroll.0)
             .flex()
             .flex_col()
             .flex_1()
@@ -794,12 +1034,23 @@ impl Props for BrowserProps {
 
         let drop_tint = crate::widgets::mix_over(t.panel, t.accent, 0.22);
         let by = self.settings.group_by;
+        let painted = self.bounds.0.clone();
         div()
             .id("browser")
+            .relative()
             .flex()
             .flex_col()
             .size_full()
             .overflow_hidden()
+            // Where it is: a press inside gives it the arrow keys.
+            .child(
+                canvas(
+                    move |bounds, _, _| painted.set(Some(bounds)),
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
             // Files and folders from the file manager: folders are linked.
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(drop_tint))
             .on_drop(ws.listener(|this, paths: &ExternalPaths, _, cx| {
@@ -876,25 +1127,35 @@ impl Props for BrowserProps {
 fn group_header(
     t: &Theme,
     ws: &WorkspaceHandle,
+    size: RowSize,
     key: &str,
     name: &str,
     count: usize,
     open: bool,
     searching: bool,
     hue: Hue,
+    focused: bool,
 ) -> Stateful<Div> {
     let hover = t.control;
     let toggle = key.to_owned();
+    let cursor = group_id(key);
     div()
-        .id(SharedString::from(format!("group:{key}")))
+        .id(group_id(key))
+        .on_mouse_down(
+            MouseButton::Left,
+            ws.listener(move |this, _, _, _| {
+                this.browser_cursor = Some(cursor.clone());
+            }),
+        )
+        .when(focused, |row| cursor_style(t, row))
         .flex()
         .items_center()
         .gap(px(6.0))
-        .h(px(26.0))
+        .h(px(size.row()))
         .mx(px(4.0))
         .px(px(5.0))
         .rounded(theme::RADIUS_SMALL)
-        .text_size(px(12.0))
+        .text_size(px(size.text()))
         .font_weight(FontWeight::MEDIUM)
         .text_color(if open { t.text } else { t.text_muted })
         .when(!searching, |row| {
@@ -927,6 +1188,13 @@ fn group_header(
         .child(pill(t, count.to_string()))
 }
 
+/// The entry the arrow keys are on: the accent wash and bar of a selected sample.
+fn cursor_style<E: Styled>(t: &Theme, row: E) -> E {
+    row.bg(mix_over(t.panel, t.accent, 0.16))
+        .border_l_2()
+        .border_color(t.accent)
+}
+
 /// A small rounded count or tag, quiet: numbers and formats carry no colour.
 fn pill(t: &Theme, text: impl Into<SharedString>) -> Div {
     let (bg, ink) = (t.elevated, t.text_muted);
@@ -950,33 +1218,44 @@ fn format_tag(t: &Theme, text: SharedString) -> Div {
 }
 
 /// A folder in the samples tree; a linked folder at the top also offers to unlink it.
+#[allow(clippy::too_many_arguments)]
 fn folder_row(
     t: &Theme,
     ws: &WorkspaceHandle,
+    size: RowSize,
     name: &str,
     path: &Path,
     depth: usize,
     open: bool,
     linked: bool,
+    focused: bool,
 ) -> Stateful<Div> {
     let hover = t.control;
     let toggle = path.to_path_buf();
     let unlink = path.to_path_buf();
     let close_hover = t.border;
+    let cursor = folder_id(path);
     div()
-        .id(SharedString::from(format!("folder:{}", path.display())))
+        .id(folder_id(path))
+        .on_mouse_down(
+            MouseButton::Left,
+            ws.listener(move |this, _, _, _| {
+                this.browser_cursor = Some(cursor.clone());
+            }),
+        )
+        .when(focused, |row| cursor_style(t, row))
         .group("browser-item")
         .flex()
         .items_center()
         .gap(px(6.0))
-        .h(px(26.0))
+        .h(px(size.row()))
         .mx(px(4.0))
         .pl(px(4.0 + INDENT * depth as f32))
         .pr(px(4.0))
         .rounded(theme::RADIUS_SMALL)
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
-        .text_size(px(12.0))
+        .text_size(px(size.text()))
         .text_color(if open { t.text } else { t.text_muted })
         .when(depth == 0, |row| row.font_weight(FontWeight::SEMIBOLD))
         .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
@@ -993,7 +1272,7 @@ fn folder_row(
         ))
         .child(crate::icons::icon(
             if open { Icon::FolderOpen } else { Icon::Folder },
-            14.0,
+            size.icon(),
             t.hue_ink(Hue::Folder),
         ))
         .child(
@@ -1216,19 +1495,19 @@ fn note(t: &Theme, text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-fn item(t: &Theme, label: impl Into<SharedString>) -> Div {
+fn item(t: &Theme, size: RowSize, label: impl Into<SharedString>) -> Div {
     let hover = t.control;
     div()
         .group("browser-item")
         .flex()
         .items_center()
-        .h(px(26.0))
+        .h(px(size.row()))
         .mx(px(4.0))
         .px(px(6.0))
         .rounded(theme::RADIUS_SMALL)
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
-        .text_size(px(12.0))
+        .text_size(px(size.text()))
         .text_color(t.text)
         .child(
             div()
