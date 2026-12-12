@@ -324,6 +324,8 @@ pub fn clear_under(
                         piece.length_ticks = to - from;
                         piece.offset_frames = audio.offset_frames
                             + (into as f64 * frames_per_tick).round().max(0.0) as u64;
+                        // The volume line goes with the part of the clip it was over.
+                        piece.gain_points = audio.points_between(into, to - from);
                         if into > 0 {
                             piece.fade_in_ms = 0.0;
                         }
@@ -432,6 +434,7 @@ mod tests {
             gain_db: -3.0,
             fade_in_ms: 5.0,
             fade_out_ms: 5.0,
+            gain_points: Vec::new(),
         };
         let mut small = song.clone();
         small.id = ClipId::new(20);

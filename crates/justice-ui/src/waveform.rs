@@ -123,12 +123,12 @@ pub(crate) fn paint(
         first_frame,
         frames_per_px,
         color,
-        1.0,
+        &|_| 1.0,
     );
 }
 
-/// [`paint`], with the levels scaled by `gain` (an audio clip's volume): louder fills more of
-/// the height, up to all of it.
+/// [`paint`], with the levels scaled by `gain` at each pixel column from the left (an audio
+/// clip's volume line): louder fills more of the height, up to all of it.
 pub(crate) fn paint_with_gain(
     window: &mut Window,
     bounds: Bounds<Pixels>,
@@ -136,7 +136,7 @@ pub(crate) fn paint_with_gain(
     first_frame: f64,
     frames_per_px: f64,
     color: Rgba,
-    gain: f32,
+    gain: &dyn Fn(f32) -> f32,
 ) {
     let height = f32::from(bounds.size.height);
     if height < 2.0 || frames_per_px <= 0.0 || peaks.bins.is_empty() {
@@ -147,7 +147,7 @@ pub(crate) fn paint_with_gain(
     let peak = peaks.peak.max(1.0e-3);
     // Levels are drawn on a gentle curve, so quiet passages still have a shape while the
     // loudest moment fills the clip.
-    let shape = |level: f32| (level * gain / peak).clamp(0.0, 1.0).powf(0.7) * half;
+    let shape = |level: f32, gain: f32| (level * gain / peak).clamp(0.0, 1.0).powf(0.7) * half;
     let visible = window.content_mask().bounds;
     let left = f32::from(bounds.left().max(visible.left()) - bounds.left()).floor() as usize;
     let right = f32::from(bounds.right().min(visible.right()) - bounds.left()).ceil() as usize;
@@ -170,9 +170,15 @@ pub(crate) fn paint_with_gain(
             .iter()
             .fold((0.0_f32, 0.0_f32), |(l, h), (a, b)| (l.min(*a), h.max(*b)));
         let body = (levels.iter().map(|r| r * r).sum::<f32>() / levels.len() as f32).sqrt();
+        let g = gain(x as f32);
         let x = f32::from(bounds.origin.x) + x as f32 + 0.5;
         // The body never reaches past the peaks.
-        columns.push((x, shape(hi), shape(-lo), shape(body.min(hi.max(-lo)))));
+        columns.push((
+            x,
+            shape(hi, g),
+            shape(-lo, g),
+            shape(body.min(hi.max(-lo)), g),
+        ));
     }
     if columns.is_empty() {
         return;

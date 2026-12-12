@@ -19,6 +19,9 @@ pub struct AudioRegion {
     /// Frames into the file the clip starts at.
     pub offset: u64,
     pub gain: f32,
+    /// The clip's volume line, and ticks a frame to read it: empty when flat.
+    pub points: Arc<[justice_core::GainPoint]>,
+    pub ticks_per_frame: f64,
     /// Fade lengths in frames.
     pub fade_in: u64,
     pub fade_out: u64,
@@ -66,6 +69,8 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
                 end,
                 offset: clip.offset_frames,
                 gain: db_to_linear(clip.gain_db),
+                points: clip.gain_points.clone().into(),
+                ticks_per_frame: clip.length_ticks as f64 / (end - start).max(1) as f64,
                 fade_in,
                 fade_out,
                 buffer,
@@ -160,6 +165,12 @@ pub fn render_add_where(
             }
             let (value_l, value_r) = buffer.stereo_at(at);
             let mut gain = region.gain;
+            if !region.points.is_empty() {
+                gain *= justice_core::points_level(
+                    &region.points,
+                    into_clip as f64 * region.ticks_per_frame,
+                );
+            }
             if into_clip < region.fade_in {
                 gain *= into_clip as f32 / region.fade_in as f32;
             }
@@ -179,12 +190,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_volume_line_shapes_the_clip_and_holds_past_its_points() {
+        use justice_core::GainPoint;
+        // A fade from 0 dB to silence over frames 100..200 (one tick a frame), then held.
+        let region = AudioRegion {
+            start: 0,
+            end: 300,
+            offset: 0,
+            gain: 1.0,
+            points: Arc::new([
+                GainPoint { tick: 100, db: 0.0 },
+                GainPoint {
+                    tick: 200,
+                    db: justice_core::GAIN_POINT_FLOOR_DB,
+                },
+            ]),
+            ticks_per_frame: 1.0,
+            fade_in: 0,
+            fade_out: 0,
+            buffer: Arc::new(SampleBuffer::stereo(vec![1.0; 300], vec![1.0; 300])),
+        };
+        let (mut left, mut right) = (vec![0.0; 300], vec![0.0; 300]);
+        render_add(std::slice::from_ref(&region), 0, &mut left, &mut right);
+        assert_eq!(left[50], 1.0, "before the first point it holds");
+        assert!(
+            (left[150] - 0.5).abs() < 1e-6,
+            "half way down: {}",
+            left[150]
+        );
+        assert_eq!(left[250], 0.0, "after the last point it holds");
+        assert!(left[100..200].windows(2).all(|pair| pair[1] <= pair[0]));
+    }
+
+    #[test]
     fn a_region_plays_its_file_from_its_offset_only_inside_the_clip() {
         let region = AudioRegion {
             start: 100,
             end: 150,
             offset: 10,
             gain: 1.0,
+            points: Arc::new([]),
+            ticks_per_frame: 1.0,
             fade_in: 0,
             fade_out: 0,
             buffer: Arc::new(SampleBuffer::stereo(

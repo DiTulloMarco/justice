@@ -19,8 +19,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Open project… (Ctrl+O) and the recent projects in the settings menu at the top left; with unsaved changes Justice asks first (save and open, open without saving, cancel).
 - Preferences (settings menu): the browser's entry size and the auto-backup interval moved there from the menu.
-- Audio clip volume: drag the dB label in an audio clip's title bar (double-click for 0 dB), so the same audio can sit at different levels in different places; the waveform follows it.
-- Right-click on a clip: Duplicate, Delete, and an audio clip's volume back to 0 dB.
+- Audio clip volume line: a line over each audio clip's waveform; press on it to add a point and drag it, double-click a point to remove it, so the same audio can rise, fade or sit at different levels in different places. The waveform follows the line, and a clip cut in two keeps its part of the line.
+- Right-click on a clip: Duplicate, Delete, and Reset volume line for audio clips.
 - A sample's preview stops on a press outside the browser, or Esc.
 - Test builds keep line tables only: about a fifth of the disk space per build.
 - Save as (Ctrl+Shift+S, also Ctrl+S the first time): the desktop's save dialog picks the name and the place; the name becomes the project's folder and file (`Song/Song.jstc`), in `~/Music/Justice/Projects` by default, and its samples come along.

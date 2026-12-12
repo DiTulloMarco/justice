@@ -13,7 +13,8 @@
 use crate::app::{Drag, Workspace};
 use gpui::{Context, MouseMoveEvent, Pixels};
 use justice_core::{
-    Clip, ClipId, Coalesce, Edit, Instrument, MidiClip, Track, TrackId, TrackKind, arrange,
+    Clip, ClipId, Coalesce, Edit, GainPoint, Instrument, MidiClip, Track, TrackId, TrackKind,
+    arrange,
 };
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -57,25 +58,37 @@ pub(crate) struct ClipEdit {
     pub focused: bool,
 }
 
-/// Width of the dB label at the right of an audio clip's title bar, where its volume is
-/// dragged.
-pub(crate) const GAIN_LABEL_WIDTH: f32 = 56.0;
-/// An audio clip's title bar shows its volume only when at least this wide.
-pub(crate) const GAIN_LABEL_MIN_CLIP: f32 = 110.0;
-/// Clip volume range, in dB.
-pub(crate) const CLIP_GAIN_RANGE: (f32, f32) = (-60.0, 12.0);
+/// Pointer distance, in pixels, that grabs a volume point or the volume line.
+const POINT_GRAB: f32 = 6.0;
+const LINE_GRAB: f32 = 5.0;
 
-/// "0 dB", "+2.5 dB", "−6.0 dB"; "−∞" at the bottom of the range.
-pub(crate) fn gain_label(db: f32) -> String {
-    if db <= CLIP_GAIN_RANGE.0 {
-        "\u{2212}\u{221e} dB".to_owned()
-    } else if db.abs() < 0.05 {
-        "0 dB".to_owned()
-    } else if db > 0.0 {
-        format!("+{db:.1} dB")
-    } else {
-        format!("\u{2212}{:.1} dB", -db)
-    }
+/// An audio clip's waveform area inside its lane, from the lane's top: under the 15 px
+/// title (clip 4 px down), 2 px in from the clip's bottom (5 px up from the lane's).
+pub(crate) fn clip_body(row: f32) -> (f32, f32) {
+    (4.0 + 15.0 + 2.0, row - 5.0 - 2.0)
+}
+
+/// Where a level sits on the volume line, inside a body from `top` to `bottom`: +6 dB at
+/// the top (3 px in), silence at the bottom.
+pub(crate) fn level_y(db: f32, top: f32, bottom: f32) -> f32 {
+    let (floor, ceiling) = (
+        justice_core::GAIN_POINT_FLOOR_DB,
+        justice_core::GAIN_POINT_CEILING_DB,
+    );
+    let fraction = (db.clamp(floor, ceiling) - floor) / (ceiling - floor);
+    let (top, bottom) = (top + 3.0, bottom - 1.0);
+    bottom - fraction * (bottom - top).max(1.0)
+}
+
+/// The level at height `y` on the volume line: [`level_y`] backwards.
+fn y_level(y: f32, top: f32, bottom: f32) -> f32 {
+    let (floor, ceiling) = (
+        justice_core::GAIN_POINT_FLOOR_DB,
+        justice_core::GAIN_POINT_CEILING_DB,
+    );
+    let (top, bottom) = (top + 3.0, bottom - 1.0);
+    let fraction = ((bottom - y) / (bottom - top).max(1.0)).clamp(0.0, 1.0);
+    floor + fraction * (ceiling - floor)
 }
 
 impl Workspace {
@@ -153,104 +166,210 @@ impl Workspace {
         )
     }
 
-    /// A press on an audio clip's dB label (`y_in_lane` from the lane's top): select the
-    /// clip and start dragging its volume; a double-click sets it back to 0 dB. False
-    /// anywhere else.
-    pub(crate) fn press_clip_gain(
+    /// A press on an audio clip's volume line (`y_in_lane` from the lane's top): on a point,
+    /// drag it (a double-click removes it); elsewhere on the line, add a point there and drag
+    /// it. False anywhere else.
+    pub(crate) fn press_volume_line(
         &mut self,
         lane: usize,
         x: f32,
         y_in_lane: f32,
-        y: Pixels,
         click_count: usize,
         cx: &mut Context<'_, Self>,
     ) -> bool {
-        // The clip's title bar: 4 px below the lane's top, 15 px tall.
-        if !(4.0..19.0).contains(&y_in_lane) {
+        let (top, bottom) = clip_body(f32::from(crate::theme::TRACK_ROW_HEIGHT));
+        if !(top - LINE_GRAB..bottom + LINE_GRAB).contains(&y_in_lane) {
             return false;
         }
-        let tick = self.timeline.x_to_tick(x).max(0.0) as u64;
-        let Some(Clip::Audio(audio)) = arrange::clip_at(&self.project.tracks, lane, tick) else {
+        let tick = self.timeline.x_to_tick(x).max(0.0);
+        let Some(Clip::Audio(audio)) = arrange::clip_at(&self.project.tracks, lane, tick as u64)
+        else {
             return false;
         };
-        let x0 = self.timeline.tick_to_x(audio.start_tick as f64);
-        let x1 = self
-            .timeline
-            .tick_to_x((audio.start_tick + audio.length_ticks) as f64)
-            - 1.0;
-        if x1 - x0 < GAIN_LABEL_MIN_CLIP || x < x1 - GAIN_LABEL_WIDTH {
-            return false;
-        }
-        let (id, start_db) = (audio.id, audio.gain_db);
-        self.clips.selection = Arc::new(BTreeSet::from([id]));
+        let audio = audio.clone();
+        let into = (tick - audio.start_tick as f64).clamp(0.0, audio.length_ticks as f64);
+        // A point under the pointer.
+        let near = audio.gain_points.iter().position(|point| {
+            let px = self
+                .timeline
+                .tick_to_x((audio.start_tick + point.tick) as f64);
+            let py = level_y(point.db + audio.gain_db, top, bottom);
+            (px - x).abs() <= POINT_GRAB && (py - y_in_lane).abs() <= POINT_GRAB
+        });
+        let index = match near {
+            Some(index) if click_count >= 2 => {
+                let mut points = audio.gain_points.clone();
+                points.remove(index);
+                self.set_volume_line(audio.id, audio.gain_db, points, "Remove Volume Point", cx);
+                return true;
+            }
+            Some(index) => index,
+            None => {
+                let line = level_y(audio.level_db_at(into), top, bottom);
+                if (line - y_in_lane).abs() > LINE_GRAB {
+                    return false;
+                }
+                // A new point on the line. The clip's own level folds into the points, so
+                // the line is all points from here on.
+                let mut points: Vec<GainPoint> = audio
+                    .gain_points
+                    .iter()
+                    .map(|point| GainPoint {
+                        db: (point.db + audio.gain_db).clamp(
+                            justice_core::GAIN_POINT_FLOOR_DB,
+                            justice_core::GAIN_POINT_CEILING_DB,
+                        ),
+                        ..*point
+                    })
+                    .collect();
+                let at = into.round() as u64;
+                let index = points.partition_point(|point| point.tick < at);
+                if points.get(index).is_some_and(|point| point.tick == at) {
+                    index
+                } else {
+                    points.insert(
+                        index,
+                        GainPoint {
+                            tick: at,
+                            db: audio.level_db_at(into).clamp(
+                                justice_core::GAIN_POINT_FLOOR_DB,
+                                justice_core::GAIN_POINT_CEILING_DB,
+                            ),
+                        },
+                    );
+                    self.set_volume_line(audio.id, 0.0, points, "Add Volume Point", cx);
+                    index
+                }
+            }
+        };
+        self.clips.selection = Arc::new(BTreeSet::from([audio.id]));
         self.clips.focused = true;
         self.select_track(lane, cx);
-        if click_count >= 2 {
-            self.set_clip_gain(id, 0.0, Coalesce::No, cx);
-            return true;
-        }
-        self.drag = Some(Drag::ClipGain {
-            clip: id,
-            start_y: y,
-            start_db,
-            committed: false,
+        self.drag = Some(Drag::VolumePoint {
+            clip: audio.id,
+            lane,
+            index,
+            moved: false,
         });
         cx.notify();
         true
     }
 
-    /// Drags a clip's volume: 0.1 dB a pixel, 0.02 with Shift.
-    pub(crate) fn drag_clip_gain(&mut self, y: Pixels, fine: bool, cx: &mut Context<'_, Self>) {
-        let Some(Drag::ClipGain {
+    /// Drags a volume point: in time between its neighbours, in level with the pointer.
+    pub(crate) fn drag_volume_point(&mut self, x: f32, y: Pixels, cx: &mut Context<'_, Self>) {
+        let Some(Drag::VolumePoint {
             clip,
-            start_y,
-            start_db,
-            committed,
+            lane,
+            index,
+            moved,
         }) = self.drag
         else {
             return;
         };
-        let per_px = if fine { 0.02 } else { 0.1 };
-        let db = start_db + f32::from(start_y - y) * per_px;
-        let coalesce = if committed {
-            Coalesce::WithPrevious
-        } else {
-            Coalesce::No
+        let Some(Clip::Audio(audio)) = self
+            .project
+            .tracks
+            .get(lane)
+            .and_then(|track| track.clips.iter().find(|c| c.id() == clip))
+        else {
+            return;
         };
-        let changed = self.set_clip_gain(clip, db, coalesce, cx);
-        self.drag = Some(Drag::ClipGain {
+        let audio = audio.clone();
+        if index >= audio.gain_points.len() {
+            return;
+        }
+        let row = f32::from(crate::theme::TRACK_ROW_HEIGHT);
+        let (top, bottom) = clip_body(row);
+        let Some(bounds) = self.timeline_bounds.0.get() else {
+            return;
+        };
+        let lane_top = f32::from(bounds.origin.y + crate::theme::STRIP_HEIGHT) - self.track_scroll
+            + lane as f32 * row;
+        let y_in_lane = f32::from(y) - lane_top;
+        let points = &audio.gain_points;
+        let low = if index == 0 {
+            0
+        } else {
+            points[index - 1].tick + 1
+        };
+        let high = points
+            .get(index + 1)
+            .map_or(audio.length_ticks, |next| next.tick.saturating_sub(1))
+            .max(low);
+        let tick = (self.timeline.x_to_tick(x) - audio.start_tick as f64)
+            .round()
+            .clamp(low as f64, high as f64) as u64;
+        let db = (y_level(y_in_lane, top, bottom) - audio.gain_db).clamp(
+            justice_core::GAIN_POINT_FLOOR_DB,
+            justice_core::GAIN_POINT_CEILING_DB,
+        );
+        let db = (db * 10.0).round() / 10.0;
+        let mut after = points.clone();
+        after[index] = GainPoint { tick, db };
+        if after == *points {
+            return;
+        }
+        // The whole drag is one undo step with the point it may have added.
+        let coalesce = Coalesce::WithPrevious;
+        let _ = moved;
+        self.set_volume_line_with(
+            audio.id,
+            audio.gain_db,
+            after,
+            "Move Volume Point",
+            coalesce,
+            cx,
+        );
+        self.drag = Some(Drag::VolumePoint {
             clip,
-            start_y,
-            start_db,
-            committed: committed || changed,
+            lane,
+            index,
+            moved: true,
         });
     }
 
-    /// Sets an audio clip's volume (rounded to 0.1 dB, within range); false if unchanged.
-    pub(crate) fn set_clip_gain(
+    fn set_volume_line(
         &mut self,
         id: ClipId,
-        db: f32,
+        gain_db: f32,
+        points: Vec<GainPoint>,
+        label: &'static str,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        self.set_volume_line_with(id, gain_db, points, label, Coalesce::No, cx)
+    }
+
+    /// Sets an audio clip's level and volume points; false if unchanged.
+    fn set_volume_line_with(
+        &mut self,
+        id: ClipId,
+        gain_db: f32,
+        points: Vec<GainPoint>,
+        label: &'static str,
         coalesce: Coalesce,
         cx: &mut Context<'_, Self>,
     ) -> bool {
-        let db = ((db * 10.0).round() / 10.0).clamp(CLIP_GAIN_RANGE.0, CLIP_GAIN_RANGE.1);
         let mut after = self.project.tracks.clone();
-        let mut changed = false;
         for track in &mut after {
             let Some(index) = track.clips.iter().position(|clip| clip.id() == id) else {
                 continue;
             };
             if let Clip::Audio(audio) = &track.clips[index]
-                && (audio.gain_db - db).abs() > f32::EPSILON
+                && (audio.gain_points != points || audio.gain_db != gain_db)
                 && let Clip::Audio(audio) = &mut Arc::make_mut(track).clips[index]
             {
-                audio.gain_db = db;
-                changed = true;
+                audio.gain_points = points;
+                audio.gain_db = gain_db;
+                return self.set_tracks(after, label, coalesce, cx);
             }
-            break;
+            return false;
         }
-        changed && self.set_tracks(after, "Clip Volume", coalesce, cx)
+        false
+    }
+
+    /// Flattens an audio clip's volume line back to 0 dB (its menu).
+    pub(crate) fn reset_volume_line(&mut self, id: ClipId, cx: &mut Context<'_, Self>) {
+        self.set_volume_line(id, 0.0, Vec::new(), "Reset Volume", cx);
     }
 
     /// A press on a lane: on a clip, select it and start moving or resizing it. Returns false

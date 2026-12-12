@@ -729,6 +729,185 @@ pub struct AudioClip {
     pub fade_in_ms: f32,
     /// Fade-out time in milliseconds.
     pub fade_out_ms: f32,
+    /// The volume line drawn over the clip: points in time order, each from the clip's
+    /// start. Between two points the level moves in a straight line (in amplitude); before
+    /// the first and after the last it holds. None: the line is flat at `gain_db`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gain_points: Vec<GainPoint>,
+}
+
+impl Project {
+    /// Every sample path the project stores (audio clips, samplers, drum pads), once each.
+    #[must_use]
+    pub fn sample_sources(&self) -> Vec<String> {
+        let mut sources: Vec<String> = Vec::new();
+        let mut add = |source: &str| {
+            if !sources.iter().any(|kept| kept == source) {
+                sources.push(source.to_owned());
+            }
+        };
+        for track in &self.tracks {
+            for clip in &track.clips {
+                if let Clip::Audio(audio) = clip {
+                    add(&audio.source);
+                }
+            }
+            match &track.instrument {
+                Some(Instrument::Sampler(sampler)) => add(&sampler.sample),
+                Some(Instrument::Drums(drums)) => {
+                    for sample in drums.pads.iter().filter_map(|pad| pad.sample.as_deref()) {
+                        add(sample);
+                    }
+                }
+                _ => {}
+            }
+        }
+        sources
+    }
+
+    /// Changes sample paths: `rename` gives the new path for an old one, or `None` to keep
+    /// it. Tracks that change nothing stay shared.
+    pub fn rename_samples(&mut self, rename: impl Fn(&str) -> Option<String>) {
+        for track in &mut self.tracks {
+            let touches = track.clips.iter().any(|clip| match clip {
+                Clip::Audio(audio) => rename(&audio.source).is_some(),
+                Clip::Midi(_) => false,
+            }) || match &track.instrument {
+                Some(Instrument::Sampler(sampler)) => rename(&sampler.sample).is_some(),
+                Some(Instrument::Drums(drums)) => drums
+                    .pads
+                    .iter()
+                    .filter_map(|pad| pad.sample.as_deref())
+                    .any(|sample| rename(sample).is_some()),
+                _ => false,
+            };
+            if !touches {
+                continue;
+            }
+            let track = std::sync::Arc::make_mut(track);
+            for clip in &mut track.clips {
+                if let Clip::Audio(audio) = clip
+                    && let Some(new) = rename(&audio.source)
+                {
+                    audio.source = new;
+                }
+            }
+            match &mut track.instrument {
+                Some(Instrument::Sampler(sampler)) => {
+                    if let Some(new) = rename(&sampler.sample) {
+                        sampler.sample = new;
+                    }
+                }
+                Some(Instrument::Drums(drums)) => {
+                    for pad in &mut drums.pads {
+                        if let Some(new) = pad.sample.as_deref().and_then(&rename) {
+                            pad.sample = Some(new);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// A point of an audio clip's volume line.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GainPoint {
+    /// Ticks from the clip's start.
+    pub tick: u64,
+    /// Level in decibels (added to the clip's `gain_db`).
+    pub db: f32,
+}
+
+/// Lowest level of a volume point, in dB: silence on the line.
+pub const GAIN_POINT_FLOOR_DB: f32 = -60.0;
+/// Highest level of a volume point, in dB.
+pub const GAIN_POINT_CEILING_DB: f32 = 6.0;
+
+fn db_to_amplitude(db: f32) -> f32 {
+    if db <= GAIN_POINT_FLOOR_DB {
+        0.0
+    } else {
+        10_f32.powf(db / 20.0)
+    }
+}
+
+impl AudioClip {
+    /// The volume line's amplitude (1.0 = 0 dB) at `tick` from the clip's start, the clip's
+    /// own `gain_db` included.
+    #[must_use]
+    pub fn level_at(&self, tick: f64) -> f32 {
+        db_to_amplitude(self.gain_db) * points_level(&self.gain_points, tick)
+    }
+
+    /// [`AudioClip::level_at`] in dB, for drawing the line (the floor for silence).
+    #[must_use]
+    pub fn level_db_at(&self, tick: f64) -> f32 {
+        let level = self.level_at(tick);
+        if level <= 0.0 {
+            GAIN_POINT_FLOOR_DB
+        } else {
+            (20.0 * level.log10()).max(GAIN_POINT_FLOOR_DB)
+        }
+    }
+
+    /// The volume line from `from` ticks into the clip, `length` long, as a clip of its own
+    /// would have it: the points inside, shifted, and points at both ends so the shape
+    /// stays.
+    #[must_use]
+    pub fn points_between(&self, from: u64, length: u64) -> Vec<GainPoint> {
+        if self.gain_points.is_empty() {
+            return Vec::new();
+        }
+        let db_at = |tick: u64| {
+            let level = points_level(&self.gain_points, tick as f64);
+            if level <= 0.0 {
+                GAIN_POINT_FLOOR_DB
+            } else {
+                20.0 * level.log10()
+            }
+        };
+        let mut points = vec![GainPoint {
+            tick: 0,
+            db: db_at(from),
+        }];
+        points.extend(
+            self.gain_points
+                .iter()
+                .filter(|point| point.tick > from && point.tick < from + length)
+                .map(|point| GainPoint {
+                    tick: point.tick - from,
+                    db: point.db,
+                }),
+        );
+        points.push(GainPoint {
+            tick: length,
+            db: db_at(from + length),
+        });
+        points
+    }
+}
+
+/// The amplitude points make at `tick`: 1.0 without points.
+#[must_use]
+pub fn points_level(points: &[GainPoint], tick: f64) -> f32 {
+    let (Some(first), Some(last)) = (points.first(), points.last()) else {
+        return 1.0;
+    };
+    if tick <= first.tick as f64 {
+        return db_to_amplitude(first.db);
+    }
+    if tick >= last.tick as f64 {
+        return db_to_amplitude(last.db);
+    }
+    let after = points.partition_point(|point| (point.tick as f64) <= tick);
+    let (a, b) = (points[after - 1], points[after]);
+    let span = (b.tick - a.tick).max(1) as f64;
+    let t = ((tick - a.tick as f64) / span) as f32;
+    let (la, lb) = (db_to_amplitude(a.db), db_to_amplitude(b.db));
+    la + (lb - la) * t
 }
 
 /// A clip in the arrangement.
