@@ -7,6 +7,13 @@ use std::sync::Arc;
 
 /// Frames per min/max pair.
 pub(crate) const BIN: usize = 256;
+/// Frames per pair of the finer level, for zoomed-in views.
+const FINE: usize = 16;
+/// Files up to this many frames keep their samples (mono), so the deepest zoom draws the
+/// wave itself: 90 seconds at 48 kHz, 17 MB.
+const KEEP_SAMPLES: usize = 48_000 * 90;
+/// Below this many frames a pixel, the wave is drawn as a line through its samples.
+const LINE_BELOW: f64 = 3.0;
 
 /// A file's waveform overview.
 #[derive(Debug)]
@@ -21,6 +28,10 @@ pub(crate) struct Peaks {
     pub rms: Vec<f32>,
     /// The loudest sample, so quiet files still show their shape.
     pub peak: f32,
+    /// Lowest and highest sample of each [`FINE`] frames.
+    fine: Vec<(f32, f32)>,
+    /// The samples, both channels averaged, for files up to [`KEEP_SAMPLES`] frames.
+    samples: Option<Arc<[f32]>>,
 }
 
 impl Peaks {
@@ -71,12 +82,25 @@ impl Peaks {
             })
             .collect();
         let peak = bins.iter().fold(0.0_f32, |p, (lo, hi)| p.max(-lo).max(*hi));
+        let mono: Vec<f32> = if buffer.is_stereo() {
+            buffer
+                .left
+                .iter()
+                .zip(&buffer.right)
+                .map(|(l, r)| (l + r) * 0.5)
+                .collect()
+        } else {
+            buffer.left.clone()
+        };
+        let fine = mono.chunks(FINE).map(range).collect();
         Self {
             rate,
             frames: buffer.len(),
             bins,
             rms,
             peak,
+            fine,
+            samples: (mono.len() <= KEEP_SAMPLES).then(|| Arc::from(mono)),
         }
     }
 
@@ -103,18 +127,48 @@ impl Waveforms {
     }
 }
 
+/// Every sample's [`thumbnail`], by path.
+pub(crate) type Thumbnails =
+    Arc<std::collections::HashMap<std::path::PathBuf, Arc<Vec<(f32, f32)>>>>;
+
+/// The colours of a waveform: the peaks' fill and the brighter core of its loudness (RMS).
+#[derive(Clone, Copy)]
+pub(crate) struct WaveColors {
+    pub fill: Rgba,
+    pub core: Rgba,
+}
+
+impl WaveColors {
+    /// FL Studio's look: the wave in a light tint of `color`, its loudness lighter still.
+    pub(crate) fn on(color: Rgba) -> Self {
+        let tint = |amount: f32, alpha: f32| Rgba {
+            r: color.r + (1.0 - color.r) * amount,
+            g: color.g + (1.0 - color.g) * amount,
+            b: color.b + (1.0 - color.b) * amount,
+            a: alpha,
+        };
+        Self {
+            fill: tint(0.5, 0.92),
+            core: tint(0.85, 0.95),
+        }
+    }
+}
+
 /// Draws a waveform in `bounds`: its first column shows `first_frame` of the file, each
 /// pixel `frames_per_px` frames. Only the part inside the window's content mask is drawn.
 ///
-/// Each column is the range of its peaks, faint, with the signal's body (its RMS level) solid
-/// inside it, over a hairline at zero: loud and quiet passages read apart at a glance.
+/// Zoomed out, each pixel column is the range of its samples (lowest to highest) filled,
+/// with the loudness (RMS) as a brighter core: loud and quiet passages and every hit read
+/// apart. Zoomed in until a pixel holds a few samples, the wave itself is drawn as a line.
+/// The file is scaled so its loudest sample nearly fills the height, in a straight line
+/// (quiet parts look quiet).
 pub(crate) fn paint(
     window: &mut Window,
     bounds: Bounds<Pixels>,
     peaks: &Peaks,
     first_frame: f64,
     frames_per_px: f64,
-    color: Rgba,
+    colors: WaveColors,
 ) {
     paint_with_gain(
         window,
@@ -122,20 +176,20 @@ pub(crate) fn paint(
         peaks,
         first_frame,
         frames_per_px,
-        color,
+        colors,
         &|_| 1.0,
     );
 }
 
 /// [`paint`], with the levels scaled by `gain` at each pixel column from the left (an audio
-/// clip's volume line): louder fills more of the height, up to all of it.
+/// clip's volume).
 pub(crate) fn paint_with_gain(
     window: &mut Window,
     bounds: Bounds<Pixels>,
     peaks: &Peaks,
     first_frame: f64,
     frames_per_px: f64,
-    color: Rgba,
+    colors: WaveColors,
     gain: &dyn Fn(f32) -> f32,
 ) {
     let height = f32::from(bounds.size.height);
@@ -143,101 +197,165 @@ pub(crate) fn paint_with_gain(
         return;
     }
     let middle = f32::from(bounds.origin.y) + height / 2.0;
-    let half = height / 2.0 * 0.94;
-    let peak = peaks.peak.max(1.0e-3);
-    // Levels are drawn on a gentle curve, so quiet passages still have a shape while the
-    // loudest moment fills the clip.
-    let shape = |level: f32, gain: f32| (level * gain / peak).clamp(0.0, 1.0).powf(0.7) * half;
+    let half = height / 2.0 - 1.0;
+    let scale = 0.95 / peaks.peak.max(1e-4);
+    let y = |level: f32, gain: f32| middle - (level * gain * scale).clamp(-1.0, 1.0) * half;
     let visible = window.content_mask().bounds;
     let left = f32::from(bounds.left().max(visible.left()) - bounds.left()).floor() as usize;
     let right = f32::from(bounds.right().min(visible.right()) - bounds.left()).ceil() as usize;
+    let origin = f32::from(bounds.origin.x);
+    let column = |window: &mut Window, x: f32, top: f32, bottom: f32, color: Rgba| {
+        window.paint_quad(fill(
+            Bounds::new(
+                point(px(origin + x), px(top)),
+                size(px(1.0), px((bottom - top).max(0.6))),
+            ),
+            color,
+        ));
+    };
+    // The zero line, faint, under the wave.
+    window.paint_quad(fill(
+        Bounds::new(
+            point(px(origin + left as f32), px(middle - 0.5)),
+            size(px(right.saturating_sub(left) as f32), px(1.0)),
+        ),
+        Rgba {
+            a: colors.fill.a * 0.35,
+            ..colors.fill
+        },
+    ));
 
-    // One sample per pixel column: the highest and lowest peak, and the loudness.
-    let mut columns: Vec<(f32, f32, f32, f32)> = Vec::with_capacity(right.saturating_sub(left));
+    // Deep zoom: the wave itself, a line from sample to sample.
+    if frames_per_px < LINE_BELOW
+        && let Some(samples) = &peaks.samples
+    {
+        let at = |frame: f64| -> Option<f32> {
+            if frame < 0.0 {
+                return None;
+            }
+            let index = frame.floor() as usize;
+            let a = *samples.get(index)?;
+            let b = samples.get(index + 1).copied().unwrap_or(a);
+            let t = (frame - index as f64) as f32;
+            Some(a + (b - a) * t)
+        };
+        let mut last: Option<f32> = None;
+        for x in left..right {
+            let Some(value) = at(first_frame + x as f64 * frames_per_px) else {
+                break;
+            };
+            let now = y(value, gain(x as f32));
+            let (top, bottom) = match last {
+                Some(previous) => (previous.min(now), previous.max(now)),
+                None => (now, now),
+            };
+            column(window, x as f32, top - 0.8, bottom + 0.8, colors.core);
+            last = Some(now);
+        }
+        return;
+    }
+
+    // The finer level once a pixel holds less than a coarse bin.
+    let (bins, per_bin) = if frames_per_px < BIN as f64 {
+        (&peaks.fine, FINE)
+    } else {
+        (&peaks.bins, BIN)
+    };
     for x in left..right {
         let from = first_frame + x as f64 * frames_per_px;
         let to = from + frames_per_px;
         if from >= peaks.frames as f64 {
             break;
         }
-        let first = (from / BIN as f64).floor().max(0.0) as usize;
-        let last = ((to / BIN as f64).ceil() as usize).clamp(first + 1, peaks.bins.len());
-        let (Some(slice), Some(levels)) = (peaks.bins.get(first..last), peaks.rms.get(first..last))
-        else {
+        let first = (from / per_bin as f64).floor().max(0.0) as usize;
+        let last = ((to / per_bin as f64).ceil() as usize).clamp(first + 1, bins.len());
+        let Some(slice) = bins.get(first..last) else {
             break;
         };
-        let (lo, hi) = slice
-            .iter()
-            .fold((0.0_f32, 0.0_f32), |(l, h), (a, b)| (l.min(*a), h.max(*b)));
-        let body = (levels.iter().map(|r| r * r).sum::<f32>() / levels.len() as f32).sqrt();
+        let (lo, hi) = slice.iter().fold((f32::MAX, f32::MIN), |(l, h), (a, b)| {
+            (l.min(*a), h.max(*b))
+        });
         let g = gain(x as f32);
-        let x = f32::from(bounds.origin.x) + x as f32 + 0.5;
-        // The body never reaches past the peaks.
-        columns.push((
-            x,
-            shape(hi, g),
-            shape(-lo, g),
-            shape(body.min(hi.max(-lo)), g),
-        ));
-    }
-    if columns.is_empty() {
-        return;
-    }
-
-    // One column per pixel: the peaks faint, the body solid inside them. Quads are instanced
-    // and anti-aliased at their fractional ends (docs/gpui.md rule 5: no paths).
-    let faint = Rgba {
-        a: color.a * 0.42,
-        ..color
-    };
-    for &(x, up, down, body) in &columns {
-        let column = |top: f32, bottom: f32, color: Rgba, window: &mut Window| {
-            window.paint_quad(fill(
-                Bounds::new(
-                    point(px(x - 0.5), px(top)),
-                    size(px(1.0), px((bottom - top).max(0.8))),
-                ),
-                color,
-            ));
-        };
-        column(middle - up.max(0.4), middle + down.max(0.4), faint, window);
-        column(
-            middle - body.max(0.4),
-            middle + body.max(0.4),
-            color,
-            window,
-        );
+        column(window, x as f32, y(hi, g), y(lo, g), colors.fill);
+        // Loudness, from the coarse bins under this column.
+        let coarse_from = (from / BIN as f64).floor().max(0.0) as usize;
+        let coarse_to = ((to / BIN as f64).ceil() as usize).clamp(coarse_from + 1, peaks.rms.len());
+        if let Some(levels) = peaks.rms.get(coarse_from..coarse_to) {
+            let body = (levels.iter().map(|r| r * r).sum::<f32>() / levels.len() as f32)
+                .sqrt()
+                .min(hi.max(-lo));
+            if body > 0.0 {
+                column(window, x as f32, y(body, g), y(-body, g), colors.core);
+            }
+        }
     }
 }
 
-/// A file's shape for a small preview (the browser's rows): the loudest level of each of
-/// `columns` slices, scaled so the loudest is 1.
-pub(crate) fn thumbnail(buffer: &justice_engine::SampleBuffer, columns: usize) -> Vec<f32> {
+/// A file's shape for a small preview (the browser's rows): each of `columns` slices'
+/// loudest sample and loudness (RMS), scaled so the loudest is 1.
+pub(crate) fn thumbnail(buffer: &justice_engine::SampleBuffer, columns: usize) -> Vec<(f32, f32)> {
     let frames = buffer.len();
     if frames == 0 || columns == 0 {
         return Vec::new();
     }
-    let mut out: Vec<f32> = (0..columns)
+    let mut out: Vec<(f32, f32)> = (0..columns)
         .map(|column| {
             let from = column * frames / columns;
             let to = ((column + 1) * frames / columns).max(from + 1).min(frames);
-            let level = |channel: &[f32]| {
-                channel
-                    .get(from..to)
-                    .map_or(0.0, |s| s.iter().fold(0.0_f32, |m, v| m.max(v.abs())))
+            let mut peak = 0.0_f32;
+            let mut energy = 0.0_f32;
+            let mut count = 0usize;
+            let mut take = |channel: &[f32]| {
+                for sample in channel.get(from..to).unwrap_or_default() {
+                    peak = peak.max(sample.abs());
+                    energy += sample * sample;
+                    count += 1;
+                }
             };
-            let mut level_here = level(&buffer.left);
+            take(&buffer.left);
             if buffer.is_stereo() {
-                level_here = level_here.max(level(&buffer.right));
+                take(&buffer.right);
             }
-            level_here
+            (peak, (energy / count.max(1) as f32).sqrt())
         })
         .collect();
-    let loudest = out.iter().fold(0.0_f32, |m, v| m.max(*v));
+    let loudest = out.iter().fold(0.0_f32, |m, (peak, _)| m.max(*peak));
     if loudest > 0.0 {
-        for value in &mut out {
-            *value /= loudest;
+        for (peak, body) in &mut out {
+            *peak /= loudest;
+            *body /= loudest;
         }
     }
     out
+}
+
+/// Draws a [`thumbnail`] across `bounds`, mirrored about the middle.
+pub(crate) fn paint_thumbnail(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    columns: &[(f32, f32)],
+    colors: WaveColors,
+) {
+    if columns.is_empty() {
+        return;
+    }
+    let half = f32::from(bounds.size.height) / 2.0;
+    let middle = f32::from(bounds.origin.y) + half;
+    let pixels = f32::from(bounds.size.width).floor().max(1.0) as usize;
+    for x in 0..pixels {
+        let index = (x * columns.len() / pixels).min(columns.len() - 1);
+        let (peak, body) = columns[index];
+        let bar = |level: f32, color: Rgba, window: &mut Window| {
+            let reach = (level * half).max(0.5);
+            window.paint_quad(fill(
+                Bounds::new(
+                    point(bounds.origin.x + px(x as f32), px(middle - reach)),
+                    size(px(1.0), px(2.0 * reach)),
+                ),
+                color,
+            ));
+        };
+        bar(peak, colors.fill, window);
+        bar(body, colors.core, window);
+    }
 }

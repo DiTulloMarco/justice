@@ -815,15 +815,11 @@ pub enum Drag {
         /// The clip, once the drag has made it.
         clip: Option<justice_core::ClipId>,
     },
-    /// A point of an audio clip's volume line.
-    VolumePoint {
-        /// The clip, on the track at `lane`.
-        clip: justice_core::ClipId,
-        lane: usize,
-        /// Which point.
-        index: usize,
-        /// Whether it has moved yet.
-        moved: bool,
+    /// Something in the audio clip editor.
+    Audio {
+        what: crate::audio_editor::AudioDrag,
+        /// Whether an edit has been made yet: later ones join its undo step.
+        committed: bool,
     },
     /// Moving or resizing clips in the arrangement.
     Clips {
@@ -1089,6 +1085,7 @@ pub(crate) struct Regions {
     pub mixer: Entity<Region<MixerProps>>,
     pub piano: Entity<Region<crate::piano_roll::PianoProps>>,
     pub sequencer: Entity<Region<crate::step_grid::SequencerProps>>,
+    pub audio_clip: Entity<Region<crate::audio_editor::AudioEditorProps>>,
 }
 
 /// The root view of the Justice window.
@@ -1150,7 +1147,7 @@ pub struct Workspace {
     /// Each entry's position among the list's rows, from the last render.
     pub(crate) browser_rows: crate::browser::RowIndex,
     /// Small waveforms of the browser's samples, made in the background.
-    pub(crate) thumbnails: Arc<std::collections::HashMap<std::path::PathBuf, Arc<Vec<f32>>>>,
+    pub(crate) thumbnails: crate::waveform::Thumbnails,
     /// Samples whose thumbnail is being made or could not be.
     pub(crate) thumbnails_asked: std::collections::HashSet<std::path::PathBuf>,
     /// The folder listings thumbnails were last asked for (by address): only new listings
@@ -1217,6 +1214,8 @@ pub struct Workspace {
     pub(crate) piano: crate::piano_roll::PianoRoll,
     /// The step sequencer: its own clip, independent of the piano roll's.
     pub(crate) sequencer: crate::step_grid::Sequencer,
+    /// The audio clip editor: its own clip.
+    pub(crate) audio_editor: crate::audio_editor::AudioEditor,
     /// MIDI keyboards and controllers.
     pub(crate) midi: crate::midi::Midi,
     /// Device cards folded to a strip, by track and device.
@@ -1375,6 +1374,7 @@ impl Workspace {
             regions: None,
             piano: crate::piano_roll::PianoRoll::default(),
             sequencer: crate::step_grid::Sequencer::default(),
+            audio_editor: crate::audio_editor::AudioEditor::default(),
             midi: crate::midi::Midi::default(),
             folded_devices: crate::effects::Folded::default(),
             clips: crate::clips::ClipEdit::default(),
@@ -2169,11 +2169,8 @@ impl Workspace {
             Drag::Cursor | Drag::Select { .. } => self.drag_timeline(event, cx),
             Drag::Notes { .. } => self.drag_piano(event, cx),
             Drag::Clips { .. } => self.drag_clips(event, cx),
-            Drag::VolumePoint { .. } => {
-                if let Some(bounds) = self.timeline_bounds.0.get() {
-                    let x = f32::from(event.position.x - bounds.origin.x);
-                    self.drag_volume_point(x, event.position.y, cx);
-                }
+            Drag::Audio { what, committed } => {
+                self.drag_audio_editor(what, committed, event, cx);
             }
             Drag::DrawClip { .. } => self.drag_draw_clip(event, cx),
             Drag::ClipBox { .. } => self.drag_clip_box(event, cx),
@@ -2395,6 +2392,12 @@ impl Workspace {
                 .map_or(0, |(track, _, _)| self.pressed_pitches_on(track)),
             bounds: self.sequencer.bounds.clone(),
         };
+        let audio_clip = crate::audio_editor::AudioEditorProps {
+            project: self.project_ref(self.revisions.arrangement),
+            target: self.audio_editor.target,
+            waveforms: self.waveforms.clone(),
+            bounds: self.audio_editor.bounds.clone(),
+        };
 
         match &self.regions {
             Some(regions) => {
@@ -2407,6 +2410,7 @@ impl Workspace {
                 update_region(&regions.mixer, mixer, cx);
                 update_region(&regions.piano, piano, cx);
                 update_region(&regions.sequencer, sequencer, cx);
+                update_region(&regions.audio_clip, audio_clip, cx);
             }
             None => {
                 let ws = &self.handle;
@@ -2421,6 +2425,7 @@ impl Workspace {
                     mixer: new_region(mixer, ws, cx),
                     piano: new_region(piano, ws, cx),
                     sequencer: new_region(sequencer, ws, cx),
+                    audio_clip: new_region(audio_clip, ws, cx),
                 });
             }
         }

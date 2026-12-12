@@ -386,6 +386,15 @@ impl Workspace {
     /// Opens a clip where it is edited: a drum track's in the step sequencer, any other in
     /// the piano roll.
     pub(crate) fn open_clip(&mut self, track: TrackId, clip: ClipId, cx: &mut Context<'_, Self>) {
+        let audio = self.project.track(track).is_some_and(|t| {
+            t.clips
+                .iter()
+                .any(|c| c.id() == clip && matches!(c, justice_core::Clip::Audio(_)))
+        });
+        if audio {
+            self.open_audio_editor(track, clip, cx);
+            return;
+        }
         let drums = self
             .project
             .track(track)

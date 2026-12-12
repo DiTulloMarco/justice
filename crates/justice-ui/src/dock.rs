@@ -55,6 +55,26 @@ impl Workspace {
                     .child(overlay.absolute().inset_0())
                     .into_any_element()
             }
+            PanelId::AudioClip => {
+                let position = self.transport.position(self.ticks_per_second());
+                let (clip, frames, fpt) = self.audio_editor_playhead();
+                let overlay = crate::audio_editor::overlay(
+                    t,
+                    position,
+                    clip,
+                    frames,
+                    fpt,
+                    &self.audio_editor.bounds,
+                );
+                div()
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .size_full()
+                    .child(region::cached(&regions.audio_clip, style()))
+                    .child(overlay.absolute().inset_0())
+                    .into_any_element()
+            }
             PanelId::PianoRoll => {
                 let position = self.transport.position(self.ticks_per_second());
                 let clip_start = self.piano_clip().map(|(_, clip)| clip.start_tick);
@@ -261,6 +281,12 @@ impl Workspace {
         let track = match id {
             PanelId::PianoRoll => self.piano_clip().map(|(index, _)| index),
             PanelId::Sequencer => self.step_clip().map(|(index, _, _)| index),
+            PanelId::AudioClip => self.audio_editor.target.and_then(|target| {
+                self.project
+                    .tracks
+                    .iter()
+                    .position(|track| track.id == target.track)
+            }),
             _ => self.selected_track,
         }
         .and_then(|index| self.project.tracks.get(index));
@@ -1209,7 +1235,14 @@ fn sampler_card(
                         return;
                     };
                     let frames_per_px = peaks.frames as f64 / f64::from(bounds.size.width).max(1.0);
-                    crate::waveform::paint(window, bounds, peaks, 0.0, frames_per_px, color);
+                    crate::waveform::paint(
+                        window,
+                        bounds,
+                        peaks,
+                        0.0,
+                        frames_per_px,
+                        crate::waveform::WaveColors::on(color),
+                    );
                     // What is left out, shaded; each point a line with a tab to grab.
                     let width = f32::from(bounds.size.width);
                     let x_at = |fraction: f32| bounds.left() + px(fraction * width);

@@ -97,16 +97,6 @@ pub(crate) struct ClipEdit {
     pub focused: bool,
 }
 
-/// Pointer distance, in pixels, that grabs a volume point or the volume line.
-const POINT_GRAB: f32 = 6.0;
-const LINE_GRAB: f32 = 5.0;
-
-/// An audio clip's waveform area inside its lane, from the lane's top: under the 15 px
-/// title (clip 4 px down), 2 px in from the clip's bottom (5 px up from the lane's).
-pub(crate) fn clip_body(row: f32) -> (f32, f32) {
-    (4.0 + 15.0 + 2.0, row - 5.0 - 2.0)
-}
-
 /// Where a level sits on the volume line, inside a body from `top` to `bottom`: +6 dB at
 /// the top (3 px in), silence at the bottom.
 pub(crate) fn level_y(db: f32, top: f32, bottom: f32) -> f32 {
@@ -120,7 +110,7 @@ pub(crate) fn level_y(db: f32, top: f32, bottom: f32) -> f32 {
 }
 
 /// The level at height `y` on the volume line: [`level_y`] backwards.
-fn y_level(y: f32, top: f32, bottom: f32) -> f32 {
+pub(crate) fn y_level(y: f32, top: f32, bottom: f32) -> f32 {
     let (floor, ceiling) = (
         justice_core::GAIN_POINT_FLOOR_DB,
         justice_core::GAIN_POINT_CEILING_DB,
@@ -203,168 +193,6 @@ impl Workspace {
             self.ticks_per_bar(),
             12.0,
         )
-    }
-
-    /// A press on an audio clip's volume line (`y_in_lane` from the lane's top): on a point,
-    /// drag it (a double-click removes it); elsewhere on the line, add a point there and drag
-    /// it. False anywhere else.
-    pub(crate) fn press_volume_line(
-        &mut self,
-        lane: usize,
-        x: f32,
-        y_in_lane: f32,
-        click_count: usize,
-        cx: &mut Context<'_, Self>,
-    ) -> bool {
-        let (top, bottom) = clip_body(f32::from(crate::theme::TRACK_ROW_HEIGHT));
-        if !(top - LINE_GRAB..bottom + LINE_GRAB).contains(&y_in_lane) {
-            return false;
-        }
-        let tick = self.timeline.x_to_tick(x).max(0.0);
-        let Some(Clip::Audio(audio)) = arrange::clip_at(&self.project.tracks, lane, tick as u64)
-        else {
-            return false;
-        };
-        let audio = audio.clone();
-        let into = (tick - audio.start_tick as f64).clamp(0.0, audio.length_ticks as f64);
-        // A point under the pointer.
-        let near = audio.gain_points.iter().position(|point| {
-            let px = self
-                .timeline
-                .tick_to_x((audio.start_tick + point.tick) as f64);
-            let py = level_y(point.db + audio.gain_db, top, bottom);
-            (px - x).abs() <= POINT_GRAB && (py - y_in_lane).abs() <= POINT_GRAB
-        });
-        let index = match near {
-            Some(index) if click_count >= 2 => {
-                let mut points = audio.gain_points.clone();
-                points.remove(index);
-                self.set_volume_line(audio.id, audio.gain_db, points, "Remove Volume Point", cx);
-                return true;
-            }
-            Some(index) => index,
-            None => {
-                let line = level_y(audio.level_db_at(into), top, bottom);
-                if (line - y_in_lane).abs() > LINE_GRAB {
-                    return false;
-                }
-                // A new point on the line. The clip's own level folds into the points, so
-                // the line is all points from here on.
-                let mut points: Vec<GainPoint> = audio
-                    .gain_points
-                    .iter()
-                    .map(|point| GainPoint {
-                        db: (point.db + audio.gain_db).clamp(
-                            justice_core::GAIN_POINT_FLOOR_DB,
-                            justice_core::GAIN_POINT_CEILING_DB,
-                        ),
-                        ..*point
-                    })
-                    .collect();
-                let at = into.round() as u64;
-                let index = points.partition_point(|point| point.tick < at);
-                if points.get(index).is_some_and(|point| point.tick == at) {
-                    index
-                } else {
-                    points.insert(
-                        index,
-                        GainPoint {
-                            tick: at,
-                            db: audio.level_db_at(into).clamp(
-                                justice_core::GAIN_POINT_FLOOR_DB,
-                                justice_core::GAIN_POINT_CEILING_DB,
-                            ),
-                        },
-                    );
-                    self.set_volume_line(audio.id, 0.0, points, "Add Volume Point", cx);
-                    index
-                }
-            }
-        };
-        self.clips.selection = Arc::new(BTreeSet::from([audio.id]));
-        self.clips.focused = true;
-        self.select_track(lane, cx);
-        self.drag = Some(Drag::VolumePoint {
-            clip: audio.id,
-            lane,
-            index,
-            moved: false,
-        });
-        cx.notify();
-        true
-    }
-
-    /// Drags a volume point: in time between its neighbours, in level with the pointer.
-    pub(crate) fn drag_volume_point(&mut self, x: f32, y: Pixels, cx: &mut Context<'_, Self>) {
-        let Some(Drag::VolumePoint {
-            clip,
-            lane,
-            index,
-            moved,
-        }) = self.drag
-        else {
-            return;
-        };
-        let Some(Clip::Audio(audio)) = self
-            .project
-            .tracks
-            .get(lane)
-            .and_then(|track| track.clips.iter().find(|c| c.id() == clip))
-        else {
-            return;
-        };
-        let audio = audio.clone();
-        if index >= audio.gain_points.len() {
-            return;
-        }
-        let row = f32::from(crate::theme::TRACK_ROW_HEIGHT);
-        let (top, bottom) = clip_body(row);
-        let Some(bounds) = self.timeline_bounds.0.get() else {
-            return;
-        };
-        let lane_top = f32::from(bounds.origin.y + crate::theme::STRIP_HEIGHT) - self.track_scroll
-            + lane as f32 * row;
-        let y_in_lane = f32::from(y) - lane_top;
-        let points = &audio.gain_points;
-        let low = if index == 0 {
-            0
-        } else {
-            points[index - 1].tick + 1
-        };
-        let high = points
-            .get(index + 1)
-            .map_or(audio.length_ticks, |next| next.tick.saturating_sub(1))
-            .max(low);
-        let tick = (self.timeline.x_to_tick(x) - audio.start_tick as f64)
-            .round()
-            .clamp(low as f64, high as f64) as u64;
-        let db = (y_level(y_in_lane, top, bottom) - audio.gain_db).clamp(
-            justice_core::GAIN_POINT_FLOOR_DB,
-            justice_core::GAIN_POINT_CEILING_DB,
-        );
-        let db = (db * 10.0).round() / 10.0;
-        let mut after = points.clone();
-        after[index] = GainPoint { tick, db };
-        if after == *points {
-            return;
-        }
-        // The whole drag is one undo step with the point it may have added.
-        let coalesce = Coalesce::WithPrevious;
-        let _ = moved;
-        self.set_volume_line_with(
-            audio.id,
-            audio.gain_db,
-            after,
-            "Move Volume Point",
-            coalesce,
-            cx,
-        );
-        self.drag = Some(Drag::VolumePoint {
-            clip,
-            lane,
-            index,
-            moved: true,
-        });
     }
 
     fn set_volume_line(

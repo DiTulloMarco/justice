@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- An audio clip editor, like Ableton's clip view: double-click an audio clip to see its whole file large in the "Audio Clip" tab. Drag the markers to choose the part that plays, set the clip's gain, and shape its volume line there.
+
+### Changed
+
+- Waveforms are drawn like FL Studio's: filled in a light tint of the clip colour with a brighter loudness core, on a linear scale, more detailed when zoomed in, and as the actual wave at the deepest zoom. Browser thumbnails show each sample's real shape.
+- The volume line is no longer drawn or edited on the arrangement's clips; it lives in the audio clip editor.
+
 ### Fixed
 
 - Keys pressed in a plug-in's window no longer played notes in Justice: XWayland sends each new press as a release and a press at the same moment, which Justice took for an auto-repeat. A press now repeats only a key already held.
