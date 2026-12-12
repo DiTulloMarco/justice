@@ -25,7 +25,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 
 - [x] Subtractive synth: polyBLEP oscillators, ADSR, TPT state-variable filter
 - [x] Polyphonic voice allocation and note scheduling
-- [x] Track gain/pan, master gain, soft limiter
+- [x] Track gain/pan, master gain, master limiter (now look-ahead with a true-peak ceiling)
 - [x] Deterministic offline renderer
 - [x] 24-bit WAV export
 - [x] Demo project with lead and bass tracks
@@ -110,12 +110,12 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 **Goal:** finish a track inside Justice.
 
 - [~] Mixer with channel strips, sends and master (volume, pan, mute, solo, master volume and limiter editable; sends to do)
-- [~] Built-in effects: EQ, compressor, delay, reverb, filter, limiter, saturation, chorus (EQ, compressor, delay and reverb on tracks, the limiter on the master; filter, saturation and chorus to do)
+- [~] Built-in effects: EQ, compressor, delay, reverb, filter, limiter, saturation, chorus (EQ, compressor, delay and reverb on tracks; a look-ahead true-peak limiter on the master; filter, saturation and chorus to do)
 - [x] Effect chain editing and bypass (add, move, remove, power, fold; power from the mixer strip too)
 - [ ] Automation lanes for any parameter
 - [ ] Sidechain routing
-- [~] Metering (peak, RMS, LUFS) (peak meters per track and master; RMS and LUFS to do)
-- [ ] PDC verification with latency-inducing devices
+- [~] Metering (peak, RMS, LUFS) (peak meters per track and master; short-term and integrated LUFS, true peak and limiter gain reduction on the master; RMS measured but not shown)
+- [x] PDC verification with latency-inducing devices (a 300-frame test plug-in lines up live and exported; LSP's Limiter lines up in an export)
 
 **Exit criterion:** a full track mixed and exported without leaving the app.
 
@@ -135,10 +135,10 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 
 **Goal:** third-party sound.
 
-- [~] CLAP host: scanning, instruments and effects, parameters, state, exports. Missing: latency compensation, the transport event, parameter undo and automation.
+- [~] CLAP host: scanning, instruments and effects, parameters, state, exports, latency compensation (CLAP, VST3 and VST2). Missing: the transport event, parameter undo and automation.
 - [~] Plugin editor windows: embedded X11 (through XWayland), else floating. Tried with Surge XT and LSP.
 - [~] Crash isolation and rescanning: scanning runs in a child process and can be repeated from the browser; running plugins are still in-process.
-- [ ] **Plug-ins in separate processes (next):** one `justice-plugin-host` per plug-in, shared-memory audio, a crashed plug-in silences its device and offers a reload while Justice keeps running. Plan in [audio-quality.md](audio-quality.md) item 10.
+- [x] **Plug-ins in separate processes:** one `justice plugin-host` per plug-in, shared-memory audio, a crashed plug-in silences its device and offers a reload while Justice keeps running ([audio-quality.md](audio-quality.md) item 10). `JUSTICE_PLUGINS_IN_PROCESS=1` runs them inside Justice instead.
 - [ ] **Plug-in manager:** a sheet listing every installed plug-in (name, maker, format, version, path, status: OK, failed to scan, crashed, blocked):
   - enable or disable a plug-in, or a whole format, so it no longer shows in the browser;
   - prefer one format when a plug-in is installed in several (VST3 over VST2 by default), so the duplicate is hidden;
@@ -155,15 +155,15 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 
 **Goal:** no work is lost, and a project that will not open can be rescued.
 
-- [~] Backups: every save keeps the previous document in the project's `backups/` folder (the newest few), and `ProjectStore::restore_backup` can bring one back. Missing: a way to do it from the app.
-- [ ] **Auto-backup:** saves a backup copy of the open project in the background, at an interval the user chooses in settings (off, every 1, 2, 5, 10 or 30 minutes; 5 by default), only when something changed since the last one, never over the user's own save. Backups are kept per project with a limit the user sets (by count), oldest removed first. The audio thread never waits for it.
+- [~] Backups: every save keeps the previous document in the project's `backups/` folder (the newest 20), and `ProjectStore::restore_backup` can bring one back. Missing: a way to do it from the app.
+- [~] **Auto-backup:** saves a backup copy of the open project in the background, at an interval the user chooses in settings (off, every 1, 2, 5, 10 or 30 minutes; 5 by default), only when something changed since the last one, never over the user's own save. Backups are kept per project with a limit the user sets (by count), oldest removed first. The audio thread never waits for it. Done: the interval (gear menu), only when changed, never over the user's save, written in the background; the newest 10 are kept. Missing: the user setting how many.
 - [ ] **Restore a backup in the app:** a list of a project's backups with their time and what changed (tracks, length), opened as a copy or restored over the project (which backs up the current state first).
 - [ ] **Project repair helper** (`justice repair <project>` and, in the app, offered when a project fails to open or crashed Justice while open):
   - open in safe mode: no plug-ins loaded, each kept on its track as a placeholder with its saved state;
   - list what is wrong and fix it one item at a time: remove or replace a plug-in (with a built-in), relink missing samples (search a folder) or drop them, drop clips, effects or tracks the file cannot describe;
   - read damaged documents as far as they go (unknown fields, a bad value) and report what was left out;
   - every repair is written to a new document beside the original, which is never changed.
-- [ ] Crash recovery: after Justice ends unexpectedly, the next start offers the newest auto-backup of the projects that were open.
+- [x] Crash recovery: after Justice ends unexpectedly, the next start offers the newest auto-backup of the projects that were open (a banner; "Open backup" restarts Justice on it, as unsaved changes).
 
 **Exit criterion:** a project whose plug-in crashes on load opens in safe mode, the plug-in is removed with the helper, and the repaired project plays; with auto-backup at 1 minute, killing Justice loses at most a minute of work.
 

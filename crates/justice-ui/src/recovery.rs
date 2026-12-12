@@ -270,7 +270,9 @@ impl Workspace {
             );
             return;
         }
-        let started = std::process::Command::new("/proc/self/exe")
+        // By its own path, so the new process is named `justice` like this one.
+        let program = std::env::current_exe().unwrap_or_else(|_| "/proc/self/exe".into());
+        let started = std::process::Command::new(program)
             .arg("ui")
             .arg(&offer.project)
             .arg("--recover")

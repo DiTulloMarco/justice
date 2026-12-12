@@ -232,6 +232,8 @@ enum Request {
     },
     SaveState,
     Params,
+    /// Read the plug-in's latency again into the shared block.
+    Latency,
     SetParam {
         id: u32,
         value: f64,
@@ -709,6 +711,10 @@ impl Instance for RemoteInstance {
         self.shared.block().latency.load(Ordering::Relaxed)
     }
 
+    fn refresh_latency(&mut self) {
+        let _ = self.request(&Request::Latency, Duration::from_secs(8));
+    }
+
     fn retire(&mut self) {
         self.slot.with(|processor| processor.retire());
         let block = self.shared.block();
@@ -839,6 +845,16 @@ impl Helper {
                     Err(error) => self.reply(Reply::Failed(error.to_string())),
                 }
             }
+            Request::Latency => {
+                if let Some(instance) = self.instance.as_mut() {
+                    instance.refresh_latency();
+                    self.shared
+                        .block()
+                        .latency
+                        .store(instance.latency(), Ordering::Relaxed);
+                }
+                self.reply(Reply::Done);
+            }
             Request::SaveState => {
                 let state = self
                     .instance
@@ -958,6 +974,11 @@ impl Helper {
             return;
         };
         let seen = instance.tick(Instant::now());
+        // Justice reads it from here: a new value moves the other tracks.
+        self.shared
+            .block()
+            .latency
+            .store(instance.latency(), Ordering::Relaxed);
         if seen.restart {
             // Its ports or latency changed: start it again here, with its state; Justice's
             // link stays as it is.

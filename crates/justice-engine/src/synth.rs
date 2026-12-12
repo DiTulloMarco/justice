@@ -20,7 +20,11 @@ struct Voice {
     filter: StateVariableFilter,
     amp_envelope: Adsr,
     filter_envelope: Adsr,
+    /// The cutoff knob's setting, and where the voice's cutoff is on its way to it (a knob
+    /// moved while notes sound glides, block by block).
     base_cutoff: f32,
+    cutoff_now: f32,
+    sample_rate: f32,
     env_amount: f32,
     octave: i8,
     detune_cents: f32,
@@ -47,6 +51,8 @@ impl Voice {
             amp_envelope: Adsr::new(sample_rate, map_envelope(&settings.amp_envelope)),
             filter_envelope: Adsr::new(sample_rate, map_envelope(&settings.filter_envelope)),
             base_cutoff: settings.filter.cutoff_hz,
+            cutoff_now: settings.filter.cutoff_hz,
+            sample_rate,
             env_amount: settings.filter.env_amount,
             octave: settings.oscillator.octave,
             detune_cents: settings.oscillator.detune_cents,
@@ -76,6 +82,9 @@ impl Voice {
         self.waveform = map_waveform(osc.waveform);
         self.pulse_width = osc.pulse_width;
         self.base_cutoff = filter.cutoff_hz;
+        if !self.active {
+            self.cutoff_now = filter.cutoff_hz;
+        }
         self.env_amount = filter.env_amount;
         self.mode = map_filter_kind(filter.kind);
         self.resonance = filter.resonance;
@@ -96,18 +105,23 @@ impl Voice {
         self.pitch = pitch;
         let frequency = self.frequency();
 
-        self.oscillator.reset();
+        // A voice still sounding (a repeated note, or one taken for a new note) carries on
+        // from where it is: its wave, its filter and its envelope's level, which the attack
+        // rises from. Restarting them from silence would click.
+        let sounding = self.active;
+        if !sounding {
+            self.oscillator.reset();
+            self.filter.reset();
+            self.amp_envelope.reset();
+            self.filter_envelope.reset();
+            self.cutoff_now = self.base_cutoff;
+        }
         self.oscillator.set_waveform(self.waveform);
         self.oscillator.set_pulse_width(self.pulse_width);
         self.oscillator.set_frequency(frequency);
-
-        self.filter.reset();
         self.filter.set_mode(self.mode);
         self.filter.set_resonance(self.resonance);
-
-        self.amp_envelope.reset();
         self.amp_envelope.note_on();
-        self.filter_envelope.reset();
         self.filter_envelope.note_on();
 
         self.note_id = Some(note_id);
@@ -126,8 +140,19 @@ impl Voice {
             return;
         }
 
+        if self.cutoff_now != self.base_cutoff {
+            // A glide in octaves, about 5 ms long, so a moving knob does not zipper.
+            let frames = output.len() as f32;
+            let step =
+                1.0 - (-frames / (justice_dsp::smooth::SMOOTH_SECONDS * self.sample_rate)).exp();
+            let octaves = (self.base_cutoff / self.cutoff_now.max(1.0)).log2();
+            self.cutoff_now *= 2.0_f32.powf(octaves * step);
+            if (self.base_cutoff - self.cutoff_now).abs() < 0.01 {
+                self.cutoff_now = self.base_cutoff;
+            }
+        }
         let cutoff =
-            self.base_cutoff * 2.0_f32.powf(self.env_amount * self.filter_envelope.level() * 4.0);
+            self.cutoff_now * 2.0_f32.powf(self.env_amount * self.filter_envelope.level() * 4.0);
         self.filter.set_cutoff(cutoff);
 
         // Each stage runs over the whole segment: the oscillator, then the filter and the
@@ -329,6 +354,69 @@ mod tests {
             polyphony,
             ..SubtractiveSettings::default()
         }
+    }
+
+    fn largest_step(buffer: &[f32]) -> f32 {
+        buffer
+            .windows(2)
+            .map(|pair| (pair[1] - pair[0]).abs())
+            .fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn a_repeated_or_stolen_voice_carries_on_without_a_click() {
+        let mut sine = settings(1);
+        sine.oscillator.waveform = CoreWaveform::Sine;
+        sine.filter.cutoff_hz = 18_000.0;
+        let mut synth = Synth::new(48_000.0, &sine);
+        // 440 Hz held 0.1 s; then the same key again, then (one voice only) a new one.
+        synth.note_on(NoteId::new(1), 69, 120);
+        // Lengths that end near a peak of the wave, where a restart would jump furthest.
+        let mut held = vec![0.0; 4_828];
+        synth.render_add(&mut held);
+        let own = largest_step(&held[2_400..]);
+        synth.note_on(NoteId::new(1), 69, 120);
+        let mut again = vec![0.0; 2_427];
+        synth.render_add(&mut again);
+        synth.note_on(NoteId::new(2), 72, 120);
+        let mut stolen = vec![0.0; 2_400];
+        synth.render_add(&mut stolen);
+        let all: Vec<f32> = held.iter().chain(&again).chain(&stolen).copied().collect();
+        // The new attack is louder and the new pitch faster (523 Hz against 440 Hz), so the
+        // wave steps up to about 1.7 times as far; a restart from silence would jump about
+        // ten times as far.
+        assert!(
+            largest_step(&all[2_400..]) <= own * 2.0,
+            "{} against {own}",
+            largest_step(&all[2_400..])
+        );
+    }
+
+    #[test]
+    fn moving_the_cutoff_while_a_note_sounds_glides() {
+        let mut low = settings(1);
+        low.filter.cutoff_hz = 200.0;
+        low.filter.env_amount = 0.0;
+        let mut synth = Synth::new(48_000.0, &low);
+        synth.note_on(NoteId::new(1), 45, 120);
+        let mut before = vec![0.0; 64 * 75];
+        for block in before.chunks_mut(64) {
+            synth.render_add(block);
+        }
+        let mut open = low.clone();
+        open.filter.cutoff_hz = 12_000.0;
+        synth.set_settings(&open);
+        let mut first = vec![0.0; 64];
+        synth.render_add(&mut first);
+        // One block (1.3 ms) after the knob jumped six octaves, the filter has moved about a
+        // quarter of the way.
+        let voice = &synth.voices[0];
+        assert!(voice.cutoff_now < 800.0, "{}", voice.cutoff_now);
+        let mut later = vec![0.0; 64 * 75];
+        for block in later.chunks_mut(64) {
+            synth.render_add(block);
+        }
+        assert_eq!(synth.voices[0].cutoff_now, 12_000.0, "it arrives");
     }
 
     #[test]

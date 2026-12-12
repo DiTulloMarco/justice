@@ -473,6 +473,8 @@ impl PartialEq for MixerProps {
 
 /// Width of a channel strip, border included.
 const STRIP_WIDTH: f32 = 96.0;
+/// The master strip is wider: its loudness readout sits beside the fader.
+const MASTER_WIDTH: f32 = 150.0;
 
 impl Props for MixerProps {
     fn render(
@@ -566,6 +568,7 @@ impl Props for MixerProps {
             )
             .child(
                 strip_frame(t, false)
+                    .w(px(MASTER_WIDTH))
                     .border_l_1()
                     .child(div().flex_none().h(px(3.0)).w_full().bg(t.text_muted))
                     .child(strip_name(
@@ -577,13 +580,22 @@ impl Props for MixerProps {
                             .items_center()
                             .child("Out"),
                     ))
-                    .child(strip_fader(
-                        t,
-                        ws,
-                        &self.project,
-                        Param::MasterVolume,
-                        meters::slot(&self.meters, meters::MASTER),
-                    ))
+                    // The loudness readout sits beside the fader, at its foot.
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .w_full()
+                            .child(strip_fader(
+                                t,
+                                ws,
+                                &self.project,
+                                Param::MasterVolume,
+                                meters::slot(&self.meters, meters::MASTER),
+                            ))
+                            .child(meters::loudness_slot(&self.meters)),
+                    )
                     .child(
                         div().flex().gap(px(3.0)).child(
                             widgets::chip("limiter", t, "L", master.limiter_enabled, t.accent)

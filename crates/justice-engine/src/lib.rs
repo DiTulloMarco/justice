@@ -6,6 +6,7 @@ pub mod effects;
 pub mod error;
 pub mod event;
 pub mod instrument;
+pub mod latency;
 pub mod live;
 pub mod offline;
 pub mod piano;
@@ -20,7 +21,7 @@ pub use drums::{DrumKit, render_sound};
 pub use error::EngineError;
 pub use event::{EventKind, ScheduledEvent, build_events};
 pub use instrument::{InstrumentPlayer, InstrumentSpec};
-pub use live::{EngineHandle, LivePlayer, Telemetry, TrackMeters};
+pub use live::{EngineHandle, LivePlayer, MasterLoudness, Telemetry, TrackMeters};
 pub use offline::{
     render_offline, render_offline_frames, render_project_folder, render_with_plugins,
 };

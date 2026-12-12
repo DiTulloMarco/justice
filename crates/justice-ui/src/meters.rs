@@ -18,6 +18,12 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Instant};
 
 /// Slot key of the master strip; tracks use their index.
 pub(crate) const MASTER: usize = usize::MAX;
+/// Slot key of the master's loudness readout.
+const LOUDNESS: usize = usize::MAX - 1;
+/// Rows of the loudness readout, their height, and its width.
+const LOUDNESS_ROWS: f32 = 5.0;
+const LOUDNESS_ROW: f32 = 14.0;
+const LOUDNESS_WIDTH: f32 = 70.0;
 
 /// Lowest level shown, in dBFS; the top of a meter is +6 dBFS.
 const FLOOR_DB: f32 = -60.0;
@@ -70,12 +76,42 @@ pub(crate) fn slot(slots: &MeterSlots, key: usize) -> impl IntoElement {
         )
 }
 
+/// Under the master fader: records where the loudness readout goes; [`overlay`] writes it.
+pub(crate) fn loudness_slot(slots: &MeterSlots) -> impl IntoElement {
+    let slots = slots.0.clone();
+    div()
+        .flex()
+        .flex_col()
+        .justify_end()
+        .flex_none()
+        .w(px(LOUDNESS_WIDTH))
+        .pb(px(18.0))
+        .child(
+            div()
+                .flex_none()
+                .w_full()
+                .h(px(LOUDNESS_ROWS * LOUDNESS_ROW))
+                .child(
+                    canvas(
+                        move |bounds, window, _| {
+                            let clip = window.content_mask().bounds;
+                            slots.borrow_mut().insert(LOUDNESS, (bounds, clip));
+                        },
+                        |_, (), _, _| {},
+                    )
+                    .size_full(),
+                ),
+        )
+}
+
 /// Levels on screen: peaks from the engine, falling at a fixed rate.
 #[derive(Default)]
 pub(crate) struct Levels {
     tracks: Vec<[f32; 2]>,
     master: [f32; 2],
     updated: Option<Instant>,
+    /// The master's loudness, as the engine last measured it.
+    loudness: Option<justice_engine::MasterLoudness>,
 }
 
 impl Levels {
@@ -106,6 +142,7 @@ impl Levels {
             Some(engine) => (Some(engine.meters()), engine.telemetry().take_master_peak()),
             None => (None, [0.0; 2]),
         };
+        self.loudness = engine.map(|engine| engine.telemetry().loudness());
         for (index, shown) in self.tracks.iter_mut().enumerate() {
             ballistic(shown, meters.map_or([0.0; 2], |meters| meters.take(index)));
         }
@@ -134,7 +171,9 @@ impl Levels {
 /// Paints every meter into its slot. Laid over the mixer panel; paints nothing outside it.
 pub(crate) fn overlay(t: &Theme, slots: &MeterSlots, levels: &Levels) -> Canvas<()> {
     let slots = slots.0.clone();
+    let loudness = levels.loudness;
     let levels = levels.snapshot();
+    let (text, muted, warn) = (t.text, t.text_muted, t.meter_warn);
     let colors = Colors {
         ok: t.meter_ok,
         warn: t.meter_warn,
@@ -142,8 +181,15 @@ pub(crate) fn overlay(t: &Theme, slots: &MeterSlots, levels: &Levels) -> Canvas<
     };
     canvas(
         |_, _, _| {},
-        move |area, (), window, _| {
+        move |area, (), window, cx| {
             let slots = slots.borrow();
+            if let (Some((bounds, clip)), Some(reading)) = (slots.get(&LOUDNESS), loudness)
+                && let Some(mask) = clip.intersect(&area).nonempty()
+            {
+                window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
+                    paint_loudness(window, cx, *bounds, &reading, [text, muted, warn]);
+                });
+            }
             for (key, [left, right]) in &levels {
                 let Some((bounds, clip)) = slots.get(key) else {
                     continue;
@@ -167,6 +213,94 @@ pub(crate) fn overlay(t: &Theme, slots: &MeterSlots, levels: &Levels) -> Canvas<
             }
         },
     )
+}
+
+/// Short-term and integrated LUFS, true peak and the limiter's gain reduction, one per row:
+/// a label on the left, the value on the right.
+fn paint_loudness(
+    window: &mut Window,
+    cx: &mut gpui::App,
+    bounds: Bounds<Pixels>,
+    reading: &justice_engine::MasterLoudness,
+    [text, muted, warn]: [Rgba; 3],
+) {
+    let font = gpui::font(crate::theme::mono_font());
+    let number = |value: f32| {
+        if value.is_finite() {
+            format!("{value:.1}")
+        } else {
+            "–".to_owned()
+        }
+    };
+    let reduction = if reading.gain_reduction_db < -0.05 {
+        number(reading.gain_reduction_db)
+    } else {
+        "0.0".to_owned()
+    };
+    let rows = [
+        ("LUFS", String::new(), muted),
+        ("S", number(reading.short_term), text),
+        ("I", number(reading.integrated), text),
+        (
+            "TP",
+            number(reading.true_peak_db),
+            if reading.true_peak_db > -1.0 {
+                warn
+            } else {
+                text
+            },
+        ),
+        (
+            "GR",
+            reduction,
+            if reading.gain_reduction_db < -0.05 {
+                warn
+            } else {
+                muted
+            },
+        ),
+    ];
+    let size = px(10.0);
+    for (row, (label, value, color)) in rows.into_iter().enumerate() {
+        let y = bounds.origin.y + px(row as f32 * LOUDNESS_ROW);
+        crate::widgets::paint_text(
+            window,
+            cx,
+            label,
+            &font,
+            size,
+            muted,
+            point(bounds.origin.x, y),
+            crate::widgets::Align::Left,
+        );
+        // Right-aligned: shape once to measure.
+        let width = window
+            .text_system()
+            .shape_line(
+                value.clone().into(),
+                size,
+                &[gpui::TextRun {
+                    len: value.len(),
+                    font: font.clone(),
+                    color: color.into(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                }],
+                None,
+            )
+            .width;
+        crate::widgets::paint_text(
+            window,
+            cx,
+            &value,
+            &font,
+            size,
+            color,
+            point(bounds.origin.x + bounds.size.width - px(6.0) - width, y),
+            crate::widgets::Align::Left,
+        );
+    }
 }
 
 struct Colors {
@@ -244,6 +378,7 @@ mod tests {
             tracks: vec![[1.0, 0.25]],
             master: [0.5; 2],
             updated: Some(Instant::now() - std::time::Duration::from_millis(500)),
+            loudness: None,
         };
         assert!(levels.update(None, 1));
         // Half a second at 24 dB/s: 12 dB down.

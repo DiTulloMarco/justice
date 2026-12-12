@@ -158,9 +158,13 @@ A third sheet in the same frame (header with Esc keycap, dimmed window, click ou
 - **Output device:** "System default" (follows the system; shows which device that is now), then every device that plays 32-bit float stereo at a common rate, as radio rows with a mono id line. Devices are listed each time the sheet opens, on a background thread, so one plugged in since start appears. A chosen device that is unplugged is remembered, shown by its last known name as "Not connected" (unselected); the selection moves to "System default", which says it is playing until that device is back, and the list refreshes while the sheet is open. While the chosen device is away, the devices are listed every 2 s on a background thread, and Justice switches back to it, with a notice, as soon as it is plugged in again. The status line always names the device actually playing.
 - **Buffer size:** 64 to 2048 frames as segmented chips, each with its latency in ms at the running rate; sizes the device refuses are dimmed.
 - **Sample rate:** the common rates the device plays, the project's marked "project".
-- **Footer:** device, rate, buffer and latency, dropouts; red when there is no output.
+- **Footer:** device, rate, buffer and latency, dropouts, late plug-in blocks; red when there is no output.
 
 Each choice applies at once: the device reopens (a gap of about 0.1 s) and playback carries on from the same place, held notes included. Rate and buffer are remembered per device in `~/.config/justice/audio.json` (`$XDG_CONFIG_HOME`, or `JUSTICE_CONFIG_DIR` for the folder), not in the project. If the device goes away while running, playback moves to the default device and a notice says so; device notices stay up 8 s.
+
+### Auto-backup and recovery
+
+The gear menu has **Auto-backup**: Off, or every 1, 2, 5 (default), 10 or 30 minutes, remembered in `settings.json` in the config folder. A backup is written in the background only when there are unsaved changes, as `backups/autosave-*.jstc`; the document itself is never touched, and the newest 10 are kept. If Justice did not quit normally, the next start shows a banner under the top bar: "Justice closed unexpectedly. *Project* has an automatic backup from *N minutes ago* with changes that were not saved." with **Open backup** (Justice starts again on the backup, as unsaved changes, with a notice) and **Not now**.
 
 ## 6. The device chain
 
@@ -212,7 +216,7 @@ MIDI Learn binds a controller (channel and CC number) to any parameter: right-cl
 
 ### Hosted plug-ins
 
-A plug-in gets an ordinary device card marked with its format (**CLAP**, **VST3**, **VST2**): **Open editor** shows the plug-in's own window (and its label turns to Close editor), and its first automatable parameters are knobs (4 when it has an editor, else 8; unassigned slots such as "M1: -" are skipped), showing the plug-in's own value text (drag to change, double-click to reset). A plug-in that did not start says why (one already running in another format: "Vital is already open as VST3: use VST3 here too"). A plug-in that is not installed shows a notice and **Scan again**; it plays silence and its saved settings are kept untouched. The plug-in's state is saved into the project with every save.
+A plug-in gets an ordinary device card marked with its format (**CLAP**, **VST3**, **VST2**): **Open editor** shows the plug-in's own window (and its label turns to Close editor), and its first automatable parameters are knobs (4 when it has an editor, else 8; unassigned slots such as "M1: -" are skipped), showing the plug-in's own value text (drag to change, double-click to reset). A plug-in that did not start says why. Each plug-in runs in its own helper process: if it crashes or stops answering, its device goes silent, the card says "*Name* crashed. This device is silent." with a **Reload** button (it restarts with the settings it last reported), a notice names it, and Justice and the project carry on. A block a plug-in answers too late is silence for that plug-in only; Audio settings counts them ("N late plug-in blocks"). A plug-in that is not installed shows a notice and **Scan again**; it plays silence and its saved settings are kept untouched. The plug-in's state is saved into the project with every save.
 
 ### The piano
 
@@ -265,7 +269,7 @@ A built-in instrument modelled on struck strings rather than recordings, so it c
 | Scroll over a knob, fader, pan or selector | Step it (2% of the range, Shift 0.2%; one choice for selectors); quick successive scrolls are one undo step |
 | Double-click a knob, fader or pan value | Reset it to its default (0 dB for track faders, centre for pan) |
 | Click a selector (Wave, Type) | Next choice, wrapping around |
-| Click L on the master strip | Toggle the master limiter |
+| Click L on the master strip | Toggle the master limiter (look-ahead, −1 dBTP ceiling; it glides on and off) |
 | Ctrl+Scroll, Ctrl+= / Ctrl+- | Zoom horizontally, anchored at the pointer / view centre |
 | Ctrl+0 | Zoom to fit |
 | Scroll | Scroll through tracks (a horizontal swipe still moves in time) |

@@ -9,6 +9,7 @@
 use justice_core::{EffectId, NoteId, TrackId};
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// A note event for a plugin, at a frame inside the block being processed.
@@ -54,13 +55,25 @@ pub type DeviceKey = (TrackId, Option<EffectId>);
 /// The audio thread only ever `try_lock`s it: when the host holds the lock (while
 /// starting or retiring the plugin), the block is silent instead of waiting.
 #[derive(Clone)]
-pub struct PluginSlot(Arc<Mutex<Box<dyn PluginProcessor>>>);
+pub struct PluginSlot(Arc<Mutex<Box<dyn PluginProcessor>>>, Arc<AtomicU32>);
 
 impl PluginSlot {
     /// Wraps a processor.
     #[must_use]
     pub fn new(processor: Box<dyn PluginProcessor>) -> Self {
-        Self(Arc::new(Mutex::new(processor)))
+        Self(Arc::new(Mutex::new(processor)), Arc::new(AtomicU32::new(0)))
+    }
+
+    /// How many frames late the plugin's output is, as its host last read it. The engine
+    /// delays the other tracks to match.
+    #[must_use]
+    pub fn latency(&self) -> u32 {
+        self.1.load(Ordering::Relaxed)
+    }
+
+    /// Records the plugin's latency (its host, when the plugin reports one or a new one).
+    pub fn set_latency(&self, frames: u32) {
+        self.1.store(frames, Ordering::Relaxed);
     }
 
     /// A slot that outputs silence: for a plugin that is not installed.

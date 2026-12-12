@@ -326,6 +326,8 @@ pub(crate) struct Vst3Instance {
     params_in: rtrb::Producer<(u32, f64)>,
     params_out: rtrb::Consumer<(u32, f64)>,
     editor: Option<Vst3Editor>,
+    /// Its latency, read when it starts (a new one restarts it).
+    latency: u32,
 }
 
 impl Vst3Instance {
@@ -396,6 +398,7 @@ impl Vst3Instance {
             params_in: rtrb::RingBuffer::new(1).0,
             params_out: rtrb::RingBuffer::new(1).1,
             editor: None,
+            latency: 0,
         };
         match state {
             Some(state) => instance.restore(state)?,
@@ -427,6 +430,7 @@ impl Vst3Instance {
                 return Err(fail("it would not start processing"));
             }
             processor.setProcessing(1);
+            instance.latency = processor.getLatencySamples();
         }
         let (params_in, params_in_rx) = rtrb::RingBuffer::new(1_024);
         let (params_out_tx, params_out) = rtrb::RingBuffer::new(4_096);
@@ -551,6 +555,10 @@ fn connect(component: &ComPtr<IComponent>, controller: &ComPtr<IEditController>,
 impl Instance for Vst3Instance {
     fn slot(&self) -> PluginSlot {
         self.slot.clone()
+    }
+
+    fn latency(&self) -> u32 {
+        self.latency
     }
 
     fn save_state(&mut self) -> Option<Vec<u8>> {

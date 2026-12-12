@@ -8,7 +8,11 @@ fails without the fix.
 
 ## Clicks (fix first, as one "declick" pass)
 
-- [ ] **1. Parameter changes jump instead of gliding.**
+- [x] **1. Parameter changes jump instead of gliding.**
+  - *Fixed (2026-12-12):* track volume, pan and mute, the master level, delay and reverb mix,
+    compressor makeup and the synth's cutoff glide over about 5 ms (`justice_dsp::smooth`),
+    carried across program swaps. Tests: moving a fader and the master 40 dB mid-note adds no
+    step larger than the music's own; the cutoff moves a quarter of the way in one block.
   - *Heard:* zipper noise or clicks when moving a fader, pan, the master level, or a synth
     or effect knob during playback. It will be worse once automation exists (M6).
   - *Why:* every edit sends the engine a new program, and its values (`track.gain`,
@@ -17,7 +21,11 @@ fails without the fix.
   - *Fix:* a one-pole or linear ramp (about 5–20 ms) on gains, pan, master, filter cutoff and
     effect levels, kept across program swaps, as the delay time already does (`delay.rs`).
 
-- [ ] **2. Audio clips start and stop without fades.**
+- [x] **2. Audio clips start and stop without fades.**
+  - *Fixed (2026-12-12):* a clip that cuts into its file fades over 2 ms at that edge (a
+    clip from the file's start keeps its attack); stopping, looping or jumping over a clip
+    fades it out over 3 ms, and playback landing mid-clip fades it in. Test: start, stop and
+    a short loop inside a loud tone add no step larger than the tone's own.
   - *Heard:* a click when a clip begins or ends mid-waveform, when playback stops over an
     audio clip, and when a loop jumps back.
   - *Why:* `audio_clips::render_add` plays the file sample-exactly between the clip's
@@ -25,7 +33,11 @@ fails without the fix.
   - *Fix:* a short automatic fade (about 2–5 ms) at clip edges and on stop, loop wrap and
     seek, on top of the clip's own fades.
 
-- [ ] **3. A retriggered or stolen synth voice restarts from silence.**
+- [x] **3. A retriggered or stolen synth voice restarts from silence.**
+  - *Fixed (2026-12-12):* a voice still sounding keeps its wave, its filter and its
+    envelope's level; the new attack rises from there. Test: repeating a note and stealing the
+    only voice at a peak of the wave step at most twice as far as the note itself (a restart
+    from silence: ten times).
   - *Heard:* clicks on fast repeated notes, and when more notes play than the synth has
     voices.
   - *Why:* `synth.rs` `Voice::note_on` resets the oscillator, the filter state and the amp
@@ -33,16 +45,34 @@ fails without the fix.
   - *Fix:* start the attack from the envelope's current level, keep the filter state, and
     fade out a stolen voice over a few milliseconds before reusing it.
 
+- [ ] **1b. The other knobs still jump.**
+  - EQ band gains and frequencies, compressor threshold and ratio, delay feedback, reverb
+    size and damping, synth and instrument gain. Usually inaudible when turned by hand; it
+    matters for automation (M6). Same fix as item 1.
+
 ## Mix and master
 
-- [ ] **4. The master limiter is a soft clipper, on by default.**
+- [x] **4. The master limiter is a soft clipper, on by default.**
+  - *Fixed (2026-12-12):* `justice_dsp::limiter::Limiter`: 1.5 ms look-ahead, one gain for
+    both channels, release from 40 ms (short bursts) to 500 ms (sustained limiting), and a
+    true-peak ceiling of −1 dBTP from 4x oversampled detection. It is always in the path, so
+    its 77-frame delay (at 48 kHz) never changes; exports trim it off. Tests: loud material
+    stays under the ceiling between samples too (within 0.1 dB), a peak is met by a smooth
+    dip, a steady tone gets a steady gain, switching it glides.
   - *Heard:* distortion on peaks once the mix goes above about −1 dBFS.
   - *Why:* `justice_dsp::limiter::SoftLimiter` bends each sample above 90% of the ceiling,
     per channel, with no gain reduction or look-ahead.
   - *Fix:* a look-ahead limiter with linked channels and program-dependent release (M6);
     oversampled true-peak detection for the ceiling.
 
-- [ ] **5. No plug-in latency compensation.**
+- [x] **5. No plug-in latency compensation.**
+  - *Fixed (2026-12-12):* latency is read from CLAP (latency extension), VST3
+    (`getLatencySamples`) and VST2 (`initialDelay`), when a plug-in starts and on every tick;
+    plug-ins that only know it once running get a block of silence before an export
+    (`PluginHost::settle`). Every track is delayed to the slowest one, the metronome too; an
+    export renders that much longer and trims it off the start. Tests: a plug-in that delays
+    by 300 frames lines up exactly, live and exported; LSP's Limiter (5 ms look-ahead) on a
+    track no longer moves it in an export.
   - *Heard:* a track with a plug-in that delays its output (linear-phase EQs, look-ahead
     limiters, several LSP plug-ins) plays late against the others: flamming, phasing on
     parallel material.
@@ -72,7 +102,11 @@ fails without the fix.
 
 ## Metering and export
 
-- [ ] **8. Meters show sample peaks only.**
+- [x] **8. Meters show sample peaks only.**
+  - *Fixed (2026-12-12):* the master strip shows short-term and integrated LUFS (BS.1770,
+    gated), true peak and the limiter's gain reduction; integrated and peak start over with
+    each playback. `justice render` prints both. Tests: EBU Tech 3341's 1 kHz tone reads
+    within 0.1 LU, quiet and silent passages are gated out. RMS is measured but not shown.
   - *Missing:* RMS, loudness (LUFS) and true-peak readings; overs between samples, which
     appear after MP3 or AAC encoding, are not shown.
   - *Fix:* loudness and true-peak meters on the master (M6).
@@ -84,7 +118,11 @@ fails without the fix.
 
 ## Robustness and resources
 
-- [ ] **10. Plug-ins run inside Justice's process.**
+- [x] **10. Plug-ins run inside Justice's process.**
+  - *Fixed (2026-12-12):* each plug-in runs in a `justice plugin-host` helper process, as
+    planned below. Tests: a render through a helper equals one inside Justice sample for
+    sample; a plug-in that aborts mid-render silences only its device. Measured: the 6-plug-in
+    soak project costs 60% load against 50% inside Justice (power-saver, battery).
   - *Heard:* a plug-in that crashes takes Justice down with it (Vital's own UI thread did
     once, inside JUCE's X11 event handling). A plug-in that runs long no longer does: the audio
     thread drops to normal priority for a second instead (`rt_guard`), which costs a dropout.
@@ -122,3 +160,5 @@ fails without the fix.
 - Files at another rate are resampled with a 32-tap windowed sinc (within −80 dB of ideal
   on a test tone, no aliasing when going down in rate).
 - A one-hour playback of the 24-track demo had no dropouts.
+- Live output is late by the limiter's look-ahead (1.6 ms) plus the slowest plug-in's
+  latency; the playhead does not yet account for it.

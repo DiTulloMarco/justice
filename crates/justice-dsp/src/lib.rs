@@ -6,6 +6,7 @@ pub mod delay;
 pub mod envelope;
 pub mod filter;
 pub mod limiter;
+pub mod loudness;
 pub mod math;
 pub mod oscillator;
 pub mod reverb;

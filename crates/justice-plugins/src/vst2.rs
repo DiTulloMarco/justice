@@ -490,6 +490,12 @@ impl Instance for Vst2Instance {
         self.slot.clone()
     }
 
+    fn latency(&self) -> u32 {
+        // A plugin changes it and asks for a restart (`audioMasterIOChanged`); reading the
+        // field each time sees it either way.
+        u32::try_from(self.effect.get().initialDelay).unwrap_or(0)
+    }
+
     fn save_state(&mut self) -> Option<Vec<u8>> {
         if self.chunks
             && let Some(data) = self.effect.chunk()

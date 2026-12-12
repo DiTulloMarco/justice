@@ -25,6 +25,14 @@ pub struct AudioRegion {
     pub buffer: Arc<SampleBuffer>,
 }
 
+/// The shortest fade, in seconds, where a clip cuts into its file (its start is past the
+/// file's first frame, or its end before the last): without one the cut clicks. A clip that
+/// plays its file from the very start keeps its attack.
+pub const EDGE_FADE_SECONDS: f64 = 0.002;
+
+/// How long audio clips fade when playback stops, loops or jumps in the middle of them.
+pub const STOP_FADE_SECONDS: f64 = 0.003;
+
 /// The regions of a track's audio clips whose files load.
 pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> Vec<AudioRegion> {
     if track.kind != TrackKind::Audio {
@@ -42,13 +50,24 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
         })
         .filter_map(|clip| {
             let buffer = samples.get(&clip.source)?;
+            let start = frames(clip.start_tick);
+            let end = frames(clip.start_tick + clip.length_ticks);
+            let edge = (EDGE_FADE_SECONDS * rate.as_f64()).round() as u64;
+            let mut fade_in = ms(clip.fade_in_ms);
+            let mut fade_out = ms(clip.fade_out_ms);
+            if clip.offset_frames > 0 {
+                fade_in = fade_in.max(edge);
+            }
+            if clip.offset_frames + (end - start) < buffer.len() as u64 {
+                fade_out = fade_out.max(edge);
+            }
             Some(AudioRegion {
-                start: frames(clip.start_tick),
-                end: frames(clip.start_tick + clip.length_ticks),
+                start,
+                end,
                 offset: clip.offset_frames,
                 gain: db_to_linear(clip.gain_db),
-                fade_in: ms(clip.fade_in_ms),
-                fade_out: ms(clip.fade_out_ms),
+                fade_in,
+                fade_out,
                 buffer,
             })
         })
@@ -58,8 +77,75 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
 /// Adds what the regions play from frame `start` onwards to a stereo pair of buffers (a
 /// mono file on both sides).
 pub fn render_add(regions: &[AudioRegion], start: u64, left: &mut [f32], right: &mut [f32]) {
+    render_add_where(regions, start, left, right, |_| true);
+}
+
+/// A fade over a few milliseconds, for playback that stops or jumps in the middle of clips.
+#[derive(Clone, Copy, Debug)]
+pub enum Ramp {
+    /// Fading out: frames already faded, of `length`.
+    Out { done: u32, length: u32 },
+    /// Fading in after playback resumed at `resume`; only clips that began before it fade.
+    In { resume: u64, done: u32, length: u32 },
+}
+
+/// Adds what the regions play from `start`, through `ramp` (at most 64 frames).
+pub fn render_ramped(
+    regions: &[AudioRegion],
+    start: u64,
+    ramp: Ramp,
+    left: &mut [f32],
+    right: &mut [f32],
+) {
+    let frames = left.len().min(right.len()).min(64);
+    let (mut faded_l, mut faded_r) = ([0.0_f32; 64], [0.0_f32; 64]);
+    let (done, length) = match ramp {
+        Ramp::Out { done, length } => {
+            render_add(
+                regions,
+                start,
+                &mut faded_l[..frames],
+                &mut faded_r[..frames],
+            );
+            (done, length)
+        }
+        Ramp::In {
+            resume,
+            done,
+            length,
+        } => {
+            render_add_where(
+                regions,
+                start,
+                &mut faded_l[..frames],
+                &mut faded_r[..frames],
+                |region| region.start < resume,
+            );
+            (done, length)
+        }
+    };
+    let length = length.max(1) as f32;
+    for index in 0..frames {
+        let through = ((done as usize + index) as f32 / length).min(1.0);
+        let gain = match ramp {
+            Ramp::Out { .. } => 1.0 - through,
+            Ramp::In { .. } => through,
+        };
+        left[index] += faded_l[index] * gain;
+        right[index] += faded_r[index] * gain;
+    }
+}
+
+/// [`render_add`] for the regions `keep` accepts.
+pub fn render_add_where(
+    regions: &[AudioRegion],
+    start: u64,
+    left: &mut [f32],
+    right: &mut [f32],
+    keep: impl Fn(&AudioRegion) -> bool,
+) {
     let end = start + left.len().min(right.len()) as u64;
-    for region in regions {
+    for region in regions.iter().filter(|region| keep(region)) {
         let from = region.start.max(start);
         let to = region.end.min(end);
         if from >= to {
