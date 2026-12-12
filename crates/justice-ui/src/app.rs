@@ -677,6 +677,16 @@ pub enum Drag {
         /// Whether an edit has been committed during this drag.
         committed: bool,
     },
+    /// The sampler's start or end point, dragged along its waveform.
+    SampleEdge {
+        /// `Sampler(_, Start)` or `Sampler(_, End)`.
+        param: Param,
+        /// The waveform's left edge and width, in window pixels.
+        left: Pixels,
+        width: Pixels,
+        /// Whether an edit has been committed during this drag.
+        committed: bool,
+    },
     /// A knob, fader or other parameter control (`controls.rs`).
     Param {
         /// The parameter.
@@ -1035,6 +1045,17 @@ pub struct Workspace {
     /// replaced while it decoded) from the current one.
     pub(crate) previewing: Option<std::path::PathBuf>,
     pub(crate) preview_generation: u64,
+    /// The last sample previewed, decoded: clicking it again restarts it at once.
+    pub(crate) preview_cache: Option<(std::path::PathBuf, Arc<justice_engine::SampleBuffer>)>,
+    /// The sample selected in the browser.
+    pub(crate) browser_selected: Option<std::path::PathBuf>,
+    /// Small waveforms of the browser's samples, made in the background.
+    pub(crate) thumbnails: Arc<std::collections::HashMap<std::path::PathBuf, Arc<Vec<f32>>>>,
+    /// Samples whose thumbnail is being made or could not be.
+    pub(crate) thumbnails_asked: std::collections::HashSet<std::path::PathBuf>,
+    /// The folder listings thumbnails were last asked for (by address): only new listings
+    /// are looked through again.
+    pub(crate) thumbnails_seen: usize,
     /// The browser's remembered settings: grouping, linked and open folders.
     pub(crate) browser_settings: Arc<crate::places::BrowserSettings>,
     /// The sample library and the linked folders.
@@ -1163,6 +1184,11 @@ impl Workspace {
         // have been drawn from cache for that frame, and nothing asks for another frame until
         // some unrelated event: an undo showed up seconds late (`docs/gpui.md` rule 2).
         cx.observe_self(|this, cx| {
+            let listings = Arc::as_ptr(&this.folder_listings) as usize;
+            if listings != this.thumbnails_seen {
+                this.thumbnails_seen = listings;
+                this.request_thumbnails(cx);
+            }
             if this.regions.is_some() {
                 let position = this.transport.position(this.ticks_per_second());
                 this.sync_regions(position, cx);
@@ -1192,6 +1218,11 @@ impl Workspace {
             samples: Arc::default(),
             previewing: None,
             preview_generation: 0,
+            preview_cache: None,
+            browser_selected: None,
+            thumbnails: Arc::default(),
+            thumbnails_asked: std::collections::HashSet::new(),
+            thumbnails_seen: 0,
             browser_settings: Arc::new(crate::places::BrowserSettings::load()),
             places: Arc::default(),
             folder_listings: Arc::default(),
@@ -1902,6 +1933,28 @@ impl Workspace {
             }
             Drag::Value { .. } => self.drag_value(event, cx),
             Drag::Param { .. } => self.drag_param(event.position.y, event.modifiers.shift, cx),
+            Drag::SampleEdge {
+                param,
+                left,
+                width,
+                committed,
+            } => {
+                let value = (f64::from(f32::from(event.position.x - left))
+                    / f64::from(f32::from(width).max(1.0)))
+                .clamp(0.0, 1.0);
+                let coalesce = if committed {
+                    Coalesce::WithPrevious
+                } else {
+                    Coalesce::No
+                };
+                let changed = self.set_param(param, value, coalesce, cx);
+                self.drag = Some(Drag::SampleEdge {
+                    param,
+                    left,
+                    width,
+                    committed: committed || changed,
+                });
+            }
             Drag::PluginParam { .. } => {
                 self.drag_plugin_param(event.position.y, event.modifiers.shift, cx);
             }
@@ -1978,6 +2031,16 @@ impl Workspace {
                 Some(Drag::Value { field, .. }) => Some(field),
                 _ => None,
             },
+            typing: self.text_edit.as_ref().and_then(|edit| match edit.target {
+                crate::text_input::TextTarget::Field(field) => {
+                    Some((field, edit.text.clone().into(), edit.selected))
+                }
+                _ => None,
+            }),
+            field_bounds: self.text_bounds.clone(),
+            app_menu_open: self
+                .menu
+                .is_some_and(|menu| menu.kind == crate::menu::MenuKind::App),
             visible: PanelId::ALL.map(|id| self.panels.is_visible(id)),
             cpu: self.cpu_percent.map(|percent| percent.round() as u32),
             clock,
@@ -1993,11 +2056,13 @@ impl Workspace {
             selected_clips: self.clips.selection.clone(),
             grid: self.arrangement_grid,
             snap: self.snap,
+            open_menu: self.menu.map(|menu| menu.kind),
             renaming: self.text_edit.as_ref().and_then(|edit| match edit.target {
                 crate::text_input::TextTarget::TrackName(id) => {
-                    Some((id, SharedString::from(edit.text.clone())))
+                    Some((id, SharedString::from(edit.text.clone()), edit.selected))
                 }
-                crate::text_input::TextTarget::BrowserSearch => None,
+                crate::text_input::TextTarget::BrowserSearch
+                | crate::text_input::TextTarget::Field(_) => None,
             }),
             field_bounds: self.text_bounds.clone(),
             bounds: self.timeline_bounds.clone(),
@@ -2026,6 +2091,8 @@ impl Workspace {
             places: self.places.clone(),
             listings: self.folder_listings.clone(),
             previewing: self.previewing.clone(),
+            selected_sample: self.browser_selected.clone(),
+            thumbnails: self.thumbnails.clone(),
             field_bounds: self.text_bounds.clone(),
         };
         let devices = DevicesProps {
@@ -2034,6 +2101,7 @@ impl Workspace {
             waveforms: self.waveforms.clone(),
             folded: self.folded_devices.clone(),
             plugins: self.hosted.views.clone(),
+            open_menu: self.menu.map(|menu| menu.kind),
         };
         let mixer = MixerProps {
             project: self.project_ref(self.revisions.mixer),

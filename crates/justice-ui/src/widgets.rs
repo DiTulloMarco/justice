@@ -407,6 +407,45 @@ pub fn neutral(color: Rgba) -> Rgba {
     }
 }
 
+/// Text being edited in a one-line field: highlighted while it is all selected (the first key
+/// typed replaces it), otherwise followed by a caret `caret` pixels tall.
+pub(crate) fn edited_text(
+    t: &Theme,
+    text: gpui::SharedString,
+    selected: bool,
+    caret: f32,
+) -> gpui::AnyElement {
+    use gpui::{IntoElement, ParentElement, Styled, div, px};
+    if selected {
+        div()
+            .px(px(1.0))
+            .rounded(px(2.0))
+            .bg(mix_over(t.canvas, t.accent, 0.45))
+            .text_color(t.text)
+            .child(text)
+            .into_any_element()
+    } else {
+        div()
+            .flex()
+            .items_center()
+            .child(text)
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(1.0))
+                    .h(px(caret))
+                    .ml(px(1.0))
+                    .bg(t.accent),
+            )
+            .into_any_element()
+    }
+}
+
+/// The background of a button whose menu is open: the accent, softly.
+pub(crate) fn menu_open(t: &Theme) -> gpui::Rgba {
+    mix_over(t.panel, t.accent, 0.24)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

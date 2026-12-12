@@ -14,6 +14,8 @@ use std::sync::Arc;
 pub(crate) enum TextTarget {
     BrowserSearch,
     TrackName(TrackId),
+    /// Tempo or a time-signature digit, typed instead of dragged.
+    Field(crate::app::Field),
 }
 
 /// A field being edited.
@@ -21,6 +23,8 @@ pub(crate) enum TextTarget {
 pub(crate) struct TextEdit {
     pub target: TextTarget,
     pub text: String,
+    /// The whole text is selected: the first key typed replaces it.
+    pub selected: bool,
 }
 
 /// Longest text a field accepts, in characters.
@@ -33,6 +37,32 @@ impl Workspace {
         self.text_edit = Some(TextEdit {
             target: TextTarget::BrowserSearch,
             text: self.browser_query.clone(),
+            selected: false,
+        });
+        cx.notify();
+    }
+
+    /// Starts typing a top-bar value (double-click on it): the text starts as the value.
+    pub(crate) fn edit_field(&mut self, field: crate::app::Field, cx: &mut Context<'_, Self>) {
+        self.finish_text(true, cx);
+        self.drag = None;
+        let signature = self.project.time_signature;
+        let text = match field {
+            crate::app::Field::Tempo => {
+                let bpm = self.project.tempo.bpm();
+                if bpm.fract() == 0.0 {
+                    format!("{bpm:.0}")
+                } else {
+                    format!("{bpm:.2}")
+                }
+            }
+            crate::app::Field::Numerator => signature.numerator().to_string(),
+            crate::app::Field::Denominator => signature.denominator().to_string(),
+        };
+        self.text_edit = Some(TextEdit {
+            target: TextTarget::Field(field),
+            text,
+            selected: true,
         });
         cx.notify();
     }
@@ -45,6 +75,7 @@ impl Workspace {
         let edit = TextEdit {
             target: TextTarget::TrackName(track.id),
             text: track.name.clone(),
+            selected: true,
         };
         self.finish_text(true, cx);
         self.select_track(index, cx);
@@ -62,6 +93,11 @@ impl Workspace {
             TextTarget::BrowserSearch => {
                 if !keep {
                     self.browser_query.clear();
+                }
+            }
+            TextTarget::Field(field) => {
+                if keep {
+                    self.type_field(field, edit.text.trim(), cx);
                 }
             }
             TextTarget::TrackName(id) => {
@@ -86,6 +122,12 @@ impl Workspace {
             return false;
         };
         let modifiers = keystroke.modifiers;
+        let selected = std::mem::take(&mut edit.selected);
+        if selected && matches!(keystroke.key.as_str(), "backspace" | "delete") {
+            edit.text.clear();
+            cx.notify();
+            return true;
+        }
         match keystroke.key.as_str() {
             "enter" => {
                 self.finish_text(true, cx);
@@ -111,7 +153,15 @@ impl Workspace {
                     && !modifiers.alt
                     && !modifiers.platform
                 {
-                    for c in typed.chars().filter(|c| !c.is_control()) {
+                    let numeric = matches!(edit.target, TextTarget::Field(_));
+                    if selected {
+                        edit.text.clear();
+                    }
+                    for c in typed
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .filter(|c| !numeric || c.is_ascii_digit() || *c == '.' || *c == ',')
+                    {
                         if edit.text.chars().count() < MAX_CHARS {
                             edit.text.push(c);
                         }

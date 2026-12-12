@@ -39,6 +39,9 @@ pub struct Sampler {
     release_step: f32,
     sample_rate: f32,
     next_age: u64,
+    /// Where notes start and stop, as fractions of the sample's length.
+    start: f32,
+    end: f32,
 }
 
 impl Sampler {
@@ -59,6 +62,8 @@ impl Sampler {
             release_step: 1.0,
             sample_rate,
             next_age: 1,
+            start: 0.0,
+            end: 1.0,
         };
         sampler.set_settings(settings, sample);
         sampler
@@ -77,6 +82,8 @@ impl Sampler {
         }
         self.root = settings.root;
         self.tune = settings.tune;
+        self.start = settings.start.clamp(0.0, 1.0);
+        self.end = settings.end.clamp(self.start, 1.0);
         self.gain = db_to_linear(settings.gain_db);
         let step = |ms: f32| {
             let frames = ms / 1_000.0 * self.sample_rate;
@@ -101,12 +108,14 @@ impl Sampler {
                     .map_or(0, |(index, _)| index)
             });
         let semitones = f32::from(pitch) - f32::from(self.root) + self.tune;
+        let length = self.sample.as_deref().map_or(0, SampleBuffer::len);
+        let start = (f64::from(self.start) * length as f64).floor();
         self.voices[index] = Voice {
             note_id: Some(note_id),
             pitch,
             active: true,
             released: false,
-            position: 0.0,
+            position: start,
             rate: f64::from(2.0_f32.powf(semitones / 12.0)),
             gain: (f32::from(velocity.min(127)) / 127.0).powf(1.5),
             level: if self.attack_step >= 1.0 { 1.0 } else { 0.0 },
@@ -160,6 +169,8 @@ impl Sampler {
             return;
         };
         let last = sample.len().saturating_sub(1);
+        // The end point: there a voice is released, so it fades out instead of clicking.
+        let end = (f64::from(self.end) * sample.len() as f64) as usize;
         for voice in &mut self.voices {
             if !voice.active {
                 continue;
@@ -169,6 +180,9 @@ impl Sampler {
                 if base >= last {
                     voice.active = false;
                     break;
+                }
+                if base >= end {
+                    voice.released = true;
                 }
                 if voice.released {
                     voice.level -= self.release_step;
@@ -241,5 +255,25 @@ mod tests {
         sampler.render_add(&mut out);
         assert_eq!(sampler.active_voice_count(), 0);
         assert!(out[1_000..].iter().all(|s| *s == 0.0));
+    }
+
+    #[test]
+    fn notes_play_from_the_start_point_and_fade_out_at_the_end_point() {
+        let settings = SamplerSettings {
+            start: 0.25,
+            end: 0.5,
+            release_ms: 2.0,
+            ..SamplerSettings::new("x.wav")
+        };
+        let mut sampler = Sampler::new(48_000.0, &settings, Some(ramp()));
+        sampler.note_on(NoteId::new(1), 60, 127);
+        let mut out = vec![0.0; 1_000];
+        sampler.render_add(&mut out);
+        // The ramp's value is its position: the first frame read is a quarter in.
+        assert!((out[0] - 0.25).abs() < 1e-4, "starts at {}", out[0]);
+        // Held, yet it stops after the end point, within the 96-frame release.
+        assert_eq!(sampler.active_voice_count(), 0);
+        assert!(out[250 + 100..].iter().all(|s| *s == 0.0));
+        assert!(out[249] > 0.4, "plays up to the end point");
     }
 }

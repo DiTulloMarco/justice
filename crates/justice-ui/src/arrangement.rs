@@ -37,7 +37,10 @@ pub(crate) struct ArrangementProps {
     pub grid: GridMode,
     pub snap: bool,
     /// The track being renamed and the name typed so far.
-    pub renaming: Option<(justice_core::TrackId, SharedString)>,
+    /// The track being renamed, its text so far, and whether that text is all selected.
+    /// The menu open, so the button that opened it is lit.
+    pub open_menu: Option<MenuKind>,
+    pub renaming: Option<(justice_core::TrackId, SharedString, bool)>,
     /// Where the rename field is painted, while it is edited.
     pub field_bounds: BoundsCell,
     /// Where the timeline canvas reports its bounds for hit-testing and the playhead.
@@ -126,6 +129,7 @@ impl ArrangementProps {
                         self.grid,
                         self.snap,
                         MenuKind::ArrangementGrid,
+                        self.open_menu == Some(MenuKind::ArrangementGrid),
                     )),
             )
             .child(
@@ -155,10 +159,12 @@ impl ArrangementProps {
                                     let renaming = self
                                         .renaming
                                         .as_ref()
-                                        .filter(|(id, _)| *id == track.id)
-                                        .map(|(_, text)| text.clone());
+                                        .filter(|(id, _, _)| *id == track.id)
+                                        .map(|(_, text, selected)| (text.clone(), *selected));
                                     let name = match renaming {
-                                        Some(text) => rename_field(t, &text, &self.field_bounds),
+                                        Some((text, selected)) => {
+                                            rename_field(t, &text, selected, &self.field_bounds)
+                                        }
                                         None => track_name(
                                             t,
                                             ws,
@@ -728,8 +734,8 @@ impl Workspace {
     }
 }
 
-/// A view's grid as a header button: "Grid 1/16", "1/16 · no snap" when snapping is off. A click
-/// opens the grid menu.
+/// A view's grid as a header button: a magnet, lit while the pointer snaps, and the grid's
+/// step. A click opens the grid menu; while it is open the button is lit.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn grid_button(
     t: &Theme,
@@ -739,32 +745,30 @@ pub(crate) fn grid_button(
     mode: GridMode,
     snap: bool,
     kind: MenuKind,
+    open: bool,
 ) -> gpui::Stateful<Div> {
     let hover = t.control;
-    // A fixed grid reads brighter than the adaptive one; without snapping the label says so.
-    let label = if snap {
-        format!("Grid {step}")
-    } else {
-        format!("{step} · no snap")
-    };
-    let color = match mode {
-        GridMode::Adaptive => t.text_muted,
-        GridMode::Fixed(_) => t.text,
+    // A fixed grid reads brighter than the adaptive one; without snapping all of it fades.
+    let (magnet, label) = match (snap, mode) {
+        (false, _) => (t.text_disabled, t.text_disabled),
+        (true, GridMode::Adaptive) => (t.accent, t.text_muted),
+        (true, GridMode::Fixed(_)) => (t.accent, t.text),
     };
     div()
         .id(id)
         .flex()
         .items_center()
         .gap(px(5.0))
-        .h(px(20.0))
+        .h(px(22.0))
         .px(px(6.0))
         .rounded(theme::RADIUS_SMALL)
         .cursor_pointer()
-        .hover(move |style| style.bg(hover))
+        .when(open, |button| button.bg(widgets::menu_open(t)))
+        .when(!open, |button| button.hover(move |style| style.bg(hover)))
         .text_size(px(11.0))
-        .text_color(color)
-        .child(label)
-        .child(div().text_size(px(8.0)).child("▼"))
+        .text_color(label)
+        .child(crate::icons::icon(crate::icons::Icon::Magnet, 13.0, magnet))
+        .child(if snap { step } else { format!("{step} · off") })
         .on_click(ws.listener(move |this, event: &ClickEvent, window, cx| {
             this.toggle_menu(kind, event, window, cx);
         }))
@@ -839,7 +843,7 @@ fn track_name(
 
 /// The name being typed while a track is renamed, with a caret. Enter keeps it, Escape
 /// gives it up.
-fn rename_field(t: &Theme, text: &SharedString, bounds: &BoundsCell) -> AnyElement {
+fn rename_field(t: &Theme, text: &SharedString, selected: bool, bounds: &BoundsCell) -> AnyElement {
     let cell = bounds.0.clone();
     div()
         .relative()
@@ -856,15 +860,7 @@ fn rename_field(t: &Theme, text: &SharedString, bounds: &BoundsCell) -> AnyEleme
         .text_color(t.text)
         .whitespace_nowrap()
         .overflow_hidden()
-        .child(text.clone())
-        .child(
-            div()
-                .flex_none()
-                .w(px(1.0))
-                .h(px(15.0))
-                .ml(px(1.0))
-                .bg(t.accent),
-        )
+        .child(widgets::edited_text(t, text.clone(), selected, 15.0))
         .child(
             canvas(move |b, _, _| cell.set(Some(b)), |_, (), _, _| {})
                 .absolute()
@@ -902,12 +898,17 @@ fn track_header(
         .pr(theme::PADDING)
         .border_b_1()
         .border_color(t.border)
-        .bg(if selected {
-            widgets::mix_over(t.panel, t.accent, 0.08)
-        } else {
-            t.panel
+        // Selected: washed with its own colour, a gradient from the colour tab.
+        .when(selected, |header| {
+            header.bg(gpui::linear_gradient(
+                90.0,
+                gpui::linear_color_stop(widgets::mix_over(t.panel, color, 0.22), 0.0),
+                gpui::linear_color_stop(widgets::mix_over(t.panel, color, 0.06), 1.0),
+            ))
         })
-        .hover(|style| style.bg(t.elevated))
+        .when(!selected, |header| {
+            header.bg(t.panel).hover(|style| style.bg(t.elevated))
+        })
         .cursor_pointer()
         // Track colour as a rounded tab, brighter when selected.
         .child(

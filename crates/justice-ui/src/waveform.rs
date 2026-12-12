@@ -17,6 +17,8 @@ pub(crate) struct Peaks {
     pub frames: usize,
     /// Lowest and highest sample of each [`BIN`] frames.
     pub bins: Vec<(f32, f32)>,
+    /// Root-mean-square level of each bin: the waveform's body, inside its peaks.
+    pub rms: Vec<f32>,
     /// The loudest sample, so quiet files still show their shape.
     pub peak: f32,
 }
@@ -50,11 +52,30 @@ impl Peaks {
                 }
             })
             .collect();
+        let rms = buffer
+            .left
+            .chunks(BIN)
+            .enumerate()
+            .map(|(index, chunk)| {
+                let mut sum: f32 = chunk.iter().map(|s| s * s).sum();
+                let mut count = chunk.len();
+                if buffer.is_stereo() {
+                    let start = index * BIN;
+                    sum += buffer.right[start..start + chunk.len()]
+                        .iter()
+                        .map(|s| s * s)
+                        .sum::<f32>();
+                    count *= 2;
+                }
+                (sum / count.max(1) as f32).sqrt()
+            })
+            .collect();
         let peak = bins.iter().fold(0.0_f32, |p, (lo, hi)| p.max(-lo).max(*hi));
         Self {
             rate,
             frames: buffer.len(),
             bins,
+            rms,
             peak,
         }
     }
@@ -84,6 +105,9 @@ impl Waveforms {
 
 /// Draws a waveform in `bounds`: its first column shows `first_frame` of the file, each
 /// pixel `frames_per_px` frames. Only the part inside the window's content mask is drawn.
+///
+/// Each column is the range of its peaks, faint, with the signal's body (its RMS level) solid
+/// inside it, over a hairline at zero: loud and quiet passages read apart at a glance.
 pub(crate) fn paint(
     window: &mut Window,
     bounds: Bounds<Pixels>,
@@ -97,10 +121,26 @@ pub(crate) fn paint(
         return;
     }
     let middle = f32::from(bounds.origin.y) + height / 2.0;
-    let scale = height / 2.0 / peaks.peak.max(1.0e-3) * 0.95;
+    let scale = height / 2.0 / peaks.peak.max(1.0e-3) * 0.92;
     let visible = window.content_mask().bounds;
     let left = f32::from(bounds.left().max(visible.left()) - bounds.left()).floor() as usize;
     let right = f32::from(bounds.right().min(visible.right()) - bounds.left()).ceil() as usize;
+    let faint = Rgba {
+        a: color.a * 0.45,
+        ..color
+    };
+    let zero = Rgba {
+        a: color.a * 0.3,
+        ..color
+    };
+    let width = right.saturating_sub(left) as f32;
+    window.paint_quad(fill(
+        Bounds::new(
+            point(bounds.origin.x + px(left as f32), px(middle.floor())),
+            size(px(width), px(1.0)),
+        ),
+        zero,
+    ));
     for x in left..right {
         let from = first_frame + x as f64 * frames_per_px;
         let to = from + frames_per_px;
@@ -109,20 +149,59 @@ pub(crate) fn paint(
         }
         let first = (from / BIN as f64).floor().max(0.0) as usize;
         let last = ((to / BIN as f64).ceil() as usize).clamp(first + 1, peaks.bins.len());
-        let Some(slice) = peaks.bins.get(first..last) else {
+        let (Some(slice), Some(levels)) = (peaks.bins.get(first..last), peaks.rms.get(first..last))
+        else {
             break;
         };
         let (lo, hi) = slice
             .iter()
             .fold((0.0_f32, 0.0_f32), |(l, h), (a, b)| (l.min(*a), h.max(*b)));
-        let top = middle - hi * scale;
-        let bottom = (middle - lo * scale).max(top + 1.0);
-        window.paint_quad(fill(
-            Bounds::new(
-                point(bounds.origin.x + px(x as f32), px(top)),
-                size(px(1.0), px(bottom - top)),
-            ),
-            color,
-        ));
+        let body = (levels.iter().map(|r| r * r).sum::<f32>() / levels.len() as f32).sqrt();
+        let column = |top: f32, bottom: f32, color: Rgba, window: &mut Window| {
+            window.paint_quad(fill(
+                Bounds::new(
+                    point(bounds.origin.x + px(x as f32), px(top)),
+                    size(px(1.0), px((bottom - top).max(1.0))),
+                ),
+                color,
+            ));
+        };
+        let (top, bottom) = (middle - hi * scale, middle - lo * scale);
+        column(top, bottom, faint, window);
+        // The body never reaches past the peaks.
+        let reach = (body * scale).min(hi.max(-lo) * scale);
+        column(middle - reach, middle + reach, color, window);
     }
+}
+
+/// A file's shape for a small preview (the browser's rows): the loudest level of each of
+/// `columns` slices, scaled so the loudest is 1.
+pub(crate) fn thumbnail(buffer: &justice_engine::SampleBuffer, columns: usize) -> Vec<f32> {
+    let frames = buffer.len();
+    if frames == 0 || columns == 0 {
+        return Vec::new();
+    }
+    let mut out: Vec<f32> = (0..columns)
+        .map(|column| {
+            let from = column * frames / columns;
+            let to = ((column + 1) * frames / columns).max(from + 1).min(frames);
+            let level = |channel: &[f32]| {
+                channel
+                    .get(from..to)
+                    .map_or(0.0, |s| s.iter().fold(0.0_f32, |m, v| m.max(v.abs())))
+            };
+            let mut level_here = level(&buffer.left);
+            if buffer.is_stereo() {
+                level_here = level_here.max(level(&buffer.right));
+            }
+            level_here
+        })
+        .collect();
+    let loudest = out.iter().fold(0.0_f32, |m, v| m.max(*v));
+    if loudest > 0.0 {
+        for value in &mut out {
+            *value /= loudest;
+        }
+    }
+    out
 }

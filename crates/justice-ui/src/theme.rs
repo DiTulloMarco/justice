@@ -85,6 +85,19 @@ pub struct Theme {
 
 impl Global for Theme {}
 
+/// What kind of thing a colour marks: see [`Theme::hue`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hue {
+    Instrument,
+    Effect,
+    Sample,
+    Folder,
+    BuiltIn,
+    Clap,
+    Vst3,
+    Vst2,
+}
+
 impl Default for Theme {
     fn default() -> Self {
         Self::builtin()
@@ -191,6 +204,30 @@ impl Theme {
     #[must_use]
     pub fn clip_color(&self, index: usize) -> Rgba {
         self.clips[index % self.clips.len()]
+    }
+
+    /// The colour that says what kind of thing something is: an instrument, an effect, a
+    /// sample, a folder or a plug-in format. Taken from the track colours, so it follows the
+    /// desktop theme.
+    #[must_use]
+    pub fn hue(&self, hue: Hue) -> Rgba {
+        match hue {
+            Hue::Instrument => self.clips[0],
+            Hue::Effect => self.clips[3],
+            Hue::Sample => self.clips[1],
+            Hue::Folder => self.clips[2],
+            Hue::BuiltIn => self.accent,
+            Hue::Clap => self.clips[4],
+            Hue::Vst3 => self.clips[0],
+            Hue::Vst2 => self.clips[5],
+        }
+    }
+
+    /// [`Theme::hue`] made legible as text or an icon on a panel: lifted towards the text
+    /// colour so a dark hue still reads.
+    #[must_use]
+    pub fn hue_ink(&self, hue: Hue) -> Rgba {
+        crate::widgets::mix_over(self.hue(hue), self.text, 0.3)
     }
 
     /// A track's colour. It follows the track, not its row: adding or moving tracks leaves
