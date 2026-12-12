@@ -138,11 +138,34 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [~] CLAP host: scanning, instruments and effects, parameters, state, exports. Missing: latency compensation, the transport event, parameter undo and automation.
 - [~] Plugin editor windows: embedded X11 (through XWayland), else floating. Tried with Surge XT and LSP.
 - [~] Crash isolation and rescanning: scanning runs in a child process and can be repeated from the browser; running plugins are still in-process.
+- [ ] **Plug-ins in separate processes (next):** one `justice-plugin-host` per plug-in, shared-memory audio, a crashed plug-in silences its device and offers a reload while Justice keeps running. Plan in [audio-quality.md](audio-quality.md) item 10.
+- [ ] **Plug-in manager:** a sheet listing every installed plug-in (name, maker, format, version, path, status: OK, failed to scan, crashed, blocked):
+  - enable or disable a plug-in, or a whole format, so it no longer shows in the browser;
+  - prefer one format when a plug-in is installed in several (VST3 over VST2 by default), so the duplicate is hidden;
+  - a blocklist: a plug-in that crashed is offered for blocking, and a blocked one is never loaded or scanned;
+  - choose the folders scanned, per format; rescan one plug-in or all;
+  - where each plug-in is used in the open project.
 - [ ] LV2 host
 - [~] VST3 host (on the `vst3` bindings; the SDK is MIT since 3.8): scanning, instruments and effects, parameters, state, editors. Tried with Surge XT, Surge XT Effects and Vital. Missing: the same as CLAP.
 - [~] VST2 host (on the clean-room `vst` crate): scanning, instruments and effects, parameters, state (chunks or parameter values), editors. Tried with Vital. Missing: shell plug-ins (one library holding several plug-ins), plus the same as CLAP.
 
 **Exit criterion:** load a popular synth and effect in each format, automate them, save and restore state.
+
+## Projects and recovery (alongside M8)
+
+**Goal:** no work is lost, and a project that will not open can be rescued.
+
+- [~] Backups: every save keeps the previous document in the project's `backups/` folder (the newest few), and `ProjectStore::restore_backup` can bring one back. Missing: a way to do it from the app.
+- [ ] **Auto-backup:** saves a backup copy of the open project in the background, at an interval the user chooses in settings (off, every 1, 2, 5, 10 or 30 minutes; 5 by default), only when something changed since the last one, never over the user's own save. Backups are kept per project with a limit the user sets (by count), oldest removed first. The audio thread never waits for it.
+- [ ] **Restore a backup in the app:** a list of a project's backups with their time and what changed (tracks, length), opened as a copy or restored over the project (which backs up the current state first).
+- [ ] **Project repair helper** (`justice repair <project>` and, in the app, offered when a project fails to open or crashed Justice while open):
+  - open in safe mode: no plug-ins loaded, each kept on its track as a placeholder with its saved state;
+  - list what is wrong and fix it one item at a time: remove or replace a plug-in (with a built-in), relink missing samples (search a folder) or drop them, drop clips, effects or tracks the file cannot describe;
+  - read damaged documents as far as they go (unknown fields, a bad value) and report what was left out;
+  - every repair is written to a new document beside the original, which is never changed.
+- [ ] Crash recovery: after Justice ends unexpectedly, the next start offers the newest auto-backup of the projects that were open.
+
+**Exit criterion:** a project whose plug-in crashes on load opens in safe mode, the plug-in is removed with the helper, and the repaired project plays; with auto-backup at 1 minute, killing Justice loses at most a minute of work.
 
 ## M9 — Packaging and release
 
