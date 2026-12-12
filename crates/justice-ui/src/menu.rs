@@ -59,6 +59,8 @@ pub(crate) enum MenuAction {
     DeleteTrack(usize),
     /// An audio clip's volume back to 0 dB.
     ResetClipGain(justice_core::ClipId),
+    /// Split the selected clips at a tick.
+    SplitAt(u64),
     /// A command, as the palette would run it.
     Run(crate::palette::Command),
     /// The project's scale, or none.
@@ -293,6 +295,15 @@ impl Workspace {
                         command: true,
                         action: MenuAction::Run(crate::palette::Command::DeleteClips),
                     },
+                    MenuItem {
+                        label: "Split here".into(),
+                        hint: Some("Ctrl+E at the playhead".into()),
+                        checked: false,
+                        separated: false,
+                        enabled: true,
+                        command: true,
+                        action: MenuAction::SplitAt(self.clips.menu_tick),
+                    },
                 ];
                 if let Some(shaped) = audio_shaped {
                     items.push(MenuItem {
@@ -513,6 +524,10 @@ impl Workspace {
             MenuAction::LearnMidi(param) => self.learn_midi(param, cx),
             MenuAction::RenameTrack(index) => self.rename_track(index, cx),
             MenuAction::ResetClipGain(id) => self.reset_volume_line(id, cx),
+            MenuAction::SplitAt(tick) => {
+                let selection = (*self.clips.selection).clone();
+                self.split_clips(&selection, tick, cx);
+            }
             // On one of several selected tracks, the menu deletes them all.
             MenuAction::DeleteTrack(_) if !self.also_selected.is_empty() => {
                 self.delete_selected_track(cx);

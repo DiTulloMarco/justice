@@ -86,12 +86,21 @@ impl Workspace {
                     &self.piano.bounds,
                 );
                 div()
-                    .relative()
                     .flex()
+                    .flex_col()
                     .flex_1()
                     .size_full()
-                    .child(region::cached(&regions.piano, style()))
-                    .child(overlay.absolute().inset_0())
+                    .children(self.piano_minimap(t, position))
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .w_full()
+                            .child(region::cached(&regions.piano, style()))
+                            .child(overlay.absolute().inset_0()),
+                    )
                     .into_any_element()
             }
             PanelId::Mixer => div()

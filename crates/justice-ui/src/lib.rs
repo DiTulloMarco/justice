@@ -21,6 +21,7 @@ mod icons;
 mod menu;
 mod meters;
 mod midi;
+mod minimap;
 mod palette;
 pub mod panels;
 mod piano_roll;

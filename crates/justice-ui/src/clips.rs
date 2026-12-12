@@ -78,6 +78,8 @@ pub(crate) fn clip_edge_at(
 pub enum ClipDrag {
     Move,
     Resize,
+    /// Ctrl on a clip's end: the content stretches with it.
+    Stretch,
 }
 
 /// Arrangement editing state kept by the workspace.
@@ -88,6 +90,8 @@ pub(crate) struct ClipEdit {
     pub base: Option<Vec<Arc<Track>>>,
     /// Set once a drag duplicates (Shift): the selection then holds the copies.
     pub copying: bool,
+    /// Where the clip menu was opened, on the grid: "Split here" cuts there.
+    pub menu_tick: u64,
     /// A Shift-click on a selected clip: deselect it on release, unless it was dragged.
     pub deselect_on_release: Option<ClipId>,
     /// The clips selected when a Shift+drag box began: the box adds to them.
@@ -195,6 +199,66 @@ impl Workspace {
         )
     }
 
+    /// Frames of a file per tick at the project's rate and tempo.
+    pub(crate) fn frames_per_tick(&self) -> f64 {
+        justice_core::ticks_to_frames(
+            justice_core::TICKS_PER_QUARTER * 1_000,
+            self.project.sample_rate,
+            self.project.tempo,
+        ) as f64
+            / (justice_core::TICKS_PER_QUARTER * 1_000) as f64
+    }
+
+    /// Splits the selected clips at the playhead; with none selected, the selected track's
+    /// clips there.
+    pub(crate) fn split_clips_at_playhead(&mut self, cx: &mut Context<'_, Self>) {
+        let at = self
+            .transport
+            .position(self.ticks_per_second())
+            .max(0.0)
+            .round() as u64;
+        let mut selection = (*self.clips.selection).clone();
+        if selection.is_empty()
+            && let Some(track) = self.selected_track.and_then(|i| self.project.tracks.get(i))
+        {
+            selection = track.clips.iter().map(Clip::id).collect();
+        }
+        if !self.split_clips(&selection, at, cx) {
+            self.notify_user("No clip to split at the playhead.", cx);
+        }
+    }
+
+    /// Splits `selection`'s clips that `at` falls inside, as one undo step; the second
+    /// parts join the selection. False if none did.
+    pub(crate) fn split_clips(
+        &mut self,
+        selection: &BTreeSet<ClipId>,
+        at: u64,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        let mut next = self.project.next_id;
+        let (after, made) = arrange::split_clips(
+            &self.project.tracks,
+            selection,
+            at,
+            || {
+                let id = next;
+                next += 1;
+                id
+            },
+            self.frames_per_tick(),
+        );
+        if made.is_empty() {
+            return false;
+        }
+        Arc::make_mut(&mut self.project).next_id = next;
+        let mut selected = (*self.clips.selection).clone();
+        selected.extend(made);
+        self.clips.selection = Arc::new(selected);
+        self.set_tracks(after, "Split Clips", Coalesce::No, cx);
+        true
+    }
+
     fn set_volume_line(
         &mut self,
         id: ClipId,
@@ -246,6 +310,7 @@ impl Workspace {
         lane: usize,
         x: f32,
         shift: bool,
+        stretch: bool,
         cx: &mut Context<'_, Self>,
     ) -> bool {
         let tick = self.timeline.x_to_tick(x).max(0.0);
@@ -276,7 +341,9 @@ impl Workspace {
         self.clips.base = Some(self.project.tracks.clone());
         self.clips.copying = false;
         self.drag = Some(Drag::Clips {
-            mode: if resize {
+            mode: if resize && stretch {
+                ClipDrag::Stretch
+            } else if resize {
                 ClipDrag::Resize
             } else {
                 ClipDrag::Move
@@ -350,6 +417,15 @@ impl Workspace {
                 (
                     arrange::resize_clips(&base, &self.clips.selection, ticks, min),
                     "Resize Clips",
+                )
+            }
+            ClipDrag::Stretch => {
+                let target = self.snap_tick(grab_end as f64 + delta, free);
+                let ticks = target as i64 - grab_end as i64;
+                let min = if free { 1 } else { self.grid_step() };
+                (
+                    arrange::stretch_clips(&base, &self.clips.selection, ticks, min),
+                    "Stretch Clips",
                 )
             }
         };
@@ -579,12 +655,7 @@ impl Workspace {
         winners: &BTreeSet<ClipId>,
     ) -> Vec<Arc<Track>> {
         let mut next = self.project.next_id;
-        let frames_per_tick = justice_core::ticks_to_frames(
-            justice_core::TICKS_PER_QUARTER * 1_000,
-            self.project.sample_rate,
-            self.project.tempo,
-        ) as f64
-            / (justice_core::TICKS_PER_QUARTER * 1_000) as f64;
+        let frames_per_tick = self.frames_per_tick();
         let after = arrange::clear_under(
             tracks,
             winners,

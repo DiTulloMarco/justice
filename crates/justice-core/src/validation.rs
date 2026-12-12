@@ -151,6 +151,22 @@ pub enum ValidationError {
         /// Invalid gain.
         gain_db: f32,
     },
+    /// An audio clip's stretch is outside [`crate::STRETCH_RANGE`].
+    #[error("audio clip {clip}: stretch {stretch} is outside 0.25..=4")]
+    AudioStretchOutOfRange {
+        /// Clip identifier.
+        clip: ClipId,
+        /// Invalid stretch.
+        stretch: f64,
+    },
+    /// An audio clip's pitch is outside [`crate::PITCH_RANGE_SEMITONES`] either way.
+    #[error("audio clip {clip}: pitch {semitones} semitones is outside -24..=24")]
+    AudioPitchOutOfRange {
+        /// Clip identifier.
+        clip: ClipId,
+        /// Invalid pitch.
+        semitones: f32,
+    },
     /// An audio clip fade is negative or not finite.
     #[error("audio clip {clip}: fade {fade_ms} ms is invalid")]
     AudioFadeOutOfRange {
@@ -622,6 +638,20 @@ fn validate_audio_clip(clip: &AudioClip) -> Result<(), ValidationError> {
             });
         }
     }
+    let (shortest, longest) = crate::STRETCH_RANGE;
+    if !clip.stretch.is_finite() || !(shortest..=longest).contains(&clip.stretch) {
+        return Err(ValidationError::AudioStretchOutOfRange {
+            clip: clip.id,
+            stretch: clip.stretch,
+        });
+    }
+    let reach = crate::PITCH_RANGE_SEMITONES;
+    if !clip.pitch_semitones.is_finite() || !(-reach..=reach).contains(&clip.pitch_semitones) {
+        return Err(ValidationError::AudioPitchOutOfRange {
+            clip: clip.id,
+            semitones: clip.pitch_semitones,
+        });
+    }
     for fade in [clip.fade_in_ms, clip.fade_out_ms] {
         if !fade.is_finite() || fade < 0.0 {
             return Err(ValidationError::AudioFadeOutOfRange {
@@ -898,6 +928,8 @@ mod tests {
             fade_in_ms: 0.0,
             fade_out_ms: 0.0,
             gain_points: Vec::new(),
+            pitch_semitones: 0.0,
+            stretch: 1.0,
         }));
         project.tracks.push(track.into());
         project.next_id = 3;
@@ -919,6 +951,8 @@ mod tests {
             fade_in_ms: 0.0,
             fade_out_ms: 0.0,
             gain_points: Vec::new(),
+            pitch_semitones: 0.0,
+            stretch: 1.0,
         }));
         project.tracks.push(track.into());
         project.next_id = 3;
@@ -943,6 +977,8 @@ mod tests {
             fade_in_ms: 0.0,
             fade_out_ms: 0.0,
             gain_points: Vec::new(),
+            pitch_semitones: 0.0,
+            stretch: 1.0,
         }));
         project.tracks.push(track.into());
         project.next_id = 3;

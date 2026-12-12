@@ -16,7 +16,7 @@
 use crate::event::{EventKind, ScheduledEvent, build_events};
 use crate::instrument::{InstrumentPlayer, InstrumentSpec};
 use crate::render::INTERNAL_BLOCK_FRAMES;
-use crate::sample::{SampleBuffer, SampleCache};
+use crate::sample::{ProcessKey, SampleBuffer, SampleCache};
 use justice_core::{
     Clip, NoteId, Project, SampleRate, TICKS_PER_QUARTER, TrackId, TrackKind, ticks_to_frames,
 };
@@ -476,7 +476,11 @@ impl EngineHandle {
             sample_rate,
             previous: Vec::new(),
             frames_per_tick: 1.0,
-            samples: SampleCache::new(sample_rate.get()),
+            samples: {
+                let mut samples = SampleCache::new(sample_rate.get());
+                samples.defer_processing();
+                samples
+            },
             plugins: crate::plugin::PluginSlots::new(),
             sent: 0,
             requested: 0,
@@ -581,6 +585,26 @@ impl EngineHandle {
         }
     }
 
+    /// Stretched or pitched samples audio clips need that are not made yet: the UI makes
+    /// them with [`crate::stretch::process`] off the UI thread, hands them over with
+    /// [`EngineHandle::share_processed`] and sets the project again. Until then those clips
+    /// are silent. Each is returned once, with the file it is made from when loaded.
+    pub fn wanted_processing(&mut self) -> Vec<(ProcessKey, Option<Arc<SampleBuffer>>)> {
+        self.samples
+            .take_wanted()
+            .into_iter()
+            .map(|key| {
+                let source = self.samples.loaded(&key.path);
+                (key, source)
+            })
+            .collect()
+    }
+
+    /// Takes a processed sample made for [`EngineHandle::wanted_processing`].
+    pub fn share_processed(&mut self, key: ProcessKey, buffer: Arc<SampleBuffer>) {
+        self.samples.insert_processed(key, buffer);
+    }
+
     /// Plays a sample on the output from its start, over the mix and whether or not the
     /// transport runs; a sample already previewing stops. `None` stops the preview. The
     /// sample must be at the engine's rate ([`EngineHandle::sample_rate`]).
@@ -617,6 +641,7 @@ impl EngineHandle {
     /// Sends the project to the engine. Call after every change; cheap when little changed.
     pub fn set_project(&mut self, project: &Project) {
         self.collect_garbage();
+        self.samples.keep_processed_for(project);
         let rate = self.sample_rate;
         let frames_per_tick = ticks_to_frames(TICKS_PER_QUARTER * 1_000, rate, project.tempo)
             as f64
@@ -1425,6 +1450,8 @@ mod tests {
             fade_in_ms: 0.0,
             fade_out_ms: 0.0,
             gain_points: Vec::new(),
+            pitch_semitones: 0.0,
+            stretch: 1.0,
         }));
         project.tracks = vec![track.into()];
         project.next_id = 902;
@@ -1495,6 +1522,8 @@ mod tests {
             fade_in_ms: 0.0,
             fade_out_ms: 0.0,
             gain_points: Vec::new(),
+            pitch_semitones: 0.0,
+            stretch: 1.0,
         }));
         project.tracks = vec![track.into()];
         project.next_id = 902;

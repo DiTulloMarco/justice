@@ -52,22 +52,24 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
             Clip::Midi(_) => None,
         })
         .filter_map(|clip| {
-            let buffer = samples.get(&clip.source)?;
+            let buffer = samples.processed(&clip.source, clip.stretch, clip.pitch_semitones)?;
+            // Where the clip starts in what plays: the file's frames, stretched.
+            let offset = (clip.offset_frames as f64 * clip.stretch).round() as u64;
             let start = frames(clip.start_tick);
             let end = frames(clip.start_tick + clip.length_ticks);
             let edge = (EDGE_FADE_SECONDS * rate.as_f64()).round() as u64;
             let mut fade_in = ms(clip.fade_in_ms);
             let mut fade_out = ms(clip.fade_out_ms);
-            if clip.offset_frames > 0 {
+            if offset > 0 {
                 fade_in = fade_in.max(edge);
             }
-            if clip.offset_frames + (end - start) < buffer.len() as u64 {
+            if offset + (end - start) < buffer.len() as u64 {
                 fade_out = fade_out.max(edge);
             }
             Some(AudioRegion {
                 start,
                 end,
-                offset: clip.offset_frames,
+                offset,
                 gain: db_to_linear(clip.gain_db),
                 points: clip.gain_points.clone().into(),
                 ticks_per_frame: clip.length_ticks as f64 / (end - start).max(1) as f64,

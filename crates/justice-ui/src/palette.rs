@@ -114,6 +114,8 @@ pub enum Command {
     Duplicate,
     /// Delete the selected clips.
     DeleteClips,
+    /// Split the selected clips (or the selected track's) at the playhead.
+    SplitClips,
     /// Clear the note or clip selection.
     ClearSelection,
     /// Quantize note starts to the grid.

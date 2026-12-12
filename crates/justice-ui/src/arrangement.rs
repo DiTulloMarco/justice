@@ -651,6 +651,7 @@ impl Workspace {
             self.clips.selection = Arc::new(std::collections::BTreeSet::from([id]));
         }
         self.clips.focused = true;
+        self.clips.menu_tick = self.snap_tick(self.timeline.x_to_tick(x).max(0.0), false) as u64;
         self.select_track(lane, cx);
         self.open_menu_at(crate::menu::MenuKind::Clip(id), event.position, window, cx);
     }
@@ -747,7 +748,7 @@ impl Workspace {
         }
 
         if let Some(lane) = lane
-            && !self.press_clip(lane, x, event.modifiers.shift, cx)
+            && !self.press_clip(lane, x, event.modifiers.shift, event.modifiers.control, cx)
         {
             // Empty lane: select the track, and clear the clips unless Shift adds to them.
             // Dragging on from here draws a new clip on an instrument track.
@@ -1329,7 +1330,7 @@ fn paint_clip(
                 body,
                 peaks,
                 audio.offset_frames as f64,
-                ticks_per_px * frames_per_tick,
+                ticks_per_px * frames_per_tick / audio.stretch,
                 crate::waveform::WaveColors::on(color),
                 &|x| audio.level_at(f64::from(x) * ticks_per_px),
             );
