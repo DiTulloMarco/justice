@@ -2450,6 +2450,8 @@ impl Workspace {
                 if !inside && this.previewing.is_some() {
                     this.stop_preview(cx);
                 }
+                // Plug-in windows float over Justice's: a press in Justice hides them.
+                this.hide_plugin_editors(cx);
                 if this.text_edit.is_some()
                     && !text_bounds
                         .0

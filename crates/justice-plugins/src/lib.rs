@@ -122,6 +122,8 @@ pub(crate) trait Instance {
     fn open_editor(&mut self, title: &str) -> Result<(), PluginError>;
     /// Closes its editor.
     fn close_editor(&mut self);
+    /// Takes its open editor off the screen; `open_editor` shows it again.
+    fn hide_editor(&mut self) {}
     /// Its main-thread work.
     fn tick(&mut self, now: Instant) -> InstanceTick;
     /// Stops it for good: closes its editor and silences its audio side.
@@ -175,6 +177,8 @@ pub struct PluginHost {
     /// Devices whose helper crashed or hung, with the state it last reported; they stay
     /// silent until reloaded.
     crashed: HashMap<DeviceKey, (String, Option<Vec<u8>>)>,
+    /// Devices whose editor is open but off the screen.
+    hidden: std::collections::HashSet<DeviceKey>,
     isolation: Isolation,
 }
 
@@ -203,6 +207,7 @@ impl PluginHost {
             failed: HashMap::new(),
             kept: HashMap::new(),
             crashed: HashMap::new(),
+            hidden: std::collections::HashSet::new(),
             isolation: Isolation::InProcess,
         }
     }
@@ -513,8 +518,28 @@ impl PluginHost {
             .is_some_and(|loaded| loaded.instance.is_editor_open())
     }
 
-    /// Opens the device's editor, or raises it when open.
+    /// Whether the device's editor is open but hidden.
+    #[must_use]
+    pub fn is_editor_hidden(&self, key: DeviceKey) -> bool {
+        self.hidden.contains(&key) && self.is_editor_open(key)
+    }
+
+    /// Takes every open editor off the screen, and says which were showing.
+    pub fn hide_editors(&mut self) -> Vec<DeviceKey> {
+        let mut hidden = Vec::new();
+        for (&key, loaded) in &mut self.loaded {
+            if loaded.instance.is_editor_open() && !self.hidden.contains(&key) {
+                loaded.instance.hide_editor();
+                hidden.push(key);
+            }
+        }
+        self.hidden.extend(hidden.iter().copied());
+        hidden
+    }
+
+    /// Opens the device's editor, or shows and raises it when open.
     pub fn open_editor(&mut self, key: DeviceKey, title: &str) -> Result<(), PluginError> {
+        self.hidden.remove(&key);
         self.loaded
             .get_mut(&key)
             .ok_or_else(|| PluginError::Editor("the plugin is not running".into()))?
@@ -524,6 +549,7 @@ impl PluginHost {
 
     /// Closes the device's editor.
     pub fn close_editor(&mut self, key: DeviceKey) {
+        self.hidden.remove(&key);
         if let Some(loaded) = self.loaded.get_mut(&key) {
             loaded.instance.close_editor();
         }

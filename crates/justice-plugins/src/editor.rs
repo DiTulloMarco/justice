@@ -141,6 +141,16 @@ impl Editor {
         }
     }
 
+    /// Takes the editor off the screen; `raise` brings it back.
+    pub fn hide(&self, plugin: &mut PluginMainThreadHandle<'_>) {
+        match &self.window {
+            Some(window) => window.hide(),
+            None => {
+                let _ = self.gui.hide(plugin);
+            }
+        }
+    }
+
     /// Closes the editor: the plugin's first, then the window.
     pub fn close(self, plugin: &mut PluginMainThreadHandle<'_>) {
         self.gui.destroy(plugin);

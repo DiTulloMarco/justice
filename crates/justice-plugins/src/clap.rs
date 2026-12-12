@@ -224,6 +224,12 @@ impl Instance for ClapInstance {
         }
     }
 
+    fn hide_editor(&mut self) {
+        if let Some(editor) = &self.editor {
+            editor.hide(&mut self.instance.plugin_handle());
+        }
+    }
+
     fn tick(&mut self, now: Instant) -> InstanceTick {
         let mut tick = InstanceTick::default();
         self.latency = read_latency(&mut self.instance);

@@ -669,6 +669,12 @@ impl Instance for Vst3Instance {
         }
     }
 
+    fn hide_editor(&mut self) {
+        if let Some(editor) = &self.editor {
+            editor.window.hide();
+        }
+    }
+
     fn tick(&mut self, now: Instant) -> InstanceTick {
         let mut tick = InstanceTick::default();
         if let Some(editor) = &mut self.editor {
