@@ -328,7 +328,7 @@ impl Workspace {
 
     /// An arrow key or Enter while the browser has the keyboard. Up and Down move through
     /// every entry (landing on a sample plays it); Left closes an open folder or group, or
-    /// goes to the one holding the entry; Right opens a closed one, or goes into it; Enter
+    /// goes to the one holding the entry; Right opens a closed one, goes into an open one, or plays a sample; Enter
     /// loads a plug-in, adds a sample as a track, or opens or closes a folder or group.
     pub(crate) fn browser_key(&mut self, key: BrowserKey, cx: &mut Context<'_, Self>) {
         use crate::browser::NavItem;
@@ -398,6 +398,12 @@ impl Workspace {
                         .is_some_and(|next| next.depth > entry.depth) =>
                 {
                     land(self, index + 1, cx);
+                }
+                // On a sample: play it (again, from the start).
+                NavItem::Sample(sample) => {
+                    self.browser_selected = Some(sample.path.clone());
+                    self.preview_sample(sample, cx);
+                    cx.notify();
                 }
                 _ => {}
             },
