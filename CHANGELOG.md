@@ -146,6 +146,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- The browser's Instruments, Effects and Samples sections fold to their heading with a click; which are folded is remembered.
 - Over clip, note and selection ends, Justice draws its own resize cursor (a slim bar with an arrow either side) in place of the system's column-resize cursor.
 - A press in Justice's window hides open plug-in windows; **Show editor** on the device brings one back as it was.
 - Browser entries all have one height at a size; search results keep their folder on the same line.
