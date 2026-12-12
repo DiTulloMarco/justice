@@ -43,6 +43,8 @@ pub(crate) struct PluginView {
     /// It has an editor Justice can open, and whether it is open.
     pub editor: bool,
     pub editor_open: bool,
+    /// Open, but hidden by a press in Justice's window.
+    pub editor_hidden: bool,
     /// The first parameters, for knobs.
     pub params: Vec<ParamView>,
     /// How many parameters it has in all.
@@ -61,6 +63,9 @@ pub(crate) struct Hosted {
     scanning: bool,
     /// Late plug-in blocks already logged.
     late_reported: u64,
+    /// Editors the current press in Justice's window hid: a press on one's "Close editor"
+    /// closes it rather than showing it again.
+    pub(crate) hidden_by_press: Vec<DeviceKey>,
 }
 
 impl Hosted {
@@ -92,6 +97,7 @@ impl Hosted {
             refreshed: None,
             scanning: false,
             late_reported: 0,
+            hidden_by_press: Vec::new(),
         }
     }
 
@@ -330,6 +336,7 @@ impl Workspace {
                         crashed: host.is_crashed(key),
                         editor,
                         editor_open: host.is_editor_open(key),
+                        editor_hidden: host.is_editor_hidden(key),
                         params,
                         total,
                     },
@@ -358,9 +365,23 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Opens a plugin's editor, or closes it when open.
+    /// A press in Justice's window takes open plug-in windows off the screen; "Show editor"
+    /// on the device brings one back.
+    pub(crate) fn hide_plugin_editors(&mut self, cx: &mut Context<'_, Self>) {
+        self.hosted.hidden_by_press = self.hosted.host.hide_editors();
+        if !self.hosted.hidden_by_press.is_empty() {
+            self.hosted.invalidate();
+            self.refresh_plugin_views();
+            cx.notify();
+        }
+    }
+
+    /// Opens a plugin's editor, shows it when hidden, or closes it when showing.
     pub(crate) fn toggle_plugin_editor(&mut self, key: DeviceKey, cx: &mut Context<'_, Self>) {
-        if self.hosted.host.is_editor_open(key) {
+        let was_showing = self.hosted.hidden_by_press.contains(&key);
+        let showing =
+            self.hosted.host.is_editor_open(key) && !self.hosted.host.is_editor_hidden(key);
+        if was_showing || showing {
             self.hosted.host.close_editor(key);
         } else {
             let track = self.project.track(key.0);
@@ -568,10 +589,10 @@ pub(crate) fn plugin_body(
     };
     let mut body = body;
     if view.editor {
-        let label = if view.editor_open {
-            "Close editor"
-        } else {
-            "Open editor"
+        let label = match (view.editor_open, view.editor_hidden) {
+            (true, false) => "Close editor",
+            (true, true) => "Show editor",
+            _ => "Open editor",
         };
         body = body.child(
             button(t, ("plugin-editor", crate::dock::device_number(key)), label).on_click(

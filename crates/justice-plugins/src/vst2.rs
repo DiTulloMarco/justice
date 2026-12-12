@@ -576,6 +576,12 @@ impl Instance for Vst2Instance {
         Ok(())
     }
 
+    fn hide_editor(&mut self) {
+        if let Some(window) = &self.window {
+            window.hide();
+        }
+    }
+
     fn close_editor(&mut self) {
         if let Some(window) = self.window.take() {
             self.effect

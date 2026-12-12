@@ -242,6 +242,7 @@ enum Request {
         title: String,
     },
     CloseEditor,
+    HideEditor,
     Quit,
 }
 
@@ -673,6 +674,12 @@ impl Instance for RemoteInstance {
         self.editor_open = false;
     }
 
+    fn hide_editor(&mut self) {
+        if self.editor_open {
+            self.tell(&Request::HideEditor);
+        }
+    }
+
     fn tick(&mut self, _now: Instant) -> InstanceTick {
         let mut tick = InstanceTick::default();
         loop {
@@ -889,6 +896,11 @@ impl Helper {
             Request::CloseEditor => {
                 if let Some(instance) = &mut self.instance {
                     instance.close_editor();
+                }
+            }
+            Request::HideEditor => {
+                if let Some(instance) = &mut self.instance {
+                    instance.hide_editor();
                 }
             }
             Request::Quit => {}

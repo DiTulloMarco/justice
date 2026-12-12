@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Plug-ins whose editor draws on a surface inside their window (Vital) got no keys at all: Justice's own listener on that surface stopped them before they reached the plug-in.
 - Typing in a plug-in's window (a preset search) also played notes or deleted the selected track or clip in Justice.
 - Ctrl+D and Delete on clips picked in the arrangement acted on notes still selected in the piano roll.
 - A clip dropped over part of an audio clip deleted the rest of that audio clip; the part after it now stays, playing the same part of the file.
@@ -141,6 +142,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- A press in Justice's window hides open plug-in windows; **Show editor** on the device brings one back as it was.
 - Browser entries all have one height at a size; search results keep their folder on the same line.
 - Octave up/down in the piano roll is Ctrl+Up/Down (Shift+arrows now move by a semitone or a grid step).
 - New tracks are added at the end of the list.

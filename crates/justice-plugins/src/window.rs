@@ -87,6 +87,9 @@ pub struct X11Window {
     /// Windows inside this one whose keys Justice also listens to (X11 lets several clients
     /// select key events on one window).
     watched: HashSet<u32>,
+    /// Windows inside this one the plug-in does not take keys on: left alone, so their
+    /// keys go on up to the window that does.
+    passed: HashSet<u32>,
     watched_at: Option<Instant>,
 }
 
@@ -180,6 +183,7 @@ impl X11Window {
             keysyms: Vec::new(),
             min_keycode: 0,
             watched: HashSet::new(),
+            passed: HashSet::new(),
             watched_at: None,
         };
         this.read_keymap();
@@ -240,15 +244,37 @@ impl X11Window {
                 pending.push(child);
             }
         }
-        for &child in found.difference(&self.watched) {
+        self.watched.retain(|window| found.contains(window));
+        self.passed.retain(|window| found.contains(window));
+        for &child in &found {
+            if self.watched.contains(&child) {
+                continue;
+            }
+            // Only where the plug-in itself takes keys. A key goes to the window under
+            // the pointer and on up its parents to the first one anyone listens on: a
+            // listener on a window the plug-in leaves alone (a drawing surface over its
+            // own window) would stop the key there, and the plug-in would never get it.
+            let takes_keys = self
+                .connection
+                .get_window_attributes(child)
+                .ok()
+                .and_then(|cookie| cookie.reply().ok())
+                .is_some_and(|attributes| {
+                    u32::from(attributes.all_event_masks) & u32::from(EventMask::KEY_PRESS) != 0
+                });
+            if !takes_keys {
+                self.passed.insert(child);
+                continue;
+            }
+            self.passed.remove(&child);
             // The plug-in keeps its own selection; this adds Justice's.
             let _ = self.connection.change_window_attributes(
                 child,
                 &ChangeWindowAttributesAux::new().event_mask(key_events()),
             );
+            self.watched.insert(child);
         }
         let _ = self.connection.flush();
-        self.watched = found;
     }
 
     /// GPUI's name for an X11 keycode, unshifted ("a", not "A"); `None` for modifier keys
@@ -358,6 +384,12 @@ impl X11Window {
             self.window,
             &ConfigureWindowAux::new().width(width).height(height),
         );
+        let _ = self.connection.flush();
+    }
+
+    /// Takes the window off the screen, keeping the plug-in's editor in it.
+    pub fn hide(&self) {
+        let _ = self.connection.unmap_window(self.window);
         let _ = self.connection.flush();
     }
 
