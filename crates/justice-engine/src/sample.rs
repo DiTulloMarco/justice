@@ -15,6 +15,7 @@ pub const MAX_SAMPLE_SECONDS: u32 = 600;
 pub const SAMPLE_EXTENSIONS: [&str; 8] = ["wav", "flac", "mp3", "ogg", "m4a", "aac", "aif", "aiff"];
 
 /// A decoded sample at the engine's rate: one channel, or two.
+#[derive(Clone, PartialEq)]
 pub struct SampleBuffer {
     /// The left channel, or the only one.
     pub left: Vec<f32>,
@@ -360,6 +361,45 @@ pub struct SampleCache {
     /// Where relative sample paths start: the project folder.
     base: Option<PathBuf>,
     loaded: HashMap<PathBuf, Option<Arc<SampleBuffer>>>,
+    /// Samples stretched or pitched for audio clips: [`ProcessKey`] to the result.
+    processed: HashMap<ProcessKey, Arc<SampleBuffer>>,
+    /// Whether [`Self::processed`] leaves missing results for later (live playback, where
+    /// the UI makes them in the background) instead of making them at once (exports).
+    defer: bool,
+    /// Results [`Self::processed`] was asked for and deferred.
+    wanted: Vec<ProcessKey>,
+}
+
+/// A sample at a stretch and a pitch: the file's resolved path and the two values' bits.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ProcessKey {
+    pub path: PathBuf,
+    stretch: u64,
+    semitones: u32,
+}
+
+impl ProcessKey {
+    /// The key of `path` at `stretch` and `semitones`.
+    #[must_use]
+    pub fn new(path: PathBuf, stretch: f64, semitones: f32) -> Self {
+        Self {
+            path,
+            stretch: stretch.to_bits(),
+            semitones: semitones.to_bits(),
+        }
+    }
+
+    /// The stretch.
+    #[must_use]
+    pub fn stretch(&self) -> f64 {
+        f64::from_bits(self.stretch)
+    }
+
+    /// The pitch shift in semitones.
+    #[must_use]
+    pub fn semitones(&self) -> f32 {
+        f32::from_bits(self.semitones)
+    }
 }
 
 impl SampleCache {
@@ -370,7 +410,83 @@ impl SampleCache {
             rate,
             base: None,
             loaded: HashMap::new(),
+            processed: HashMap::new(),
+            defer: false,
+            wanted: Vec::new(),
         }
+    }
+
+    /// Leaves stretched and pitched samples for later instead of making them on request;
+    /// see [`Self::take_wanted`].
+    pub fn defer_processing(&mut self) {
+        self.defer = true;
+    }
+
+    /// `sample` stretched `stretch` times and `semitones` higher
+    /// ([`crate::stretch::process`]); the file as it is when both are neutral. Made on
+    /// the first request and kept, unless processing is deferred: then `None` until
+    /// [`Self::insert_processed`] brings it.
+    pub fn processed(
+        &mut self,
+        sample: &str,
+        stretch: f64,
+        semitones: f32,
+    ) -> Option<Arc<SampleBuffer>> {
+        if stretch == 1.0 && semitones == 0.0 {
+            return self.get(sample);
+        }
+        let key = ProcessKey::new(self.resolve(sample), stretch, semitones);
+        if let Some(done) = self.processed.get(&key) {
+            return Some(done.clone());
+        }
+        if self.defer {
+            if !self.wanted.contains(&key) {
+                self.wanted.push(key);
+            }
+            return None;
+        }
+        let source = self.get(sample)?;
+        let done = Arc::new(crate::stretch::process(
+            &source, self.rate, stretch, semitones,
+        ));
+        self.processed.insert(key, done.clone());
+        Some(done)
+    }
+
+    /// Forgets processed samples no audio clip of `project` plays any more.
+    pub fn keep_processed_for(&mut self, project: &justice_core::Project) {
+        let mut used = Vec::new();
+        for track in &project.tracks {
+            for clip in &track.clips {
+                if let justice_core::Clip::Audio(audio) = clip
+                    && !audio.as_recorded()
+                {
+                    used.push(ProcessKey::new(
+                        self.resolve(&audio.source),
+                        audio.stretch,
+                        audio.pitch_semitones,
+                    ));
+                }
+            }
+        }
+        self.processed.retain(|key, _| used.contains(key));
+        self.wanted.retain(|key| used.contains(key));
+    }
+
+    /// The processed samples asked for and deferred since the last call.
+    pub fn take_wanted(&mut self) -> Vec<ProcessKey> {
+        std::mem::take(&mut self.wanted)
+    }
+
+    /// A processed sample made elsewhere (at this cache's rate).
+    pub fn insert_processed(&mut self, key: ProcessKey, buffer: Arc<SampleBuffer>) {
+        self.processed.insert(key, buffer);
+    }
+
+    /// The file at a resolved path, if loaded.
+    #[must_use]
+    pub fn loaded(&self, path: &Path) -> Option<Arc<SampleBuffer>> {
+        self.loaded.get(path).cloned().flatten()
     }
 
     /// Sets the folder relative sample paths are read from.

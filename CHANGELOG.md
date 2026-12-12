@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Audio clips have a Pitch and a Stretch knob in the clip editor, and Gain is a knob too. Pitch moves the clip in semitones without changing its timing; Stretch plays the same part of the file slower or faster at the same pitch. Ctrl+drag a clip's end in the arrangement to stretch it (MIDI clips' notes spread out with it).
+- Split clips at the playhead with Ctrl+E, or where you right-click with "Split here".
+- Minimaps over the arrangement and the piano roll: the whole song or clip at a glance; drag the box to scroll, its ends to zoom.
 - An audio clip editor, like Ableton's clip view: double-click an audio clip to see its whole file large in the "Audio Clip" tab. Drag the markers to choose the part that plays, set the clip's gain, and shape its volume line there.
 
 ### Changed

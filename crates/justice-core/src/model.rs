@@ -734,6 +734,32 @@ pub struct AudioClip {
     /// the first and after the last it holds. None: the line is flat at `gain_db`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gain_points: Vec<GainPoint>,
+    /// Pitch shift in semitones; the clip's timing stays.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pitch_semitones: f32,
+    /// How many times longer than the file the clip plays it (2: half speed); the pitch
+    /// stays. 1 plays it as recorded.
+    #[serde(default = "unit_stretch", skip_serializing_if = "is_unit_stretch")]
+    pub stretch: f64,
+}
+
+/// The shortest and longest an audio clip can stretch its file.
+pub const STRETCH_RANGE: (f64, f64) = (0.25, 4.0);
+/// The furthest an audio clip can shift its pitch, in semitones either way.
+pub const PITCH_RANGE_SEMITONES: f32 = 24.0;
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(value: &f32) -> bool {
+    *value == 0.0
+}
+
+const fn unit_stretch() -> f64 {
+    1.0
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_unit_stretch(value: &f64) -> bool {
+    *value == 1.0
 }
 
 impl Project {
@@ -835,6 +861,38 @@ fn db_to_amplitude(db: f32) -> f32 {
 }
 
 impl AudioClip {
+    /// A clip playing `source` from its start as recorded, at `start_tick`, `length_ticks`
+    /// long.
+    #[must_use]
+    pub fn new(
+        id: ClipId,
+        name: impl Into<String>,
+        start_tick: u64,
+        length_ticks: u64,
+        source: impl Into<String>,
+    ) -> Self {
+        Self {
+            id,
+            name: name.into(),
+            start_tick,
+            length_ticks,
+            source: source.into(),
+            offset_frames: 0,
+            gain_db: 0.0,
+            fade_in_ms: 0.0,
+            fade_out_ms: 0.0,
+            gain_points: Vec::new(),
+            pitch_semitones: 0.0,
+            stretch: 1.0,
+        }
+    }
+
+    /// Whether the file plays as recorded: no stretch and no pitch shift.
+    #[must_use]
+    pub fn as_recorded(&self) -> bool {
+        self.stretch == 1.0 && self.pitch_semitones == 0.0
+    }
+
     /// The volume line's amplitude (1.0 = 0 dB) at `tick` from the clip's start, the clip's
     /// own `gain_db` included.
     #[must_use]

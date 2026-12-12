@@ -14,6 +14,7 @@ pub mod plugin;
 pub mod render;
 pub mod sample;
 pub mod sampler;
+pub mod stretch;
 pub mod synth;
 pub mod wav;
 
@@ -29,7 +30,9 @@ pub use plugin::{
     DeviceKey, PluginEvent, PluginInstrument, PluginProcessor, PluginSlot, PluginSlots,
 };
 pub use render::{INTERNAL_BLOCK_FRAMES, RenderStats, RenderedAudio, Renderer};
-pub use sample::{SAMPLE_EXTENSIONS, SampleBuffer, SampleCache, SampleError, load_sample};
+pub use sample::{
+    ProcessKey, SAMPLE_EXTENSIONS, SampleBuffer, SampleCache, SampleError, load_sample,
+};
 pub use sampler::Sampler;
 pub use synth::Synth;
 pub use wav::{write_mono_wav, write_wav};

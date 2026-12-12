@@ -21,7 +21,7 @@ use gpui::{
 };
 use justice_core::{
     AudioClip, Clip, ClipId, Coalesce, GAIN_POINT_CEILING_DB, GAIN_POINT_FLOOR_DB, GainPoint,
-    Project, TICKS_PER_QUARTER,
+    PITCH_RANGE_SEMITONES, Project, STRETCH_RANGE, TICKS_PER_QUARTER,
 };
 use std::sync::Arc;
 
@@ -37,8 +37,6 @@ const GRAB: f32 = 6.0;
 const SHORTEST: f64 = 0.01;
 /// Clip gain range, in dB.
 const GAIN_RANGE: (f32, f32) = (-60.0, 12.0);
-/// Gain change per pixel of a drag on the slider.
-const GAIN_PER_PX: f32 = 0.25;
 
 /// The editor's state: the clip it shows and where its canvas is.
 #[derive(Default)]
@@ -56,8 +54,156 @@ pub enum AudioDrag {
     End,
     /// A point of the volume line, by index.
     Point(usize),
-    /// The gain slider, from the pointer's x and the gain at the press.
-    Gain { from_x: f32, from_db: f32 },
+    /// A knob, from the pointer's y and the knob's travel (0..=1) at the press.
+    Knob {
+        knob: ClipKnob,
+        from_y: f32,
+        from: f32,
+    },
+}
+
+/// The clip editor's knobs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ClipKnob {
+    /// Clip gain, dB.
+    Gain,
+    /// Pitch shift, semitones.
+    Pitch,
+    /// Stretch, times the file's length.
+    Stretch,
+}
+
+impl ClipKnob {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Gain => "Clip Gain",
+            Self::Pitch => "Clip Pitch",
+            Self::Stretch => "Clip Stretch",
+        }
+    }
+
+    /// The knob's value on a clip.
+    fn get(self, clip: &AudioClip) -> f64 {
+        match self {
+            Self::Gain => f64::from(clip.gain_db),
+            Self::Pitch => f64::from(clip.pitch_semitones),
+            Self::Stretch => clip.stretch,
+        }
+    }
+
+    /// Its travel (0..=1) at `value`. Stretch is logarithmic: ×1 is in the middle.
+    fn normalized(self, value: f64) -> f32 {
+        let (low, high) = (GAIN_RANGE.0 as f64, GAIN_RANGE.1 as f64);
+        let reach = f64::from(PITCH_RANGE_SEMITONES);
+        let (shortest, longest) = STRETCH_RANGE;
+        (match self {
+            Self::Gain => (value - low) / (high - low),
+            Self::Pitch => (value + reach) / (2.0 * reach),
+            Self::Stretch => (value / shortest).ln() / (longest / shortest).ln(),
+        }) as f32
+    }
+
+    /// The value at a travel, rounded: gain to 0.1 dB, pitch to semitones (tenths when
+    /// `fine`), stretch to hundredths.
+    fn value(self, normalized: f32, fine: bool) -> f64 {
+        let n = f64::from(normalized.clamp(0.0, 1.0));
+        let (low, high) = (GAIN_RANGE.0 as f64, GAIN_RANGE.1 as f64);
+        let reach = f64::from(PITCH_RANGE_SEMITONES);
+        let (shortest, longest) = STRETCH_RANGE;
+        match self {
+            Self::Gain => ((low + n * (high - low)) * 10.0).round() / 10.0,
+            Self::Pitch => {
+                let steps = if fine { 10.0 } else { 1.0 };
+                ((-reach + n * 2.0 * reach) * steps).round() / steps
+            }
+            Self::Stretch => ((shortest * (longest / shortest).powf(n)) * 100.0).round() / 100.0,
+        }
+    }
+
+    /// What a double-click gives back.
+    fn neutral(self) -> f64 {
+        match self {
+            Self::Gain | Self::Pitch => 0.0,
+            Self::Stretch => 1.0,
+        }
+    }
+
+    fn text(self, value: f64) -> String {
+        match self {
+            Self::Gain => format!("{value:+.1} dB"),
+            Self::Pitch if value.fract() == 0.0 => format!("{value:+.0} st"),
+            Self::Pitch => format!("{value:+.1} st"),
+            Self::Stretch => format!("×{value:.2}"),
+        }
+    }
+
+    /// Sets the value on a clip. Stretching keeps the clip's part of the file: its length
+    /// and its volume points scale with it.
+    fn set(self, clip: &mut AudioClip, value: f64) {
+        match self {
+            Self::Gain => clip.gain_db = value as f32,
+            Self::Pitch => clip.pitch_semitones = value as f32,
+            Self::Stretch => {
+                let factor = value / clip.stretch;
+                clip.stretch = value;
+                clip.length_ticks = ((clip.length_ticks as f64 * factor).round() as u64).max(1);
+                for point in &mut clip.gain_points {
+                    point.tick = (point.tick as f64 * factor).round() as u64;
+                }
+                clip.gain_points.dedup_by_key(|point| point.tick);
+            }
+        }
+    }
+}
+
+/// Pixels of vertical drag that sweep a knob's whole travel (Shift: five times as many).
+const KNOB_TRAVEL: f32 = 200.0;
+
+/// A knob of the clip editor: drag up or down, double-click for its neutral value.
+fn clip_knob(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    audio: &AudioClip,
+    knob: ClipKnob,
+) -> impl IntoElement {
+    let value = knob.get(audio);
+    let normalized = knob.normalized(value);
+    let id = audio.id;
+    let name = match knob {
+        ClipKnob::Gain => "Gain",
+        ClipKnob::Pitch => "Pitch",
+        ClipKnob::Stretch => "Stretch",
+    };
+    div()
+        .id(name)
+        .cursor(gpui::CursorStyle::ResizeUpDown)
+        .on_mouse_down(
+            MouseButton::Left,
+            ws.listener(move |this, event: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                if event.click_count >= 2 {
+                    this.edit_audio_clip(id, knob.label(), Coalesce::No, cx, |a| {
+                        knob.set(a, knob.neutral());
+                    });
+                    return;
+                }
+                this.drag = Some(Drag::Audio {
+                    what: AudioDrag::Knob {
+                        knob,
+                        from_y: f32::from(event.position.y),
+                        from: normalized,
+                    },
+                    committed: false,
+                });
+            }),
+        )
+        .child(widgets::knob(
+            t,
+            name,
+            knob.text(value),
+            normalized,
+            knob != ClipKnob::Gain,
+        ))
 }
 
 /// Props of the editor region.
@@ -149,7 +295,7 @@ impl Props for AudioEditorProps {
         let track = &self.project.tracks[index];
         let color = t.track_color(track);
         let peaks = self.waveforms.0.get(&audio.source).cloned().flatten();
-        let fpt = frames_per_tick(&self.project);
+        let fpt = frames_per_tick(&self.project) / audio.stretch;
         div()
             .flex()
             .size_full()
@@ -194,9 +340,6 @@ fn controls(
             peaks.seconds(),
         )
     });
-    let gain = audio.gain_db;
-    let fraction = (gain - GAIN_RANGE.0) / (GAIN_RANGE.1 - GAIN_RANGE.0);
-    let zero = (0.0 - GAIN_RANGE.0) / (GAIN_RANGE.1 - GAIN_RANGE.0);
     let shaped = !audio.gain_points.is_empty();
     let id = audio.id;
     div()
@@ -228,74 +371,9 @@ fn controls(
                 .mt(px(6.0))
                 .flex()
                 .justify_between()
-                .text_size(px(10.0))
-                .text_color(t.text_muted)
-                .child("Gain")
-                .child(
-                    div()
-                        .font_family(theme::mono_font())
-                        .text_color(t.text)
-                        .child(format!("{gain:+.1} dB")),
-                ),
-        )
-        .child(
-            // A slider: drag sideways (0.25 dB a pixel), double-click for 0 dB.
-            div()
-                .id("audio-gain")
-                .relative()
-                .h(px(14.0))
-                .cursor(gpui::CursorStyle::ResizeLeftRight)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    ws.listener(move |this, event: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        if event.click_count >= 2 {
-                            this.edit_audio_clip(id, "Reset Clip Gain", Coalesce::No, cx, |a| {
-                                a.gain_db = 0.0;
-                            });
-                            return;
-                        }
-                        this.drag = Some(Drag::Audio {
-                            what: AudioDrag::Gain {
-                                from_x: f32::from(event.position.x),
-                                from_db: gain,
-                            },
-                            committed: false,
-                        });
-                    }),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(5.0))
-                        .left_0()
-                        .right_0()
-                        .h(px(4.0))
-                        .rounded(px(2.0))
-                        .bg(t.control),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(5.0))
-                        .left(gpui::relative(fraction.min(zero)))
-                        .w(gpui::relative((fraction - zero).abs()))
-                        .h(px(4.0))
-                        .rounded(px(2.0))
-                        .bg(t.accent),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(1.0))
-                        .left(gpui::relative(fraction))
-                        .ml(px(-6.0))
-                        .size(px(12.0))
-                        .rounded(px(6.0))
-                        .bg(t.text)
-                        .border_1()
-                        .border_color(t.canvas),
-                ),
+                .child(clip_knob(t, ws, audio, ClipKnob::Gain))
+                .child(clip_knob(t, ws, audio, ClipKnob::Pitch))
+                .child(clip_knob(t, ws, audio, ClipKnob::Stretch)),
         )
         .child(
             div()
@@ -518,7 +596,7 @@ impl Workspace {
             Some((audio, peaks)) => (
                 Some((audio.start_tick, audio.length_ticks, audio.offset_frames)),
                 Some(peaks.frames),
-                fpt,
+                fpt / audio.stretch,
             ),
             None => (None, None, fpt),
         }
@@ -532,7 +610,7 @@ impl Workspace {
             return;
         };
         let g = Geometry::new(bounds, peaks.frames);
-        let fpt = frames_per_tick(&self.project);
+        let fpt = frames_per_tick(&self.project) / audio.stretch;
         let (x, y) = (f32::from(event.position.x), f32::from(event.position.y));
         let start = audio.offset_frames as f64;
         let end = (start + audio.length_ticks as f64 * fpt).min(g.frames);
@@ -622,7 +700,7 @@ impl Workspace {
         let Some((audio, peaks)) = self.audio_editor_clip() else {
             return;
         };
-        let fpt = frames_per_tick(&self.project);
+        let fpt = frames_per_tick(&self.project) / audio.stretch;
         let x = f32::from(event.position.x);
         let y = f32::from(event.position.y);
         let coalesce = if committed {
@@ -632,12 +710,12 @@ impl Workspace {
         };
         let shortest = SHORTEST * f64::from(peaks.rate);
         let changed = match what {
-            AudioDrag::Gain { from_x, from_db } => {
-                let fine = if event.modifiers.shift { 0.2 } else { 1.0 };
-                let db =
-                    (from_db + (x - from_x) * GAIN_PER_PX * fine).clamp(GAIN_RANGE.0, GAIN_RANGE.1);
-                let db = (db * 10.0).round() / 10.0;
-                self.edit_audio_clip(audio.id, "Clip Gain", coalesce, cx, |a| a.gain_db = db)
+            AudioDrag::Knob { knob, from_y, from } => {
+                let fine = event.modifiers.shift;
+                let travel = if fine { KNOB_TRAVEL * 5.0 } else { KNOB_TRAVEL };
+                let normalized = (from + (from_y - y) / travel).clamp(0.0, 1.0);
+                let value = knob.value(normalized, fine);
+                self.edit_audio_clip(audio.id, knob.label(), coalesce, cx, |a| knob.set(a, value))
             }
             _ => {
                 let Some(bounds) = self.audio_editor.bounds.0.get() else {
@@ -692,7 +770,7 @@ impl Workspace {
                             a.gain_points[index] = GainPoint { tick, db };
                         })
                     }
-                    AudioDrag::Gain { .. } => false,
+                    AudioDrag::Knob { .. } => false,
                 }
             }
         };
@@ -702,6 +780,80 @@ impl Workspace {
                 committed: true,
             });
         }
+    }
+
+    /// Queues the stretched or pitched files the engine asked for since the last call.
+    pub(crate) fn collect_wanted_processing(&mut self) {
+        if let Some(audio) = self.transport.audio_mut() {
+            for (key, source) in audio.engine.wanted_processing() {
+                self.processing.retain(|(queued, _)| *queued != key);
+                self.processing.push((key, source));
+            }
+        }
+    }
+
+    /// Makes the newest stretched or pitched file the engine waits for, off the UI thread,
+    /// then hands it over and plays the project again. Files no clip plays any more are
+    /// dropped instead.
+    pub(crate) fn process_next_clip_audio(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(rate) = self
+            .transport
+            .audio_mut()
+            .map(|audio| audio.engine.sample_rate().get())
+        else {
+            self.processing.clear();
+            return;
+        };
+        let used = |key: &justice_engine::ProcessKey, project: &Project| {
+            project.tracks.iter().any(|track| {
+                track.clips.iter().any(|clip| match clip {
+                    Clip::Audio(audio) => {
+                        audio.stretch.to_bits() == key.stretch().to_bits()
+                            && audio.pitch_semitones.to_bits() == key.semitones().to_bits()
+                            && key.path.ends_with(&audio.source)
+                    }
+                    Clip::Midi(_) => false,
+                })
+            })
+        };
+        let Some((key, source)) = self.processing.pop() else {
+            return;
+        };
+        if !used(&key, &self.project) {
+            cx.notify();
+            return;
+        }
+        self.processing_busy = true;
+        cx.spawn(async move |this, cx| {
+            let read = key.path.clone();
+            let (stretch, semitones) = (key.stretch(), key.semitones());
+            let made = cx
+                .background_executor()
+                .spawn(async move {
+                    let source = match source {
+                        Some(source) => source,
+                        None => Arc::new(justice_engine::load_sample(&read, rate).ok()?),
+                    };
+                    Some(Arc::new(justice_engine::stretch::process(
+                        &source, rate, stretch, semitones,
+                    )))
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.processing_busy = false;
+                if let Some(made) = made
+                    && let Some(audio) = this.transport.audio_mut()
+                {
+                    audio.engine.share_processed(key, made);
+                    let position = this.transport.position(this.ticks_per_second());
+                    this.transport.project_changed(&this.project, position);
+                    this.collect_wanted_processing();
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Changes an audio clip as one edit (`coalesce` joins it to the last); false if nothing

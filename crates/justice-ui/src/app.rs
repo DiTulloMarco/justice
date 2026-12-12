@@ -78,6 +78,8 @@ actions!(
         DeleteNotes,
         /// Duplicate the selection after itself.
         Duplicate,
+        /// Split clips at the playhead.
+        SplitClips,
         /// Add an instrument track.
         AddTrack,
         /// Delete the selected track.
@@ -171,6 +173,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("backspace", DeleteNotes, Some(CONTEXT)),
         KeyBinding::new("ctrl-a", SelectAllNotes, Some(CONTEXT)),
         KeyBinding::new("ctrl-d", Duplicate, Some(CONTEXT)),
+        KeyBinding::new("ctrl-e", SplitClips, Some(CONTEXT)),
         KeyBinding::new("ctrl-t", AddTrack, Some(CONTEXT)),
         KeyBinding::new("ctrl-delete", DeleteTrack, Some(CONTEXT)),
         KeyBinding::new("escape", ClearSelection, Some(CONTEXT)),
@@ -469,6 +472,18 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Delete",
         "Delete the selected clips",
         Some(Command::DeleteClips),
+    ),
+    shortcut(
+        "Arrangement",
+        "Ctrl+E",
+        "Split the selected clips (or the selected track's) at the playhead",
+        Some(Command::SplitClips),
+    ),
+    shortcut(
+        "Arrangement",
+        "Ctrl+drag a clip's end",
+        "Stretch it: audio plays slower or faster at the same pitch, notes spread out",
+        None,
     ),
     shortcut(
         "Arrangement",
@@ -814,6 +829,13 @@ pub enum Drag {
         press_x: f32,
         /// The clip, once the drag has made it.
         clip: Option<justice_core::ClipId>,
+    },
+    /// A minimap's view box.
+    Minimap {
+        which: crate::minimap::Minimap,
+        grab: crate::minimap::Grab,
+        /// The ticks the strip spanned at the press: kept, so the strip holds still.
+        span: f64,
     },
     /// Something in the audio clip editor.
     Audio {
@@ -1207,7 +1229,7 @@ pub struct Workspace {
     pub(crate) palette_focus: FocusHandle,
     pub(crate) palette_scroll: ScrollHandle,
     pub(crate) focus: FocusHandle,
-    handle: WorkspaceHandle,
+    pub(crate) handle: WorkspaceHandle,
     /// Created on the first render, from the workspace's own state.
     regions: Option<Regions>,
     /// The piano roll's clip, view and note selection.
@@ -1216,6 +1238,15 @@ pub struct Workspace {
     pub(crate) sequencer: crate::step_grid::Sequencer,
     /// The audio clip editor: its own clip.
     pub(crate) audio_editor: crate::audio_editor::AudioEditor,
+    /// Stretched or pitched files the engine waits for, newest last, and whether one is
+    /// being made.
+    pub(crate) processing: Vec<(
+        justice_engine::ProcessKey,
+        Option<Arc<justice_engine::SampleBuffer>>,
+    )>,
+    pub(crate) processing_busy: bool,
+    /// Where the minimap strips were painted.
+    pub(crate) minimaps: crate::minimap::Minimaps,
     /// MIDI keyboards and controllers.
     pub(crate) midi: crate::midi::Midi,
     /// Device cards folded to a strip, by track and device.
@@ -1375,6 +1406,9 @@ impl Workspace {
             piano: crate::piano_roll::PianoRoll::default(),
             sequencer: crate::step_grid::Sequencer::default(),
             audio_editor: crate::audio_editor::AudioEditor::default(),
+            processing: Vec::new(),
+            processing_busy: false,
+            minimaps: crate::minimap::Minimaps::default(),
             midi: crate::midi::Midi::default(),
             folded_devices: crate::effects::Folded::default(),
             clips: crate::clips::ClipEdit::default(),
@@ -1610,6 +1644,7 @@ impl Workspace {
         self.sync_plugins();
         self.hosted.invalidate();
         self.transport.project_changed(&self.project, position);
+        self.collect_wanted_processing();
         if self
             .selected_track
             .is_some_and(|index| index >= self.project.tracks.len())
@@ -1884,6 +1919,7 @@ impl Workspace {
                 _ => {}
             },
             Command::DeleteClips => self.delete_selected_clips(cx),
+            Command::SplitClips => self.split_clips_at_playhead(cx),
             // Ctrl+D, like Delete, acts in the focused pane.
             Command::Duplicate => match self.pane {
                 Pane::Panel(PanelId::PianoRoll) => {
@@ -2068,6 +2104,12 @@ impl Workspace {
             ),
             entry(
                 "Edit",
+                "Split Clips at Playhead".into(),
+                Command::SplitClips,
+                true,
+            ),
+            entry(
+                "Edit",
                 "Duplicate".into(),
                 Command::Duplicate,
                 self.has_selected_notes() || !self.clips.selection.is_empty(),
@@ -2171,6 +2213,9 @@ impl Workspace {
             Drag::Clips { .. } => self.drag_clips(event, cx),
             Drag::Audio { what, committed } => {
                 self.drag_audio_editor(what, committed, event, cx);
+            }
+            Drag::Minimap { which, grab, span } => {
+                self.drag_minimap(which, grab, span, event, cx);
             }
             Drag::DrawClip { .. } => self.drag_draw_clip(event, cx),
             Drag::ClipBox { .. } => self.drag_clip_box(event, cx),
@@ -2612,6 +2657,9 @@ impl Render for Workspace {
         let theme = theme::active(cx).clone();
         let t = &theme;
         self.viewport_height = f32::from(window.viewport_size().height);
+        if !self.processing_busy && !self.processing.is_empty() {
+            self.process_next_clip_audio(cx);
+        }
 
         // The canvas reports its size after it is painted. Until the user zooms or scrolls, keep
         // the whole arrangement in view, including when the tiling compositor resizes us.
@@ -2703,6 +2751,7 @@ impl Render for Workspace {
             )))
             .on_action(cx.listener(on_command!(DeleteNotes, Command::DeleteNotes)))
             .on_action(cx.listener(on_command!(Duplicate, Command::Duplicate)))
+            .on_action(cx.listener(on_command!(SplitClips, Command::SplitClips)))
             .on_action(cx.listener(on_command!(AddTrack, Command::AddTrack)))
             .on_action(cx.listener(on_command!(DeleteTrack, Command::DeleteTrack)))
             .on_action(cx.listener(on_command!(ClearSelection, Command::ClearSelection)))
@@ -2858,12 +2907,17 @@ impl Render for Workspace {
                                     .flex_1()
                                     .min_w(px(0.0))
                                     .h_full()
+                                    .flex_col()
                                     .capture_any_mouse_down(
                                         self.pane_listener(Pane::Arrangement, cx),
                                     )
+                                    .child(self.arrangement_minimap(t, position))
                                     .child(region::cached(
                                         &regions.arrangement,
-                                        StyleRefinement::default().flex_1().min_w(px(0.0)).h_full(),
+                                        StyleRefinement::default()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .min_h(px(0.0)),
                                     )),
                             ),
                     )

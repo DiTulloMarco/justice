@@ -170,6 +170,62 @@ pub fn resize_clips(
     tracks
 }
 
+/// Stretches clips by `ticks` at their ends (at least `min_length` long): the content
+/// stretches with them. An audio clip plays the same part of its file slower or faster,
+/// at the same pitch (within [`crate::STRETCH_RANGE`], which may stop it short); a MIDI
+/// clip's notes move and lengthen in proportion. Volume points keep their place.
+#[must_use]
+pub fn stretch_clips(
+    base: &[Arc<Track>],
+    selected: &BTreeSet<ClipId>,
+    ticks: i64,
+    min_length: u64,
+) -> Vec<Arc<Track>> {
+    let mut tracks = base.to_vec();
+    for track in &mut tracks {
+        if !track.clips.iter().any(|clip| selected.contains(&clip.id())) {
+            continue;
+        }
+        for clip in &mut Arc::make_mut(track).clips {
+            if !selected.contains(&clip.id()) {
+                continue;
+            }
+            let old = clip.length_ticks().max(1);
+            let wanted = (old as i64 + ticks).max(min_length.max(1) as i64) as u64;
+            let mut factor = wanted as f64 / old as f64;
+            match clip {
+                Clip::Audio(audio) => {
+                    let (shortest, longest) = crate::STRETCH_RANGE;
+                    let stretch = (audio.stretch * factor).clamp(shortest, longest);
+                    factor = stretch / audio.stretch;
+                    audio.stretch = stretch;
+                    audio.length_ticks = ((old as f64 * factor).round() as u64).max(1);
+                    for point in &mut audio.gain_points {
+                        point.tick = (point.tick as f64 * factor).round() as u64;
+                    }
+                    audio.gain_points.dedup_by_key(|point| point.tick);
+                }
+                Clip::Midi(midi) => {
+                    midi.length_ticks = wanted;
+                    midi.notes = Arc::new(
+                        midi.notes
+                            .iter()
+                            .map(|note| crate::Note {
+                                start_tick: (note.start_tick as f64 * factor).round() as u64,
+                                duration_ticks: ((note.duration_ticks as f64 * factor).round()
+                                    as u64)
+                                    .max(1),
+                                ..note.clone()
+                            })
+                            .collect(),
+                    );
+                }
+            }
+        }
+    }
+    tracks
+}
+
 /// Copies of clips, in place over their originals: the copies are what a duplicating drag
 /// then moves. Returns the tracks and each original with its copy's id.
 #[must_use]
@@ -245,6 +301,86 @@ fn tail(clip: &MidiClip, cut: u64) -> MidiClip {
         notes: Arc::new(notes),
         ..clip.clone()
     }
+}
+
+/// Splits the clips in `selected` that `at` falls inside (not on their edges) into two:
+/// the first keeps its id and ends at `at`, the second is a new clip (ids from `alloc`) from
+/// `at` to the old end. A MIDI clip's notes go to the part they start in; notes that run
+/// past the cut end there. An audio clip's second part plays on from the same moment of the
+/// file, with its share of the volume line. Returns the tracks and the new clips' ids.
+#[must_use]
+pub fn split_clips(
+    base: &[Arc<Track>],
+    selected: &BTreeSet<ClipId>,
+    at: u64,
+    mut alloc: impl FnMut() -> u64,
+    frames_per_tick: f64,
+) -> (Vec<Arc<Track>>, Vec<ClipId>) {
+    let mut tracks = base.to_vec();
+    let mut made = Vec::new();
+    for track in &mut tracks {
+        let inside = |clip: &Clip| {
+            selected.contains(&clip.id()) && clip.start_tick() < at && at < clip.end_tick()
+        };
+        if !track.clips.iter().any(inside) {
+            continue;
+        }
+        let mut clips = Vec::with_capacity(track.clips.len() + 1);
+        for clip in &track.clips {
+            if !inside(clip) {
+                clips.push(clip.clone());
+                continue;
+            }
+            let into = at - clip.start_tick();
+            match clip {
+                Clip::Midi(midi) => {
+                    let mut first = midi.clone();
+                    first.length_ticks = into;
+                    first.notes = Arc::new(
+                        midi.notes
+                            .iter()
+                            .filter(|note| note.start_tick < into)
+                            .map(|note| crate::Note {
+                                duration_ticks: note
+                                    .duration_ticks
+                                    .min(into - note.start_tick)
+                                    .max(1),
+                                ..note.clone()
+                            })
+                            .collect(),
+                    );
+                    let second = copy_clip(&Clip::Midi(tail(midi, into)), &mut alloc);
+                    made.push(second.id());
+                    clips.push(Clip::Midi(first));
+                    clips.push(second);
+                }
+                Clip::Audio(audio) => {
+                    let rest = audio.length_ticks - into;
+                    let mut first = audio.clone();
+                    first.length_ticks = into;
+                    first.gain_points = audio.points_between(0, into);
+                    first.fade_out_ms = 0.0;
+                    let mut second = audio.clone();
+                    second.start_tick = at;
+                    second.length_ticks = rest;
+                    second.offset_frames = audio.offset_frames
+                        + (into as f64 * frames_per_tick / audio.stretch)
+                            .round()
+                            .max(0.0) as u64;
+                    second.gain_points = audio.points_between(into, rest);
+                    second.fade_in_ms = 0.0;
+                    let second = copy_clip(&Clip::Audio(second), &mut alloc);
+                    made.push(second.id());
+                    clips.push(Clip::Audio(first));
+                    clips.push(second);
+                }
+            }
+        }
+        let track = Arc::make_mut(track);
+        track.clips = clips;
+        sort(track);
+    }
+    (tracks, made)
 }
 
 /// Clears the space under the clips in `winners` on their own tracks, as Ableton does when
@@ -323,7 +459,9 @@ pub fn clear_under(
                         piece.start_tick = from;
                         piece.length_ticks = to - from;
                         piece.offset_frames = audio.offset_frames
-                            + (into as f64 * frames_per_tick).round().max(0.0) as u64;
+                            + (into as f64 * frames_per_tick / audio.stretch)
+                                .round()
+                                .max(0.0) as u64;
                         // The volume line goes with the part of the clip it was over.
                         piece.gain_points = audio.points_between(into, to - from);
                         if into > 0 {
@@ -435,6 +573,8 @@ mod tests {
             fade_in_ms: 5.0,
             fade_out_ms: 5.0,
             gain_points: Vec::new(),
+            pitch_semitones: 0.0,
+            stretch: 1.0,
         };
         let mut small = song.clone();
         small.id = ClipId::new(20);
@@ -583,5 +723,90 @@ mod tests {
             clip_at(&base, 0, 1_000).map(Clip::id),
             Some(ClipId::new(20))
         );
+    }
+
+    fn audio_lane() -> Vec<Arc<Track>> {
+        let mut lane = Track::new(TrackId::new(1), "a", TrackKind::Audio);
+        let mut song = crate::AudioClip::new(ClipId::new(10), "song", 0, 1920, "samples/s.wav");
+        song.offset_frames = 100;
+        song.stretch = 2.0;
+        lane.clips.push(Clip::Audio(song));
+        vec![Arc::new(lane)]
+    }
+
+    #[test]
+    fn splitting_an_audio_clip_plays_on_from_the_same_moment_of_the_file() {
+        let mut next = 50;
+        let (after, made) = split_clips(
+            &audio_lane(),
+            &BTreeSet::from([ClipId::new(10)]),
+            480,
+            || {
+                next += 1;
+                next
+            },
+            25.0,
+        );
+        assert_eq!(made.len(), 1);
+        let clips = &after[0].clips;
+        assert_eq!(clips.len(), 2);
+        let (Clip::Audio(first), Clip::Audio(second)) = (&clips[0], &clips[1]) else {
+            panic!("audio clips");
+        };
+        assert_eq!((first.start_tick, first.length_ticks), (0, 480));
+        assert_eq!((second.start_tick, second.length_ticks), (480, 1440));
+        // 480 ticks at 25 frames a tick, played at half speed: 6000 frames of the file.
+        assert_eq!(second.offset_frames, 100 + 6000);
+        assert_eq!(second.id, made[0]);
+    }
+
+    #[test]
+    fn splitting_a_midi_clip_cuts_the_notes_that_cross() {
+        let mut lane = Track::new(TrackId::new(1), "m", TrackKind::Instrument);
+        let mut clip = MidiClip::new(ClipId::new(10), "m", 0, 1920);
+        let note = |id, start, duration| crate::Note {
+            id: NoteId::new(id),
+            pitch: 60,
+            velocity: 100,
+            start_tick: start,
+            duration_ticks: duration,
+        };
+        clip.notes = Arc::new(vec![note(1, 0, 960), note(2, 1000, 100)]);
+        lane.clips.push(Clip::Midi(clip));
+        let mut next = 50;
+        let (after, _) = split_clips(
+            &[Arc::new(lane)],
+            &BTreeSet::from([ClipId::new(10)]),
+            480,
+            || {
+                next += 1;
+                next
+            },
+            25.0,
+        );
+        let (Clip::Midi(first), Clip::Midi(second)) = (&after[0].clips[0], &after[0].clips[1])
+        else {
+            panic!("midi clips");
+        };
+        assert_eq!(first.notes.len(), 1);
+        assert_eq!(first.notes[0].duration_ticks, 480);
+        assert_eq!(second.notes.len(), 1);
+        assert_eq!(second.notes[0].start_tick, 520);
+    }
+
+    #[test]
+    fn stretching_an_audio_clip_keeps_its_part_of_the_file() {
+        let after = stretch_clips(&audio_lane(), &BTreeSet::from([ClipId::new(10)]), 1920, 1);
+        let Clip::Audio(clip) = &after[0].clips[0] else {
+            panic!("audio clip");
+        };
+        assert_eq!(clip.length_ticks, 3840);
+        assert!((clip.stretch - 4.0).abs() < 1e-9);
+        // Past the longest stretch it stops.
+        let after = stretch_clips(&after, &BTreeSet::from([ClipId::new(10)]), 3840, 1);
+        let Clip::Audio(clip) = &after[0].clips[0] else {
+            panic!("audio clip");
+        };
+        assert_eq!(clip.length_ticks, 3840);
     }
 }
