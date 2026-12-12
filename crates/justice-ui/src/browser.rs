@@ -393,7 +393,7 @@ pub(crate) struct BrowserProps {
     /// The sample selected: a click on it again plays it again from the start.
     pub selected_sample: Option<PathBuf>,
     /// Small waveforms of the samples, as they are made.
-    pub thumbnails: Arc<HashMap<PathBuf, Arc<Vec<f32>>>>,
+    pub thumbnails: crate::waveform::Thumbnails,
     /// Where the search field is painted, while it is edited.
     pub field_bounds: BoundsCell,
     /// The entry the arrow keys are on, while the browser has the keyboard.
@@ -918,7 +918,12 @@ impl BrowserProps {
                         |_, _, _| {},
                         move |bounds, (), window, _| {
                             if let Some(columns) = &thumbnail {
-                                paint_thumbnail(window, bounds, columns, wave_color);
+                                crate::waveform::paint_thumbnail(
+                                    window,
+                                    bounds,
+                                    columns,
+                                    crate::waveform::WaveColors::on(wave_color),
+                                );
                             }
                         },
                     )
@@ -944,35 +949,6 @@ impl BrowserProps {
             .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
                 this.click_sample(&clicked, event.click_count(), cx);
             }))
-    }
-}
-
-/// A sample's thumbnail: one rounded bar per column, as tall as its loudest moment.
-fn paint_thumbnail(
-    window: &mut Window,
-    bounds: gpui::Bounds<gpui::Pixels>,
-    columns: &[f32],
-    color: gpui::Rgba,
-) {
-    if columns.is_empty() {
-        return;
-    }
-    let width = f32::from(bounds.size.width);
-    let height = f32::from(bounds.size.height);
-    let step = width / columns.len() as f32;
-    let middle = f32::from(bounds.origin.y) + height / 2.0;
-    for (index, level) in columns.iter().enumerate() {
-        let bar = (level * height).max(1.0);
-        window.paint_quad(gpui::fill(
-            gpui::Bounds::new(
-                gpui::point(
-                    bounds.origin.x + px(index as f32 * step),
-                    px(middle - bar / 2.0),
-                ),
-                gpui::size(px((step - 0.5).max(0.6)), px(bar)),
-            ),
-            color,
-        ));
     }
 }
 

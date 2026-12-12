@@ -58,7 +58,7 @@ pub(crate) struct TopBarProps {
     /// Where the typed field is painted, so a click outside it ends the edit.
     pub field_bounds: crate::arrangement::BoundsCell,
     /// Whether each panel in [`PanelId::ALL`] is visible.
-    pub visible: [bool; 5],
+    pub visible: [bool; 6],
     /// CPU load in whole percent.
     pub cpu: Option<u32>,
     /// The time display, a region of its own: it changes on every frame during playback.
@@ -356,6 +356,7 @@ impl TopBarProps {
                                     PanelId::Mixer => Icon::Mixer,
                                     PanelId::PianoRoll => Icon::Piano,
                                     PanelId::Sequencer => Icon::Sequencer,
+                                    PanelId::AudioClip => Icon::Wave,
                                 };
                                 panel_button(t, id, icon, visible).on_click(ws.listener(
                                     move |this, _, window, cx| {
