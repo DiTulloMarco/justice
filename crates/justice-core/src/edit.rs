@@ -87,6 +87,11 @@ pub enum Edit {
         /// Bindings after the edit.
         after: Vec<crate::MidiMapping>,
     },
+    /// Choose the project's scale, or none.
+    SetScale {
+        before: Option<crate::scale::Scale>,
+        after: Option<crate::scale::Scale>,
+    },
 }
 
 /// An edit could not be applied because its target no longer exists.
@@ -180,6 +185,7 @@ impl Edit {
                 ref after,
                 ..
             } => project.midi_map.clone_from(pick(forward, before, after)),
+            Self::SetScale { before, after } => project.scale = *pick(forward, &before, &after),
         }
         Ok(())
     }
@@ -198,6 +204,7 @@ impl Edit {
             Self::SetNotes { label, .. }
             | Self::SetTracks { label, .. }
             | Self::SetMidiMap { label, .. } => label,
+            Self::SetScale { .. } => "Set Scale",
         }
     }
 
@@ -282,6 +289,7 @@ impl Edit {
                         .all(|(a, b)| Arc::ptr_eq(a, b) || a == b)
             }
             Self::SetMidiMap { before, after, .. } => before == after,
+            Self::SetScale { before, after } => before == after,
         }
     }
 }

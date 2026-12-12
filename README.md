@@ -41,7 +41,7 @@ The interface follows the current Omarchy theme live. [DESIGN.md](DESIGN.md) des
 ## Install
 
 ```sh
-make install     # ~/.local/bin/justice, a desktop entry and the sample library (PREFIX=... to change)
+make install     # ~/.local/bin/justice, a desktop entry (default app for .jstc projects) and the sample library (PREFIX=... to change)
 make uninstall   # removes them; projects, settings and samples stay
 ```
 

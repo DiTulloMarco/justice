@@ -17,6 +17,9 @@ use thiserror::Error;
 /// Errors produced when validating a project.
 #[derive(Clone, Debug, PartialEq, Error)]
 pub enum ValidationError {
+    /// The scale's root is not one of the twelve notes.
+    #[error("scale root {0} is not 0 to 11")]
+    InvalidScaleRoot(u8),
     /// Two effects share an id.
     #[error("duplicate effect id {0}")]
     InvalidEffect(u64),
@@ -174,6 +177,11 @@ pub fn validate_project(project: &Project) -> Result<(), ValidationError> {
 
     if project.next_id == 0 {
         return Err(ValidationError::InvalidNextId);
+    }
+    if let Some(scale) = project.scale
+        && scale.root > 11
+    {
+        return Err(ValidationError::InvalidScaleRoot(scale.root));
     }
 
     let mut track_ids = HashSet::new();

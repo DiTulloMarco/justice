@@ -11,10 +11,12 @@ pub mod model;
 pub mod notes;
 pub mod param;
 pub mod presets;
+pub mod scale;
 pub mod time;
 pub mod validation;
 
 pub use demo::demo_project;
+
 pub use edit::{Coalesce, Edit, EditError, History};
 pub use ids::{ClipId, DeviceId, EffectId, NoteId, SceneId, TrackId};
 pub use model::{

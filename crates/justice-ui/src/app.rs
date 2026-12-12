@@ -633,7 +633,7 @@ impl Scope {
                 // The mixer shows each effect's power.
                 Param::Effect(..) => only(false, true, true),
             },
-            Edit::SetTracks { .. } | Edit::SetMidiMap { .. } => Self::ALL,
+            Edit::SetTracks { .. } | Edit::SetMidiMap { .. } | Edit::SetScale { .. } => Self::ALL,
             // The arrangement previews the clip's notes.
             Edit::SetNotes { .. } => Self {
                 arrangement: true,
@@ -751,6 +751,16 @@ pub enum Drag {
         start_mouse: Point<Pixels>,
         /// Panel size at the start.
         start_size: gpui::Size<Pixels>,
+    },
+    /// Drawing a new MIDI clip on an empty part of a lane: press, drag to its length.
+    DrawClip {
+        lane: usize,
+        /// Where it starts, on the grid at or before the press.
+        start: u64,
+        /// Pointer x (timeline pixels) at the press, to tell a click from a drag.
+        press_x: f32,
+        /// The clip, once the drag has made it.
+        clip: Option<justice_core::ClipId>,
     },
     /// Moving or resizing clips in the arrangement.
     Clips {
@@ -1030,6 +1040,8 @@ pub struct Workspace {
     pub(crate) track_scroll: f32,
     pub(crate) transport: Transport,
     pub(crate) selected_track: Option<usize>,
+    /// Tracks selected besides `selected_track`, with Shift+click on their headers.
+    pub(crate) also_selected: Arc<std::collections::BTreeSet<justice_core::TrackId>>,
     /// The open dropdown menu, if any.
     pub(crate) menu: Option<crate::menu::OpenMenu>,
     /// The text field being edited, if any: it takes keystrokes before key bindings.
@@ -1210,6 +1222,7 @@ impl Workspace {
             track_scroll: 0.0,
             transport: Transport::new(audio),
             selected_track,
+            also_selected: Arc::default(),
             menu: None,
             text_edit: None,
             text_bounds: crate::arrangement::BoundsCell::default(),
@@ -1376,6 +1389,7 @@ impl Workspace {
     pub(crate) fn select_track(&mut self, index: usize, cx: &mut Context<'_, Self>) {
         if index < self.project.tracks.len() {
             self.selected_track = Some(index);
+            self.also_selected = Arc::default();
             self.reveal_track(index);
             self.hosted.invalidate();
             cx.notify();
@@ -1919,6 +1933,7 @@ impl Workspace {
             Drag::Cursor | Drag::Select { .. } => self.drag_timeline(event, cx),
             Drag::Notes { .. } => self.drag_piano(event, cx),
             Drag::Clips { .. } => self.drag_clips(event, cx),
+            Drag::DrawClip { .. } => self.drag_draw_clip(event, cx),
             Drag::ResizeDock {
                 start_y,
                 start_height,
@@ -2027,6 +2042,13 @@ impl Workspace {
             tempo: format!("{:.2}", self.project.tempo.bpm()).into(),
             numerator: signature.numerator(),
             denominator: signature.denominator(),
+            scale: self.project.scale,
+            scale_menu: self.menu.map(|menu| menu.kind).filter(|kind| {
+                matches!(
+                    kind,
+                    crate::menu::MenuKind::ScaleRoot | crate::menu::MenuKind::ScaleMode
+                )
+            }),
             active_field: match self.drag {
                 Some(Drag::Value { field, .. }) => Some(field),
                 _ => None,
@@ -2053,6 +2075,7 @@ impl Workspace {
             timeline: self.timeline,
             track_scroll: self.track_scroll,
             selected: self.selected_track,
+            also_selected: self.also_selected.clone(),
             selected_clips: self.clips.selection.clone(),
             grid: self.arrangement_grid,
             snap: self.snap,
@@ -2183,6 +2206,15 @@ impl Workspace {
             {
                 this.finish_piano_drag(&drag);
                 this.finish_clip_drag(&drag);
+                if let Drag::DrawClip {
+                    lane,
+                    clip: Some(clip),
+                    ..
+                } = drag
+                    && let Some(track) = this.project.tracks.get(lane).map(|track| track.id)
+                {
+                    this.open_clip(track, clip, cx);
+                }
                 this.end_timeline_drag(drag, cx);
                 cx.notify();
             }

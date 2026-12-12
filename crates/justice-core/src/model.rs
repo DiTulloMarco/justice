@@ -905,6 +905,9 @@ pub struct Project {
     /// Controllers of MIDI keyboards and control surfaces bound to parameters (MIDI Learn).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub midi_map: Vec<MidiMapping>,
+    /// The scale the piano roll highlights; none by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<crate::scale::Scale>,
 }
 
 /// A MIDI controller bound to a parameter: moving it sets the parameter across its range.
@@ -936,6 +939,7 @@ impl Project {
             next_id: 1,
             tracks: Vec::new(),
             midi_map: Vec::new(),
+            scale: None,
         }
     }
 

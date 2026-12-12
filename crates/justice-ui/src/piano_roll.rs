@@ -278,6 +278,8 @@ struct Scene {
     pressed: u128,
     ticks_per_beat: u64,
     ticks_per_bar: u64,
+    /// The project's scale: its rows are lit instead of the white keys'.
+    scale: Option<justice_core::scale::Scale>,
     theme: Theme,
 }
 
@@ -315,6 +317,7 @@ impl Props for PianoProps {
             pressed: self.pressed,
             ticks_per_beat: self.project.ticks_per_beat(),
             ticks_per_bar: self.project.ticks_per_bar(),
+            scale: self.project.scale,
             theme: t.clone(),
         };
         let cell = self.bounds.0.clone();
@@ -447,13 +450,22 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
         window.paint_quad(fill(bounds, t.canvas));
 
-        // Rows: black-key rows a shade darker, a line under each B (octave boundary).
+        // Rows: black-key rows a shade darker, a line under each B (octave boundary). With a
+        // scale, its notes' rows are the light ones and its root's rows carry the accent.
         window.with_content_mask(Some(ContentMask { bounds: grid_area }), |window| {
             let light = widgets::mix_over(t.canvas, t.text, 0.035);
+            let in_scale = widgets::mix_over(t.canvas, t.text, 0.06);
+            let root = widgets::mix_over(t.canvas, t.accent, 0.13);
             for pitch in first_pitch..=last_pitch {
                 let y = g.y_of(pitch);
-                if !is_black_key(pitch) {
-                    window.paint_quad(fill(rect(o, KEYS_WIDTH, y, g.width, g.row), light));
+                let row = match scene.scale {
+                    Some(scale) if scale.is_root(pitch) => Some(root),
+                    Some(scale) if scale.contains(pitch) => Some(in_scale),
+                    Some(_) => None,
+                    None => (!is_black_key(pitch)).then_some(light),
+                };
+                if let Some(row) = row {
+                    window.paint_quad(fill(rect(o, KEYS_WIDTH, y, g.width, g.row), row));
                 }
                 if pitch % 12 == 0 {
                     window.paint_quad(fill(
@@ -483,17 +495,19 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
             let mut tick = (first_tick as u64 / fine) * fine;
             while (tick as f64) <= last_tick {
                 let x = g.x_of(tick as f64).floor();
-                let color = if tick.is_multiple_of(scene.ticks_per_bar) {
-                    widgets::mix_over(t.canvas, t.text, 0.22)
+                // Translucent, so a line reads the same over light and dark rows.
+                let alpha = if tick.is_multiple_of(scene.ticks_per_bar) {
+                    0.22
                 } else if tick.is_multiple_of(scene.ticks_per_beat) {
-                    widgets::mix_over(t.canvas, t.text, 0.12)
+                    0.12
                 } else if tick.is_multiple_of(step) {
-                    widgets::mix_over(t.canvas, t.text, 0.07)
+                    0.07
                 } else {
-                    widgets::mix_over(t.canvas, t.text, 0.035)
+                    0.035
                 };
+                let color = Rgba { a: alpha, ..t.text };
                 window.paint_quad(fill(rect(o, x, RULER_HEIGHT, 1.0, g.grid_height()), color));
-                tick += step;
+                tick += fine;
             }
 
             // Rows of pressed keys, faintly lit across the grid.
@@ -612,6 +626,26 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                     window.paint_quad(fill(
                         rect(o, 0.0, y - 0.5, KEYS_WIDTH, 1.0),
                         widgets::mix_over(ivory, t.canvas, 0.35),
+                    ));
+                }
+                if let Some(scale) = scene.scale
+                    && scale.contains(pitch)
+                {
+                    // The scale's keys get a mark at the keyboard's edge; the root's is longer.
+                    let (width, color) = if scale.is_root(pitch) {
+                        (7.0, t.accent)
+                    } else {
+                        (3.0, t.accent)
+                    };
+                    window.paint_quad(fill(
+                        rect(
+                            o,
+                            KEYS_WIDTH - width - 1.0,
+                            y + 2.0,
+                            width,
+                            (g.row - 4.0).max(1.0),
+                        ),
+                        color,
                     ));
                 }
                 if scene.pressed & (1 << pitch) != 0 {
@@ -811,9 +845,11 @@ impl Workspace {
             return;
         };
         let target = Target { track, clip };
+        // Every opening fits the clip to the view, even the clip already shown: it may have
+        // grown or the view may have been zoomed away since.
+        self.piano.center_pending = true;
         if self.piano.target != Some(target) {
             self.piano.selection = Arc::default();
-            self.piano.center_pending = true;
             // Fit the clip's length to the view once its width is known; until then, a
             // comfortable default.
             self.piano.view = Timeline::new(DEFAULT_PX_PER_QUARTER, TICKS_PER_QUARTER);

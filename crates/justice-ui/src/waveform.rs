@@ -121,26 +121,17 @@ pub(crate) fn paint(
         return;
     }
     let middle = f32::from(bounds.origin.y) + height / 2.0;
-    let scale = height / 2.0 / peaks.peak.max(1.0e-3) * 0.92;
+    let half = height / 2.0 * 0.94;
+    let peak = peaks.peak.max(1.0e-3);
+    // Levels are drawn on a gentle curve, so quiet passages still have a shape while the
+    // loudest moment fills the clip.
+    let shape = |level: f32| (level / peak).clamp(0.0, 1.0).powf(0.7) * half;
     let visible = window.content_mask().bounds;
     let left = f32::from(bounds.left().max(visible.left()) - bounds.left()).floor() as usize;
     let right = f32::from(bounds.right().min(visible.right()) - bounds.left()).ceil() as usize;
-    let faint = Rgba {
-        a: color.a * 0.45,
-        ..color
-    };
-    let zero = Rgba {
-        a: color.a * 0.3,
-        ..color
-    };
-    let width = right.saturating_sub(left) as f32;
-    window.paint_quad(fill(
-        Bounds::new(
-            point(bounds.origin.x + px(left as f32), px(middle.floor())),
-            size(px(width), px(1.0)),
-        ),
-        zero,
-    ));
+
+    // One sample per pixel column: the highest and lowest peak, and the loudness.
+    let mut columns: Vec<(f32, f32, f32, f32)> = Vec::with_capacity(right.saturating_sub(left));
     for x in left..right {
         let from = first_frame + x as f64 * frames_per_px;
         let to = from + frames_per_px;
@@ -157,20 +148,37 @@ pub(crate) fn paint(
             .iter()
             .fold((0.0_f32, 0.0_f32), |(l, h), (a, b)| (l.min(*a), h.max(*b)));
         let body = (levels.iter().map(|r| r * r).sum::<f32>() / levels.len() as f32).sqrt();
+        let x = f32::from(bounds.origin.x) + x as f32 + 0.5;
+        // The body never reaches past the peaks.
+        columns.push((x, shape(hi), shape(-lo), shape(body.min(hi.max(-lo)))));
+    }
+    if columns.is_empty() {
+        return;
+    }
+
+    // One column per pixel: the peaks faint, the body solid inside them. Quads are instanced
+    // and anti-aliased at their fractional ends (docs/gpui.md rule 5: no paths).
+    let faint = Rgba {
+        a: color.a * 0.42,
+        ..color
+    };
+    for &(x, up, down, body) in &columns {
         let column = |top: f32, bottom: f32, color: Rgba, window: &mut Window| {
             window.paint_quad(fill(
                 Bounds::new(
-                    point(bounds.origin.x + px(x as f32), px(top)),
-                    size(px(1.0), px((bottom - top).max(1.0))),
+                    point(px(x - 0.5), px(top)),
+                    size(px(1.0), px((bottom - top).max(0.8))),
                 ),
                 color,
             ));
         };
-        let (top, bottom) = (middle - hi * scale, middle - lo * scale);
-        column(top, bottom, faint, window);
-        // The body never reaches past the peaks.
-        let reach = (body * scale).min(hi.max(-lo) * scale);
-        column(middle - reach, middle + reach, color, window);
+        column(middle - up.max(0.4), middle + down.max(0.4), faint, window);
+        column(
+            middle - body.max(0.4),
+            middle + body.max(0.4),
+            color,
+            window,
+        );
     }
 }
 

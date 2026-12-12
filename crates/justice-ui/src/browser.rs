@@ -46,13 +46,13 @@ impl BrowserFilter {
         }
     }
 
-    /// The colour of the chip when chosen.
-    fn hue(self) -> Hue {
+    /// The colour of the chip when chosen; All has none.
+    fn hue(self) -> Option<Hue> {
         match self {
-            Self::All => Hue::BuiltIn,
-            Self::Instruments => Hue::Instrument,
-            Self::Effects => Hue::Effect,
-            Self::Samples => Hue::Sample,
+            Self::All => None,
+            Self::Instruments => Some(Hue::Instrument),
+            Self::Effects => Some(Hue::Effect),
+            Self::Samples => Some(Hue::Sample),
         }
     }
 
@@ -287,8 +287,6 @@ enum Action {
 struct Row {
     name: SharedString,
     detail: SharedString,
-    /// The colour of its format's tag.
-    hue: Hue,
     group: String,
     action: Action,
 }
@@ -338,7 +336,6 @@ impl BrowserProps {
             .map(|plugin| Row {
                 name: plugin.name.into(),
                 detail: "built-in".into(),
-                hue: Hue::BuiltIn,
                 group: match by {
                     GroupBy::Type => plugin.group.to_owned(),
                     GroupBy::Maker => BUILT_IN_MAKER.to_owned(),
@@ -358,11 +355,6 @@ impl BrowserProps {
             .map(|info| Row {
                 name: info.name.clone().into(),
                 detail: info.format.label().into(),
-                hue: match info.format.label() {
-                    "CLAP" => Hue::Clap,
-                    "VST3" => Hue::Vst3,
-                    _ => Hue::Vst2,
-                },
                 group: match by {
                     GroupBy::Type => hosted_type(info).to_owned(),
                     GroupBy::Maker if info.vendor.trim().is_empty() => "Unknown maker".to_owned(),
@@ -445,7 +437,7 @@ impl BrowserProps {
         let id = SharedString::from(format!("plugin:{}:{}:{}", row.group, row.name, row.detail));
         let base = item(t, row.name)
             .pl(px(8.0))
-            .child(format_tag(t, row.detail, row.hue))
+            .child(format_tag(t, row.detail))
             .id(id.clone());
         match row.action {
             Action::Builtin(kind) => {
@@ -932,19 +924,12 @@ fn group_header(
                 .truncate()
                 .child(name.to_owned()),
         )
-        .child(pill(
-            t,
-            count.to_string(),
-            if open { Some(hue) } else { None },
-        ))
+        .child(pill(t, count.to_string()))
 }
 
-/// A small rounded count or tag: tinted with `hue`, or quiet without one.
-fn pill(t: &Theme, text: impl Into<SharedString>, hue: Option<Hue>) -> Div {
-    let (bg, ink) = match hue {
-        Some(hue) => (mix_over(t.panel, t.hue(hue), 0.22), t.hue_ink(hue)),
-        None => (t.elevated, t.text_muted),
-    };
+/// A small rounded count or tag, quiet: numbers and formats carry no colour.
+fn pill(t: &Theme, text: impl Into<SharedString>) -> Div {
+    let (bg, ink) = (t.elevated, t.text_muted);
     div()
         .flex()
         .flex_none()
@@ -959,12 +944,9 @@ fn pill(t: &Theme, text: impl Into<SharedString>, hue: Option<Hue>) -> Div {
         .child(text.into())
 }
 
-/// A plug-in's format, as a tag in that format's colour.
-fn format_tag(t: &Theme, text: SharedString, hue: Hue) -> Div {
-    pill(t, text, Some(hue))
-        .ml(px(6.0))
-        .rounded(px(4.0))
-        .px(px(5.0))
+/// A plug-in's format (or "built-in"), as a quiet tag.
+fn format_tag(t: &Theme, text: SharedString) -> Div {
+    pill(t, text).ml(px(6.0)).rounded(px(4.0)).px(px(5.0))
 }
 
 /// A folder in the samples tree; a linked folder at the top also offers to unlink it.
@@ -1122,8 +1104,12 @@ fn search_field(
         .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.edit_search(cx)))
 }
 
-/// A filter chip, lit in its kind's colour when chosen.
-fn chip(t: &Theme, label: &'static str, active: bool, hue: Hue) -> Div {
+/// A filter chip, lit in its kind's colour when chosen (All in plain grey).
+fn chip(t: &Theme, label: &'static str, active: bool, hue: Option<Hue>) -> Div {
+    let (active_bg, active_ink) = match hue {
+        Some(hue) => (mix_over(t.panel, t.hue(hue), 0.3), t.hue_ink(hue)),
+        None => (t.control, t.text),
+    };
     let hover = t.control;
     div()
         .px(px(8.0))
@@ -1134,8 +1120,8 @@ fn chip(t: &Theme, label: &'static str, active: bool, hue: Hue) -> Div {
         .text_size(px(11.0))
         .cursor_pointer()
         .when(active, |chip| {
-            chip.bg(mix_over(t.panel, t.hue(hue), 0.3))
-                .text_color(t.hue_ink(hue))
+            chip.bg(active_bg)
+                .text_color(active_ink)
                 .font_weight(FontWeight::MEDIUM)
         })
         .when(!active, |chip| {

@@ -150,7 +150,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 
 - [ ] AUR package
 - [ ] AppImage
-- [~] Desktop entry and icon (`make install` adds a desktop entry; no icon yet)
+- [~] Desktop entry and icon (`make install` adds a desktop entry and makes Justice the default app for `.jstc` projects; no icon yet)
 - [ ] Signed releases and checksums
 - [ ] Crash reporting (opt-in, local-first)
 - [ ] Documentation and tutorial project

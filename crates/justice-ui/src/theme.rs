@@ -92,10 +92,6 @@ pub enum Hue {
     Effect,
     Sample,
     Folder,
-    BuiltIn,
-    Clap,
-    Vst3,
-    Vst2,
 }
 
 impl Default for Theme {
@@ -207,7 +203,7 @@ impl Theme {
     }
 
     /// The colour that says what kind of thing something is: an instrument, an effect, a
-    /// sample, a folder or a plug-in format. Taken from the track colours, so it follows the
+    /// sample or a folder. Taken from the track colours, so it follows the
     /// desktop theme.
     #[must_use]
     pub fn hue(&self, hue: Hue) -> Rgba {
@@ -216,10 +212,6 @@ impl Theme {
             Hue::Effect => self.clips[3],
             Hue::Sample => self.clips[1],
             Hue::Folder => self.clips[2],
-            Hue::BuiltIn => self.accent,
-            Hue::Clap => self.clips[4],
-            Hue::Vst3 => self.clips[0],
-            Hue::Vst2 => self.clips[5],
         }
     }
 

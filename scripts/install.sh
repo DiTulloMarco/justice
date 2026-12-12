@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Installs Justice for the current user: the binary, a desktop entry, the sample
+# Installs Justice for the current user: the binary, a desktop entry that opens .jstc
+# projects by default, the sample
 # library folder (with the drum machine's sounds as a starter kit) and, on
 # Hyprland with a Lua config, the focus integration (packaging/hyprland).
 # Usage: scripts/install.sh [--no-build]   (PREFIX defaults to ~/.local)
@@ -27,9 +28,33 @@ Comment=Digital audio workstation
 Exec=$prefix/bin/justice ui %f
 Terminal=false
 Categories=AudioVideo;Audio;Music;
+MimeType=application/x-justice-project;
 StartupWMClass=justice
 DESKTOP
 echo "Installed $data/applications/justice.desktop"
+
+# Project documents (.jstc) get their own file type, opened with Justice by default.
+install -d "$data/mime/packages"
+cat > "$data/mime/packages/justice.xml" <<'MIME'
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-justice-project">
+    <comment>Justice project</comment>
+    <sub-class-of type="application/json"/>
+    <glob pattern="*.jstc" weight="80"/>
+  </mime-type>
+</mime-info>
+MIME
+if command -v update-mime-database >/dev/null; then
+  update-mime-database "$data/mime" >/dev/null
+fi
+if command -v update-desktop-database >/dev/null; then
+  update-desktop-database "$data/applications" >/dev/null 2>&1 || true
+fi
+if command -v xdg-mime >/dev/null; then
+  xdg-mime default justice.desktop application/x-justice-project
+fi
+echo "Set Justice as the default app for .jstc projects"
 
 # The sample library: every sample the browser lists lives here. The starter kit
 # is written once; files added by the user are never touched.

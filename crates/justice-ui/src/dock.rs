@@ -782,19 +782,22 @@ fn device_card(
         )
         .children(preset)
         .child(div().flex_1().min_w(px(8.0)))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .h(px(14.0))
-                .px(px(5.0))
-                .rounded(px(3.0))
-                .bg(widgets::mix_over(t.control, t.hue(hue), 0.3))
-                .text_size(px(8.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(t.hue_ink(hue))
-                .child(kind),
-        );
+        // Effects say so; an instrument is plainly the first card.
+        .when(key.1.is_some(), |bar| {
+            bar.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .h(px(14.0))
+                    .px(px(5.0))
+                    .rounded(px(3.0))
+                    .bg(widgets::mix_over(t.control, t.hue(hue), 0.3))
+                    .text_size(px(8.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.hue_ink(hue))
+                    .child(kind),
+            )
+        });
     if let Some(effect) = key.1 {
         let track = key.0;
         bar = bar

@@ -117,7 +117,7 @@ impl Workspace {
         ((tick / step).round() * step).max(0.0)
     }
 
-    fn grid_step(&self) -> u64 {
+    pub(crate) fn grid_step(&self) -> u64 {
         crate::grid::snap_step(
             self.arrangement_grid,
             &self.timeline,
@@ -256,6 +256,89 @@ impl Workspace {
         }
     }
 
+    /// Draws a new clip from the press to the pointer, on the grid: made once the pointer has
+    /// moved a few pixels, then resized as it moves, all one undo step. It stops short of the
+    /// next clip on the lane.
+    pub(crate) fn drag_draw_clip(&mut self, event: &MouseMoveEvent, cx: &mut Context<'_, Self>) {
+        let Some(Drag::DrawClip {
+            lane,
+            start,
+            press_x,
+            clip,
+        }) = self.drag
+        else {
+            return;
+        };
+        let Some(bounds) = self.timeline_bounds.0.get() else {
+            return;
+        };
+        let x = f32::from(event.position.x - bounds.origin.x);
+        if clip.is_none() && (x - press_x).abs() < 4.0 {
+            return;
+        }
+        let Some(track) = self.project.tracks.get(lane).cloned() else {
+            return;
+        };
+        let free = event.modifiers.alt;
+        let step = if free { 1 } else { self.grid_step().max(1) };
+        let tick = self.timeline.x_to_tick(x).max(0.0) as u64;
+        // Up to the grid line past the pointer, at least one step.
+        let end = (tick.div_ceil(step) * step).max(start + step);
+        let limit = track
+            .clips
+            .iter()
+            .filter(|other| Some(other.id()) != clip)
+            .map(Clip::start_tick)
+            .filter(|&other| other > start)
+            .min();
+        let end = limit.map_or(end, |limit| end.min(limit));
+        if end <= start {
+            return;
+        }
+        let mut after = self.project.tracks.clone();
+        let id = match clip {
+            Some(id) => {
+                let Some(track) = after.get_mut(lane) else {
+                    return;
+                };
+                for existing in &mut Arc::make_mut(track).clips {
+                    if existing.id() == id
+                        && let Clip::Midi(midi) = existing
+                    {
+                        midi.length_ticks = end - start;
+                    }
+                }
+                id
+            }
+            None => {
+                let id = ClipId::new(self.alloc_id());
+                let new = Clip::Midi(MidiClip {
+                    id,
+                    name: track.name.clone(),
+                    start_tick: start,
+                    length_ticks: end - start,
+                    notes: Arc::default(),
+                });
+                after = arrange::add_clip(&self.project.tracks, lane, new);
+                id
+            }
+        };
+        let coalesce = if clip.is_some() {
+            Coalesce::WithPrevious
+        } else {
+            Coalesce::No
+        };
+        if self.set_tracks(after, "Create Clip", coalesce, cx) {
+            self.clips.selection = Arc::new(BTreeSet::from([id]));
+            self.drag = Some(Drag::DrawClip {
+                lane,
+                start,
+                press_x,
+                clip: Some(id),
+            });
+        }
+    }
+
     /// Ends a clip drag on mouse up.
     pub(crate) fn finish_clip_drag(&mut self, drag: &Drag) {
         let deselect = self.clips.deselect_on_release.take();
@@ -370,7 +453,7 @@ impl Workspace {
         }
     }
 
-    /// Adds an instrument track after the selected one (Ctrl+T), selected and ready to play.
+    /// Adds an instrument track at the end (Ctrl+T), selected and ready to play.
     pub(crate) fn add_track(&mut self, cx: &mut Context<'_, Self>) {
         self.add_track_with("Synth", Instrument::default(), cx);
     }
@@ -386,8 +469,8 @@ impl Workspace {
             .unwrap_or_else(|| base.to_owned())
     }
 
-    /// Adds a track after the selected one with one empty clip of `length` at the start,
-    /// as one undo step, and selects it.
+    /// Adds a track at the end with one empty clip of `length` at the start, as one undo
+    /// step, and selects it.
     pub(crate) fn insert_track_with_clip(
         &mut self,
         name: String,
@@ -395,9 +478,7 @@ impl Workspace {
         length: u64,
         cx: &mut Context<'_, Self>,
     ) -> Option<(TrackId, ClipId)> {
-        let index = self
-            .selected_track
-            .map_or(self.project.tracks.len(), |index| index + 1);
+        let index = self.project.tracks.len();
         let id = TrackId::new(self.alloc_id());
         let clip = ClipId::new(self.alloc_id());
         let mut track = Track::instrument(id, name, instrument);
@@ -412,16 +493,14 @@ impl Workspace {
         Some((id, clip))
     }
 
-    /// Adds a track after the selected one, named after `base` ("Synth 2" if "Synth" exists).
+    /// Adds a track at the end, named after `base` ("Synth 2" if "Synth" exists).
     pub(crate) fn add_track_with(
         &mut self,
         base: &str,
         instrument: Instrument,
         cx: &mut Context<'_, Self>,
     ) {
-        let index = self
-            .selected_track
-            .map_or(self.project.tracks.len(), |index| index + 1);
+        let index = self.project.tracks.len();
         let name = self.free_track_name(base);
         let id = TrackId::new(self.alloc_id());
         let track = Track::instrument(id, name, instrument);
@@ -485,9 +564,65 @@ impl Workspace {
 
     /// Deletes the selected track.
     pub(crate) fn delete_selected_track(&mut self, cx: &mut Context<'_, Self>) {
-        if let Some(index) = self.selected_track {
+        let Some(index) = self.selected_track else {
+            return;
+        };
+        if self.also_selected.is_empty() {
             self.delete_track(index, cx);
+            return;
         }
+        // Several tracks: all go in one undo step.
+        let mut doomed: Vec<TrackId> = self.also_selected.iter().copied().collect();
+        if let Some(track) = self.project.tracks.get(index) {
+            doomed.push(track.id);
+        }
+        let mut after = self.project.tracks.clone();
+        for id in &doomed {
+            after = arrange::remove_track(&after, *id);
+        }
+        let left = after.len();
+        if self.set_tracks(after, "Delete Tracks", Coalesce::No, cx) {
+            self.also_selected = Arc::default();
+            if left > 0 {
+                self.select_track(index.min(left - 1), cx);
+            } else {
+                self.selected_track = None;
+            }
+        }
+    }
+
+    /// Shift+click on a header: adds the track to the selection (it becomes the one Devices
+    /// shows), or takes it out when it was in.
+    pub(crate) fn toggle_track_selection(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        let Some(id) = self.project.tracks.get(index).map(|track| track.id) else {
+            return;
+        };
+        let mut also = (*self.also_selected).clone();
+        match self.selected_track {
+            None => {
+                self.select_track(index, cx);
+                return;
+            }
+            Some(current) if current == index => {
+                // Deselecting the main one: another selected track takes its place.
+                let Some(next) = also.pop_first() else {
+                    return;
+                };
+                if let Some(next) = self.project.tracks.iter().position(|t| t.id == next) {
+                    self.selected_track = Some(next);
+                }
+            }
+            Some(_) if also.remove(&id) => {}
+            Some(current) => {
+                if let Some(track) = self.project.tracks.get(current) {
+                    also.insert(track.id);
+                }
+                self.selected_track = Some(index);
+            }
+        }
+        self.also_selected = Arc::new(also);
+        self.hosted.invalidate();
+        cx.notify();
     }
 
     /// Deletes a track (one undo step); the track now in its place is selected.

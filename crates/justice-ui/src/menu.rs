@@ -30,6 +30,10 @@ pub(crate) enum MenuKind {
     Track(usize),
     /// The settings button at the top bar's left: audio settings, shortcuts, commands.
     App,
+    /// The scale's root note, in the top bar.
+    ScaleRoot,
+    /// The scale's mode, or none, in the top bar.
+    ScaleMode,
 }
 
 /// An open menu, anchored in window coordinates at its top-left corner.
@@ -53,6 +57,8 @@ pub(crate) enum MenuAction {
     DeleteTrack(usize),
     /// A command, as the palette would run it.
     Run(crate::palette::Command),
+    /// The project's scale, or none.
+    SetScale(Option<justice_core::scale::Scale>),
 }
 
 /// A command of the piano roll's Notes menu.
@@ -267,6 +273,45 @@ impl Workspace {
                     action: MenuAction::DeleteTrack(index),
                 },
             ],
+            MenuKind::ScaleRoot | MenuKind::ScaleMode => {
+                use justice_core::scale::{Mode, ROOT_NAMES, Scale};
+                let current = self.project.scale;
+                let item = |label: String, checked: bool, separated: bool, scale| MenuItem {
+                    label: SharedString::from(label),
+                    hint: None,
+                    checked,
+                    separated,
+                    enabled: true,
+                    command: false,
+                    action: MenuAction::SetScale(scale),
+                };
+                if kind == MenuKind::ScaleRoot {
+                    let mode = current.map_or(Mode::Major, |scale| scale.mode);
+                    (0..12_u8)
+                        .map(|root| {
+                            item(
+                                ROOT_NAMES[usize::from(root)].to_owned(),
+                                current.is_some_and(|scale| scale.root == root),
+                                false,
+                                Some(Scale { root, mode }),
+                            )
+                        })
+                        .collect()
+                } else {
+                    let root = current.map_or(0, |scale| scale.root);
+                    let mut items =
+                        vec![item("No scale".to_owned(), current.is_none(), false, None)];
+                    items.extend(Mode::ALL.iter().enumerate().map(|(index, &mode)| {
+                        item(
+                            mode.name().to_owned(),
+                            current.is_some_and(|scale| scale.mode == mode),
+                            index == 0,
+                            Some(Scale { root, mode }),
+                        )
+                    }));
+                    items
+                }
+            }
             MenuKind::App => {
                 use crate::palette::Command;
                 let item = |label: &str, hint: &str, separated, command| MenuItem {
@@ -356,6 +401,17 @@ impl Workspace {
         match action {
             // After the click that chose it is done: a sheet the command opens takes the
             // focus, and the click must not land on it.
+            MenuAction::SetScale(scale) => {
+                let before = self.project.scale;
+                self.commit(
+                    justice_core::Edit::SetScale {
+                        before,
+                        after: scale,
+                    },
+                    justice_core::Coalesce::No,
+                    cx,
+                );
+            }
             MenuAction::Run(command) => {
                 let this = cx.entity();
                 window.defer(cx, move |window, cx| {
@@ -368,6 +424,10 @@ impl Workspace {
             MenuAction::LoadPreset(index) => self.load_preset(index, false, cx),
             MenuAction::LearnMidi(param) => self.learn_midi(param, cx),
             MenuAction::RenameTrack(index) => self.rename_track(index, cx),
+            // On one of several selected tracks, the menu deletes them all.
+            MenuAction::DeleteTrack(_) if !self.also_selected.is_empty() => {
+                self.delete_selected_track(cx);
+            }
             MenuAction::DeleteTrack(index) => self.delete_track(index, cx),
             MenuAction::AddEffect(effect) => {
                 if let Some(index) = self.selected_track {
