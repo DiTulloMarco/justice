@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Keys pressed in a plug-in's window no longer played notes in Justice: XWayland sends each new press as a release and a press at the same moment, which Justice took for an auto-repeat. A press now repeats only a key already held.
+- The piano roll's keys (arrows, Ctrl+A, quantize, velocity) acted on its notes after a press in the arrangement. Keys that edit now act only in the pane of the last press.
+- Dragging from just past a clip's or note's end drew a new one instead of lengthening it: ends now grab from a little inside to 8 px past them.
+- Dragging a sample from the browser kept its preview playing.
 - Plug-ins whose editor draws on a surface inside their window (Vital) got no keys at all: Justice's own listener on that surface stopped them before they reached the plug-in.
 - Typing in a plug-in's window (a preset search) also played notes or deleted the selected track or clip in Justice.
 - Ctrl+D and Delete on clips picked in the arrangement acted on notes still selected in the piano roll.
@@ -143,6 +147,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Over clip, note and selection ends, Justice draws its own resize cursor (a slim bar with an arrow either side) in place of the system's column-resize cursor.
 - A press in Justice's window hides open plug-in windows; **Show editor** on the device brings one back as it was.
 - Browser entries all have one height at a size; search results keep their folder on the same line.
 - Octave up/down in the piano roll is Ctrl+Up/Down (Shift+arrows now move by a semitone or a grid step).

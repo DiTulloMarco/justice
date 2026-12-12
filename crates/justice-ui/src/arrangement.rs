@@ -16,10 +16,10 @@ use crate::{
     widgets::{self, Align, paint_text},
 };
 use gpui::{
-    AnyElement, App, Bounds, Canvas, ClickEvent, ContentMask, Context, CursorStyle, Div,
-    ExternalPaths, Font, FontWeight, Hitbox, HitboxBehavior, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Rgba, ScrollWheelEvent, SharedString, Window, canvas,
-    div, fill, point, prelude::*, px, quad, size,
+    AnyElement, App, Bounds, Canvas, ClickEvent, ContentMask, Context, Div, ExternalPaths, Font,
+    FontWeight, Hitbox, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Rgba, ScrollWheelEvent, SharedString, Window, canvas, div, fill, point, prelude::*, px,
+    quad, size,
 };
 use justice_core::{Clip, ClipId, Project, TICKS_PER_QUARTER, Track, TrackKind};
 use std::{cell::Cell, collections::BTreeSet, ops::Range, rc::Rc, sync::Arc};
@@ -49,6 +49,7 @@ pub(crate) struct ArrangementProps {
     pub bounds: BoundsCell,
     /// Audio clips' waveforms.
     pub waveforms: crate::waveform::Waveforms,
+    pub edge_cursor: crate::edge_cursor::EdgeCursor,
 }
 
 /// Bounds shared between a canvas and whoever needs them after paint. Always equal as props:
@@ -260,6 +261,7 @@ impl ArrangementProps {
         let bounds_cell = self.bounds.0.clone();
         let scene = Rc::new(scene);
         let hit_scene = Rc::clone(&scene);
+        let edge_cursor = self.edge_cursor.clone();
 
         div()
             .id("timeline")
@@ -315,9 +317,7 @@ impl ArrangementProps {
                         clip_edge_hitboxes(&hit_scene, bounds, window)
                     },
                     move |bounds, edges, window, cx| {
-                        for edge in &edges {
-                            window.set_cursor_style(CursorStyle::ResizeColumn, edge);
-                        }
+                        edge_cursor.claim("clips", &edges, window);
                         paint_timeline(&scene, bounds, window, cx);
                     },
                 )
@@ -353,7 +353,6 @@ fn clip_edge_hitboxes(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window
         f32::from(bounds.size.height - ruler),
         scene.project.tracks.len(),
     );
-    let grab = crate::clips::EDGE_GRAB;
     window.with_content_mask(Some(ContentMask { bounds: lanes }), |window| {
         let mut edges = Vec::new();
         for (track, index) in scene.project.tracks[rows.clone()].iter().zip(rows) {
@@ -362,13 +361,22 @@ fn clip_edge_hitboxes(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window
             for clip in &track.clips {
                 let x0 = scene.timeline.tick_to_x(clip.start_tick() as f64);
                 let x1 = scene.timeline.tick_to_x(clip.end_tick() as f64);
-                if x1 < 0.0 || x1 > f32::from(bounds.size.width) || x1 - x0 <= 3.0 * grab {
+                if x1 < 0.0 || x1 > f32::from(bounds.size.width) {
                     continue;
                 }
+                let next = track
+                    .clips
+                    .iter()
+                    .filter(|other| {
+                        other.start_tick() >= clip.end_tick() && other.id() != clip.id()
+                    })
+                    .map(|other| scene.timeline.tick_to_x(other.start_tick() as f64))
+                    .reduce(f32::min);
+                let (from, to) = crate::clips::edge_zone(x0, x1, next);
                 edges.push(window.insert_hitbox(
                     Bounds::new(
-                        point(bounds.origin.x + px(x1 - grab), top + px(4.0)),
-                        size(px(2.0 * grab), row - px(9.0)),
+                        point(bounds.origin.x + px(from), top + px(4.0)),
+                        size(px(to - from), row - px(9.0)),
                     ),
                     HitboxBehavior::Normal,
                 ));
@@ -408,6 +416,7 @@ pub(crate) fn overlay(
     // track scroll they are measured against.
     clip_box: Option<ClipBox>,
     bounds: &BoundsCell,
+    edge_cursor: crate::edge_cursor::EdgeCursor,
 ) -> Canvas<Vec<Hitbox>> {
     let box_ink = t.text;
     let cell = bounds.0.clone();
@@ -441,13 +450,9 @@ pub(crate) fn overlay(
             })
         },
         move |_, edges, window, cx| {
-            for edge in &edges {
-                window.set_cursor_style(CursorStyle::ResizeColumn, edge);
-            }
-            if resizing {
-                // Keep the cursor while the pointer runs ahead of the edge.
-                window.set_window_cursor_style(CursorStyle::ResizeColumn);
-            }
+            // Justice's resize cursor shows over them, and while one is dragged.
+            edge_cursor.claim("selection", &edges, window);
+            let _ = resizing;
             let Some(bounds) = cell.get() else { return };
             let width = f32::from(bounds.size.width);
             if let Some((start, end)) = selection {

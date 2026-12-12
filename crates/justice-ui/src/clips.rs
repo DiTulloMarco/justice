@@ -31,8 +31,47 @@ pub(crate) fn is_automatic_name(name: &str) -> bool {
     })
 }
 
-/// Pixels either side of a clip's right end that grab it for resizing.
-pub(crate) const EDGE_GRAB: f32 = 5.0;
+/// Pixels inside an item's right end that grab it for resizing (less on short items, so
+/// they can still be moved).
+const EDGE_INSIDE: f32 = 6.0;
+/// Pixels past an item's right end that still grab it: missing the end by a little must
+/// not draw a new item.
+const EDGE_OUTSIDE: f32 = 8.0;
+
+/// The x range that grabs the right end of an item drawn from `x0` to `x1` for resizing;
+/// `next` is where the next item in its row starts, which the range stops at.
+pub(crate) fn edge_zone(x0: f32, x1: f32, next: Option<f32>) -> (f32, f32) {
+    let inside = EDGE_INSIDE.min((x1 - x0) / 3.0);
+    let outside = next.map_or(EDGE_OUTSIDE, |next| (next - x1).clamp(0.0, EDGE_OUTSIDE));
+    (x1 - inside, x1 + outside)
+}
+
+/// The clip on `lane` whose right end `x` grabs, if any, as the timeline draws it.
+pub(crate) fn clip_edge_at(
+    tracks: &[Arc<justice_core::Track>],
+    lane: usize,
+    x: f32,
+    timeline: &crate::timeline::Timeline,
+) -> Option<ClipId> {
+    let clips = &tracks.get(lane)?.clips;
+    clips
+        .iter()
+        .filter_map(|clip| {
+            let x0 = timeline.tick_to_x(clip.start_tick() as f64);
+            let x1 = timeline.tick_to_x(clip.end_tick() as f64);
+            let next = clips
+                .iter()
+                .filter(|other| other.start_tick() >= clip.end_tick() && other.id() != clip.id())
+                .map(|other| timeline.tick_to_x(other.start_tick() as f64))
+                .reduce(f32::min);
+            let (from, to) = edge_zone(x0, x1, next);
+            (from..=to)
+                .contains(&x)
+                .then(|| (clip.id(), (x - x1).abs()))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(id, _)| id)
+}
 
 /// What a clip drag is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -382,7 +421,16 @@ impl Workspace {
         cx: &mut Context<'_, Self>,
     ) -> bool {
         let tick = self.timeline.x_to_tick(x).max(0.0);
-        let Some(clip) = arrange::clip_at(&self.project.tracks, lane, tick as u64) else {
+        // A clip's right end, just inside or just past it, resizes it.
+        let edge = clip_edge_at(&self.project.tracks, lane, x, &self.timeline);
+        let clip = match edge {
+            Some(id) => self.project.tracks[lane]
+                .clips
+                .iter()
+                .find(|clip| clip.id() == id),
+            None => arrange::clip_at(&self.project.tracks, lane, tick as u64),
+        };
+        let Some(clip) = clip else {
             return false;
         };
         let (id, start, end) = (clip.id(), clip.start_tick(), clip.end_tick());
@@ -396,11 +444,7 @@ impl Workspace {
         }
         self.clips.selection = Arc::new(selection);
         self.clips.focused = true;
-        let (x0, x1) = (
-            self.timeline.tick_to_x(start as f64),
-            self.timeline.tick_to_x(end as f64),
-        );
-        let resize = (x1 - x).abs() <= EDGE_GRAB && x1 - x0 > 3.0 * EDGE_GRAB;
+        let resize = edge.is_some();
         self.clips.base = Some(self.project.tracks.clone());
         self.clips.copying = false;
         self.drag = Some(Drag::Clips {

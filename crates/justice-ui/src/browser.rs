@@ -907,8 +907,17 @@ impl BrowserProps {
                     .size_full(),
                 ),
             )
-            .on_drag(Dragged::Sample(sample.clone()), move |dragged, _, _, cx| {
-                crate::drag::ghost(dragged, &theme, cx)
+            .on_drag(Dragged::Sample(sample.clone()), {
+                // Dragging a sample away ends its preview.
+                let stop = ws.listener(|this, _: &(), _, cx| {
+                    if this.previewing.is_some() {
+                        this.stop_preview(cx);
+                    }
+                });
+                move |dragged, _, window, cx| {
+                    stop(&(), window, cx);
+                    crate::drag::ghost(dragged, &theme, cx)
+                }
             })
             .on_mouse_down(MouseButton::Left, {
                 let cursor = sample_id(&sample.path);

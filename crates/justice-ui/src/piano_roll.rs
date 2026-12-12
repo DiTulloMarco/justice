@@ -30,9 +30,9 @@ use crate::{
     widgets::{self, Align, paint_text},
 };
 use gpui::{
-    AnyElement, App, Bounds, Canvas, ContentMask, Context, CursorStyle, Font, Hitbox,
-    HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Rgba,
-    ScrollWheelEvent, Window, canvas, div, fill, point, prelude::*, px, quad, size,
+    AnyElement, App, Bounds, Canvas, ContentMask, Context, Font, Hitbox, HitboxBehavior,
+    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Rgba, ScrollWheelEvent, Window,
+    canvas, div, fill, point, prelude::*, px, quad, size,
 };
 use justice_core::{
     ClipId, Coalesce, Edit, MidiClip, Note, NoteId, TICKS_PER_QUARTER, TrackId,
@@ -51,7 +51,6 @@ pub(crate) const ROW_HEIGHT: f32 = 15.0;
 /// Row heights the vertical zoom (Alt+Scroll) moves between.
 const ROW_HEIGHT_RANGE: (f32, f32) = (7.0, 32.0);
 /// Half the width of the zone around a note's end that grabs it for resizing.
-const EDGE_GRAB: f32 = 5.0;
 /// How close to a velocity stem the pointer must be to grab it.
 const STEM_GRAB: f32 = 6.0;
 /// Room above the tallest velocity stem.
@@ -266,6 +265,7 @@ pub(crate) struct PianoProps {
     /// their keys light up.
     pub pressed: u128,
     pub bounds: BoundsCell,
+    pub edge_cursor: crate::edge_cursor::EdgeCursor,
 }
 
 /// Everything the paint closure needs, captured by value.
@@ -326,6 +326,7 @@ impl Props for PianoProps {
         let cell = self.bounds.0.clone();
         let scene = Rc::new(scene);
         let hit_scene = Rc::clone(&scene);
+        let edge_cursor = self.edge_cursor.clone();
         div()
             .id("piano-roll")
             .relative()
@@ -344,9 +345,7 @@ impl Props for PianoProps {
                         edge_hitboxes(&hit_scene, bounds, window)
                     },
                     move |bounds, edges, window, cx| {
-                        for edge in &edges {
-                            window.set_cursor_style(CursorStyle::ResizeColumn, edge);
-                        }
+                        edge_cursor.claim("notes", &edges, window);
                         paint(&scene, bounds, window, cx);
                     },
                 )
@@ -366,6 +365,24 @@ impl Scene {
             row: self.row_height,
         }
     }
+}
+
+/// The x range that grabs a note's right end for resizing: a little inside it and a little
+/// past it, up to the next note on its row.
+fn note_edge_zone(g: &Geometry, notes: &[Note], note: &Note) -> (f32, f32) {
+    let end_tick = note.start_tick + note.duration_ticks;
+    let next = notes
+        .iter()
+        .filter(|other| {
+            other.pitch == note.pitch && other.start_tick >= end_tick && other.id != note.id
+        })
+        .map(|other| g.x_of(other.start_tick as f64))
+        .reduce(f32::min);
+    crate::clips::edge_zone(
+        g.x_of(note.start_tick as f64),
+        g.x_of(end_tick as f64),
+        next,
+    )
 }
 
 /// A thin hitbox over the right end of each visible note: the pointer shows it can be resized.
@@ -391,14 +408,12 @@ fn edge_hitboxes(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window) -> 
                     && start <= g.width
                     && y + g.row >= RULER_HEIGHT
                     && y <= g.grid_bottom();
-                (visible && end - start > 2.0 * EDGE_GRAB).then(|| {
+                let (from, to) = note_edge_zone(&g, &scene.clip.notes, note);
+                visible.then(|| {
                     window.insert_hitbox(
                         Bounds::new(
-                            point(
-                                bounds.origin.x + px(end - EDGE_GRAB),
-                                bounds.origin.y + px(y),
-                            ),
-                            size(px(2.0 * EDGE_GRAB), px(g.row)),
+                            point(bounds.origin.x + px(from), bounds.origin.y + px(y)),
+                            size(px(to - from), px(g.row)),
                         ),
                         HitboxBehavior::Normal,
                     )
@@ -1084,7 +1099,21 @@ impl Workspace {
             Area::Grid => {
                 let tick = g.tick_at(x);
                 let pitch = g.pitch_at(y);
-                if let Some(note) = notes::note_at(&notes, tick as u64, pitch).cloned() {
+                // A note's right end, just inside or just past it, resizes it.
+                let edge_note = notes
+                    .iter()
+                    .filter(|note| note.pitch == pitch)
+                    .filter_map(|note| {
+                        let (from, to) = note_edge_zone(&g, &notes, note);
+                        let end = g.x_of((note.start_tick + note.duration_ticks) as f64);
+                        (from..=to).contains(&x).then(|| (note, (x - end).abs()))
+                    })
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|(note, _)| note.clone());
+                let hit = edge_note
+                    .clone()
+                    .or_else(|| notes::note_at(&notes, tick as u64, pitch).cloned());
+                if let Some(note) = hit {
                     let mut selection = (*self.piano.selection).clone();
                     if event.modifiers.shift && event.modifiers.control {
                         // Ctrl+Shift-click toggles the note, but a drag duplicates the
@@ -1097,8 +1126,7 @@ impl Workspace {
                     }
                     self.piano.selection = Arc::new(selection);
                     let end = note.start_tick + note.duration_ticks;
-                    let on_edge = (g.x_of(end as f64) - x).abs() <= EDGE_GRAB
-                        && g.x_of(end as f64) - g.x_of(note.start_tick as f64) > 2.0 * EDGE_GRAB;
+                    let on_edge = edge_note.is_some();
                     self.piano.base = Some(notes);
                     if !on_edge {
                         self.audition(Some(note.pitch));
@@ -1677,6 +1705,7 @@ impl Workspace {
 
     pub(crate) fn piano_props(&self, project: ProjectRef) -> PianoProps {
         PianoProps {
+            edge_cursor: self.edge_cursor.clone(),
             project,
             target: self.piano.target,
             view: self.piano.view,
