@@ -25,6 +25,73 @@ pub(crate) enum GroupBy {
     Maker,
 }
 
+/// A key the browser answers while it has the keyboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BrowserKey {
+    Up,
+    Down,
+    Left,
+    Right,
+    Enter,
+}
+
+/// How big the browser's entries are: chosen in the settings menu, never from the space.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RowSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl RowSize {
+    pub(crate) const ALL: [Self; 3] = [Self::Small, Self::Medium, Self::Large];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Small => "Small",
+            Self::Medium => "Medium",
+            Self::Large => "Large",
+        }
+    }
+
+    /// Every entry's height, folders, samples, plug-ins and groups alike.
+    pub(crate) fn row(self) -> f32 {
+        match self {
+            Self::Small => 22.0,
+            Self::Medium => 28.0,
+            Self::Large => 34.0,
+        }
+    }
+
+    pub(crate) fn text(self) -> f32 {
+        match self {
+            Self::Small => 11.0,
+            Self::Medium => 12.0,
+            Self::Large => 13.5,
+        }
+    }
+
+    /// Folder and sample icons.
+    pub(crate) fn icon(self) -> f32 {
+        match self {
+            Self::Small => 12.0,
+            Self::Medium => 14.0,
+            Self::Large => 16.0,
+        }
+    }
+
+    /// A sample's waveform thumbnail.
+    pub(crate) fn thumbnail(self) -> (f32, f32) {
+        match self {
+            Self::Small => (44.0, 13.0),
+            Self::Medium => (56.0, 17.0),
+            Self::Large => (72.0, 22.0),
+        }
+    }
+}
+
 /// What the browser remembers between sessions.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -37,6 +104,8 @@ pub(crate) struct BrowserSettings {
     /// Plug-in groups opened or closed by hand; the others follow [`group_open_by_default`].
     pub open_groups: BTreeSet<String>,
     pub closed_groups: BTreeSet<String>,
+    /// How big its entries are.
+    pub row_size: RowSize,
 }
 
 /// Groups this small start open; bigger ones start closed so a long list stays short.
@@ -252,6 +321,110 @@ impl Workspace {
     pub(crate) fn set_group_by(&mut self, by: GroupBy, cx: &mut Context<'_, Self>) {
         if self.browser_settings.group_by != by {
             Arc::make_mut(&mut self.browser_settings).group_by = by;
+            self.save_browser_settings();
+            cx.notify();
+        }
+    }
+
+    /// An arrow key or Enter while the browser has the keyboard. Up and Down move through
+    /// every entry (landing on a sample plays it); Left closes an open folder or group, or
+    /// goes to the one holding the entry; Right opens a closed one, or goes into it; Enter
+    /// loads a plug-in, adds a sample as a track, or opens or closes a folder or group.
+    pub(crate) fn browser_key(&mut self, key: BrowserKey, cx: &mut Context<'_, Self>) {
+        use crate::browser::NavItem;
+        let entries = self.browser_props().nav_entries();
+        if entries.is_empty() {
+            return;
+        }
+        let current = self
+            .browser_cursor
+            .as_ref()
+            .and_then(|id| entries.iter().position(|entry| entry.id == *id));
+        let land = |this: &mut Self, index: usize, cx: &mut Context<'_, Self>| {
+            let entry = &entries[index];
+            this.browser_cursor = Some(entry.id.clone());
+            // One highlighted row: a sample becomes the selected one, anything else clears it.
+            if let NavItem::Sample(sample) = &entry.item {
+                this.browser_selected = Some(sample.path.clone());
+                this.preview_sample(sample, cx);
+            } else {
+                this.browser_selected = None;
+            }
+            if let Some(&row) = this.browser_rows.0.borrow().get(&entry.id) {
+                this.browser_scroll.0.scroll_to_item(row);
+            }
+            cx.notify();
+        };
+        let Some(index) = current else {
+            // Nothing yet: the first entry.
+            land(self, 0, cx);
+            return;
+        };
+        let entry = entries[index].clone();
+        match key {
+            BrowserKey::Up => land(self, index.saturating_sub(1), cx),
+            BrowserKey::Down => land(self, (index + 1).min(entries.len() - 1), cx),
+            BrowserKey::Left => match &entry.item {
+                NavItem::Group {
+                    key,
+                    count,
+                    open: true,
+                } => {
+                    self.toggle_browser_group(key, *count, cx);
+                }
+                NavItem::Folder { path, open: true } => self.toggle_folder(path, cx),
+                _ => {
+                    // To the folder or group that holds it.
+                    if let Some(parent) = entries[..index]
+                        .iter()
+                        .rposition(|other| other.depth < entry.depth)
+                    {
+                        land(self, parent, cx);
+                    }
+                }
+            },
+            BrowserKey::Right => match &entry.item {
+                NavItem::Group {
+                    key,
+                    count,
+                    open: false,
+                } => {
+                    self.toggle_browser_group(key, *count, cx);
+                }
+                NavItem::Folder { path, open: false } => self.toggle_folder(path, cx),
+                NavItem::Group { open: true, .. } | NavItem::Folder { open: true, .. }
+                    if entries
+                        .get(index + 1)
+                        .is_some_and(|next| next.depth > entry.depth) =>
+                {
+                    land(self, index + 1, cx);
+                }
+                _ => {}
+            },
+            BrowserKey::Enter => match entry.item {
+                NavItem::Group { key, count, .. } => self.toggle_browser_group(&key, count, cx),
+                NavItem::Folder { path, .. } => self.toggle_folder(&path, cx),
+                NavItem::Sample(sample) => {
+                    self.stop_preview(cx);
+                    self.add_sample_track(&sample, cx);
+                }
+                NavItem::Plugin(crate::browser::Action::Builtin(kind)) => {
+                    match (kind.effect().is_some(), self.selected_track) {
+                        (false, Some(track)) => self.load_plugin_on(kind, track, cx),
+                        _ => self.add_plugin_track(kind, cx),
+                    }
+                }
+                NavItem::Plugin(crate::browser::Action::Hosted(info)) => {
+                    self.load_hosted(&info, self.selected_track, cx);
+                }
+            },
+        }
+    }
+
+    /// Sets how big the browser's entries are (the settings menu).
+    pub(crate) fn set_browser_row_size(&mut self, size: RowSize, cx: &mut Context<'_, Self>) {
+        if self.browser_settings.row_size != size {
+            Arc::make_mut(&mut self.browser_settings).row_size = size;
             self.save_browser_settings();
             cx.notify();
         }

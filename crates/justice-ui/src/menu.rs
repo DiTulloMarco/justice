@@ -59,6 +59,8 @@ pub(crate) enum MenuAction {
     Run(crate::palette::Command),
     /// The project's scale, or none.
     SetScale(Option<justice_core::scale::Scale>),
+    /// How big the browser's entries are.
+    BrowserRowSize(crate::places::RowSize),
 }
 
 /// A command of the piano roll's Notes menu.
@@ -231,14 +233,14 @@ impl Workspace {
                     ),
                     item(
                         "Octave up".into(),
-                        "Shift+Up",
+                        "Ctrl+Up",
                         true,
                         selected,
                         NoteCommand::Transpose(12),
                     ),
                     item(
                         "Octave down".into(),
-                        "Shift+Down",
+                        "Ctrl+Down",
                         false,
                         selected,
                         NoteCommand::Transpose(-12),
@@ -323,7 +325,7 @@ impl Workspace {
                     command: true,
                     action: MenuAction::Run(command),
                 };
-                vec![
+                let mut items = vec![
                     item("Audio settings…", "Ctrl+,", false, Command::AudioSettings),
                     item(
                         "Keyboard shortcuts",
@@ -332,7 +334,21 @@ impl Workspace {
                         Command::ShowShortcuts,
                     ),
                     item("All commands…", "Ctrl+P", true, Command::OpenCommandPalette),
-                ]
+                ];
+                // The browser's entry size, a choice of three.
+                let current = self.browser_settings.row_size;
+                items.extend(crate::places::RowSize::ALL.iter().enumerate().map(
+                    |(index, &size)| MenuItem {
+                        label: SharedString::from(format!("Browser entries: {}", size.label())),
+                        hint: None,
+                        checked: size == current,
+                        separated: index == 0,
+                        enabled: true,
+                        command: false,
+                        action: MenuAction::BrowserRowSize(size),
+                    },
+                ));
+                items
             }
             MenuKind::AddEffect => crate::effects::EffectType::ALL
                 .into_iter()
@@ -401,6 +417,7 @@ impl Workspace {
         match action {
             // After the click that chose it is done: a sheet the command opens takes the
             // focus, and the click must not land on it.
+            MenuAction::BrowserRowSize(size) => self.set_browser_row_size(size, cx),
             MenuAction::SetScale(scale) => {
                 let before = self.project.scale;
                 self.commit(

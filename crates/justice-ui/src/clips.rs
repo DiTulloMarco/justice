@@ -50,6 +50,8 @@ pub(crate) struct ClipEdit {
     pub copying: bool,
     /// A Shift-click on a selected clip: deselect it on release, unless it was dragged.
     pub deselect_on_release: Option<ClipId>,
+    /// The clips selected when a Shift+drag box began: the box adds to them.
+    pub box_base: Arc<BTreeSet<ClipId>>,
 }
 
 impl Workspace {
@@ -337,6 +339,40 @@ impl Workspace {
                 clip: Some(id),
             });
         }
+    }
+
+    /// Grows the Shift+drag box to the pointer and selects what it touches, on top of the
+    /// clips selected before it began.
+    pub(crate) fn drag_clip_box(&mut self, event: &MouseMoveEvent, cx: &mut Context<'_, Self>) {
+        let Some(Drag::ClipBox { from, .. }) = self.drag else {
+            return;
+        };
+        let base = Arc::clone(&self.clips.box_base);
+        let Some(bounds) = self.timeline_bounds.0.get() else {
+            return;
+        };
+        let x = f32::from(event.position.x - bounds.origin.x);
+        let y = f32::from(event.position.y - bounds.origin.y - crate::theme::STRIP_HEIGHT);
+        let to = (self.timeline.x_to_tick(x).max(0.0), y + self.track_scroll);
+        let (t0, t1) = (from.0.min(to.0), from.0.max(to.0));
+        let (y0, y1) = (from.1.min(to.1), from.1.max(to.1));
+        let row = f32::from(crate::theme::TRACK_ROW_HEIGHT);
+        let mut selection = (*base).clone();
+        for (lane, track) in self.project.tracks.iter().enumerate() {
+            let (top, bottom) = (lane as f32 * row, (lane + 1) as f32 * row);
+            if bottom <= y0 || top >= y1 {
+                continue;
+            }
+            for clip in &track.clips {
+                let (start, end) = (clip.start_tick() as f64, clip.end_tick() as f64);
+                if end > t0 && start < t1 {
+                    selection.insert(clip.id());
+                }
+            }
+        }
+        self.clips.selection = Arc::new(selection);
+        self.drag = Some(Drag::ClipBox { from, to });
+        cx.notify();
     }
 
     /// Ends a clip drag on mouse up.
