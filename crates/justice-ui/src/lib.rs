@@ -35,6 +35,7 @@ mod step_grid;
 mod text_input;
 pub mod theme;
 pub mod timeline;
+mod tools;
 mod topbar;
 mod waveform;
 mod widgets;

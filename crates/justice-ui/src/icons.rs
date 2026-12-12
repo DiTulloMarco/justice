@@ -60,6 +60,9 @@ pub enum Icon {
     Wave,
     Sparkles,
     Keyboard,
+    Pointer,
+    Scissors,
+    Mute,
 }
 
 impl Icon {
@@ -95,6 +98,9 @@ impl Icon {
             Self::Wave => "icons/wave.svg",
             Self::Sparkles => "icons/sparkles.svg",
             Self::Keyboard => "icons/keyboard.svg",
+            Self::Pointer => "icons/pointer.svg",
+            Self::Scissors => "icons/scissors.svg",
+            Self::Mute => "icons/mute.svg",
         }
     }
 }
@@ -172,6 +178,15 @@ fn knob_arc_svg(path: &str) -> Option<String> {
 
 /// Every embedded asset, by path.
 const ASSETS: &[(&str, &[u8])] = &[
+    (
+        "icons/pointer.svg",
+        include_bytes!("../assets/icons/pointer.svg"),
+    ),
+    (
+        "icons/scissors.svg",
+        include_bytes!("../assets/icons/scissors.svg"),
+    ),
+    ("icons/mute.svg", include_bytes!("../assets/icons/mute.svg")),
     ("icons/gear.svg", include_bytes!("../assets/icons/gear.svg")),
     (
         "icons/magnet.svg",
@@ -294,7 +309,10 @@ impl AssetSource for Assets {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 23] = [
+    const ALL: [Icon; 26] = [
+        Icon::Pointer,
+        Icon::Scissors,
+        Icon::Mute,
         Icon::Gear,
         Icon::Magnet,
         Icon::Folder,

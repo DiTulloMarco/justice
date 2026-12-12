@@ -50,6 +50,7 @@ pub(crate) struct ArrangementProps {
     /// Audio clips' waveforms.
     pub waveforms: crate::waveform::Waveforms,
     pub edge_cursor: crate::edge_cursor::EdgeCursor,
+    pub tool: crate::tools::Tool,
 }
 
 /// Bounds shared between a canvas and whoever needs them after paint. Always equal as props:
@@ -118,12 +119,7 @@ impl ArrangementProps {
                     .border_color(t.border)
                     .text_size(px(11.0))
                     .text_color(t.text_muted)
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.text)
-                            .child("Arrangement"),
-                    )
+                    .child(crate::tools::picker(t, ws, self.tool))
                     .child(grid_button(
                         t,
                         ws,
@@ -676,6 +672,15 @@ impl Workspace {
             .map(|lane| lane as usize)
             .filter(|lane| *lane < self.project.tracks.len());
 
+        // The slice and mute tools act on the lanes.
+        if let Some(lane) = lane
+            && self.press_with_tool(lane, x, free, cx)
+        {
+            self.select_track(lane, cx);
+            cx.notify();
+            return;
+        }
+
         if event.click_count == 1
             && let Some(anchor) = self.selection_edge_at(x)
         {
@@ -1188,6 +1193,27 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                     &scene.waveforms,
                     frames_per_tick,
                 );
+                // A muted clip: faded under a wash of the canvas, its name struck through.
+                if clip.muted() {
+                    let clip_bounds = Bounds::from_corners(
+                        point(origin.x + px(x0 + 1.0), top + px(4.0)),
+                        point(origin.x + px(x1 - 1.0), top + row - px(5.0)),
+                    );
+                    window.paint_quad(quad(
+                        clip_bounds,
+                        theme::RADIUS,
+                        Rgba {
+                            a: 0.62,
+                            ..t.canvas
+                        },
+                        px(1.0),
+                        Rgba {
+                            a: 0.5,
+                            ..t.text_muted
+                        },
+                        gpui::BorderStyle::default(),
+                    ));
+                }
             }
         }
 

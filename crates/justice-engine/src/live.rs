@@ -786,6 +786,7 @@ fn schedule_fingerprint(track: &justice_core::Track) -> u64 {
             clip.id.hash(&mut hasher);
             clip.start_tick.hash(&mut hasher);
             clip.length_ticks.hash(&mut hasher);
+            clip.muted.hash(&mut hasher);
             (Arc::as_ptr(&clip.notes) as usize).hash(&mut hasher);
         }
     }
@@ -1452,6 +1453,7 @@ mod tests {
             gain_points: Vec::new(),
             pitch_semitones: 0.0,
             stretch: 1.0,
+            muted: false,
         }));
         project.tracks = vec![track.into()];
         project.next_id = 902;
@@ -1524,6 +1526,7 @@ mod tests {
             gain_points: Vec::new(),
             pitch_semitones: 0.0,
             stretch: 1.0,
+            muted: false,
         }));
         project.tracks = vec![track.into()];
         project.next_id = 902;

@@ -688,6 +688,14 @@ pub struct MidiClip {
     /// notes. Edit through [`Arc::make_mut`], which copies only this clip's notes, and only if
     /// a snapshot still holds them.
     pub notes: Arc<Vec<Note>>,
+    /// Silent: kept in the arrangement, greyed, but not played.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub muted: bool,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl MidiClip {
@@ -700,6 +708,7 @@ impl MidiClip {
             start_tick,
             length_ticks,
             notes: Arc::default(),
+            muted: false,
         }
     }
 }
@@ -741,6 +750,9 @@ pub struct AudioClip {
     /// stays. 1 plays it as recorded.
     #[serde(default = "unit_stretch", skip_serializing_if = "is_unit_stretch")]
     pub stretch: f64,
+    /// Silent: kept in the arrangement, greyed, but not played.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub muted: bool,
 }
 
 /// The shortest and longest an audio clip can stretch its file.
@@ -884,6 +896,7 @@ impl AudioClip {
             gain_points: Vec::new(),
             pitch_semitones: 0.0,
             stretch: 1.0,
+            muted: false,
         }
     }
 
@@ -979,6 +992,23 @@ pub enum Clip {
 }
 
 impl Clip {
+    /// Whether the clip is muted: kept, but not played.
+    #[must_use]
+    pub const fn muted(&self) -> bool {
+        match self {
+            Self::Midi(clip) => clip.muted,
+            Self::Audio(clip) => clip.muted,
+        }
+    }
+
+    /// Mutes or unmutes the clip.
+    pub fn set_muted(&mut self, muted: bool) {
+        match self {
+            Self::Midi(clip) => clip.muted = muted,
+            Self::Audio(clip) => clip.muted = muted,
+        }
+    }
+
     /// Returns the clip identifier.
     #[must_use]
     pub const fn id(&self) -> ClipId {

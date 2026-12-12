@@ -64,6 +64,9 @@ pub fn build_events(project: &Project, total_frames: u64) -> Vec<ScheduledEvent>
             let Clip::Midi(clip) = clip else {
                 continue;
             };
+            if clip.muted {
+                continue;
+            }
             let clip_start = ticks_to_frames(clip.start_tick, project.sample_rate, project.tempo);
 
             for note in clip.notes.iter() {
@@ -167,6 +170,23 @@ mod tests {
         );
         let events = build_events(&project, 0);
         assert!(events.is_empty());
+    }
+
+    #[test]
+    fn a_muted_clip_plays_nothing() {
+        let mut project = demo_project(
+            "Demo",
+            SampleRate::new(48_000).expect("sample rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        project.tracks.truncate(1);
+        let before = build_events(&project, 48_000 * 60).len();
+        assert!(before > 0);
+        let track = std::sync::Arc::make_mut(&mut project.tracks[0]);
+        for clip in &mut track.clips {
+            clip.set_muted(true);
+        }
+        assert!(build_events(&project, 48_000 * 60).is_empty());
     }
 
     #[test]

@@ -512,6 +512,7 @@ impl Workspace {
                     start_tick: start,
                     length_ticks: end - start,
                     notes: Arc::default(),
+                    muted: false,
                 });
                 after = arrange::add_clip(&self.project.tracks, lane, new);
                 id
@@ -618,6 +619,7 @@ impl Workspace {
             start_tick: start,
             length_ticks: length,
             notes: Arc::default(),
+            muted: false,
         });
         let after = arrange::add_clip(&self.project.tracks, lane, clip);
         if self.set_tracks(after, "Create Clip", Coalesce::No, cx) {
