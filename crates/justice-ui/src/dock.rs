@@ -122,6 +122,9 @@ impl Workspace {
 
     pub(crate) fn docked_browser(&self, t: &Theme, cx: &Context<'_, Self>) -> Div {
         div()
+            .capture_any_mouse_down(
+                self.pane_listener(crate::app::Pane::Panel(PanelId::Browser), cx),
+            )
             .flex()
             .flex_col()
             .flex_none()
@@ -178,6 +181,7 @@ impl Workspace {
 
         Some(
             div()
+                .capture_any_mouse_down(self.pane_listener(crate::app::Pane::Panel(active), cx))
                 .flex()
                 .flex_col()
                 .flex_none()
@@ -317,6 +321,7 @@ impl Workspace {
                 blur_radius: px(24.0),
                 spread_radius: px(0.0),
             }])
+            .capture_any_mouse_down(self.pane_listener(crate::app::Pane::Panel(id), cx))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {

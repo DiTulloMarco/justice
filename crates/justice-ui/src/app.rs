@@ -1139,6 +1139,10 @@ pub struct Workspace {
     /// has the keyboard: it does after a press inside it, until a press elsewhere.
     pub(crate) browser_cursor: Option<SharedString>,
     pub(crate) browser_focused: bool,
+    /// Where the last press was: keys that edit act there and nowhere else.
+    pub(crate) pane: Pane,
+    /// The resizable ends under the pointer, for Justice's own resize cursor.
+    pub(crate) edge_cursor: crate::edge_cursor::EdgeCursor,
     /// Where the browser is painted, to tell presses inside it from others.
     pub(crate) browser_bounds: crate::arrangement::BoundsCell,
     /// The browser's list: scrolled to keep the cursor in view.
@@ -1325,6 +1329,8 @@ impl Workspace {
             browser_selected: None,
             browser_cursor: None,
             browser_focused: false,
+            pane: Pane::Arrangement,
+            edge_cursor: crate::edge_cursor::EdgeCursor::default(),
             browser_bounds: crate::arrangement::BoundsCell::default(),
             browser_scroll: crate::browser::ListScroll::default(),
             browser_rows: crate::browser::RowIndex::default(),
@@ -1862,27 +1868,30 @@ impl Workspace {
             Command::AudioSettings => self.open_audio_settings(window, cx),
             Command::Preferences => self.open_preferences(window, cx),
             Command::OpenProject => self.prompt_open_project(cx),
-            // Delete: the selected notes, else the selected clips, else the selected track.
-            Command::DeleteNotes => {
-                if self.clips.focused && !self.clips.selection.is_empty() {
-                    self.delete_selected_clips(cx);
-                } else if self.has_selected_notes() {
+            // Delete acts in the focused pane: the piano roll's selected notes; the
+            // arrangement's selected clips, else its selected track.
+            Command::DeleteNotes => match self.pane {
+                Pane::Panel(PanelId::PianoRoll) if self.has_selected_notes() => {
                     self.delete_selected_notes(cx);
-                } else if !self.clips.selection.is_empty() {
-                    self.delete_selected_clips(cx);
-                } else {
-                    self.delete_selected_track(cx);
                 }
-            }
+                Pane::Arrangement | Pane::Panel(PanelId::Mixer) => {
+                    if self.clips.selection.is_empty() {
+                        self.delete_selected_track(cx);
+                    } else {
+                        self.delete_selected_clips(cx);
+                    }
+                }
+                _ => {}
+            },
             Command::DeleteClips => self.delete_selected_clips(cx),
-            // Ctrl+D and Delete act where the last press was: on clips picked in the
-            // arrangement even while notes stay selected in the piano roll, and the other way.
-            Command::Duplicate => {
-                let clips_first = self.clips.focused && !self.clips.selection.is_empty();
-                if clips_first || !self.duplicate_selected_notes(cx) {
-                    self.duplicate_selected_clips(cx);
+            // Ctrl+D, like Delete, acts in the focused pane.
+            Command::Duplicate => match self.pane {
+                Pane::Panel(PanelId::PianoRoll) => {
+                    self.duplicate_selected_notes(cx);
                 }
-            }
+                Pane::Arrangement => self.duplicate_selected_clips(cx),
+                _ => {}
+            },
             Command::Quantize => self.quantize_notes(cx),
             Command::QuantizeLengths => {
                 self.edit_notes(crate::piano_roll::NoteEdit::QuantizeLengths, cx)
@@ -2305,6 +2314,7 @@ impl Workspace {
 
     fn arrangement_props(&self) -> ArrangementProps {
         ArrangementProps {
+            edge_cursor: self.edge_cursor.clone(),
             project: self.project_ref(self.revisions.arrangement),
             timeline: self.timeline,
             track_scroll: self.track_scroll,
@@ -2446,6 +2456,9 @@ impl Workspace {
                     this.browser_focused = inside;
                     cx.notify();
                 }
+                // Panels under the pointer claim the keys after this (capture runs
+                // outside in).
+                this.pane = Pane::Elsewhere;
                 // A press anywhere else ends a sample's preview.
                 if !inside && this.previewing.is_some() {
                     this.stop_preview(cx);
@@ -2545,9 +2558,48 @@ impl Focusable for Workspace {
 macro_rules! on_command {
     ($action:ty, $command:expr) => {
         |this: &mut Workspace, _: &$action, window: &mut Window, cx: &mut Context<'_, Workspace>| {
-            this.run_command($command, window, cx)
+            if this.key_reaches($command) {
+                this.run_command($command, window, cx)
+            }
         }
     };
+}
+
+/// The part of the window the last press was in. Keys that edit act only there: the piano
+/// roll's keys do nothing while the arrangement has the focus, and the other way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pane {
+    Arrangement,
+    Panel(PanelId),
+    /// The top bar, a menu, a dialog.
+    Elsewhere,
+}
+
+impl Workspace {
+    /// Whether a shortcut for `command` acts in the focused pane.
+    fn key_reaches(&self, command: Command) -> bool {
+        match command {
+            Command::Quantize
+            | Command::QuantizeLengths
+            | Command::Legato
+            | Command::SelectAllNotes => self.notes_have_keys(),
+            _ => true,
+        }
+    }
+
+    /// The piano roll has the focus, so the note keys act on its notes.
+    pub(crate) fn notes_have_keys(&self) -> bool {
+        self.pane == Pane::Panel(PanelId::PianoRoll)
+    }
+
+    /// Marks presses inside an element as presses in `pane`.
+    pub(crate) fn pane_listener(
+        &self,
+        pane: Pane,
+        cx: &Context<'_, Self>,
+    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
+        cx.listener(move |this, _: &MouseDownEvent, _, _| this.pane = pane)
+    }
 }
 
 impl Render for Workspace {
@@ -2669,45 +2721,61 @@ impl Render for Workspace {
             .on_action(cx.listener(on_command!(OpenPreferences, Command::Preferences)))
             .on_action(cx.listener(on_command!(OpenProject, Command::OpenProject)))
             .on_action(cx.listener(|this, _: &OctaveUp, _, cx| {
-                this.move_notes_or_all(0, 12, cx);
+                if this.notes_have_keys() {
+                    this.move_notes_or_all(0, 12, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &OctaveDown, _, cx| {
-                this.move_notes_or_all(0, -12, cx);
+                if this.notes_have_keys() {
+                    this.move_notes_or_all(0, -12, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &ShiftNotesUp, _, cx| {
-                this.move_notes_or_all(0, 1, cx);
+                if this.notes_have_keys() {
+                    this.move_notes_or_all(0, 1, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &ShiftNotesDown, _, cx| {
-                this.move_notes_or_all(0, -1, cx);
+                if this.notes_have_keys() {
+                    this.move_notes_or_all(0, -1, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &ShiftNotesLeft, _, cx| {
-                this.move_notes_or_all(-1, 0, cx);
+                if this.notes_have_keys() {
+                    this.move_notes_or_all(-1, 0, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &ShiftNotesRight, _, cx| {
-                this.move_notes_or_all(1, 0, cx);
+                if this.notes_have_keys() {
+                    this.move_notes_or_all(1, 0, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &NudgeLeft, _, cx| {
                 if this.browser_focused {
                     this.browser_key(crate::places::BrowserKey::Left, cx);
-                    return;
+                } else if this.notes_have_keys() {
+                    this.move_selected_notes(-1, 0, cx);
                 }
-                this.move_selected_notes(-1, 0, cx);
             }))
             .on_action(cx.listener(|this, _: &NudgeRight, _, cx| {
                 if this.browser_focused {
                     this.browser_key(crate::places::BrowserKey::Right, cx);
-                    return;
+                } else if this.notes_have_keys() {
+                    this.move_selected_notes(1, 0, cx);
                 }
-                this.move_selected_notes(1, 0, cx);
             }))
             .on_action(cx.listener(on_command!(Quantize, Command::Quantize)))
             .on_action(cx.listener(on_command!(QuantizeLengths, Command::QuantizeLengths)))
             .on_action(cx.listener(on_command!(Legato, Command::Legato)))
             .on_action(cx.listener(|this, _: &VelocityUp, _, cx| {
-                this.edit_notes(crate::piano_roll::NoteEdit::Velocity(10), cx);
+                if this.notes_have_keys() {
+                    this.edit_notes(crate::piano_roll::NoteEdit::Velocity(10), cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &VelocityDown, _, cx| {
-                this.edit_notes(crate::piano_roll::NoteEdit::Velocity(-10), cx);
+                if this.notes_have_keys() {
+                    this.edit_notes(crate::piano_roll::NoteEdit::Velocity(-10), cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &ToggleSnap, _, cx| this.toggle_snap(cx)))
             .on_action(cx.listener(|this, _: &RenameTrack, _, cx| {
@@ -2726,8 +2794,9 @@ impl Render for Workspace {
                     this.browser_key(crate::places::BrowserKey::Up, cx);
                     return;
                 }
-                // With notes selected in the piano roll, Up and Down transpose them.
-                if this.move_selected_notes(0, 1, cx) {
+                // In the piano roll, Up and Down transpose the selected notes.
+                if this.notes_have_keys() {
+                    this.move_selected_notes(0, 1, cx);
                     return;
                 }
                 let index = this
@@ -2740,7 +2809,8 @@ impl Render for Workspace {
                     this.browser_key(crate::places::BrowserKey::Down, cx);
                     return;
                 }
-                if this.move_selected_notes(0, -1, cx) {
+                if this.notes_have_keys() {
+                    this.move_selected_notes(0, -1, cx);
                     return;
                 }
                 let last = this.project.tracks.len().saturating_sub(1);
@@ -2777,10 +2847,20 @@ impl Render for Workspace {
                             .flex_1()
                             .min_h(px(0.0))
                             .when(browser_docked, |row| row.child(self.docked_browser(t, cx)))
-                            .child(region::cached(
-                                &regions.arrangement,
-                                StyleRefinement::default().flex_1().min_w(px(0.0)).h_full(),
-                            )),
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .h_full()
+                                    .capture_any_mouse_down(
+                                        self.pane_listener(Pane::Arrangement, cx),
+                                    )
+                                    .child(region::cached(
+                                        &regions.arrangement,
+                                        StyleRefinement::default().flex_1().min_w(px(0.0)).h_full(),
+                                    )),
+                            ),
                     )
                     // Over the cached arrangement, under the dock and floating panels.
                     .child(
@@ -2798,6 +2878,7 @@ impl Render for Workspace {
                                 _ => None,
                             },
                             &self.timeline_bounds,
+                            self.edge_cursor.clone(),
                         )
                         .absolute()
                         .inset_0(),
@@ -2812,6 +2893,27 @@ impl Render for Workspace {
             .children(self.preferences_view(t, cx))
             .children(self.open_question_view(t, cx))
             .children(self.menu_view(t, cx))
+            // Justice's resize cursor, over everything.
+            .child(
+                crate::edge_cursor::overlay(
+                    self.edge_cursor.clone(),
+                    cx.entity_id(),
+                    matches!(
+                        self.drag,
+                        Some(Drag::Clips {
+                            mode: crate::clips::ClipDrag::Resize,
+                            ..
+                        }) | Some(Drag::Notes {
+                            mode: crate::piano_roll::NoteDrag::Resize,
+                            ..
+                        }) | Some(Drag::Select { resizing: true, .. })
+                    ),
+                    gpui::hsla(0.0, 0.0, 0.97, 1.0),
+                    gpui::hsla(0.0, 0.0, 0.0, 0.85),
+                )
+                .absolute()
+                .inset_0(),
+            )
     }
 }
 

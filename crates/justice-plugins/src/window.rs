@@ -90,6 +90,8 @@ pub struct X11Window {
     /// Windows inside this one the plug-in does not take keys on: left alone, so their
     /// keys go on up to the window that does.
     passed: HashSet<u32>,
+    /// Keys held down, by keycode: a press of a key already down is an auto-repeat.
+    held: HashSet<u8>,
     watched_at: Option<Instant>,
 }
 
@@ -119,7 +121,9 @@ impl X11Window {
                 0,
                 &CreateWindowAux::new()
                     .background_pixel(root.black_pixel)
-                    .event_mask(EventMask::STRUCTURE_NOTIFY | key_events()),
+                    .event_mask(
+                        EventMask::STRUCTURE_NOTIFY | EventMask::FOCUS_CHANGE | key_events(),
+                    ),
             )
             .map_err(x11_error)?;
         let atom = |name: &str| -> Result<u32, PluginError> {
@@ -184,6 +188,7 @@ impl X11Window {
             min_keycode: 0,
             watched: HashSet::new(),
             passed: HashSet::new(),
+            held: HashSet::new(),
             watched_at: None,
         };
         this.read_keymap();
@@ -336,23 +341,32 @@ impl X11Window {
         let mut events = events.into_iter().peekable();
         while let Some(event) = events.next() {
             match event {
-                // Auto-repeat comes as a release and a press at the same moment.
+                // Auto-repeat comes as a release and a press at the same moment. XWayland
+                // also sends that pair for a fresh press, so only a key already held
+                // repeats.
                 Event::KeyRelease(release) => {
-                    let repeat = matches!(
+                    let paired = matches!(
                         events.peek(),
                         Some(Event::KeyPress(press))
                             if press.detail == release.detail && press.time == release.time
                     );
-                    if repeat {
+                    if paired {
                         if let Some(Event::KeyPress(press)) = events.next() {
-                            self.forward(press.detail, press.state, true, true);
+                            let repeat = !self.held.insert(press.detail);
+                            self.forward(press.detail, press.state, true, repeat);
                         }
                     } else {
+                        self.held.remove(&release.detail);
                         self.forward(release.detail, release.state, false, false);
                     }
                 }
-                Event::KeyPress(press) => self.forward(press.detail, press.state, true, false),
+                Event::KeyPress(press) => {
+                    let repeat = !self.held.insert(press.detail);
+                    self.forward(press.detail, press.state, true, repeat);
+                }
                 Event::MappingNotify(_) => self.read_keymap(),
+                // Keys let go elsewhere never come back as releases.
+                Event::FocusOut(_) => self.held.clear(),
                 Event::ClientMessage(message)
                     if message.window == self.window
                         && message.data.as_data32()[0] == self.delete =>
