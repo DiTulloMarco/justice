@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- Arrow keys move through the browser after a click in it; Enter loads a plug-in or adds a sample.
+- Arrow keys move through the browser after a click in it; Right plays the sample it is on, Enter loads a plug-in or adds a sample.
 - Shift+drag from empty space in the arrangement draws a box that selects the clips it touches.
 - Shift+arrows in the piano roll move every note when none is selected.
 - The browser's entry size (Small, Medium, Large) is chosen in the settings menu.
