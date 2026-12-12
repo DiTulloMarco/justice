@@ -526,7 +526,7 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     shortcut(
         "Piano Roll",
         "Ctrl-drag",
-        "Select notes in a box (Shift-drag adds)",
+        "Select notes in a box, instead of the old ones (Ctrl+Shift adds them)",
         None,
     ),
     shortcut(
