@@ -58,6 +58,8 @@ pub fn key_bindings() -> Vec<gpui::KeyBinding> {
 pub enum Command {
     /// Save the project.
     Save,
+    /// Save the project into a new folder, choosing its name and place.
+    SaveAs,
     /// Quit Justice.
     Quit,
     /// Undo the last edit.

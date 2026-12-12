@@ -132,6 +132,8 @@ actions!(
         Redo,
         /// Save the project.
         Save,
+        /// Save the project into a new folder, choosing its name and place.
+        SaveAs,
         /// Quit Justice.
         Quit,
     ]
@@ -194,6 +196,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-shift-z", Redo, Some(CONTEXT)),
         KeyBinding::new("ctrl-y", Redo, Some(CONTEXT)),
         KeyBinding::new("ctrl-s", Save, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-s", SaveAs, Some(CONTEXT)),
         KeyBinding::new("ctrl-q", Quit, None),
     ];
     bindings.extend(palette::key_bindings());
@@ -248,6 +251,12 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         Some(Command::AudioSettings),
     ),
     shortcut("General", "Ctrl+S", "Save project", Some(Command::Save)),
+    shortcut(
+        "General",
+        "Ctrl+Shift+S",
+        "Save as: choose the project's name and folder",
+        Some(Command::SaveAs),
+    ),
     shortcut("General", "Ctrl+Q", "Quit", Some(Command::Quit)),
     shortcut("Edit", "Ctrl+Z", "Undo", Some(Command::Undo)),
     shortcut("Edit", "Ctrl+Shift+Z", "Redo", Some(Command::Redo)),
@@ -363,7 +372,12 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     ),
     shortcut("Panels", "Drag title", "Move a floating panel", None),
     shortcut("Panels", "Drag corner", "Resize a floating panel", None),
-    shortcut("Arrangement", "Ctrl+Scroll", "Zoom at the pointer", None),
+    shortcut(
+        "Arrangement",
+        "Scroll on the ruler, Ctrl+Scroll",
+        "Zoom at the pointer",
+        None,
+    ),
     shortcut("Arrangement", "Ctrl+=", "Zoom in", Some(Command::ZoomIn)),
     shortcut("Arrangement", "Ctrl+-", "Zoom out", Some(Command::ZoomOut)),
     shortcut(
@@ -525,7 +539,7 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     ),
     shortcut(
         "Piano Roll",
-        "Ctrl-drag",
+        "Shift-drag, Ctrl-drag",
         "Select notes in a box, instead of the old ones (Ctrl+Shift adds them)",
         None,
     ),
@@ -1590,12 +1604,88 @@ impl Workspace {
         }
     }
 
+    /// Asks where to save the project: the name typed becomes the project's folder and its
+    /// document (`Name/Name.jstc`), with its samples, backups and renders folders.
+    fn save_as(&mut self, cx: &mut Context<'_, Self>) {
+        let directory = match &self.store {
+            Some(store) => store
+                .root()
+                .parent()
+                .map_or_else(|| store.root().to_path_buf(), std::path::Path::to_path_buf),
+            None => justice_project::projects_folder()
+                .or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from))
+                .unwrap_or_else(|| std::path::PathBuf::from(".")),
+        };
+        std::fs::create_dir_all(&directory).ok();
+        let picked = cx.prompt_for_new_path(&directory, Some(self.project.name.trim()));
+        cx.spawn(async move |this, cx| {
+            let result = picked.await;
+            this.update(cx, |this, cx| match result {
+                Ok(Ok(Some(path))) => this.save_into(path, cx),
+                Ok(Ok(None)) | Err(_) => {}
+                Ok(Err(error)) => {
+                    this.notify_user(format!("The save dialog did not open ({error})."), cx)
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Saves the project as a new folder at `path`, named after its last part.
+    fn save_into(&mut self, path: std::path::PathBuf, cx: &mut Context<'_, Self>) {
+        // "Song" or "Song.jstc": either way the folder and the document are "Song".
+        let root = if path.extension().is_some_and(|ext| ext == "jstc") {
+            path.with_extension("")
+        } else {
+            path
+        };
+        let Some(name) = root
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty())
+        else {
+            self.notify_user("Give the project a name to save it.", cx);
+            return;
+        };
+        self.hosted
+            .host
+            .store_states(Arc::make_mut(&mut self.project));
+        let mut project = (*self.project).clone();
+        project.name = name.clone();
+        let previous = self.store.as_ref().map(|store| store.root().to_path_buf());
+        let task = cx.background_executor().spawn({
+            let root = root.clone();
+            async move {
+                let store = ProjectStore::save_as(&root, &project)?;
+                if let Some(previous) = previous {
+                    store.copy_samples_from(&previous)?;
+                }
+                Ok::<_, justice_project::ProjectError>((store, project))
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| match result {
+                Ok((store, project)) => {
+                    Arc::make_mut(&mut this.project).name = project.name;
+                    crate::recovery::begin_session(Some(store.root()));
+                    this.store = Some(Arc::new(store));
+                    this.history.mark_saved();
+                    this.notify_user(format!("Saved as {}", root.display()), cx);
+                }
+                Err(error) => this.notify_user(format!("Save failed: {error}"), cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn save(&mut self, cx: &mut Context<'_, Self>) {
         let Some(store) = self.store.clone() else {
-            self.notify_user(
-                "This is the built-in demo. Create a project with `justice new` to save.",
-                cx,
-            );
+            // Not saved yet: ask for a name and a place.
+            self.save_as(cx);
             return;
         };
         // Plugins keep their settings themselves: read them into the project first.
@@ -1671,6 +1761,7 @@ impl Workspace {
     ) {
         match command {
             Command::Save => self.save(cx),
+            Command::SaveAs => self.save_as(cx),
             Command::Quit => cx.quit(),
             Command::Undo => self.undo(cx),
             Command::Redo => self.redo(cx),
@@ -1770,12 +1861,8 @@ impl Workspace {
         let undo = self.history.undo_label();
         let redo = self.history.redo_label();
         let mut entries = vec![
-            entry(
-                "Project",
-                "Save".into(),
-                Command::Save,
-                self.store.is_some(),
-            ),
+            entry("Project", "Save".into(), Command::Save, true),
+            entry("Project", "Save as…".into(), Command::SaveAs, true),
             entry("Project", "Quit".into(), Command::Quit, true),
             entry(
                 "Edit",
@@ -2484,6 +2571,7 @@ impl Render for Workspace {
             .on_action(cx.listener(on_command!(Undo, Command::Undo)))
             .on_action(cx.listener(on_command!(Redo, Command::Redo)))
             .on_action(cx.listener(on_command!(Save, Command::Save)))
+            .on_action(cx.listener(on_command!(SaveAs, Command::SaveAs)))
             .on_action(cx.listener(on_command!(OpenCommandPalette, Command::OpenCommandPalette)))
             .on_action(cx.listener(on_command!(ShowShortcuts, Command::ShowShortcuts)))
             .on_action(cx.listener(on_command!(OpenAudioSettings, Command::AudioSettings)))

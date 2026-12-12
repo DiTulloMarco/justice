@@ -190,7 +190,7 @@ A bottom-dock tab (F7, as in FL Studio; it can also float), opened by double-cli
 - **Editing:** click empty grid to draw a note of the last used length, keep the button down to move it (it keeps its length) (with notes selected, the click only deselects them); notes can go past the clip's end, which grows the clip to the bar that holds them; drag a note to move the selection (it moves as a block and stops at the clip's edges and the MIDI range); drag a note's right end to resize (column-resize cursor over it); hold Shift while dragging to duplicate instead (the originals stay, the selected copies move; one undo step); Shift-click to add to the selection; Ctrl-drag on empty grid selects the notes in a box (Shift-drag adds them); right-click to delete; Delete removes the selection, Ctrl+A selects every note; drag a stem in the velocity lane to set velocity. Moves and resizes snap to the visible grid, Alt for free. Each gesture is one undo step and is heard at once.
 - **Pressed keys light up:** a pitch sounding from the computer keyboard, a MIDI keyboard or the roll's own keys lights its key in the track colour and tints its row across the grid.
 - **Hearing:** clicking the keyboard column plays that pitch on the track's instrument, sliding plays the next; a note sounds while it is drawn or moved (at its new pitch).
-- **View:** Scroll moves through pitches, Shift+Scroll through time, Ctrl+Scroll zooms time at the pointer, Alt+Scroll zooms the rows (7–32 px). A clip opens (every time, even the one already shown) fitted to its length plus a quarter (a beat at least) of room after its end, centred on its notes; drawing after the end lengthens the clip up to the next clip on the track.
+- **View:** Scroll moves through pitches, Shift+Scroll through time, Scroll over the ruler (or Ctrl+Scroll anywhere) zooms time at the pointer, Alt+Scroll zooms the rows (7–32 px). A clip opens (every time, even the one already shown) fitted to its length plus a quarter (a beat at least) of room after its end, centred on its notes; drawing after the end lengthens the clip up to the next clip on the track.
 - **Grid:** the magnet and step in the dock header open the grid menu (as in the arrangement). The time grid runs under the velocity lane too.
 
 ### Step sequencer
@@ -257,6 +257,7 @@ A built-in instrument modelled on struck strings rather than recordings, so it c
 | Ctrl+R | Arm / disarm recording (capture arrives with M5) |
 | Ctrl+L or the loop button | Loop the selection / stop looping; the loop is sample-accurate in the engine, and playback started after its end plays on. The selection is not saved with the project |
 | Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y | Undo / redo (a toast names the step) |
+| Ctrl+S / Ctrl+Shift+S | Save; Save as. A project not saved yet (and Save as) opens the desktop's save dialog, in `~/Music/Justice/Projects` (or beside the current project); the name typed becomes the folder and the document, `Name/Name.jstc`, and the project's samples are copied along |
 | Ctrl+S | Save to the project folder (the built-in demo cannot be saved) |
 | Alt+F8 or Ctrl+Alt+B, F6, F9 | Toggle browser, devices, mixer |
 | Drag tempo or signature up/down | Change it; Shift for 0.01 BPM steps; one undo step per drag |
@@ -270,7 +271,7 @@ A built-in instrument modelled on struck strings rather than recordings, so it c
 | Double-click a knob, fader or pan value | Reset it to its default (0 dB for track faders, centre for pan) |
 | Click a selector (Wave, Type) | Next choice, wrapping around |
 | Click L on the master strip | Toggle the master limiter (look-ahead, −1 dBTP ceiling; it glides on and off) |
-| Ctrl+Scroll, Ctrl+= / Ctrl+- | Zoom horizontally, anchored at the pointer / view centre |
+| Scroll over the ruler, Ctrl+Scroll, Ctrl+= / Ctrl+- | Zoom horizontally, anchored at the pointer / view centre |
 | Ctrl+0 | Zoom to fit |
 | Scroll | Scroll through tracks (a horizontal swipe still moves in time) |
 | Shift+Scroll | Scroll the timeline horizontally |
@@ -298,7 +299,7 @@ A built-in instrument modelled on struck strings rather than recordings, so it c
 | Piano roll: click, drag, drag the end, right-click | Draw (and lengthen), move, resize, delete notes; a click selects that note alone, Ctrl+Shift-click adds it; Alt: no snapping |
 | Piano roll: Delete or Backspace, Ctrl+A | Delete the selected notes, select every note (only while the piano roll is in view) |
 | Piano roll: Shift while dragging notes | Duplicate them: the copies move, the originals stay |
-| Piano roll: drag on empty grid with notes selected, or Ctrl-drag; Ctrl+Shift-drag | Select the notes in a box instead of the old ones; add them to the selection |
+| Piano roll: drag on empty grid with notes selected, or Shift- or Ctrl-drag; Ctrl+Shift-drag | Select the notes in a box instead of the old ones; add them to the selection |
 | Piano roll: Up / Down, Left / Right | Transpose the selected notes a semitone; move them a grid step |
 | Piano roll: Shift+arrows | The same on the selected notes, or on every note of the clip when none is selected |
 | Piano roll: Ctrl+Up / Down | An octave, on the selection or every note |
