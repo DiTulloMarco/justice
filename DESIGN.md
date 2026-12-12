@@ -295,10 +295,10 @@ A built-in instrument modelled on struck strings rather than recordings, so it c
 | F7 | Show or hide the piano roll |
 | F8 | Show or hide the step sequencer |
 | Drag the bottom dock's top edge | Resize the dock |
-| Piano roll: click, drag, drag the end, right-click | Draw (and lengthen), move, resize, delete notes; Shift-click adds to the selection; Alt: no snapping |
+| Piano roll: click, drag, drag the end, right-click | Draw (and lengthen), move, resize, delete notes; a click selects that note alone, Ctrl+Shift-click adds it; Alt: no snapping |
 | Piano roll: Delete or Backspace, Ctrl+A | Delete the selected notes, select every note (only while the piano roll is in view) |
 | Piano roll: Shift while dragging notes | Duplicate them: the copies move, the originals stay |
-| Piano roll: Ctrl-drag, Shift-drag on empty grid | Select the notes in a box, add them to the selection |
+| Piano roll: drag on empty grid with notes selected, or Ctrl-drag; Ctrl+Shift-drag | Select the notes in a box instead of the old ones; add them to the selection |
 | Piano roll: Up / Down, Left / Right | Transpose the selected notes a semitone; move them a grid step |
 | Piano roll: Shift+arrows | The same on the selected notes, or on every note of the clip when none is selected |
 | Piano roll: Ctrl+Up / Down | An octave, on the selection or every note |

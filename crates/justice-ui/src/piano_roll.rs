@@ -7,9 +7,12 @@
 //!
 //! Editing:
 //! - click empty grid: draw a note (last used length), keep the button down to set its length
-//! - drag a note: move it, and every selected note with it; Shift-click adds to the selection;
-//!   Ctrl-drag on empty grid selects the notes in a box, Shift-drag adds them; Shift while
-//!   dragging notes duplicates them: the originals stay, the copies move
+//! - click a note: select it alone (a selected one keeps the selection, to drag it all);
+//!   Ctrl+Shift-click adds a note to the selection or takes it out
+//! - drag a note: move it, and every selected note with it; Shift while dragging notes
+//!   duplicates them: the originals stay, the copies move
+//! - drag on empty grid with notes selected, or Ctrl-drag: select the notes in a box instead
+//!   of the old ones; Ctrl+Shift-drag adds them
 //! - drag a note's right edge: resize (column-resize cursor over the edge)
 //! - right-click a note: delete it (the whole selection if it is selected); Delete removes the
 //!   selection; Ctrl+A selects every note
@@ -89,7 +92,7 @@ pub(crate) struct PianoRoll {
     /// While a move duplicates (Shift held at some point of the drag): each moved note's
     /// original and the id of its copy.
     pub copies: Vec<(NoteId, NoteId)>,
-    /// A Shift-click on a selected note: deselect it on release, unless it was dragged.
+    /// A Ctrl+Shift-click on a selected note: deselect it on release, unless it was dragged.
     pub deselect_on_release: Option<NoteId>,
     /// The clip's length when the current gesture started: it grows to fit the notes and
     /// shrinks back, within the gesture, to no less than this.
@@ -1081,8 +1084,8 @@ impl Workspace {
                 let pitch = g.pitch_at(y);
                 if let Some(note) = notes::note_at(&notes, tick as u64, pitch).cloned() {
                     let mut selection = (*self.piano.selection).clone();
-                    if event.modifiers.shift {
-                        // Shift-click toggles the note, but Shift-drag duplicates the
+                    if event.modifiers.shift && event.modifiers.control {
+                        // Ctrl+Shift-click toggles the note, but a drag duplicates the
                         // selection with it: a selected note leaves only if it is not dragged.
                         if !selection.insert(note.id) {
                             self.piano.deselect_on_release = Some(note.id);
@@ -1115,10 +1118,11 @@ impl Workspace {
                         },
                         committed: false,
                     });
-                } else if event.modifiers.shift || event.modifiers.control {
-                    // Ctrl-drag selects the notes in a box; Shift-drag adds them to the
-                    // selection.
-                    self.piano.marquee_base = if event.modifiers.shift {
+                } else if event.modifiers.control || !self.piano.selection.is_empty() {
+                    // A box selects the notes it touches instead of the old ones (a click
+                    // without a drag just deselects); Ctrl+Shift adds them. With nothing
+                    // selected a plain drag draws a note, so the box needs Ctrl then.
+                    self.piano.marquee_base = if event.modifiers.shift && event.modifiers.control {
                         Arc::clone(&self.piano.selection)
                     } else {
                         Arc::default()

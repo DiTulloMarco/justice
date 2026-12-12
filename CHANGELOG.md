@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Clicking a track header after selecting a clip, then pressing Delete, deleted the clip instead of the track.
+
 ### Added
 
 - Plug-ins run in helper processes: one that crashes silences only its device, which offers Reload; Justice and the project stay open.
@@ -14,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Loudness meters on the master strip: short-term and integrated LUFS, true peak and the limiter's gain reduction. `justice render` prints loudness and true peak.
 - The master limiter looks 1.5 ms ahead, links both channels, adapts its release, and keeps true peaks under −1 dBTP instead of clipping softly.
 - Faders, pans, mute, the master level, delay and reverb mix, compressor makeup and the synth's cutoff glide instead of jumping. Audio clips fade at cut edges and when playback stops, loops or jumps inside them. A repeated or stolen synth voice carries on instead of restarting from silence.
+- Piano roll: with notes selected, a drag on empty grid selects the notes in its box instead of the old ones; Ctrl+Shift-click and Ctrl+Shift-drag add to the selection.
 - Arrow keys move through the browser after a click in it; Right plays the sample it is on, Enter loads a plug-in or adds a sample.
 - Shift+drag from empty space in the arrangement draws a box that selects the clips it touches.
 - Shift+arrows in the piano roll move every note when none is selected.
