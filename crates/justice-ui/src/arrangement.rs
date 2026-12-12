@@ -33,6 +33,8 @@ pub(crate) struct ArrangementProps {
     /// Vertical scroll of the track lanes, in pixels.
     pub track_scroll: f32,
     pub selected: Option<usize>,
+    /// Other selected tracks (Shift+click on headers).
+    pub also_selected: Arc<std::collections::BTreeSet<justice_core::TrackId>>,
     pub selected_clips: Arc<BTreeSet<ClipId>>,
     pub grid: GridMode,
     pub snap: bool,
@@ -177,7 +179,8 @@ impl ArrangementProps {
                                         t,
                                         index,
                                         track,
-                                        self.selected == Some(index),
+                                        self.selected == Some(index)
+                                            || self.also_selected.contains(&track.id),
                                         silenced(project, track),
                                         name,
                                         crate::dock::mute_solo(index, track, t, ws),
@@ -186,6 +189,8 @@ impl ArrangementProps {
                                         move |this, event: &ClickEvent, _, cx| {
                                             if event.click_count() >= 2 {
                                                 this.open_track_devices(index, cx);
+                                            } else if event.modifiers().shift {
+                                                this.toggle_track_selection(index, cx);
                                             } else {
                                                 this.select_track(index, cx);
                                             }
@@ -196,7 +201,12 @@ impl ArrangementProps {
                                         ws.listener(
                                             move |this, event: &MouseDownEvent, window, cx| {
                                                 cx.stop_propagation();
-                                                this.select_track(index, cx);
+                                                // Keep a multiple selection when the menu is
+                                                // opened on one of its tracks.
+                                                let id = this.project.tracks[index].id;
+                                                if !this.also_selected.contains(&id) {
+                                                    this.select_track(index, cx);
+                                                }
                                                 this.open_menu_at(
                                                     crate::menu::MenuKind::Track(index),
                                                     event.position,
@@ -650,8 +660,19 @@ impl Workspace {
             && !self.press_clip(lane, x, event.modifiers.shift, cx)
         {
             // Empty lane: select the track, and clear the clips unless Shift adds to them.
+            // Dragging on from here draws a new clip on an instrument track.
             if !event.modifiers.shift {
                 self.clips.selection = Arc::default();
+                if self.project.tracks[lane].instrument.is_some() {
+                    let tick = self.timeline.x_to_tick(x).max(0.0);
+                    let step = if free { 1 } else { self.grid_step().max(1) };
+                    self.drag = Some(Drag::DrawClip {
+                        lane,
+                        start: (tick as u64 / step) * step,
+                        press_x: x,
+                        clip: None,
+                    });
+                }
             }
             self.select_track(lane, cx);
         }
@@ -1141,13 +1162,30 @@ fn paint_clip(
     let title_height = px(15.0);
     let radius = theme::RADIUS;
 
-    // Body: the clip colour deepened towards the canvas, so notes in full colour stand out.
+    // Body: the clip colour deepened towards the canvas, so notes and waveforms in light
+    // colour stand out. Audio goes deeper: its waveform is the whole content.
+    // Selected: a 2 px ring just outside the clip, in the text colour.
+    if selected {
+        window.paint_quad(quad(
+            bounds.dilate(px(2.0)),
+            radius + px(2.0),
+            gpui::transparent_black(),
+            px(2.0),
+            t.text,
+            gpui::BorderStyle::default(),
+        ));
+    }
+    let depth = if matches!(clip, Clip::Audio(_)) {
+        0.24
+    } else {
+        0.38
+    };
     window.paint_quad(quad(
         bounds,
         radius,
-        widgets::mix_over(t.canvas, color, 0.38),
+        widgets::mix_over(t.canvas, color, depth),
         px(1.0),
-        if selected { t.text } else { color },
+        color,
         gpui::BorderStyle::default(),
     ));
     let title = Bounds::new(bounds.origin, size(bounds.size.width, title_height));
@@ -1159,7 +1197,12 @@ fn paint_clip(
             bottom_left: px(0.0),
             bottom_right: px(0.0),
         },
-        color,
+        // A selected clip's title is lit.
+        if selected {
+            widgets::mix_over(color, t.text, 0.45)
+        } else {
+            color
+        },
         px(0.0),
         gpui::transparent_black(),
         gpui::BorderStyle::default(),
@@ -1188,7 +1231,7 @@ fn paint_clip(
             point(bounds.right(), bounds.bottom() - px(2.0)),
         );
         let ticks_per_px = audio.length_ticks as f64 / f64::from(bounds.size.width).max(1.0);
-        let wave = widgets::mix_over(color, t.text, 0.35);
+        let wave = widgets::mix_over(color, t.text, 0.55);
         window.with_content_mask(Some(ContentMask { bounds: body }), |window| {
             crate::waveform::paint(
                 window,

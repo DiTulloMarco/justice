@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- A project scale, picked in the top bar ("A min"); the piano roll lights its notes' rows and marks its keys.
+- Press and drag on an empty part of an instrument lane to draw a new clip of that length.
+- Shift+click track headers to select several tracks; Delete removes them together.
+- `make install` makes Justice the default app for `.jstc` project files.
 - Tempo and time signature can be typed: double-click the value.
 - A settings button at the top bar's left opens audio settings, the keyboard shortcuts and all commands.
 - The Sampler plays a region of its sample: drag Start and End on its waveform (or turn their knobs); a double-click gives back the whole file.
@@ -110,6 +114,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- New tracks are added at the end of the list.
+- A selected clip has a clear white ring and a lit title.
+- Waveforms are drawn as smooth filled shapes with more contrast, on a curve that keeps quiet parts visible.
+- The piano roll fits the clip to the view every time it opens.
+- Plug-in formats, "built-in" tags and counts are no longer coloured; instrument cards lose their INSTRUMENT tag.
 - A fresher look: kinds of things have colours (instruments, effects, samples, folders, plug-in formats), the browser has icons, larger rows, coloured counts and format tags; a button whose menu is open is lit; selected tracks and device headers carry the track's colour. The grid button is a magnet. Waveforms show their body (RMS) solid inside faint peaks.
 - Every synth knob and selector, track fader and pan, the master fader and the limiter can be edited: drag, scroll, double-click to reset, all undoable.
 - Envelope decay and release times are the time to fall 60 dB, as on most synths; before, a 250 ms release rang for 2.7 s. Released voices are freed at -80 dB.
@@ -124,6 +133,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The piano roll's faint grid lines drifted off the bars and vanished on light rows, making a broken, dashed pattern.
 - A plug-in whose audio processing ran longer than one buffer, as Vital does right after a preset loads, made the system kill Justice (`SIGXCPU`, the real-time CPU limit rtkit requires). The audio thread now drops to normal priority for a second instead, which costs one dropout.
 - A freshly opened window drew the arrangement at one zoom while clicks and drops used another, until something else redrew it.
 - Mixer strips kept a fixed 92 px fader when the mixer was resized or docked taller: faders and their meters now take the strip's full height, and the drag distance follows. A floating mixer cannot be made shorter than its strips need.

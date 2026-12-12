@@ -45,6 +45,10 @@ pub(crate) struct TopBarProps {
     pub tempo: SharedString,
     pub numerator: u8,
     pub denominator: u8,
+    /// The project's scale, highlighted in the piano roll.
+    pub scale: Option<justice_core::scale::Scale>,
+    /// Which part of the scale picker has its menu open.
+    pub scale_menu: Option<crate::menu::MenuKind>,
     /// The value field being dragged, drawn active.
     pub active_field: Option<Field>,
     /// The settings menu is open: its button is lit.
@@ -84,6 +88,61 @@ impl TopBarProps {
     /// unsaved state are in the window title; the command palette is Ctrl+P.
     ///
     /// While the computer keyboard plays notes, a chip says so, with its range and velocity.
+    /// The scale, as small as it can be: its root and mode ("A min"), each opening its own
+    /// menu; "Key" when there is none.
+    fn scale_picker(&self, t: &Theme, ws: &WorkspaceHandle) -> Div {
+        use crate::menu::MenuKind;
+        let part = |id: &'static str, text: String, kind: MenuKind, quiet: bool| {
+            let open = self.scale_menu == Some(kind);
+            let hover = t.control;
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .h(px(22.0))
+                .px(px(3.0))
+                .rounded(theme::RADIUS_SMALL)
+                .cursor_pointer()
+                .text_size(px(12.0))
+                .font_family(theme::mono_font())
+                .text_color(if open {
+                    t.accent
+                } else if quiet {
+                    t.text_disabled
+                } else {
+                    t.text
+                })
+                .when(open, |part| part.bg(widgets::menu_open(t)))
+                .when(!open, |part| part.hover(move |style| style.bg(hover)))
+                .child(text)
+                .on_click(ws.listener(move |this, event: &ClickEvent, window, cx| {
+                    this.toggle_menu(kind, event, window, cx);
+                }))
+        };
+        let row = div().flex().items_center().px(px(4.0));
+        match self.scale {
+            None => row.child(part(
+                "scale-mode",
+                "Key".to_owned(),
+                MenuKind::ScaleMode,
+                true,
+            )),
+            Some(scale) => row
+                .child(part(
+                    "scale-root",
+                    justice_core::scale::ROOT_NAMES[usize::from(scale.root % 12)].to_owned(),
+                    MenuKind::ScaleRoot,
+                    false,
+                ))
+                .child(part(
+                    "scale-mode",
+                    scale.mode.short().to_owned(),
+                    MenuKind::ScaleMode,
+                    false,
+                )),
+        }
+    }
+
     fn left_section(&self, t: &Theme, ws: &WorkspaceHandle) -> Div {
         let hover = t.control;
         let open = self.app_menu_open;
@@ -256,6 +315,8 @@ impl TopBarProps {
                         ws,
                     )),
             )
+            .child(divider())
+            .child(self.scale_picker(t, ws))
             .child(divider())
             .child(region::cached(
                 &self.clock,
