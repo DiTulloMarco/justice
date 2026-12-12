@@ -88,7 +88,22 @@ fails without the fix.
   - *Heard:* a plug-in that crashes takes Justice down with it (Vital's own UI thread did
     once, inside JUCE's X11 event handling). A plug-in that runs long no longer does: the audio
     thread drops to normal priority for a second instead (`rt_guard`), which costs a dropout.
-  - *Fix:* run plug-ins in a separate process with shared-memory audio (M8).
+  - *Seen:* Vital's VST2 (JUCE 6.0.5) crashed Justice twice on 2026-12-12, both times in its own
+    message thread (`juce::WindowingHelpers::windowMessageReceive`, a use-after-free) while its
+    editor was opening; Justice's threads were not calling into it.
+  - *Fix:* run each plug-in in its own helper process (M8, moved up: next after this batch):
+    - `justice-plugin-host`, one process per plug-in instance, loads it (CLAP, VST3 or VST2).
+    - Audio and MIDI pass through a shared-memory ring per block; the audio thread only writes
+      the inputs, wakes the helper and waits for the outputs with a deadline (no locks, no
+      allocation). A helper late past the deadline costs that plug-in's block (silence), not
+      a dropout for the whole mix.
+    - Parameters, state save/restore, presets and the editor go over a message channel. The
+      editor window stays an X11 window embedded by id, which works across processes.
+    - A helper that dies is noticed within one block: its device goes silent, its card says
+      "Crashed: click to reload", a notice names it, and reloading restores the state saved at
+      the last change. Justice and the project stay open.
+    - Cost: one process per plug-in and a context switch per block; measured before and after
+      against the 24-track soak test, which must still run an hour without dropouts.
 
 - [ ] **11. Long files are held whole in memory.**
   - *Limits:* a file is decoded fully, about 230 MB for 10 minutes of stereo at 48 kHz, and
