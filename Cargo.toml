@@ -74,6 +74,9 @@ unimplemented = "warn"
 
 [profile.dev]
 opt-level = 1
+# Line tables only: panics and backtraces still name files and lines, but each test binary is
+# several times smaller (GPUI's full debug info made every UI test build about 600 MB).
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 2

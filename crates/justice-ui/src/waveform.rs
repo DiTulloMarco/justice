@@ -116,6 +116,28 @@ pub(crate) fn paint(
     frames_per_px: f64,
     color: Rgba,
 ) {
+    paint_with_gain(
+        window,
+        bounds,
+        peaks,
+        first_frame,
+        frames_per_px,
+        color,
+        1.0,
+    );
+}
+
+/// [`paint`], with the levels scaled by `gain` (an audio clip's volume): louder fills more of
+/// the height, up to all of it.
+pub(crate) fn paint_with_gain(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    peaks: &Peaks,
+    first_frame: f64,
+    frames_per_px: f64,
+    color: Rgba,
+    gain: f32,
+) {
     let height = f32::from(bounds.size.height);
     if height < 2.0 || frames_per_px <= 0.0 || peaks.bins.is_empty() {
         return;
@@ -125,7 +147,7 @@ pub(crate) fn paint(
     let peak = peaks.peak.max(1.0e-3);
     // Levels are drawn on a gentle curve, so quiet passages still have a shape while the
     // loudest moment fills the clip.
-    let shape = |level: f32| (level / peak).clamp(0.0, 1.0).powf(0.7) * half;
+    let shape = |level: f32| (level * gain / peak).clamp(0.0, 1.0).powf(0.7) * half;
     let visible = window.content_mask().bounds;
     let left = f32::from(bounds.left().max(visible.left()) - bounds.left()).floor() as usize;
     let right = f32::from(bounds.right().min(visible.right()) - bounds.left()).ceil() as usize;

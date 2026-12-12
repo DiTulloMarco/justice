@@ -112,9 +112,12 @@ fn device_of(info: &PluginInfo) -> PluginDevice {
     }
 }
 
-/// Plays the keys pressed in plug-in editor windows into Justice's window too, so play/stop,
-/// shortcuts and the computer keyboard's notes keep working while an editor has the
-/// keyboard. The plug-in gets them as well.
+/// Plays the keys pressed in plug-in editor windows into Justice's window too, so shortcuts
+/// and the computer keyboard's notes keep working while an editor has the keyboard. The
+/// plug-in gets them as well, so typing in it (a preset search) must not also edit the
+/// project: plain keys reach Justice only while the computer keyboard plays notes, and even
+/// then Backspace, Delete, Enter and the arrows stay the plug-in's. Shortcuts with Ctrl, Alt
+/// or Super, and the F keys, always reach Justice.
 fn forward_plugin_keys(workspace: &gpui::WeakEntity<Workspace>, cx: &mut gpui::AsyncApp) {
     let keys = justice_plugins::window::take_forwarded_keys();
     if keys.is_empty() {
@@ -123,8 +126,19 @@ fn forward_plugin_keys(workspace: &gpui::WeakEntity<Workspace>, cx: &mut gpui::A
     let Ok(Some(handle)) = cx.update(|cx| cx.windows().into_iter().next()) else {
         return;
     };
+    let Ok(playing) = workspace.read_with(cx, |workspace, _| workspace.keys.enabled) else {
+        return;
+    };
     let _ = cx.update_window(handle, |_, window, cx| {
         for key in keys {
+            let function_key =
+                key.key.len() > 1 && key.key.starts_with('f') && key.key[1..].parse::<u8>().is_ok();
+            let shortcut = key.control || key.alt || key.platform || function_key;
+            let note_or_space = key.key == "space" || key.key.chars().count() == 1;
+            // Releases always pass: they end notes and do nothing else.
+            if key.down && !shortcut && !(playing && note_or_space) {
+                continue;
+            }
             let keystroke = gpui::Keystroke {
                 modifiers: gpui::Modifiers {
                     control: key.control,

@@ -8,12 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Typing in a plug-in's window (a preset search) also played notes or deleted the selected track or clip in Justice.
+- Ctrl+D and Delete on clips picked in the arrangement acted on notes still selected in the piano roll.
+- A clip dropped over part of an audio clip deleted the rest of that audio clip; the part after it now stays, playing the same part of the file.
 - Ctrl+S on a project started without `justice new` now asks where to save it instead of refusing.
 - Shift-drag on empty piano roll grid drew and duplicated a note instead of selecting.
 - Clicking a track header after selecting a clip, then pressing Delete, deleted the clip instead of the track.
 
 ### Added
 
+- Audio clip volume: drag the dB label in an audio clip's title bar (double-click for 0 dB), so the same audio can sit at different levels in different places; the waveform follows it.
+- Right-click on a clip: Duplicate, Delete, and an audio clip's volume back to 0 dB.
+- A sample's preview stops on a press outside the browser, or Esc.
+- Test builds keep line tables only: about a fifth of the disk space per build.
 - Save as (Ctrl+Shift+S, also Ctrl+S the first time): the desktop's save dialog picks the name and the place; the name becomes the project's folder and file (`Song/Song.jstc`), in `~/Music/Justice/Projects` by default, and its samples come along.
 - Scrolling over the ruler zooms the arrangement and the piano roll, no Ctrl needed.
 - Plug-ins run in helper processes: one that crashes silences only its device, which offers Reload; Justice and the project stay open.

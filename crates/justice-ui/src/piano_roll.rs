@@ -1069,6 +1069,8 @@ impl Workspace {
         _: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        // Ctrl+D and Delete now act on notes, not on clips picked in the arrangement.
+        self.clips.focused = false;
         let (Some((bounds, g)), Some((_, clip))) = (self.piano_geometry(), self.piano_clip())
         else {
             return;

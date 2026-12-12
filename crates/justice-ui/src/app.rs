@@ -804,6 +804,17 @@ pub enum Drag {
         /// The clip, once the drag has made it.
         clip: Option<justice_core::ClipId>,
     },
+    /// An audio clip's volume, dragged up or down on its title bar's dB label.
+    ClipGain {
+        /// The clip.
+        clip: justice_core::ClipId,
+        /// Pointer y at the start.
+        start_y: Pixels,
+        /// The clip's gain at the start, in dB.
+        start_db: f32,
+        /// Whether an edit has been committed during this drag.
+        committed: bool,
+    },
     /// Moving or resizing clips in the arrangement.
     Clips {
         mode: crate::clips::ClipDrag,
@@ -1811,7 +1822,9 @@ impl Workspace {
             Command::AudioSettings => self.open_audio_settings(window, cx),
             // Delete: the selected notes, else the selected clips, else the selected track.
             Command::DeleteNotes => {
-                if self.has_selected_notes() {
+                if self.clips.focused && !self.clips.selection.is_empty() {
+                    self.delete_selected_clips(cx);
+                } else if self.has_selected_notes() {
                     self.delete_selected_notes(cx);
                 } else if !self.clips.selection.is_empty() {
                     self.delete_selected_clips(cx);
@@ -1820,8 +1833,11 @@ impl Workspace {
                 }
             }
             Command::DeleteClips => self.delete_selected_clips(cx),
+            // Ctrl+D and Delete act where the last press was: on clips picked in the
+            // arrangement even while notes stay selected in the piano roll, and the other way.
             Command::Duplicate => {
-                if !self.duplicate_selected_notes(cx) {
+                let clips_first = self.clips.focused && !self.clips.selection.is_empty();
+                if clips_first || !self.duplicate_selected_notes(cx) {
                     self.duplicate_selected_clips(cx);
                 }
             }
@@ -1832,7 +1848,14 @@ impl Workspace {
             Command::Legato => self.edit_notes(crate::piano_roll::NoteEdit::Legato, cx),
             Command::AddTrack => self.add_track(cx),
             Command::DeleteTrack => self.delete_selected_track(cx),
-            Command::ClearSelection => self.clear_selection(cx),
+            Command::ClearSelection => {
+                // Esc first ends a sample's preview, then clears selections.
+                if self.previewing.is_some() {
+                    self.stop_preview(cx);
+                } else {
+                    self.clear_selection(cx);
+                }
+            }
             Command::SelectAllNotes => self.select_all_notes(cx),
             Command::ToggleComputerKeys => self.toggle_computer_keys(cx),
             Command::ToggleTimeFormat => {
@@ -2081,6 +2104,9 @@ impl Workspace {
             Drag::Cursor | Drag::Select { .. } => self.drag_timeline(event, cx),
             Drag::Notes { .. } => self.drag_piano(event, cx),
             Drag::Clips { .. } => self.drag_clips(event, cx),
+            Drag::ClipGain { .. } => {
+                self.drag_clip_gain(event.position.y, event.modifiers.shift, cx)
+            }
             Drag::DrawClip { .. } => self.drag_draw_clip(event, cx),
             Drag::ClipBox { .. } => self.drag_clip_box(event, cx),
             Drag::ResizeDock {
@@ -2360,6 +2386,10 @@ impl Workspace {
                 if inside != this.browser_focused {
                     this.browser_focused = inside;
                     cx.notify();
+                }
+                // A press anywhere else ends a sample's preview.
+                if !inside && this.previewing.is_some() {
+                    this.stop_preview(cx);
                 }
                 if this.text_edit.is_some()
                     && !text_bounds
