@@ -66,15 +66,6 @@ impl AppSettings {
     }
 }
 
-/// The settings-menu label for an interval.
-pub(crate) fn autosave_label(minutes: u32) -> String {
-    match minutes {
-        0 => "Auto-backup: off".to_owned(),
-        1 => "Auto-backup: every minute".to_owned(),
-        _ => format!("Auto-backup: every {minutes} minutes"),
-    }
-}
-
 /// What a session marker records.
 #[derive(Debug, Serialize, Deserialize)]
 struct Marker {

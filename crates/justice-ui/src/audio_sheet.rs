@@ -494,7 +494,7 @@ fn device_row(
         )
 }
 
-fn choice_row() -> Div {
+pub(crate) fn choice_row() -> Div {
     div()
         .flex()
         .flex_wrap()
@@ -505,7 +505,7 @@ fn choice_row() -> Div {
 
 /// A segmented choice: a value and its unit or latency, accent-tinted when selected and
 /// dimmed when the device does not support it.
-fn choice(
+pub(crate) fn choice(
     t: &Theme,
     id: gpui::ElementId,
     value: String,
@@ -559,7 +559,7 @@ fn choice(
         )
 }
 
-fn note(t: &Theme, text: String) -> Div {
+pub(crate) fn note(t: &Theme, text: String) -> Div {
     div()
         .px(px(16.0))
         .pt(px(10.0))

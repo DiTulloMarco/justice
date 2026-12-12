@@ -60,6 +60,10 @@ actions!(
         ShowShortcuts,
         /// Open the audio settings.
         OpenAudioSettings,
+        /// Open the preferences.
+        OpenPreferences,
+        /// Open another project.
+        OpenProject,
         /// Show or hide the browser.
         ToggleBrowser,
         /// Show or hide the device chain.
@@ -156,6 +160,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-p", OpenCommandPalette, None),
         KeyBinding::new("ctrl-k", ShowShortcuts, None),
         KeyBinding::new("ctrl-,", OpenAudioSettings, None),
+        KeyBinding::new("ctrl-o", OpenProject, Some(CONTEXT)),
         KeyBinding::new("alt-f8", ToggleBrowser, Some(CONTEXT)),
         KeyBinding::new("ctrl-alt-b", ToggleBrowser, Some(CONTEXT)),
         KeyBinding::new("f6", ToggleDevices, Some(CONTEXT)),
@@ -249,6 +254,12 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Ctrl+,",
         "Audio settings",
         Some(Command::AudioSettings),
+    ),
+    shortcut(
+        "General",
+        "Ctrl+O",
+        "Open a project",
+        Some(Command::OpenProject),
     ),
     shortcut("General", "Ctrl+S", "Save project", Some(Command::Save)),
     shortcut(
@@ -1090,6 +1101,12 @@ pub struct Workspace {
     pub(crate) history: History,
     /// Justice's own settings (auto-backup).
     pub(crate) app_settings: crate::recovery::AppSettings,
+    /// The projects opened or saved last, for the settings menu.
+    pub(crate) recent: crate::projects::RecentProjects,
+    /// The Preferences sheet is open.
+    pub(crate) preferences_open: bool,
+    /// A project to open once unsaved changes are answered for.
+    pub(crate) pending_open: Option<std::path::PathBuf>,
     pub(crate) autosave: crate::recovery::Autosave,
     /// A backup offered after Justice closed unexpectedly.
     pub(crate) recovery: Option<crate::recovery::Offer>,
@@ -1287,6 +1304,9 @@ impl Workspace {
             store: store.map(Arc::new),
             history: History::default(),
             app_settings: crate::recovery::AppSettings::load(),
+            recent: crate::projects::RecentProjects::load(),
+            preferences_open: false,
+            pending_open: None,
             autosave: crate::recovery::Autosave::default(),
             recovery: None,
             timeline: Timeline::new(32.0, TICKS_PER_QUARTER),
@@ -1374,6 +1394,7 @@ impl Workspace {
             .detach();
         workspace.start_autosave(cx);
         workspace.refresh_places();
+        workspace.remember_project();
         if let Some(error) = audio_error {
             workspace.notify_device(error, cx);
         }
@@ -1683,6 +1704,7 @@ impl Workspace {
                     Arc::make_mut(&mut this.project).name = project.name;
                     crate::recovery::begin_session(Some(store.root()));
                     this.store = Some(Arc::new(store));
+                    this.remember_project();
                     this.history.mark_saved();
                     this.notify_user(format!("Saved as {}", root.display()), cx);
                 }
@@ -1820,6 +1842,8 @@ impl Workspace {
             Command::OpenCommandPalette => self.open_palette(Mode::Commands, window, cx),
             Command::ShowShortcuts => self.open_palette(Mode::Shortcuts, window, cx),
             Command::AudioSettings => self.open_audio_settings(window, cx),
+            Command::Preferences => self.open_preferences(window, cx),
+            Command::OpenProject => self.prompt_open_project(cx),
             // Delete: the selected notes, else the selected clips, else the selected track.
             Command::DeleteNotes => {
                 if self.clips.focused && !self.clips.selection.is_empty() {
@@ -1849,8 +1873,11 @@ impl Workspace {
             Command::AddTrack => self.add_track(cx),
             Command::DeleteTrack => self.delete_selected_track(cx),
             Command::ClearSelection => {
-                // Esc first ends a sample's preview, then clears selections.
-                if self.previewing.is_some() {
+                // Esc first answers "unsaved changes" with Cancel, then ends a sample's
+                // preview, then clears selections.
+                if self.pending_open.take().is_some() {
+                    cx.notify();
+                } else if self.previewing.is_some() {
                     self.stop_preview(cx);
                 } else {
                     self.clear_selection(cx);
@@ -1866,7 +1893,11 @@ impl Workspace {
             }
         }
         // Keep keyboard focus on the workspace unless a command opened something else.
-        if self.palette.is_none() && self.audio_sheet.is_none() && !self.focus.is_focused(window) {
+        if self.palette.is_none()
+            && self.audio_sheet.is_none()
+            && !self.preferences_open
+            && !self.focus.is_focused(window)
+        {
             window.focus(&self.focus);
         }
         cx.notify();
@@ -1977,6 +2008,13 @@ impl Workspace {
                 "Settings",
                 "Audio Settings".into(),
                 Command::AudioSettings,
+                true,
+            ),
+            entry("Settings", "Preferences".into(), Command::Preferences, true),
+            entry(
+                "Project",
+                "Open Project…".into(),
+                Command::OpenProject,
                 true,
             ),
             entry(
@@ -2605,6 +2643,8 @@ impl Render for Workspace {
             .on_action(cx.listener(on_command!(OpenCommandPalette, Command::OpenCommandPalette)))
             .on_action(cx.listener(on_command!(ShowShortcuts, Command::ShowShortcuts)))
             .on_action(cx.listener(on_command!(OpenAudioSettings, Command::AudioSettings)))
+            .on_action(cx.listener(on_command!(OpenPreferences, Command::Preferences)))
+            .on_action(cx.listener(on_command!(OpenProject, Command::OpenProject)))
             .on_action(cx.listener(|this, _: &OctaveUp, _, cx| {
                 this.move_notes_or_all(0, 12, cx);
             }))
@@ -2746,6 +2786,8 @@ impl Render for Workspace {
             )
             .children(self.command_center(t, cx))
             .children(self.audio_sheet_view(t, cx))
+            .children(self.preferences_view(t, cx))
+            .children(self.open_question_view(t, cx))
             .children(self.menu_view(t, cx))
     }
 }

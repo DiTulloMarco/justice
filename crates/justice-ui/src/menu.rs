@@ -63,10 +63,8 @@ pub(crate) enum MenuAction {
     Run(crate::palette::Command),
     /// The project's scale, or none.
     SetScale(Option<justice_core::scale::Scale>),
-    /// How big the browser's entries are.
-    BrowserRowSize(crate::places::RowSize),
-    /// Minutes between automatic backups (0: off).
-    AutosaveMinutes(u32),
+    /// The `n`th recent project (other than the open one).
+    OpenRecent(usize),
 }
 
 /// A command of the piano roll's Notes menu.
@@ -371,7 +369,7 @@ impl Workspace {
                 use crate::palette::Command;
                 let item = |label: &str, hint: &str, separated, command| MenuItem {
                     label: SharedString::from(label.to_owned()),
-                    hint: Some(SharedString::from(hint.to_owned())),
+                    hint: (!hint.is_empty()).then(|| SharedString::from(hint.to_owned())),
                     checked: false,
                     separated,
                     enabled: true,
@@ -379,6 +377,33 @@ impl Workspace {
                     action: MenuAction::Run(command),
                 };
                 let mut items = vec![
+                    item("Open project…", "Ctrl+O", false, Command::OpenProject),
+                    item("Save", "Ctrl+S", false, Command::Save),
+                    item("Save as…", "Ctrl+Shift+S", false, Command::SaveAs),
+                ];
+                // The last projects opened or saved, under a hairline.
+                let current = self
+                    .store
+                    .as_ref()
+                    .map(|store| store.document_path().to_path_buf());
+                let recent = self.recent.others(current.as_deref());
+                items.extend(
+                    recent
+                        .iter()
+                        .take(crate::projects::RECENT_KEPT)
+                        .enumerate()
+                        .map(|(index, document)| MenuItem {
+                            label: crate::projects::project_name(document).into(),
+                            hint: Some(crate::projects::project_place(document).into()),
+                            checked: false,
+                            separated: index == 0,
+                            enabled: true,
+                            command: true,
+                            action: MenuAction::OpenRecent(index),
+                        }),
+                );
+                items.extend([
+                    item("Preferences…", "", true, Command::Preferences),
                     item("Audio settings…", "Ctrl+,", false, Command::AudioSettings),
                     item(
                         "Keyboard shortcuts",
@@ -386,34 +411,13 @@ impl Workspace {
                         false,
                         Command::ShowShortcuts,
                     ),
-                    item("All commands…", "Ctrl+P", true, Command::OpenCommandPalette),
-                ];
-                // The browser's entry size, a choice of three.
-                let current = self.browser_settings.row_size;
-                items.extend(crate::places::RowSize::ALL.iter().enumerate().map(
-                    |(index, &size)| MenuItem {
-                        label: SharedString::from(format!("Browser entries: {}", size.label())),
-                        hint: None,
-                        checked: size == current,
-                        separated: index == 0,
-                        enabled: true,
-                        command: false,
-                        action: MenuAction::BrowserRowSize(size),
-                    },
-                ));
-                // How often the project is backed up automatically.
-                let minutes = self.app_settings.autosave_minutes;
-                items.extend(crate::recovery::AUTOSAVE_CHOICES.iter().enumerate().map(
-                    |(index, &choice)| MenuItem {
-                        label: SharedString::from(crate::recovery::autosave_label(choice)),
-                        hint: None,
-                        checked: choice == minutes,
-                        separated: index == 0,
-                        enabled: true,
-                        command: false,
-                        action: MenuAction::AutosaveMinutes(choice),
-                    },
-                ));
+                    item(
+                        "All commands…",
+                        "Ctrl+P",
+                        false,
+                        Command::OpenCommandPalette,
+                    ),
+                ]);
                 items
             }
             MenuKind::AddEffect => crate::effects::EffectType::ALL
@@ -483,8 +487,7 @@ impl Workspace {
         match action {
             // After the click that chose it is done: a sheet the command opens takes the
             // focus, and the click must not land on it.
-            MenuAction::BrowserRowSize(size) => self.set_browser_row_size(size, cx),
-            MenuAction::AutosaveMinutes(minutes) => self.set_autosave_minutes(minutes, cx),
+            MenuAction::OpenRecent(index) => self.open_recent(index, cx),
             MenuAction::SetScale(scale) => {
                 let before = self.project.scale;
                 self.commit(

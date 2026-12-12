@@ -96,6 +96,10 @@ pub enum Command {
     ShowShortcuts,
     /// Open the audio settings.
     AudioSettings,
+    /// Open the preferences.
+    Preferences,
+    /// Open a project with the file picker.
+    OpenProject,
     /// Delete the notes selected in the piano roll.
     DeleteNotes,
     /// Select every note in the piano roll.

@@ -17,6 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Open project… (Ctrl+O) and the recent projects in the settings menu at the top left; with unsaved changes Justice asks first (save and open, open without saving, cancel).
+- Preferences (settings menu): the browser's entry size and the auto-backup interval moved there from the menu.
 - Audio clip volume: drag the dB label in an audio clip's title bar (double-click for 0 dB), so the same audio can sit at different levels in different places; the waveform follows it.
 - Right-click on a clip: Duplicate, Delete, and an audio clip's volume back to 0 dB.
 - A sample's preview stops on a press outside the browser, or Esc.
@@ -33,7 +35,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Arrow keys move through the browser after a click in it; Right plays the sample it is on, Enter loads a plug-in or adds a sample.
 - Shift+drag from empty space in the arrangement draws a box that selects the clips it touches.
 - Shift+arrows in the piano roll move every note when none is selected.
-- The browser's entry size (Small, Medium, Large) is chosen in the settings menu.
+- The browser's entry size (Small, Medium, Large) is chosen in Preferences.
 - A project scale, picked in the top bar ("A min"); the piano roll lights its notes' rows and marks its keys.
 - Press and drag on an empty part of an instrument lane to draw a new clip of that length.
 - Shift+click track headers to select several tracks; Delete removes them together.
