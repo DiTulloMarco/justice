@@ -87,7 +87,7 @@ impl RowSize {
         match self {
             Self::Small => (44.0, 13.0),
             Self::Medium => (56.0, 17.0),
-            Self::Large => (72.0, 22.0),
+            Self::Large => (60.0, 22.0),
         }
     }
 }

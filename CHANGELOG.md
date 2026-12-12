@@ -139,6 +139,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Sample and folder rows in a long browser list were squeezed below the chosen entry size; every row now keeps its height.
 - The piano roll's faint grid lines drifted off the bars and vanished on light rows, making a broken, dashed pattern.
 - A plug-in whose audio processing ran longer than one buffer, as Vital does right after a preset loads, made the system kill Justice (`SIGXCPU`, the real-time CPU limit rtkit requires). The audio thread now drops to normal priority for a second instead, which costs one dropout.
 - A freshly opened window drew the arrangement at one zoom while clicks and drops used another, until something else redrew it.
