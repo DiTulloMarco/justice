@@ -815,16 +815,15 @@ pub enum Drag {
         /// The clip, once the drag has made it.
         clip: Option<justice_core::ClipId>,
     },
-    /// An audio clip's volume, dragged up or down on its title bar's dB label.
-    ClipGain {
-        /// The clip.
+    /// A point of an audio clip's volume line.
+    VolumePoint {
+        /// The clip, on the track at `lane`.
         clip: justice_core::ClipId,
-        /// Pointer y at the start.
-        start_y: Pixels,
-        /// The clip's gain at the start, in dB.
-        start_db: f32,
-        /// Whether an edit has been committed during this drag.
-        committed: bool,
+        lane: usize,
+        /// Which point.
+        index: usize,
+        /// Whether it has moved yet.
+        moved: bool,
     },
     /// Moving or resizing clips in the arrangement.
     Clips {
@@ -1395,6 +1394,7 @@ impl Workspace {
         workspace.start_autosave(cx);
         workspace.refresh_places();
         workspace.remember_project();
+        workspace.find_moved_samples(cx);
         if let Some(error) = audio_error {
             workspace.notify_device(error, cx);
         }
@@ -1694,6 +1694,10 @@ impl Workspace {
                 if let Some(previous) = previous {
                     store.copy_samples_from(&previous)?;
                 }
+                let mut project = project;
+                if !crate::sample_files::collect_into(&mut project, store.root()).is_empty() {
+                    store.save(&project)?;
+                }
                 Ok::<_, justice_project::ProjectError>((store, project))
             }
         });
@@ -1701,7 +1705,9 @@ impl Workspace {
             let result = task.await;
             this.update(cx, |this, cx| match result {
                 Ok((store, project)) => {
-                    Arc::make_mut(&mut this.project).name = project.name;
+                    let current = Arc::make_mut(&mut this.project);
+                    current.name = project.name;
+                    current.tracks = project.tracks;
                     crate::recovery::begin_session(Some(store.root()));
                     this.store = Some(Arc::new(store));
                     this.remember_project();
@@ -1725,16 +1731,28 @@ impl Workspace {
         self.hosted
             .host
             .store_states(Arc::make_mut(&mut self.project));
-        let project = (*self.project).clone();
+        let mut project = (*self.project).clone();
         self.history.mark_saved();
         cx.notify();
-        let task = cx
-            .background_executor()
-            .spawn(async move { store.save(&project) });
+        // Samples linked from elsewhere are copied in, so the project keeps working when
+        // they move.
+        let task = cx.background_executor().spawn(async move {
+            let renamed = crate::sample_files::collect_into(&mut project, store.root());
+            store.save(&project).map(|()| renamed)
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| match result {
-                Ok(()) => this.notify_user("Saved", cx),
+                Ok(renamed) => {
+                    if !renamed.is_empty() {
+                        // Not an edit: the saved file already says the same.
+                        Arc::make_mut(&mut this.project)
+                            .rename_samples(|source| renamed.get(source).cloned());
+                        let position = this.transport.position(this.ticks_per_second());
+                        this.after_project_change(position, Scope::ALL);
+                    }
+                    this.notify_user("Saved", cx);
+                }
                 Err(error) => {
                     this.history.mark_unsaved();
                     this.notify_user(format!("Save failed: {error}"), cx);
@@ -2142,8 +2160,11 @@ impl Workspace {
             Drag::Cursor | Drag::Select { .. } => self.drag_timeline(event, cx),
             Drag::Notes { .. } => self.drag_piano(event, cx),
             Drag::Clips { .. } => self.drag_clips(event, cx),
-            Drag::ClipGain { .. } => {
-                self.drag_clip_gain(event.position.y, event.modifiers.shift, cx)
+            Drag::VolumePoint { .. } => {
+                if let Some(bounds) = self.timeline_bounds.0.get() {
+                    let x = f32::from(event.position.x - bounds.origin.x);
+                    self.drag_volume_point(x, event.position.y, cx);
+                }
             }
             Drag::DrawClip { .. } => self.drag_draw_clip(event, cx),
             Drag::ClipBox { .. } => self.drag_clip_box(event, cx),

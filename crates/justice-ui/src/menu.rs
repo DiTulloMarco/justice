@@ -260,9 +260,11 @@ impl Workspace {
                 ]
             }
             MenuKind::Clip(id) => {
-                let audio_gain = self.project.tracks.iter().find_map(|track| {
+                let audio_shaped = self.project.tracks.iter().find_map(|track| {
                     track.clips.iter().find_map(|clip| match clip {
-                        justice_core::Clip::Audio(audio) if audio.id == id => Some(audio.gain_db),
+                        justice_core::Clip::Audio(audio) if audio.id == id => {
+                            Some(!audio.gain_points.is_empty() || audio.gain_db.abs() >= 0.05)
+                        }
                         _ => None,
                     })
                 });
@@ -292,14 +294,13 @@ impl Workspace {
                         action: MenuAction::Run(crate::palette::Command::DeleteClips),
                     },
                 ];
-                if let Some(db) = audio_gain {
+                if let Some(shaped) = audio_shaped {
                     items.push(MenuItem {
-                        label: format!("Volume {}: reset to 0 dB", crate::clips::gain_label(db))
-                            .into(),
-                        hint: None,
+                        label: "Reset volume line".into(),
+                        hint: Some("0 dB".into()),
                         checked: false,
                         separated: true,
-                        enabled: db.abs() >= 0.05,
+                        enabled: shaped,
                         command: true,
                         action: MenuAction::ResetClipGain(id),
                     });
@@ -511,9 +512,7 @@ impl Workspace {
             MenuAction::LoadPreset(index) => self.load_preset(index, false, cx),
             MenuAction::LearnMidi(param) => self.learn_midi(param, cx),
             MenuAction::RenameTrack(index) => self.rename_track(index, cx),
-            MenuAction::ResetClipGain(id) => {
-                self.set_clip_gain(id, 0.0, justice_core::Coalesce::No, cx);
-            }
+            MenuAction::ResetClipGain(id) => self.reset_volume_line(id, cx),
             // On one of several selected tracks, the menu deletes them all.
             MenuAction::DeleteTrack(_) if !self.also_selected.is_empty() => {
                 self.delete_selected_track(cx);

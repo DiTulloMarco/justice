@@ -26,6 +26,7 @@ mod places;
 mod projects;
 mod recovery;
 mod region;
+mod sample_files;
 mod samples;
 mod step_grid;
 mod text_input;

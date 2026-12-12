@@ -670,13 +670,14 @@ impl Workspace {
             .map(|lane| lane as usize)
             .filter(|lane| *lane < self.project.tracks.len());
 
-        // An audio clip's dB label: drag its volume, double-click for 0 dB.
+        // An audio clip's volume line: drag a point, or add one on the line (double-click a
+        // point removes it).
         if let Some(lane) = lane
             && !event.modifiers.shift
         {
             let y_in_lane = f32::from(y - theme::STRIP_HEIGHT) + self.track_scroll
                 - lane as f32 * f32::from(theme::TRACK_ROW_HEIGHT);
-            if self.press_clip_gain(lane, x, y_in_lane, event.position.y, event.click_count, cx) {
+            if self.press_volume_line(lane, x, y_in_lane, event.click_count, cx) {
                 return;
             }
         }
@@ -1244,6 +1245,61 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
     });
 }
 
+/// An audio clip's volume line over its waveform, and its points: one 1.5 px quad a
+/// column, joining the last column's height (docs/gpui.md rule 5: no paths). Faint while
+/// flat at 0 dB, so it reads as "drag me" without covering the waveform.
+fn paint_volume_line(
+    window: &mut Window,
+    t: &Theme,
+    audio: &justice_core::AudioClip,
+    bounds: Bounds<Pixels>,
+    ticks_per_px: f64,
+) {
+    let width = f32::from(bounds.size.width);
+    if width < 12.0 {
+        return;
+    }
+    let lane_top = f32::from(bounds.origin.y) - 4.0;
+    let (top, bottom) = crate::clips::clip_body(f32::from(bounds.size.height) + 9.0);
+    let flat = audio.gain_points.is_empty() && audio.gain_db.abs() < 0.05;
+    let color = Rgba {
+        a: if flat { 0.35 } else { 0.9 },
+        ..t.text
+    };
+    let visible = window.content_mask().bounds;
+    let from = f32::from(visible.left().max(bounds.left()) - bounds.left()).floor() as usize;
+    let to = f32::from(visible.right().min(bounds.right()) - bounds.left()).ceil() as usize;
+    let mut last: Option<f32> = None;
+    for column in from..to {
+        let db = audio.level_db_at(column as f64 * ticks_per_px);
+        let y = lane_top + crate::clips::level_y(db, top, bottom);
+        let (low, high) = match last {
+            Some(previous) => (previous.min(y), previous.max(y)),
+            None => (y, y),
+        };
+        window.paint_quad(fill(
+            Bounds::new(
+                point(bounds.origin.x + px(column as f32), px(low - 0.75)),
+                size(px(1.0), px(high - low + 1.5)),
+            ),
+            color,
+        ));
+        last = Some(y);
+    }
+    for point_at in &audio.gain_points {
+        let x = f32::from(bounds.origin.x) + (point_at.tick as f64 / ticks_per_px) as f32;
+        let y = lane_top + crate::clips::level_y(point_at.db + audio.gain_db, top, bottom);
+        window.paint_quad(quad(
+            Bounds::new(point(px(x - 3.5), px(y - 3.5)), size(px(7.0), px(7.0))),
+            px(3.5),
+            t.text,
+            px(1.0),
+            t.canvas,
+            gpui::BorderStyle::default(),
+        ));
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn paint_clip(
     window: &mut Window,
@@ -1311,23 +1367,7 @@ fn paint_clip(
         gpui::BorderStyle::default(),
     ));
 
-    // An audio clip's volume, at the right of its title bar, where it is dragged.
-    let gain_label = match clip {
-        Clip::Audio(audio) if f32::from(bounds.size.width) >= crate::clips::GAIN_LABEL_MIN_CLIP => {
-            Some(audio.gain_db)
-        }
-        _ => None,
-    };
-    let name_mask = match gain_label {
-        Some(_) => Bounds::new(
-            title.origin,
-            size(
-                title.size.width - px(crate::clips::GAIN_LABEL_WIDTH),
-                title.size.height,
-            ),
-        ),
-        None => title,
-    };
+    let name_mask = title;
     window.with_content_mask(Some(ContentMask { bounds: name_mask }), |window| {
         paint_text(
             window,
@@ -1340,45 +1380,6 @@ fn paint_clip(
             Align::Left,
         );
     });
-    if let Some(db) = gain_label {
-        // A chip in the title bar; at 0 dB its text is faint, so it reads as a control
-        // without competing with the name.
-        let chip = Bounds::new(
-            point(
-                bounds.right() - px(crate::clips::GAIN_LABEL_WIDTH - 2.0),
-                bounds.origin.y + px(2.0),
-            ),
-            size(
-                px(crate::clips::GAIN_LABEL_WIDTH - 5.0),
-                title_height - px(3.0),
-            ),
-        );
-        window.paint_quad(
-            fill(
-                chip,
-                Rgba {
-                    a: 0.22,
-                    ..t.canvas
-                },
-            )
-            .corner_radii(px(3.0)),
-        );
-        let text = Rgba {
-            a: if db.abs() < 0.05 { 0.6 } else { 1.0 },
-            ..ink
-        };
-        paint_text(
-            window,
-            cx,
-            &crate::clips::gain_label(db),
-            font,
-            px(10.0),
-            text,
-            point(chip.center().x, bounds.origin.y + px(1.5)),
-            Align::Center,
-        );
-    }
-
     // Audio: the file's waveform, at the clip's zoom.
     if let Clip::Audio(audio) = clip {
         let Some(peaks) = waveforms.get(&audio.source) else {
@@ -1391,6 +1392,7 @@ fn paint_clip(
         let ticks_per_px = audio.length_ticks as f64 / f64::from(bounds.size.width).max(1.0);
         let wave = widgets::mix_over(color, t.text, 0.55);
         window.with_content_mask(Some(ContentMask { bounds: body }), |window| {
+            // The waveform shrinks and grows with the clip's volume line.
             crate::waveform::paint_with_gain(
                 window,
                 body,
@@ -1398,10 +1400,10 @@ fn paint_clip(
                 audio.offset_frames as f64,
                 ticks_per_px * frames_per_tick,
                 wave,
-                // The waveform shrinks and grows with the clip's volume.
-                10_f32.powf(audio.gain_db / 20.0),
+                &|x| audio.level_at(f64::from(x) * ticks_per_px),
             );
         });
+        paint_volume_line(window, t, audio, bounds, ticks_per_px);
         return;
     }
 

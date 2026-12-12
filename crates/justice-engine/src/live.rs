@@ -1424,6 +1424,7 @@ mod tests {
             gain_db: 0.0,
             fade_in_ms: 0.0,
             fade_out_ms: 0.0,
+            gain_points: Vec::new(),
         }));
         project.tracks = vec![track.into()];
         project.next_id = 902;
@@ -1493,6 +1494,7 @@ mod tests {
             gain_db: 0.0,
             fade_in_ms: 0.0,
             fade_out_ms: 0.0,
+            gain_points: Vec::new(),
         }));
         project.tracks = vec![track.into()];
         project.next_id = 902;

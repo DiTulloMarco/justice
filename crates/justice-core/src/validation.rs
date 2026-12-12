@@ -612,6 +612,16 @@ fn validate_audio_clip(clip: &AudioClip) -> Result<(), ValidationError> {
             gain_db: clip.gain_db,
         });
     }
+    for point in &clip.gain_points {
+        if !point.db.is_finite()
+            || !(crate::GAIN_POINT_FLOOR_DB..=crate::GAIN_POINT_CEILING_DB).contains(&point.db)
+        {
+            return Err(ValidationError::AudioGainOutOfRange {
+                clip: clip.id,
+                gain_db: point.db,
+            });
+        }
+    }
     for fade in [clip.fade_in_ms, clip.fade_out_ms] {
         if !fade.is_finite() || fade < 0.0 {
             return Err(ValidationError::AudioFadeOutOfRange {
@@ -887,6 +897,7 @@ mod tests {
             gain_db: 0.0,
             fade_in_ms: 0.0,
             fade_out_ms: 0.0,
+            gain_points: Vec::new(),
         }));
         project.tracks.push(track.into());
         project.next_id = 3;
@@ -907,6 +918,7 @@ mod tests {
             gain_db: 0.0,
             fade_in_ms: 0.0,
             fade_out_ms: 0.0,
+            gain_points: Vec::new(),
         }));
         project.tracks.push(track.into());
         project.next_id = 3;
@@ -930,6 +942,7 @@ mod tests {
             gain_db: 0.0,
             fade_in_ms: 0.0,
             fade_out_ms: 0.0,
+            gain_points: Vec::new(),
         }));
         project.tracks.push(track.into());
         project.next_id = 3;

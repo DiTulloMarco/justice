@@ -22,9 +22,10 @@ pub use ids::{ClipId, DeviceId, EffectId, NoteId, SceneId, TrackId};
 pub use model::{
     AudioClip, Clip, CompressorSettings, DelaySettings, DeviceSlot, DrumPad, DrumSettings,
     DrumSound, Effect, EffectKind, EnvelopeSettings, EqSettings, FilterKind, FilterSettings,
-    Instrument, MAX_DRUM_PADS, Master, MidiClip, MidiMapping, Note, OscillatorSettings,
-    PianoSettings, PluginDevice, PluginFormat, Project, ReverbSettings, SamplerSettings,
-    SubtractiveSettings, Track, TrackKind, Waveform,
+    GAIN_POINT_CEILING_DB, GAIN_POINT_FLOOR_DB, GainPoint, Instrument, MAX_DRUM_PADS, Master,
+    MidiClip, MidiMapping, Note, OscillatorSettings, PianoSettings, PluginDevice, PluginFormat,
+    Project, ReverbSettings, SamplerSettings, SubtractiveSettings, Track, TrackKind, Waveform,
+    points_level,
 };
 pub use param::{
     DrumParam, EffectParam, MissingParam, Param, PianoParam, SamplerParam, Scale, Spec, SynthParam,
