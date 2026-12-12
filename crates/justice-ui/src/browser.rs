@@ -573,13 +573,19 @@ impl BrowserProps {
         let hue = section.hue();
         let size = self.settings.row_size;
         let total: usize = groups.iter().map(|(_, members)| members.len()).sum();
+        let key = section.key();
+        let open = searching || !self.settings.closed_sections.contains(key);
         out.push(category(
             t,
             section.icon(),
             hue,
             section.title(),
             Some(total),
+            (!searching).then_some((ws, key, open)),
         ));
+        if !open {
+            return;
+        }
         let guide = mix_over(t.panel, t.hue(hue), 0.45);
         for (name, members) in groups {
             let count = members.len();
@@ -703,6 +709,7 @@ impl BrowserProps {
                 Hue::Sample,
                 "Samples",
                 Some(found.len()),
+                None,
             ));
             for sample in found {
                 let folder = sample
@@ -717,7 +724,18 @@ impl BrowserProps {
             }
             return;
         }
-        out.push(category(t, Icon::Wave, Hue::Sample, "Samples", None));
+        let open = !self.settings.closed_sections.contains("samples");
+        out.push(category(
+            t,
+            Icon::Wave,
+            Hue::Sample,
+            "Samples",
+            None,
+            Some((ws, "samples", open)),
+        ));
+        if !open {
+            return;
+        }
         for place in self.places.iter() {
             let open = self.settings.open_folders.contains(&place.path);
             let id = folder_id(&place.path);
@@ -1477,18 +1495,51 @@ fn add_button(
 
 /// A section's title: its icon in the section's colour, the name, how many it holds, and a
 /// rule to the edge.
-fn category(t: &Theme, icon: Icon, hue: Hue, label: &'static str, count: Option<usize>) -> Div {
+/// A section's heading. With `fold` (the workspace, the section's key and whether it is
+/// open) a click folds the section to it or opens it again.
+fn category(
+    t: &Theme,
+    icon: Icon,
+    hue: Hue,
+    label: &'static str,
+    count: Option<usize>,
+    fold: Option<(&WorkspaceHandle, &'static str, bool)>,
+) -> Stateful<Div> {
+    let hover = t.control;
+    let chevron = fold.map(|(_, _, open)| {
+        crate::icons::icon(
+            if open {
+                Icon::ChevronDown
+            } else {
+                Icon::ChevronRight
+            },
+            10.0,
+            if open { t.text_muted } else { t.text_disabled },
+        )
+    });
     div()
+        .id(SharedString::from(format!("browser-section-{label}")))
+        .when_some(fold, |row, (ws, key, _)| {
+            row.cursor_pointer()
+                .hover(move |style| style.bg(hover))
+                .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.toggle_browser_section(key, cx);
+                }))
+        })
+        .mx(px(4.0))
+        .rounded(theme::RADIUS_SMALL)
         .flex_none()
         .flex()
         .items_center()
         .gap(px(7.0))
         .h(px(30.0))
         .mt(px(8.0))
-        .px(theme::PADDING)
+        .pl(px(6.0))
+        .pr(px(6.0))
         .text_size(px(11.0))
         .font_weight(FontWeight::BOLD)
         .text_color(t.text)
+        .children(chevron)
         .child(crate::icons::icon(icon, 13.0, t.hue_ink(hue)))
         .child(label)
         .children(count.map(|count| {

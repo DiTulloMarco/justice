@@ -106,6 +106,8 @@ pub(crate) struct BrowserSettings {
     pub closed_groups: BTreeSet<String>,
     /// How big its entries are.
     pub row_size: RowSize,
+    /// Sections folded to their heading: "instruments", "effects", "samples".
+    pub closed_sections: BTreeSet<String>,
 }
 
 /// Groups this small start open; bigger ones start closed so a long list stays short.
@@ -300,6 +302,16 @@ impl Workspace {
             let mut listings = self.folder_listings.as_ref().clone();
             listings.insert(folder.to_path_buf(), Arc::new(list(folder)));
             self.folder_listings = Arc::new(listings);
+        }
+        self.save_browser_settings();
+        cx.notify();
+    }
+
+    /// Folds a browser section (instruments, effects, samples) to its heading, or opens it.
+    pub(crate) fn toggle_browser_section(&mut self, key: &'static str, cx: &mut Context<'_, Self>) {
+        let settings = Arc::make_mut(&mut self.browser_settings);
+        if !settings.closed_sections.remove(key) {
+            settings.closed_sections.insert(key.to_owned());
         }
         self.save_browser_settings();
         cx.notify();
