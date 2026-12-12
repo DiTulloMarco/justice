@@ -520,6 +520,7 @@ mod tests {
                     .map(|&note| Note::new(NoteId::new(note), 60, 100, 0, 240))
                     .collect(),
             ),
+            muted: false,
         })
     }
 
@@ -575,6 +576,7 @@ mod tests {
             gain_points: Vec::new(),
             pitch_semitones: 0.0,
             stretch: 1.0,
+            muted: false,
         };
         let mut small = song.clone();
         small.id = ClipId::new(20);

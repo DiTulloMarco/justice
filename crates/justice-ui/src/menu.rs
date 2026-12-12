@@ -61,6 +61,8 @@ pub(crate) enum MenuAction {
     ResetClipGain(justice_core::ClipId),
     /// Split the selected clips at a tick.
     SplitAt(u64),
+    /// Mute (true) or unmute the selected clips.
+    MuteSelected(bool),
     /// A command, as the palette would run it.
     Run(crate::palette::Command),
     /// The project's scale, or none.
@@ -304,6 +306,23 @@ impl Workspace {
                         command: true,
                         action: MenuAction::SplitAt(self.clips.menu_tick),
                     },
+                    {
+                        // Mute when any selected clip plays; unmute when all are muted.
+                        let mute = self.project.tracks.iter().any(|track| {
+                            track.clips.iter().any(|clip| {
+                                self.clips.selection.contains(&clip.id()) && !clip.muted()
+                            })
+                        });
+                        MenuItem {
+                            label: if mute { "Mute" } else { "Unmute" }.into(),
+                            hint: Some("Alt+3: mute tool".into()),
+                            checked: false,
+                            separated: false,
+                            enabled: true,
+                            command: true,
+                            action: MenuAction::MuteSelected(mute),
+                        }
+                    },
                 ];
                 if let Some(shaped) = audio_shaped {
                     items.push(MenuItem {
@@ -524,6 +543,10 @@ impl Workspace {
             MenuAction::LearnMidi(param) => self.learn_midi(param, cx),
             MenuAction::RenameTrack(index) => self.rename_track(index, cx),
             MenuAction::ResetClipGain(id) => self.reset_volume_line(id, cx),
+            MenuAction::MuteSelected(muted) => {
+                let selection = (*self.clips.selection).clone();
+                self.mute_clips(&selection, muted, false, cx);
+            }
             MenuAction::SplitAt(tick) => {
                 let selection = (*self.clips.selection).clone();
                 self.split_clips(&selection, tick, cx);

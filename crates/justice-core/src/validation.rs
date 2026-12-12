@@ -930,6 +930,7 @@ mod tests {
             gain_points: Vec::new(),
             pitch_semitones: 0.0,
             stretch: 1.0,
+            muted: false,
         }));
         project.tracks.push(track.into());
         project.next_id = 3;
@@ -953,6 +954,7 @@ mod tests {
             gain_points: Vec::new(),
             pitch_semitones: 0.0,
             stretch: 1.0,
+            muted: false,
         }));
         project.tracks.push(track.into());
         project.next_id = 3;
@@ -979,6 +981,7 @@ mod tests {
             gain_points: Vec::new(),
             pitch_semitones: 0.0,
             stretch: 1.0,
+            muted: false,
         }));
         project.tracks.push(track.into());
         project.next_id = 3;

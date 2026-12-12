@@ -116,6 +116,8 @@ pub enum Command {
     DeleteClips,
     /// Split the selected clips (or the selected track's) at the playhead.
     SplitClips,
+    /// Pick the arrangement's tool.
+    SetTool(crate::tools::Tool),
     /// Clear the note or clip selection.
     ClearSelection,
     /// Quantize note starts to the grid.

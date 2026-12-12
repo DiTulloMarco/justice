@@ -48,8 +48,8 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
         .clips
         .iter()
         .filter_map(|clip| match clip {
-            Clip::Audio(clip) => Some(clip),
-            Clip::Midi(_) => None,
+            Clip::Audio(clip) if !clip.muted => Some(clip),
+            _ => None,
         })
         .filter_map(|clip| {
             let buffer = samples.processed(&clip.source, clip.stretch, clip.pitch_semitones)?;

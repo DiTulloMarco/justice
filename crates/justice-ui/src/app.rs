@@ -80,6 +80,12 @@ actions!(
         Duplicate,
         /// Split clips at the playhead.
         SplitClips,
+        /// The arrangement's pointer tool.
+        PointerTool,
+        /// The slice tool.
+        SliceTool,
+        /// The mute tool.
+        MuteTool,
         /// Add an instrument track.
         AddTrack,
         /// Delete the selected track.
@@ -174,6 +180,9 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-a", SelectAllNotes, Some(CONTEXT)),
         KeyBinding::new("ctrl-d", Duplicate, Some(CONTEXT)),
         KeyBinding::new("ctrl-e", SplitClips, Some(CONTEXT)),
+        KeyBinding::new("alt-1", PointerTool, Some(CONTEXT)),
+        KeyBinding::new("alt-2", SliceTool, Some(CONTEXT)),
+        KeyBinding::new("alt-3", MuteTool, Some(CONTEXT)),
         KeyBinding::new("ctrl-t", AddTrack, Some(CONTEXT)),
         KeyBinding::new("ctrl-delete", DeleteTrack, Some(CONTEXT)),
         KeyBinding::new("escape", ClearSelection, Some(CONTEXT)),
@@ -478,6 +487,24 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Ctrl+E",
         "Split the selected clips (or the selected track's) at the playhead",
         Some(Command::SplitClips),
+    ),
+    shortcut(
+        "Arrangement",
+        "Alt+1",
+        "Pointer tool: select, move, resize and draw clips",
+        Some(Command::SetTool(crate::tools::Tool::Pointer)),
+    ),
+    shortcut(
+        "Arrangement",
+        "Alt+2",
+        "Slice tool: cut clips where you press; drag up or down to cut other tracks there too",
+        Some(Command::SetTool(crate::tools::Tool::Slice)),
+    ),
+    shortcut(
+        "Arrangement",
+        "Alt+3",
+        "Mute tool: mute or unmute the clip you press, and the ones you drag across",
+        Some(Command::SetTool(crate::tools::Tool::Mute)),
     ),
     shortcut(
         "Arrangement",
@@ -830,6 +857,10 @@ pub enum Drag {
         /// The clip, once the drag has made it.
         clip: Option<justice_core::ClipId>,
     },
+    /// Slicing with the slice tool: where, and the lane reached last.
+    Slice { at: u64, last_lane: usize },
+    /// Muting with the mute tool: the state clips crossed take.
+    MuteClips { muted: bool, committed: bool },
     /// A minimap's view box.
     Minimap {
         which: crate::minimap::Minimap,
@@ -1247,6 +1278,8 @@ pub struct Workspace {
     pub(crate) processing_busy: bool,
     /// Where the minimap strips were painted.
     pub(crate) minimaps: crate::minimap::Minimaps,
+    /// The arrangement's tool.
+    pub(crate) tool: crate::tools::Tool,
     /// MIDI keyboards and controllers.
     pub(crate) midi: crate::midi::Midi,
     /// Device cards folded to a strip, by track and device.
@@ -1409,6 +1442,7 @@ impl Workspace {
             processing: Vec::new(),
             processing_busy: false,
             minimaps: crate::minimap::Minimaps::default(),
+            tool: crate::tools::Tool::default(),
             midi: crate::midi::Midi::default(),
             folded_devices: crate::effects::Folded::default(),
             clips: crate::clips::ClipEdit::default(),
@@ -1920,6 +1954,7 @@ impl Workspace {
             },
             Command::DeleteClips => self.delete_selected_clips(cx),
             Command::SplitClips => self.split_clips_at_playhead(cx),
+            Command::SetTool(tool) => self.set_tool(tool, cx),
             // Ctrl+D, like Delete, acts in the focused pane.
             Command::Duplicate => match self.pane {
                 Pane::Panel(PanelId::PianoRoll) => {
@@ -2214,6 +2249,8 @@ impl Workspace {
             Drag::Audio { what, committed } => {
                 self.drag_audio_editor(what, committed, event, cx);
             }
+            Drag::Slice { at, last_lane } => self.drag_slice(at, last_lane, event, cx),
+            Drag::MuteClips { muted, .. } => self.drag_mute(muted, event, cx),
             Drag::Minimap { which, grab, span } => {
                 self.drag_minimap(which, grab, span, event, cx);
             }
@@ -2357,6 +2394,7 @@ impl Workspace {
     fn arrangement_props(&self) -> ArrangementProps {
         ArrangementProps {
             edge_cursor: self.edge_cursor.clone(),
+            tool: self.tool,
             project: self.project_ref(self.revisions.arrangement),
             timeline: self.timeline,
             track_scroll: self.track_scroll,
@@ -2752,6 +2790,18 @@ impl Render for Workspace {
             .on_action(cx.listener(on_command!(DeleteNotes, Command::DeleteNotes)))
             .on_action(cx.listener(on_command!(Duplicate, Command::Duplicate)))
             .on_action(cx.listener(on_command!(SplitClips, Command::SplitClips)))
+            .on_action(cx.listener(on_command!(
+                PointerTool,
+                Command::SetTool(crate::tools::Tool::Pointer)
+            )))
+            .on_action(cx.listener(on_command!(
+                SliceTool,
+                Command::SetTool(crate::tools::Tool::Slice)
+            )))
+            .on_action(cx.listener(on_command!(
+                MuteTool,
+                Command::SetTool(crate::tools::Tool::Mute)
+            )))
             .on_action(cx.listener(on_command!(AddTrack, Command::AddTrack)))
             .on_action(cx.listener(on_command!(DeleteTrack, Command::DeleteTrack)))
             .on_action(cx.listener(on_command!(ClearSelection, Command::ClearSelection)))
@@ -2952,6 +3002,17 @@ impl Render for Workspace {
             .children(self.preferences_view(t, cx))
             .children(self.open_question_view(t, cx))
             .children(self.menu_view(t, cx))
+            // The slice and mute tools' cursors over the lanes.
+            .child(crate::tools::overlay(
+                self.tool,
+                cx.entity_id(),
+                self.timeline,
+                &self.timeline_bounds,
+                (self.snap).then(|| self.grid_step()),
+                self.project.tracks.len(),
+                self.track_scroll,
+                t,
+            ))
             // Justice's resize cursor, over everything.
             .child(
                 crate::edge_cursor::overlay(
