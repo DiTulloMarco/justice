@@ -22,6 +22,14 @@ pub fn sample_library() -> Option<PathBuf> {
     Some(music.join("Justice").join("Samples"))
 }
 
+/// Where new projects are saved by default: `Projects` beside the sample library
+/// (`<music folder>/Justice/Projects`).
+#[must_use]
+pub fn projects_folder() -> Option<PathBuf> {
+    let library = sample_library()?;
+    Some(library.parent().unwrap_or(&library).join("Projects"))
+}
+
 /// `XDG_MUSIC_DIR` from a `user-dirs.dirs` file: `"$HOME/Music"` style, quoted.
 fn music_dir(dirs: &str, home: &Path) -> Option<PathBuf> {
     let line = dirs

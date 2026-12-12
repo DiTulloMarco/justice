@@ -8,10 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Ctrl+S on a project started without `justice new` now asks where to save it instead of refusing.
+- Shift-drag on empty piano roll grid drew and duplicated a note instead of selecting.
 - Clicking a track header after selecting a clip, then pressing Delete, deleted the clip instead of the track.
 
 ### Added
 
+- Save as (Ctrl+Shift+S, also Ctrl+S the first time): the desktop's save dialog picks the name and the place; the name becomes the project's folder and file (`Song/Song.jstc`), in `~/Music/Justice/Projects` by default, and its samples come along.
+- Scrolling over the ruler zooms the arrangement and the piano roll, no Ctrl needed.
 - Plug-ins run in helper processes: one that crashes silences only its device, which offers Reload; Justice and the project stay open.
 - Plug-in latency compensation for CLAP, VST3 and VST2: the other tracks and the metronome wait for the slowest plug-in, and exports line up with the grid.
 - Auto-backup every 1, 2, 5, 10 or 30 minutes (or off), and crash recovery: after an unexpected exit, the next start offers the newest backup.

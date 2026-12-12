@@ -66,6 +66,33 @@ impl ProjectStore {
         Self::create(root, project)
     }
 
+    /// Copies the samples another project folder holds into this one (a "save as" from it),
+    /// so samples the project names by relative path are found in the new folder too. Files
+    /// already here are kept.
+    pub fn copy_samples_from(&self, other_root: &Path) -> Result<(), ProjectError> {
+        fn copy(from: &Path, to: &Path) -> Result<(), ProjectError> {
+            let entries = match fs::read_dir(from) {
+                Ok(entries) => entries,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(source) => return Err(io(from, source)),
+            };
+            fs::create_dir_all(to).map_err(|source| io(to, source))?;
+            for entry in entries.flatten() {
+                let (source, target) = (entry.path(), to.join(entry.file_name()));
+                if source.is_dir() {
+                    copy(&source, &target)?;
+                } else if !target.exists() {
+                    fs::copy(&source, &target).map_err(|error| io(&source, error))?;
+                }
+            }
+            Ok(())
+        }
+        if other_root == self.root {
+            return Ok(());
+        }
+        copy(&other_root.join("samples"), &self.root.join("samples"))
+    }
+
     /// Opens a project folder or a `.jstc` document.
     pub fn open(path: impl AsRef<Path>) -> Result<(Self, Project), ProjectError> {
         let path = path.as_ref();
@@ -445,6 +472,30 @@ mod tests {
         let store = ProjectStore::save_as(&root, &project).expect("save as");
         assert_eq!(store.root(), root);
         assert_eq!(store.load().expect("load"), project);
+    }
+
+    #[test]
+    fn saving_as_a_new_folder_brings_the_samples_along() {
+        let directory = tempdir().expect("tempdir");
+        let old = ProjectStore::create(directory.path().join("Old"), &demo("Old")).expect("create");
+        fs::create_dir_all(old.root().join("samples/kit")).expect("dir");
+        fs::write(old.root().join("samples/kit/kick.wav"), b"kick").expect("write");
+
+        let mut renamed = demo("Song");
+        renamed.name = "Song".to_owned();
+        let new = ProjectStore::save_as(directory.path().join("elsewhere/Song"), &renamed)
+            .expect("save as");
+        new.copy_samples_from(old.root()).expect("copy");
+        assert_eq!(
+            new.document_path(),
+            directory.path().join("elsewhere/Song/Song.jstc")
+        );
+        assert_eq!(
+            fs::read(new.root().join("samples/kit/kick.wav")).expect("copied"),
+            b"kick"
+        );
+        // Saving as again over a folder holding a project is refused.
+        assert!(ProjectStore::save_as(new.root(), &renamed).is_err());
     }
 
     #[test]

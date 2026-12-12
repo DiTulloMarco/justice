@@ -558,8 +558,9 @@ impl Workspace {
         };
         let delta = event.delta.pixel_delta(window.line_height());
         let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
-        if event.modifiers.control {
-            // Ctrl+Scroll: zoom in time at the pointer.
+        let on_ruler = event.position.y - bounds.origin.y < theme::STRIP_HEIGHT;
+        if event.modifiers.control || on_ruler {
+            // Scroll over the ruler, or Ctrl+Scroll anywhere: zoom in time at the pointer.
             self.auto_fit = false;
             let anchor = f32::from(event.position.x - bounds.origin.x);
             self.timeline

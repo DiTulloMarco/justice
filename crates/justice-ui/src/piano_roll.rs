@@ -11,8 +11,8 @@
 //!   Ctrl+Shift-click adds a note to the selection or takes it out
 //! - drag a note: move it, and every selected note with it; Shift while dragging notes
 //!   duplicates them: the originals stay, the copies move
-//! - drag on empty grid with notes selected, or Ctrl-drag: select the notes in a box instead
-//!   of the old ones; Ctrl+Shift-drag adds them
+//! - drag on empty grid with notes selected, or Shift- or Ctrl-drag: select the notes in a
+//!   box instead of the old ones; Ctrl+Shift-drag adds them
 //! - drag a note's right edge: resize (column-resize cursor over the edge)
 //! - right-click a note: delete it (the whole selection if it is selected); Delete removes the
 //!   selection; Ctrl+A selects every note
@@ -1118,10 +1118,13 @@ impl Workspace {
                         },
                         committed: false,
                     });
-                } else if event.modifiers.control || !self.piano.selection.is_empty() {
+                } else if event.modifiers.control
+                    || event.modifiers.shift
+                    || !self.piano.selection.is_empty()
+                {
                     // A box selects the notes it touches instead of the old ones (a click
                     // without a drag just deselects); Ctrl+Shift adds them. With nothing
-                    // selected a plain drag draws a note, so the box needs Ctrl then.
+                    // selected a plain drag draws a note, so the box needs Shift or Ctrl.
                     self.piano.marquee_base = if event.modifiers.shift && event.modifiers.control {
                         Arc::clone(&self.piano.selection)
                     } else {
@@ -1651,7 +1654,10 @@ impl Workspace {
             self.piano.row_height = row;
             let g = Geometry { row, ..g };
             self.piano.scroll_y = (pitch_y * row - (y - RULER_HEIGHT)).clamp(0.0, g.max_scroll_y());
-        } else if event.modifiers.control {
+        } else if event.modifiers.control
+            || f32::from(event.position.y - bounds.origin.y) < RULER_HEIGHT
+        {
+            // Scroll over the ruler, or Ctrl+Scroll anywhere: zoom in time at the pointer.
             let anchor = f32::from(event.position.x - bounds.origin.x) - KEYS_WIDTH;
             self.piano
                 .view
