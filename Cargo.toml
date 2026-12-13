@@ -50,6 +50,7 @@ libc = "0.2.191"
 gpui = "=0.2.2"
 hound = "3.5.1"
 claxon = "0.4.3"
+flacenc = "0.5.1"
 symphonia = { version = "0.5.5", default-features = false, features = ["mp3", "ogg", "vorbis", "aac", "isomp4", "aiff", "alac", "pcm"] }
 midir = "0.11.2"
 predicates = "3.1.4"

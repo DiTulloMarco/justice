@@ -5,6 +5,7 @@ pub mod drums;
 pub mod effects;
 pub mod error;
 pub mod event;
+mod export;
 pub mod instrument;
 pub mod latency;
 pub mod live;
@@ -21,6 +22,7 @@ pub mod wav;
 pub use drums::{DrumKit, render_sound};
 pub use error::EngineError;
 pub use event::{EventKind, ScheduledEvent, build_events};
+pub use export::{ExportFormat, mp3_encoder, write_audio};
 pub use instrument::{InstrumentPlayer, InstrumentSpec};
 pub use live::{EngineHandle, LivePlayer, MasterLoudness, Telemetry, TrackMeters};
 pub use offline::{

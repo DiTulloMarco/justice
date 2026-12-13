@@ -411,6 +411,7 @@ impl Workspace {
                     item("Open project…", "Ctrl+O", false, Command::OpenProject),
                     item("Save", "Ctrl+S", false, Command::Save),
                     item("Save as…", "Ctrl+Shift+S", false, Command::SaveAs),
+                    item("Export…", "Ctrl+Shift+R", false, Command::Export),
                 ];
                 // The last projects opened or saved, under a hairline.
                 let current = self

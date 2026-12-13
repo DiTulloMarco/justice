@@ -26,17 +26,20 @@ pub(crate) const AUTOSAVE_CHOICES: [u32; 6] = [0, 1, 2, 5, 10, 30];
 const CHECK_EVERY: Duration = Duration::from_secs(10);
 
 /// Settings that are Justice's own (not the audio's or the browser's).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct AppSettings {
     /// Minutes between automatic backups; 0 turns them off.
     pub autosave_minutes: u32,
+    /// The Export sheet's last choices.
+    pub export: crate::export::ExportSettings,
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
             autosave_minutes: 5,
+            export: crate::export::ExportSettings::default(),
         }
     }
 }

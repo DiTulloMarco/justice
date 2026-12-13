@@ -14,6 +14,7 @@ mod dock;
 mod drag;
 mod edge_cursor;
 mod effects;
+mod export;
 pub mod format;
 mod grid;
 mod hosted;

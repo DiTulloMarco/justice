@@ -80,6 +80,8 @@ actions!(
         Duplicate,
         /// Split clips at the playhead.
         SplitClips,
+        /// Open the Export sheet.
+        OpenExport,
         /// The arrangement's pointer tool.
         PointerTool,
         /// The slice tool.
@@ -180,6 +182,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-a", SelectAllNotes, Some(CONTEXT)),
         KeyBinding::new("ctrl-d", Duplicate, Some(CONTEXT)),
         KeyBinding::new("ctrl-e", SplitClips, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-r", OpenExport, Some(CONTEXT)),
         KeyBinding::new("alt-1", PointerTool, Some(CONTEXT)),
         KeyBinding::new("alt-2", SliceTool, Some(CONTEXT)),
         KeyBinding::new("alt-3", MuteTool, Some(CONTEXT)),
@@ -279,6 +282,12 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Ctrl+Shift+S",
         "Save as: choose the project's name and folder",
         Some(Command::SaveAs),
+    ),
+    shortcut(
+        "General",
+        "Ctrl+Shift+R",
+        "Export: the song or the loop to WAV, FLAC or MP3, with stems if wanted",
+        Some(Command::Export),
     ),
     shortcut("General", "Ctrl+Q", "Quit", Some(Command::Quit)),
     shortcut("Edit", "Ctrl+Z", "Undo", Some(Command::Undo)),
@@ -929,7 +938,7 @@ pub struct Transport {
     /// position once per device buffer, which would make the playhead step.
     anchor: Cell<(f64, Instant)>,
     /// Range playback loops between, in ticks.
-    loop_range: Option<(f64, f64)>,
+    pub(crate) loop_range: Option<(f64, f64)>,
     /// The metronome clicks while playing.
     metronome: bool,
     /// From the start to the end of the last clip (whole bars): with no loop set, playback
@@ -1154,6 +1163,10 @@ pub struct Workspace {
     pub(crate) recent: crate::projects::RecentProjects,
     /// The Preferences sheet is open.
     pub(crate) preferences_open: bool,
+    /// The Export sheet is open.
+    pub(crate) export_open: bool,
+    /// An export is running.
+    pub(crate) export_busy: bool,
     /// A project to open once unsaved changes are answered for.
     pub(crate) pending_open: Option<std::path::PathBuf>,
     pub(crate) autosave: crate::recovery::Autosave,
@@ -1372,6 +1385,8 @@ impl Workspace {
             app_settings: crate::recovery::AppSettings::load(),
             recent: crate::projects::RecentProjects::load(),
             preferences_open: false,
+            export_open: false,
+            export_busy: false,
             pending_open: None,
             autosave: crate::recovery::Autosave::default(),
             recovery: None,
@@ -1936,6 +1951,7 @@ impl Workspace {
             Command::ShowShortcuts => self.open_palette(Mode::Shortcuts, window, cx),
             Command::AudioSettings => self.open_audio_settings(window, cx),
             Command::Preferences => self.open_preferences(window, cx),
+            Command::Export => self.open_export(window, cx),
             Command::OpenProject => self.prompt_open_project(cx),
             // Delete acts in the focused pane: the piano roll's selected notes; the
             // arrangement's selected clips, else its selected track.
@@ -1994,6 +2010,7 @@ impl Workspace {
         if self.palette.is_none()
             && self.audio_sheet.is_none()
             && !self.preferences_open
+            && !self.export_open
             && !self.focus.is_focused(window)
         {
             window.focus(&self.focus);
@@ -2115,6 +2132,7 @@ impl Workspace {
                 Command::OpenProject,
                 true,
             ),
+            entry("Project", "Export…".into(), Command::Export, true),
             entry(
                 "Transport",
                 if self.keys.enabled {
@@ -2823,6 +2841,7 @@ impl Render for Workspace {
             .on_action(cx.listener(on_command!(ShowShortcuts, Command::ShowShortcuts)))
             .on_action(cx.listener(on_command!(OpenAudioSettings, Command::AudioSettings)))
             .on_action(cx.listener(on_command!(OpenPreferences, Command::Preferences)))
+            .on_action(cx.listener(on_command!(OpenExport, Command::Export)))
             .on_action(cx.listener(on_command!(OpenProject, Command::OpenProject)))
             .on_action(cx.listener(|this, _: &OctaveUp, _, cx| {
                 if this.notes_have_keys() {
@@ -3000,6 +3019,7 @@ impl Render for Workspace {
             .children(self.command_center(t, cx))
             .children(self.audio_sheet_view(t, cx))
             .children(self.preferences_view(t, cx))
+            .children(self.export_view(t, cx))
             .children(self.open_question_view(t, cx))
             .children(self.menu_view(t, cx))
             // The slice and mute tools' cursors over the lanes.

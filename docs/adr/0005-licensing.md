@@ -49,3 +49,10 @@ condition on Justice's code or on distributing Justice binaries under MIT OR Apa
 Changes made to Symphonia's files themselves would have to be published under the MPL;
 Justice uses the crate unmodified. Further MPL dependencies are acceptable on the same
 terms; GPL and LGPL dependencies are not.
+
+## Amendment (2026-12-13): MP3 export
+
+The MP3 encoders that could be linked into Justice (LAME and its bindings) are LGPL, which
+this record rules out. MP3 export therefore runs the system's own `lame` (or `ffmpeg`) as a
+separate program on a temporary 24-bit WAV; nothing LGPL is linked. Without either installed,
+the format is shown as unavailable. FLAC export uses `flacenc` (Apache-2.0).
