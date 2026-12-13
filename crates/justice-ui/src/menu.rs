@@ -36,6 +36,8 @@ pub(crate) enum MenuKind {
     ScaleRoot,
     /// The scale's mode, or none, in the top bar.
     ScaleMode,
+    /// The parameters a track's automation lane can show (the chip under its name).
+    Automation(usize),
 }
 
 /// An open menu, anchored in window coordinates at its top-left corner.
@@ -53,6 +55,10 @@ pub(crate) enum MenuAction {
     LoadPreset(usize),
     Notes(NoteCommand),
     LearnMidi(justice_core::Param),
+    /// Show a parameter's automation lane.
+    ShowAutomation(justice_core::Param),
+    /// Remove a parameter's automation.
+    ClearAutomation(justice_core::Param),
     AddEffect(crate::effects::EffectType),
     ForgetMidi(justice_core::Param),
     RenameTrack(usize),
@@ -493,6 +499,58 @@ impl Workspace {
                         action: MenuAction::ForgetMidi(param),
                     });
                 }
+                if param.track().is_some() {
+                    items.push(MenuItem {
+                        label: "Show automation".into(),
+                        hint: Some("Alt+A: automation view".into()),
+                        checked: false,
+                        separated: true,
+                        enabled: true,
+                        command: true,
+                        action: MenuAction::ShowAutomation(param),
+                    });
+                    if crate::automation::is_automated(&self.project, param) {
+                        items.push(MenuItem {
+                            label: "Clear automation".into(),
+                            hint: None,
+                            checked: false,
+                            separated: false,
+                            enabled: true,
+                            command: true,
+                            action: MenuAction::ClearAutomation(param),
+                        });
+                    }
+                }
+                items
+            }
+            MenuKind::Automation(index) => {
+                let Some(track) = self.project.tracks.get(index) else {
+                    return Vec::new();
+                };
+                let shown = self.shown_param(track);
+                let mut items = Vec::new();
+                for (group, params) in justice_core::automatable(track) {
+                    for (position, param) in params.into_iter().enumerate() {
+                        let automated = crate::automation::lane_of(track, param)
+                            .is_some_and(|lane| !lane.points.is_empty());
+                        items.push(MenuItem {
+                            label: param.name().into(),
+                            hint: Some(
+                                if automated {
+                                    format!("{group} · automated")
+                                } else {
+                                    group.clone()
+                                }
+                                .into(),
+                            ),
+                            checked: param == shown,
+                            separated: position == 0 && !items.is_empty(),
+                            enabled: true,
+                            command: true,
+                            action: MenuAction::ShowAutomation(param),
+                        });
+                    }
+                }
                 items
             }
             MenuKind::Presets => {
@@ -563,6 +621,8 @@ impl Workspace {
                 }
             }
             MenuAction::ForgetMidi(param) => self.forget_midi(param, cx),
+            MenuAction::ShowAutomation(param) => self.show_automation(param, cx),
+            MenuAction::ClearAutomation(param) => self.clear_automation(param, cx),
             MenuAction::Notes(command) => match command {
                 NoteCommand::SelectAll => self.select_all_notes(cx),
                 NoteCommand::Quantize => self.quantize_notes(cx),

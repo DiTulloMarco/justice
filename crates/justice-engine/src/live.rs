@@ -221,6 +221,11 @@ struct TrackProgram {
     /// The track's effects, and the previous program's chain to keep for them, if any.
     effects: Vec<justice_core::Effect>,
     keep_chain: Option<usize>,
+    /// The track's automation, which changes `settings`, `effects` and these.
+    automation: crate::automation::Automated,
+    volume_db: f32,
+    pan: f32,
+    audible: bool,
 }
 
 /// Everything the audio thread plays, built on the UI thread.
@@ -241,6 +246,7 @@ struct State {
     meters: Arc<TrackMeters>,
     /// The metronome waits for the plugins' latency like the tracks.
     click_delay: crate::latency::Delay,
+    nyquist: f64,
 }
 
 /// Which tracks [`LivePlayer::chase`] restarts notes on.
@@ -440,6 +446,7 @@ impl EngineHandle {
             limiter_enabled: false,
             meters: meters.clone(),
             click_delay: crate::latency::Delay::default(),
+            nyquist: sample_rate.nyquist(),
         });
         let player = LivePlayer {
             commands: command_rx,
@@ -734,6 +741,10 @@ impl EngineHandle {
                 source,
                 effects: track.effects.clone(),
                 keep_chain,
+                automation: crate::automation::Automated::new(track),
+                volume_db: track.volume_db,
+                pan: track.pan,
+                audible,
             });
             summaries.push(summary);
         }
@@ -762,6 +773,7 @@ impl EngineHandle {
             click_delay: crate::latency::Delay::new(
                 latency + justice_dsp::limiter::latency_at(rate.as_f64() as f32) as u32,
             ),
+            nyquist: rate.nyquist(),
         })));
     }
 
@@ -1095,7 +1107,60 @@ impl LivePlayer {
 
     /// Renders one 64-frame block, with the same arithmetic as the offline renderer. A loop
     /// end inside the block splits it: the rest is rendered from the loop start.
+    /// Plays the tracks' automation at the playhead, at the start of a block (as an export
+    /// does at each of its blocks).
+    fn automate(&mut self) {
+        let State {
+            tracks,
+            synths,
+            chains,
+            frames_per_tick,
+            nyquist,
+            ..
+        } = &mut *self.state;
+        if *frames_per_tick <= 0.0 {
+            return;
+        }
+        let tick = self.position as f64 / *frames_per_tick;
+        for ((track, synth), chain) in tracks
+            .iter_mut()
+            .zip(synths.iter_mut())
+            .zip(chains.iter_mut())
+        {
+            if track.automation.is_empty() {
+                continue;
+            }
+            let changes = track.automation.apply(
+                tick,
+                *nyquist,
+                &mut track.volume_db,
+                &mut track.pan,
+                track.settings.as_mut().map(|spec| &mut spec.instrument),
+                &mut track.effects,
+            );
+            if changes.mix {
+                track.gain = if track.audible {
+                    db_to_linear(track.volume_db)
+                } else {
+                    0.0
+                };
+                (track.pan_left, track.pan_right) = equal_power_pan(track.pan);
+            }
+            if changes.instrument
+                && let (Some(synth), Some(settings)) = (synth.as_mut(), &track.settings)
+            {
+                synth.set_settings(settings);
+            }
+            if changes.effects
+                && let Some(chain) = chain.as_mut()
+            {
+                chain.set_settings(&track.effects);
+            }
+        }
+    }
+
     fn render_block(&mut self) {
+        self.automate();
         let mut left = [0.0_f32; INTERNAL_BLOCK_FRAMES];
         let mut right = [0.0_f32; INTERNAL_BLOCK_FRAMES];
         let mut done = 0;
@@ -1609,6 +1674,72 @@ mod tests {
             .iter()
             .fold(0.0_f32, |m, s| m.max(s.abs()));
         assert!(tail < head * 0.01, "{tail} vs {head}");
+    }
+
+    /// The demo with its lead's volume falling from 0 to -40 dB over the first two seconds,
+    /// the bass's cutoff sweeping and its pan moving.
+    fn automated_demo() -> Project {
+        let mut project = demo();
+        let lead = project.tracks[0].id;
+        let bass = project.tracks[1].id;
+        let quarter = justice_core::TICKS_PER_QUARTER;
+        let mut volume = justice_core::AutomationLane::new(justice_core::Param::TrackVolume(lead));
+        volume.put(0, 0.0);
+        volume.put(quarter * 4, -40.0);
+        let mut cutoff = justice_core::AutomationLane::new(justice_core::Param::Synth(
+            bass,
+            justice_core::SynthParam::Cutoff,
+        ));
+        cutoff.put(0, 200.0);
+        cutoff.put(quarter * 4, 8_000.0);
+        let mut pan = justice_core::AutomationLane::new(justice_core::Param::TrackPan(bass));
+        pan.put(0, -1.0);
+        pan.put(quarter * 4, 1.0);
+        Arc::make_mut(&mut project.tracks[0]).automation = vec![volume];
+        Arc::make_mut(&mut project.tracks[1]).automation = vec![cutoff, pan];
+        project.validate().expect("valid");
+        project
+    }
+
+    #[test]
+    fn automation_plays_live_as_in_an_export_at_any_buffer_size() {
+        let project = automated_demo();
+        let frames = 48_000 * 2;
+        let offline = Renderer::new(&project, frames as u64)
+            .expect("renderer")
+            .render()
+            .expect("render")
+            .samples;
+        let plain = Renderer::new(&demo(), frames as u64)
+            .expect("renderer")
+            .render()
+            .expect("render")
+            .samples;
+        assert_ne!(offline, plain, "the automation changes the sound");
+        for buffer in [37, 64, 256, 1_000] {
+            let live = play(&project, frames, buffer);
+            assert_eq!(live, offline, "buffer {buffer}");
+        }
+    }
+
+    #[test]
+    fn automated_volume_fades_the_track() {
+        let mut project = automated_demo();
+        // The lead alone.
+        project.tracks.truncate(1);
+        let frames = 48_000 * 2;
+        let audio = Renderer::new(&project, frames as u64)
+            .expect("renderer")
+            .render()
+            .expect("render")
+            .samples;
+        let rms = |from: usize, to: usize| {
+            let part = &audio[from * 2..to * 2];
+            (part.iter().map(|s| s * s).sum::<f32>() / part.len() as f32).sqrt()
+        };
+        let early = rms(0, 12_000);
+        let late = rms(84_000, 96_000);
+        assert!(late < early * 0.1, "early {early}, late {late}");
     }
 
     #[test]
