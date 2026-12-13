@@ -69,6 +69,8 @@ pub(crate) enum MenuAction {
     SplitAt(u64),
     /// Mute (true) or unmute the selected clips.
     MuteSelected(bool),
+    /// Set an audio clip's gain so it peaks just under full scale.
+    Normalize(justice_core::ClipId),
     /// A command, as the palette would run it.
     Run(crate::palette::Command),
     /// The project's scale, or none.
@@ -330,12 +332,23 @@ impl Workspace {
                         }
                     },
                 ];
+                if audio_shaped.is_some() {
+                    items.push(MenuItem {
+                        label: "Normalize".into(),
+                        hint: Some("peak at -0.3 dB".into()),
+                        checked: false,
+                        separated: true,
+                        enabled: true,
+                        command: true,
+                        action: MenuAction::Normalize(id),
+                    });
+                }
                 if let Some(shaped) = audio_shaped {
                     items.push(MenuItem {
                         label: "Reset volume line".into(),
                         hint: Some("0 dB".into()),
                         checked: false,
-                        separated: true,
+                        separated: false,
                         enabled: shaped,
                         command: true,
                         action: MenuAction::ResetClipGain(id),
@@ -602,6 +615,7 @@ impl Workspace {
             MenuAction::LearnMidi(param) => self.learn_midi(param, cx),
             MenuAction::RenameTrack(index) => self.rename_track(index, cx),
             MenuAction::ResetClipGain(id) => self.reset_volume_line(id, cx),
+            MenuAction::Normalize(clip) => self.normalize_clip(clip, cx),
             MenuAction::MuteSelected(muted) => {
                 let selection = (*self.clips.selection).clone();
                 self.mute_clips(&selection, muted, false, cx);

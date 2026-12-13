@@ -876,6 +876,12 @@ pub enum Drag {
         /// The clip, once the drag has made it.
         clip: Option<justice_core::ClipId>,
     },
+    /// An audio clip's fade handle.
+    ClipFade {
+        clip: justice_core::ClipId,
+        fade_in: bool,
+        committed: bool,
+    },
     /// Slicing with the slice tool: where, and the lane reached last.
     Slice { at: u64, last_lane: usize },
     /// An automation point: its lane, parameter and tick now.
@@ -2289,6 +2295,11 @@ impl Workspace {
                 self.drag_audio_editor(what, committed, event, cx);
             }
             Drag::Slice { at, last_lane } => self.drag_slice(at, last_lane, event, cx),
+            Drag::ClipFade {
+                clip,
+                fade_in,
+                committed,
+            } => self.drag_clip_fade(clip, fade_in, committed, event, cx),
             Drag::MuteClips { muted, .. } => self.drag_mute(muted, event, cx),
             Drag::Automation {
                 lane,
@@ -3070,7 +3081,8 @@ impl Render for Workspace {
                     matches!(
                         self.drag,
                         Some(Drag::Clips {
-                            mode: crate::clips::ClipDrag::Resize,
+                            mode: crate::clips::ClipDrag::Resize
+                                | crate::clips::ClipDrag::TrimStart,
                             ..
                         }) | Some(Drag::Notes {
                             mode: crate::piano_roll::NoteDrag::Resize,

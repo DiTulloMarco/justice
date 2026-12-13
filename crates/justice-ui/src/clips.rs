@@ -46,6 +46,80 @@ pub(crate) fn edge_zone(x0: f32, x1: f32, next: Option<f32>) -> (f32, f32) {
     (x1 - inside, x1 + outside)
 }
 
+/// Where a clip's start can be grabbed: from its left edge a little inside it (never more
+/// than a third of the clip, so its end stays reachable).
+pub(crate) fn start_zone(x0: f32, x1: f32) -> (f32, f32) {
+    (x0 - 1.0, x0 + EDGE_INSIDE.min((x1 - x0) / 3.0))
+}
+
+/// The clip on `lane` whose start `x` grabs, if any.
+pub(crate) fn clip_start_at(
+    tracks: &[Arc<justice_core::Track>],
+    lane: usize,
+    x: f32,
+    timeline: &crate::timeline::Timeline,
+) -> Option<ClipId> {
+    tracks.get(lane)?.clips.iter().find_map(|clip| {
+        let x0 = timeline.tick_to_x(clip.start_tick() as f64);
+        let x1 = timeline.tick_to_x(clip.end_tick() as f64);
+        let (from, to) = start_zone(x0, x1);
+        (from..=to).contains(&x).then(|| clip.id())
+    })
+}
+
+/// Where an audio clip's fade handles are, as x on the timeline: the fade-in's after its
+/// start, the fade-out's before its end, each at least a few pixels in.
+pub(crate) fn fade_handles(
+    clip: &justice_core::AudioClip,
+    timeline: &crate::timeline::Timeline,
+    ticks_per_ms: f64,
+) -> (f32, f32) {
+    let x0 = timeline.tick_to_x(clip.start_tick as f64);
+    let x1 = timeline.tick_to_x((clip.start_tick + clip.length_ticks) as f64);
+    let fade_in =
+        timeline.tick_to_x(clip.start_tick as f64 + f64::from(clip.fade_in_ms) * ticks_per_ms);
+    let fade_out = timeline.tick_to_x(
+        (clip.start_tick + clip.length_ticks) as f64 - f64::from(clip.fade_out_ms) * ticks_per_ms,
+    );
+    (
+        fade_in.clamp(x0 + FADE_INSET, x1),
+        fade_out.clamp(x0, x1 - FADE_INSET),
+    )
+}
+
+/// How far in from the clip's edges a fade handle sits when its fade is off.
+pub(crate) const FADE_INSET: f32 = 5.0;
+/// Below the clip's top, where the fade handles sit (just under its title bar).
+pub(crate) const FADE_HANDLE_Y: f32 = 20.0;
+
+/// The audio clip on `lane` whose fade handle `(x, y)` takes, and which (true: the fade-in);
+/// `y` is from the lane's top.
+pub(crate) fn fade_handle_at(
+    tracks: &[Arc<justice_core::Track>],
+    lane: usize,
+    x: f32,
+    y: f32,
+    timeline: &crate::timeline::Timeline,
+    ticks_per_ms: f64,
+) -> Option<(ClipId, bool)> {
+    if (y - FADE_HANDLE_Y).abs() > 7.0 {
+        return None;
+    }
+    tracks.get(lane)?.clips.iter().find_map(|clip| {
+        let justice_core::Clip::Audio(audio) = clip else {
+            return None;
+        };
+        let (fade_in, fade_out) = fade_handles(audio, timeline, ticks_per_ms);
+        if (x - fade_in).abs() <= 5.0 {
+            Some((audio.id, true))
+        } else if (x - fade_out).abs() <= 5.0 {
+            Some((audio.id, false))
+        } else {
+            None
+        }
+    })
+}
+
 /// The clip on `lane` whose right end `x` grabs, if any, as the timeline draws it.
 pub(crate) fn clip_edge_at(
     tracks: &[Arc<justice_core::Track>],
@@ -80,6 +154,8 @@ pub enum ClipDrag {
     Resize,
     /// Ctrl on a clip's end: the content stretches with it.
     Stretch,
+    /// A clip's start: moves it, the end staying; the content keeps its place in the song.
+    TrimStart,
 }
 
 /// Arrangement editing state kept by the workspace.
@@ -309,14 +385,38 @@ impl Workspace {
         &mut self,
         lane: usize,
         x: f32,
+        y_in_lane: f32,
         shift: bool,
         stretch: bool,
         cx: &mut Context<'_, Self>,
     ) -> bool {
         let tick = self.timeline.x_to_tick(x).max(0.0);
-        // A clip's right end, just inside or just past it, resizes it.
+        // An audio clip's fade handle: drag it to set the fade.
+        if let Some((clip, fade_in)) = fade_handle_at(
+            &self.project.tracks,
+            lane,
+            x,
+            y_in_lane,
+            &self.timeline,
+            self.ticks_per_ms(),
+        ) {
+            self.clips.selection = Arc::new(BTreeSet::from([clip]));
+            self.drag = Some(Drag::ClipFade {
+                clip,
+                fade_in,
+                committed: false,
+            });
+            self.select_track(lane, cx);
+            cx.notify();
+            return true;
+        }
+        // A clip's right end, just inside or just past it, resizes it; its start trims it.
         let edge = clip_edge_at(&self.project.tracks, lane, x, &self.timeline);
-        let clip = match edge {
+        let start_edge = edge
+            .is_none()
+            .then(|| clip_start_at(&self.project.tracks, lane, x, &self.timeline))
+            .flatten();
+        let clip = match edge.or(start_edge) {
             Some(id) => self.project.tracks[lane]
                 .clips
                 .iter()
@@ -341,7 +441,9 @@ impl Workspace {
         self.clips.base = Some(self.project.tracks.clone());
         self.clips.copying = false;
         self.drag = Some(Drag::Clips {
-            mode: if resize && stretch {
+            mode: if start_edge.is_some() {
+                ClipDrag::TrimStart
+            } else if resize && stretch {
                 ClipDrag::Stretch
             } else if resize {
                 ClipDrag::Resize
@@ -417,6 +519,21 @@ impl Workspace {
                 (
                     arrange::resize_clips(&base, &self.clips.selection, ticks, min),
                     "Resize Clips",
+                )
+            }
+            ClipDrag::TrimStart => {
+                let target = self.snap_tick(grab_start as f64 + delta, free);
+                let ticks = target as i64 - grab_start as i64;
+                let min = if free { 1 } else { self.grid_step() };
+                (
+                    arrange::trim_starts(
+                        &base,
+                        &self.clips.selection,
+                        ticks,
+                        min,
+                        self.frames_per_tick(),
+                    ),
+                    "Trim Clips",
                 )
             }
             ClipDrag::Stretch => {
@@ -895,4 +1012,118 @@ pub(crate) fn unique_track_name_in(tracks: &[Arc<Track>], name: &str) -> String 
         .chain((2..).map(|n| format!("{name} {n}")))
         .find(|candidate| !taken(candidate))
         .unwrap_or_else(|| name.to_owned())
+}
+
+impl Workspace {
+    /// Ticks in a millisecond, at the project's tempo.
+    pub(crate) fn ticks_per_ms(&self) -> f64 {
+        self.project.tempo.bpm() * justice_core::TICKS_PER_QUARTER as f64 / 60_000.0
+    }
+
+    /// Follows a fade handle: the fade reaches from the clip's edge to the pointer, never
+    /// into the other fade.
+    pub(crate) fn drag_clip_fade(
+        &mut self,
+        clip: ClipId,
+        fade_in: bool,
+        committed: bool,
+        event: &MouseMoveEvent,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(bounds) = self.timeline_bounds.0.get() else {
+            return;
+        };
+        let x = f32::from(event.position.x - bounds.origin.x);
+        let tick = self.timeline.x_to_tick(x).max(0.0);
+        let per_ms = self.ticks_per_ms().max(f64::MIN_POSITIVE);
+        let coalesce = if committed {
+            Coalesce::WithPrevious
+        } else {
+            Coalesce::No
+        };
+        let label = if fade_in { "Fade In" } else { "Fade Out" };
+        let changed = self.edit_audio_clip(clip, label, coalesce, cx, |audio| {
+            let length_ms = audio.length_ticks as f64 / per_ms;
+            if fade_in {
+                let ms = (tick - audio.start_tick as f64) / per_ms;
+                audio.fade_in_ms =
+                    ms.clamp(0.0, (length_ms - f64::from(audio.fade_out_ms)).max(0.0)) as f32;
+            } else {
+                let ms = ((audio.start_tick + audio.length_ticks) as f64 - tick) / per_ms;
+                audio.fade_out_ms =
+                    ms.clamp(0.0, (length_ms - f64::from(audio.fade_in_ms)).max(0.0)) as f32;
+            }
+        });
+        self.drag = Some(Drag::ClipFade {
+            clip,
+            fade_in,
+            committed: committed || changed,
+        });
+    }
+
+    /// Sets an audio clip's gain so the loudest moment of the part it plays peaks at
+    /// -0.3 dBFS (its volume line's highest point included). Reads the file in the
+    /// background.
+    pub(crate) fn normalize_clip(&mut self, clip: ClipId, cx: &mut Context<'_, Self>) {
+        let Some(audio) = self
+            .project
+            .tracks
+            .iter()
+            .flat_map(|t| t.clips.iter())
+            .find_map(|c| match c {
+                justice_core::Clip::Audio(audio) if audio.id == clip => Some(audio.clone()),
+                _ => None,
+            })
+        else {
+            return;
+        };
+        let path = self.resolve_sample(&audio.source);
+        let rate = self.project.sample_rate.get();
+        let frames_per_tick = self.frames_per_tick();
+        let task = cx.background_executor().spawn(async move {
+            let buffer = justice_engine::load_sample(&path, rate).ok()?;
+            let from = audio.offset_frames as usize;
+            let frames = (audio.length_ticks as f64 * frames_per_tick / audio.stretch) as usize;
+            let to = (from + frames).min(buffer.len());
+            let peak = (from..to)
+                .map(|frame| {
+                    let (l, r) = buffer.stereo_at(frame);
+                    l.abs().max(r.abs())
+                })
+                .fold(0.0_f32, f32::max);
+            Some(peak)
+        });
+        cx.spawn(async move |this, cx| {
+            let peak = task.await;
+            this.update(cx, |this, cx| {
+                let Some(peak) = peak.filter(|peak| *peak > 1e-6) else {
+                    this.notify_user("Nothing to normalize: the clip is silent", cx);
+                    return;
+                };
+                let highest = audio
+                    .gain_points
+                    .iter()
+                    .map(|point| point.db)
+                    .fold(f32::NEG_INFINITY, f32::max);
+                let line = if highest.is_finite() { highest } else { 0.0 };
+                let wanted = -0.3 - 20.0 * peak.log10() - line;
+                let (low, high) = crate::audio_editor::GAIN_RANGE;
+                let gain = wanted.clamp(low, high);
+                this.edit_audio_clip(clip, "Normalize Clip", Coalesce::No, cx, |audio| {
+                    audio.gain_db = gain;
+                });
+                let message = if gain < wanted {
+                    format!(
+                        "Normalized to the most clip gain, {gain:+.1} dB: it peaks at {:.1} dB",
+                        wanted.mul_add(-1.0, gain) - 0.3
+                    )
+                } else {
+                    format!("Normalized: clip gain {gain:+.1} dB, peaking at -0.3 dB")
+                };
+                this.notify_user(message, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
 }
