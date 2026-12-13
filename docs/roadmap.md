@@ -28,6 +28,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [x] Track gain/pan, master gain, master limiter (now look-ahead with a true-peak ceiling)
 - [x] Deterministic offline renderer
 - [x] 24-bit WAV export
+- [x] Export from the app: WAV 24-bit and float, FLAC, MP3, song or loop, stems
 - [x] Demo project with lead and bass tracks
 - [x] Unit and integration tests for DSP, scheduling and rendering
 - [x] Drum machine (synthesized kick, snare, clap, hats, toms, rim; samples per pad)

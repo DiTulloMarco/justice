@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use justice_audio::AudioSettings;
 use justice_core::{Project, SampleRate, Tempo, demo_project};
-use justice_engine::{render_with_plugins, write_wav};
+use justice_engine::{ExportFormat, render_with_plugins, write_audio};
 use justice_project::ProjectStore;
 use std::path::PathBuf;
 
@@ -35,16 +35,20 @@ enum Command {
         #[arg(long)]
         demo: bool,
     },
-    /// Render a project to a 24-bit stereo WAV file.
+    /// Render a project to an audio file: WAV, float WAV, FLAC or MP3.
     Render {
         /// Project folder or `.jstc` document.
         project: PathBuf,
-        /// Output WAV path. Defaults to `<project>/renders/<name>.wav`.
+        /// Output path. Defaults to `<project>/renders/<name>.<extension>`.
         #[arg(short, long)]
         output: Option<PathBuf>,
         /// Seconds of release tail rendered after the last clip.
         #[arg(long, default_value_t = 0.5)]
         tail: f64,
+        /// wav (24-bit), wav32 (float), flac or mp3 (needs lame or ffmpeg). Defaults to the
+        /// output's extension, else wav.
+        #[arg(short, long)]
+        format: Option<String>,
     },
     /// Print a summary of a project.
     Info {
@@ -118,7 +122,8 @@ fn main() -> Result<()> {
             project,
             output,
             tail,
-        } => render_project(project, output, tail),
+            format,
+        } => render_project(project, output, tail, format.as_deref()),
         Command::Info { project } => info_project(project),
         Command::Devices => devices(),
         Command::Midi => midi_sources(),
@@ -247,45 +252,32 @@ fn list_plugins(json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Starts the plugins a project uses, for an offline render (from the saved plugin list,
-/// scanning again if one is missing from it).
+/// Starts the plugins a project uses, for an offline render.
 fn project_plugins(project: &Project, realtime: bool) -> justice_plugins::PluginHost {
-    // Each plug-in in a helper process: one that crashes stops only itself.
-    let rate = project.sample_rate.as_f64();
-    let mut host = if std::env::var_os("JUSTICE_PLUGINS_IN_PROCESS").is_some() {
-        justice_plugins::PluginHost::new(rate)
-    } else {
-        justice_plugins::PluginHost::isolated(rate, PathBuf::from("/proc/self/exe"), realtime)
-    };
-    let uses_plugins = project.tracks.iter().any(|track| {
-        track
-            .instrument
-            .as_ref()
-            .is_some_and(|instrument| instrument.plugin().is_some())
-            || track
-                .effects
-                .iter()
-                .any(|effect| matches!(effect.kind, justice_core::EffectKind::Plugin(_)))
-    });
-    if !uses_plugins {
-        return host;
+    let mut host =
+        justice_plugins::render_host(project, PathBuf::from("/proc/self/exe"), realtime, None);
+    for error in host.take_errors() {
+        eprintln!("warning: {error}; it is silent in this render");
     }
-    let cached = justice_plugins::load_cache().unwrap_or_default();
-    host.set_catalog(cached);
-    host.sync(project);
-    if !host.take_errors().is_empty() {
-        host.set_catalog(justice_plugins::scan(&justice_plugins::default_paths()).0);
-        host.sync(project);
-        for error in host.take_errors() {
-            eprintln!("warning: {error}; it is silent in this render");
-        }
-    }
-    // Latencies some plug-ins only know once they run, for the compensation.
-    host.settle();
     host
 }
 
-fn render_project(project: PathBuf, output: Option<PathBuf>, tail: f64) -> Result<()> {
+fn render_project(
+    project: PathBuf,
+    output: Option<PathBuf>,
+    tail: f64,
+    format: Option<&str>,
+) -> Result<()> {
+    let format = match format {
+        Some(name) => ExportFormat::parse(name)
+            .with_context(|| format!("unknown format {name}: use wav, wav32, flac or mp3"))?,
+        None => output
+            .as_deref()
+            .and_then(|path| path.extension())
+            .and_then(|extension| extension.to_str())
+            .and_then(ExportFormat::parse)
+            .unwrap_or_default(),
+    };
     let (store, project) = ProjectStore::open(&project)
         .with_context(|| format!("could not open project at {}", project.display()))?;
 
@@ -295,7 +287,10 @@ fn render_project(project: PathBuf, output: Option<PathBuf>, tail: f64) -> Resul
             .file_stem()
             .and_then(|stem| stem.to_str())
             .unwrap_or("render");
-        store.root().join("renders").join(format!("{stem}.wav"))
+        store
+            .root()
+            .join("renders")
+            .join(format!("{stem}.{}", format.extension()))
     });
 
     if let Some(parent) = output.parent() {
@@ -312,7 +307,8 @@ fn render_project(project: PathBuf, output: Option<PathBuf>, tail: f64) -> Resul
         eprintln!("warning: {error}");
     }
     drop(plugins);
-    write_wav(&output, &audio).with_context(|| format!("could not write {}", output.display()))?;
+    write_audio(&output, &audio, format)
+        .with_context(|| format!("could not write {}", output.display()))?;
 
     let stats = &audio.stats;
     println!("Rendered {}", output.display());

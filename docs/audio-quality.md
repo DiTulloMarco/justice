@@ -111,10 +111,11 @@ fails without the fix.
     appear after MP3 or AAC encoding, are not shown.
   - *Fix:* loudness and true-peak meters on the master (M6).
 
-- [ ] **9. Export is 24-bit WAV only, from the command line.**
-  - *Missing:* 32-bit float WAV, 16-bit with dither, FLAC and MP3, and export from inside
-    the app.
-  - *Fix:* an export dialog with these formats (M6/M9).
+- [~] **9. Export is 24-bit WAV only, from the command line.**
+  - *Fixed (2026-12-13):* the Export sheet (Ctrl+Shift+R) and `justice render --format` write
+    WAV 24-bit, WAV 32-bit float, FLAC 24-bit (decodes to the WAV's samples exactly) and MP3
+    320 kbit/s (through the system's `lame` or `ffmpeg`), song or loop, with stems.
+  - *Missing:* 16-bit WAV with dither, and choosing the sample rate of the file.
 
 ## Robustness and resources
 

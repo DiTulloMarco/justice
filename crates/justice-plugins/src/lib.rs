@@ -739,3 +739,45 @@ pub(crate) fn file_name(path: &Path) -> String {
         |name| name.to_string_lossy().into_owned(),
     )
 }
+
+/// A host with the plugins `project` uses started, for rendering it offline: each in a
+/// helper process (`exe` with the `plugin-host` command), unless
+/// `JUSTICE_PLUGINS_IN_PROCESS` is set. `catalog` is the installed plugins if known, else
+/// the saved scan (scanning again when a plugin is missing from it). Plugins that could
+/// not start are in [`PluginHost::take_errors`]: they are silent.
+pub fn render_host(
+    project: &Project,
+    exe: std::path::PathBuf,
+    realtime: bool,
+    catalog: Option<Vec<PluginInfo>>,
+) -> PluginHost {
+    let rate = project.sample_rate.as_f64();
+    let mut host = if std::env::var_os("JUSTICE_PLUGINS_IN_PROCESS").is_some() {
+        PluginHost::new(rate)
+    } else {
+        PluginHost::isolated(rate, exe, realtime)
+    };
+    let uses_plugins = project.tracks.iter().any(|track| {
+        track
+            .instrument
+            .as_ref()
+            .is_some_and(|instrument| instrument.plugin().is_some())
+            || track
+                .effects
+                .iter()
+                .any(|effect| matches!(effect.kind, justice_core::EffectKind::Plugin(_)))
+    });
+    if !uses_plugins {
+        return host;
+    }
+    let known = catalog.is_some();
+    host.set_catalog(catalog.unwrap_or_else(|| load_cache().unwrap_or_default()));
+    host.sync(project);
+    if !known && !host.take_errors().is_empty() {
+        host.set_catalog(scan(&default_paths()).0);
+        host.sync(project);
+    }
+    // Latencies some plug-ins only know once they run, for the compensation.
+    host.settle();
+    host
+}

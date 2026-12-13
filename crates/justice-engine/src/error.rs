@@ -18,4 +18,7 @@ pub enum EngineError {
     /// The sample rate cannot be represented in a WAV file.
     #[error("sample rate {0} Hz is invalid for WAV export")]
     InvalidWavSampleRate(u32),
+    /// Writing an export failed.
+    #[error("export failed: {0}")]
+    Export(String),
 }
