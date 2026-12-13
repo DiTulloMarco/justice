@@ -120,6 +120,8 @@ pub enum Command {
     SplitClips,
     /// Pick the arrangement's tool.
     SetTool(crate::tools::Tool),
+    /// Turn the automation view on or off.
+    ToggleAutomation,
     /// Clear the note or clip selection.
     ClearSelection,
     /// Quantize note starts to the grid.

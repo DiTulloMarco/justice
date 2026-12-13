@@ -1,6 +1,7 @@
 //! Voice allocation, event scheduling, graph rendering and offline export.
 
 pub mod audio_clips;
+mod automation;
 pub mod drums;
 pub mod effects;
 pub mod error;

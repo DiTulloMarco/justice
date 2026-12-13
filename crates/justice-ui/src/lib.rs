@@ -6,6 +6,7 @@ pub mod audio;
 mod audio_editor;
 mod audio_sheet;
 mod audio_tracks;
+mod automation;
 mod browser;
 mod clips;
 mod computer_keys;

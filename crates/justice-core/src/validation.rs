@@ -17,6 +17,17 @@ use thiserror::Error;
 /// Errors produced when validating a project.
 #[derive(Clone, Debug, PartialEq, Error)]
 pub enum ValidationError {
+    /// An automation lane is on a track its parameter is not of, repeats another lane's
+    /// parameter, or has points out of order or not finite.
+    #[error("track {track}: automation lane {lane} is invalid: {reason}")]
+    InvalidAutomation {
+        /// Track identifier.
+        track: TrackId,
+        /// The lane's index.
+        lane: usize,
+        /// What is wrong.
+        reason: &'static str,
+    },
     /// The scale's root is not one of the twelve notes.
     #[error("scale root {0} is not 0 to 11")]
     InvalidScaleRoot(u8),
@@ -211,6 +222,7 @@ pub fn validate_project(project: &Project) -> Result<(), ValidationError> {
         }
         max_id = max_id.max(track.id.get());
         validate_track(track, project.sample_rate)?;
+        validate_automation(track)?;
         for effect in &track.effects {
             max_id = max_id.max(effect.id.get());
         }
@@ -275,6 +287,38 @@ fn validate_master(project: &Project) -> Result<(), ValidationError> {
     let volume = project.master.volume_db;
     if !volume.is_finite() || !(-96.0..=24.0).contains(&volume) {
         return Err(ValidationError::MasterVolumeOutOfRange(volume));
+    }
+    Ok(())
+}
+
+fn validate_automation(track: &Track) -> Result<(), ValidationError> {
+    let mut params = HashSet::new();
+    for (lane, automation) in track.automation.iter().enumerate() {
+        let invalid = |reason| ValidationError::InvalidAutomation {
+            track: track.id,
+            lane,
+            reason,
+        };
+        if automation.param.track() != Some(track.id) {
+            return Err(invalid("its parameter is another track's"));
+        }
+        if !params.insert(automation.param) {
+            return Err(invalid("another lane has its parameter"));
+        }
+        if automation
+            .points
+            .iter()
+            .any(|point| !point.value.is_finite())
+        {
+            return Err(invalid("a value is not finite"));
+        }
+        if automation
+            .points
+            .windows(2)
+            .any(|pair| pair[0].tick >= pair[1].tick)
+        {
+            return Err(invalid("its points are out of order"));
+        }
     }
     Ok(())
 }

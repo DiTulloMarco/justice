@@ -49,6 +49,8 @@ fails without the fix.
   - EQ band gains and frequencies, compressor threshold and ratio, delay feedback, reverb
     size and damping, synth and instrument gain. Usually inaudible when turned by hand; it
     matters for automation (M6). Same fix as item 1.
+  - *Now (2026-12-13):* automation moves these once per 64-frame block (1.3 ms), in steps.
+    Volume and pan glide; a fast cutoff or EQ sweep may zipper until they are smoothed.
 
 ## Mix and master
 

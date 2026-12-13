@@ -59,8 +59,12 @@ pub(crate) fn knob(
     )
 }
 
-/// The colour of the dot that marks a control bound to a MIDI controller, if it is.
+/// The colour of the dot that marks a control: red for one with automation, accent for one
+/// bound to a MIDI controller.
 fn marker(t: &Theme, project: &Project, param: Param) -> Option<gpui::Rgba> {
+    if crate::automation::is_automated(project, param) {
+        return Some(t.record);
+    }
     project
         .midi_map
         .iter()
@@ -239,7 +243,7 @@ impl Workspace {
     /// Starts dragging a control. Nothing changes until the pointer moves.
     fn start_param_drag(&mut self, param: Param, start_y: Pixels, travel: f32) {
         let spec = param.spec();
-        let start = param.get(&self.project).unwrap_or(spec.default);
+        let start = self.param_value(param).unwrap_or(spec.default);
         self.drag = Some(Drag::Param {
             param,
             start_y,
@@ -331,7 +335,7 @@ impl Workspace {
         cx: &mut Context<'_, Self>,
     ) {
         let spec = param.spec();
-        let value = param.get(&self.project).unwrap_or(spec.default);
+        let value = self.param_value(param).unwrap_or(spec.default);
         let next = match spec.choices() {
             Some(choices) => {
                 let index = ((value - spec.min) / spec.step).round() + steps.signum();
@@ -361,6 +365,10 @@ impl Workspace {
         coalesce: Coalesce,
         cx: &mut Context<'_, Self>,
     ) -> bool {
+        // An automated parameter: the turn writes automation at the playhead.
+        if self.write_automation(param, param.spec().quantize(value), coalesce, cx) {
+            return true;
+        }
         let Ok(before) = param.get(&self.project) else {
             return false;
         };

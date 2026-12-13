@@ -113,7 +113,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [~] Mixer with channel strips, sends and master (volume, pan, mute, solo, master volume and limiter editable; sends to do)
 - [~] Built-in effects: EQ, compressor, delay, reverb, filter, limiter, saturation, chorus (EQ, compressor, delay and reverb on tracks; a look-ahead true-peak limiter on the master; filter, saturation and chorus to do)
 - [x] Effect chain editing and bypass (add, move, remove, power, fold; power from the mixer strip too)
-- [ ] Automation lanes for any parameter
+- [~] Automation lanes for any parameter: built-in instruments', effects' and the mixer's, drawn in the arrangement, written by turning a knob, played live and in exports alike. Missing: plug-in parameters, the master's, curves between points
 - [ ] Sidechain routing
 - [~] Metering (peak, RMS, LUFS) (peak meters per track and master; short-term and integrated LUFS, true peak and limiter gain reduction on the master; RMS measured but not shown)
 - [x] PDC verification with latency-inducing devices (a 300-frame test plug-in lines up live and exported; LSP's Limiter lines up in an export)

@@ -56,6 +56,16 @@ struct TrackRenderer {
     gain: f32,
     pan_left: f32,
     pan_right: f32,
+    /// The gain per side now, gliding to volume times pan as automation moves them (as
+    /// live, so an export matches playback).
+    current: [f32; 2],
+    /// The track's automation, and the settings it changes.
+    automation: crate::automation::Automated,
+    settings: Option<InstrumentSpec>,
+    effect_settings: Vec<justice_core::Effect>,
+    volume_db: f32,
+    pan: f32,
+    audible: bool,
     /// Waits for the project's slowest plugin (see [`crate::latency`]).
     delay: crate::latency::Delay,
 }
@@ -78,6 +88,9 @@ pub struct Renderer {
     delay_buf: [Vec<f32>; 2],
     /// The mix's plugin latency: rendered on past the end and trimmed off the start.
     latency: u64,
+    frames_per_tick: f64,
+    nyquist: f64,
+    glide: f32,
 }
 
 impl Renderer {
@@ -126,14 +139,16 @@ impl Renderer {
             };
             let (pan_left, pan_right) = equal_power_pan(track.pan);
 
-            let synth = match (&track.kind, &track.instrument) {
-                (TrackKind::Instrument, Some(instrument)) => Some(InstrumentPlayer::new(
-                    project.sample_rate.as_f64() as f32,
-                    &InstrumentSpec::new(instrument, &mut samples)
+            let settings = match (&track.kind, &track.instrument) {
+                (TrackKind::Instrument, Some(instrument)) => Some(
+                    InstrumentSpec::new(instrument, &mut samples)
                         .with_plugin(plugins.get(&(track.id, None)).cloned()),
-                )),
+                ),
                 _ => None,
             };
+            let synth = settings.as_ref().map(|settings| {
+                InstrumentPlayer::new(project.sample_rate.as_f64() as f32, settings)
+            });
 
             let audio = crate::audio_clips::regions(track, project, &mut samples);
             tracks.push(
@@ -148,6 +163,13 @@ impl Renderer {
                     gain,
                     pan_left,
                     pan_right,
+                    current: [gain * pan_left, gain * pan_right],
+                    automation: crate::automation::Automated::new(track),
+                    settings,
+                    effect_settings: track.effects.clone(),
+                    volume_db: track.volume_db,
+                    pan: track.pan,
+                    audible,
                     delay: crate::latency::Delay::new(delay),
                 }),
             );
@@ -176,7 +198,45 @@ impl Renderer {
                 vec![0.0; INTERNAL_BLOCK_FRAMES],
             ],
             latency,
+            frames_per_tick: project.sample_rate.as_f64() * 60.0
+                / (project.tempo.bpm() * justice_core::TICKS_PER_QUARTER as f64),
+            nyquist: project.sample_rate.nyquist(),
+            glide: justice_dsp::smooth::coefficient(project.sample_rate.as_f64() as f32),
         })
+    }
+
+    /// Plays the tracks' automation at `frame`, the start of a block.
+    fn automate(&mut self, frame: u64) {
+        let tick = frame as f64 / self.frames_per_tick;
+        for track in self.tracks.iter_mut().flatten() {
+            if track.automation.is_empty() {
+                continue;
+            }
+            let changes = track.automation.apply(
+                tick,
+                self.nyquist,
+                &mut track.volume_db,
+                &mut track.pan,
+                track.settings.as_mut().map(|spec| &mut spec.instrument),
+                &mut track.effect_settings,
+            );
+            if changes.mix {
+                track.gain = if track.audible {
+                    db_to_linear(track.volume_db)
+                } else {
+                    0.0
+                };
+                (track.pan_left, track.pan_right) = equal_power_pan(track.pan);
+            }
+            if changes.instrument
+                && let (Some(synth), Some(settings)) = (track.synth.as_mut(), &track.settings)
+            {
+                synth.set_settings(settings);
+            }
+            if changes.effects {
+                track.effects.set_settings(&track.effect_settings);
+            }
+        }
     }
 
     /// Returns the number of frames this renderer will produce.
@@ -211,6 +271,7 @@ impl Renderer {
             let mut left = [0.0_f32; INTERNAL_BLOCK_FRAMES];
             let mut right = [0.0_f32; INTERNAL_BLOCK_FRAMES];
             let mut cursor = block_start;
+            self.automate(block_start);
 
             while self.next_event < self.events.len()
                 && self.events[self.next_event].frame < block_end
@@ -309,6 +370,7 @@ impl Renderer {
             return;
         }
 
+        let glide = self.glide;
         let Self {
             tracks,
             track_buf,
@@ -344,7 +406,6 @@ impl Renderer {
                     &mut effect_r[..frames],
                 );
             }
-            // An export's settings never change: no glide.
             let target = [track.gain * track.pan_left, track.gain * track.pan_right];
             let delayed = track.delay.frames() > 0;
             let [delay_l, delay_r] = delay_buf;
@@ -360,9 +421,9 @@ impl Renderer {
                 stereo_ready,
                 &mut track.effects,
                 [&mut effect_l[..frames], &mut effect_r[..frames]],
-                &mut target.clone(),
+                &mut track.current,
                 target,
-                1.0,
+                glide,
                 out_l,
                 out_r,
             );

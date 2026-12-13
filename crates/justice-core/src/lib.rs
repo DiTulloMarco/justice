@@ -4,6 +4,7 @@
 //! used by the engine, the project store and the interface without pulling in platform code.
 
 pub mod arrange;
+pub mod automation;
 pub mod demo;
 pub mod edit;
 pub mod ids;
@@ -15,6 +16,7 @@ pub mod scale;
 pub mod time;
 pub mod validation;
 
+pub use automation::{AutomationLane, AutomationPoint, automatable};
 pub use demo::demo_project;
 
 pub use edit::{Coalesce, Edit, EditError, History};

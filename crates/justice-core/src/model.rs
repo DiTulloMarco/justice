@@ -1088,6 +1088,9 @@ pub struct Track {
     /// Effects after the instrument, in signal order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<Effect>,
+    /// Parameters of this track that change over the song: one lane per parameter.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub automation: Vec<crate::automation::AutomationLane>,
 }
 
 impl Track {
@@ -1105,6 +1108,7 @@ impl Track {
             instrument: None,
             clips: Vec::new(),
             effects: Vec::new(),
+            automation: Vec::new(),
         }
     }
 

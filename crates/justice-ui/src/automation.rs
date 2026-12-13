@@ -1,0 +1,532 @@
+//! Automation in the arrangement, as in Ableton: the automation view (the button in the
+//! arrangement header, or Alt+A) draws each track's chosen parameter as a line over its
+//! clips, and the pointer edits that line instead of the clips.
+//!
+//! - A press on the lane adds a point there (on the grid; Alt for anywhere) and drags it.
+//! - A press on a point drags it, between its neighbours; a double-click removes it.
+//! - The chip under a track's name picks which parameter its lane shows; parameters with
+//!   automation are marked.
+//!
+//! A knob whose parameter has automation shows the value at the playhead, and turning it
+//! writes a point there; during playback a turn writes as the song plays, replacing what was
+//! there (touch recording). Right-click a knob for "Show automation" and "Clear automation".
+
+use crate::{
+    app::{Drag, Workspace},
+    region::ProjectRef,
+    theme::{self, Theme},
+    timeline::Timeline,
+    widgets,
+};
+use gpui::{
+    App, Bounds, Context, MouseMoveEvent, Pixels, Rgba, Window, fill, point, px, quad, size,
+};
+use justice_core::{AutomationLane, Coalesce, Param, Project, Track, TrackId};
+use std::{collections::HashMap, sync::Arc};
+
+/// How close, in pixels, a press must be to a point to take it.
+const POINT_GRAB: f32 = 7.0;
+/// The value area's inset from the lane's top and bottom.
+const INSET: f32 = 10.0;
+
+/// Workspace state for automation.
+#[derive(Default)]
+pub(crate) struct AutomationState {
+    /// The automation view is on.
+    pub view: bool,
+    /// The parameter each track's lane shows, when chosen.
+    pub shown: HashMap<TrackId, Param>,
+    /// A knob turned during playback: its parameter and the last tick it wrote.
+    pub writing: Option<(Param, u64)>,
+    /// The project with automated values at the playhead, for the knobs: the values it was
+    /// made for, and a revision counter for its regions.
+    controls: Option<(Arc<Project>, Vec<u64>)>,
+    controls_revision: u64,
+}
+
+/// The value area of a lane whose top is `top` (pixels) and height `row`.
+fn value_area(top: f32, row: f32) -> (f32, f32) {
+    (top + INSET, (row - 2.0 * INSET).max(1.0))
+}
+
+fn value_to_y(param: Param, value: f64, top: f32, row: f32) -> f32 {
+    let (area_top, height) = value_area(top, row);
+    let normalized = param.spec().to_normalized(value) as f32;
+    area_top + (1.0 - normalized.clamp(0.0, 1.0)) * height
+}
+
+fn y_to_value(param: Param, y: f32, top: f32, row: f32) -> f64 {
+    let (area_top, height) = value_area(top, row);
+    let normalized = 1.0 - ((y - area_top) / height).clamp(0.0, 1.0);
+    let spec = param.spec();
+    spec.quantize(spec.from_normalized(f64::from(normalized)))
+}
+
+/// The lane of `track` for `param`, if it has one.
+pub(crate) fn lane_of(track: &Track, param: Param) -> Option<&AutomationLane> {
+    track.automation.iter().find(|lane| lane.param == param)
+}
+
+/// Whether `param` has automation points.
+pub(crate) fn is_automated(project: &Project, param: Param) -> bool {
+    param
+        .track()
+        .and_then(|id| project.track(id))
+        .and_then(|track| lane_of(track, param))
+        .is_some_and(|lane| !lane.points.is_empty())
+}
+
+/// What a lane shows at `tick`: its automation, or the parameter's own value.
+fn shown_value(project: &Project, track: &Track, param: Param, tick: f64) -> f64 {
+    lane_of(track, param)
+        .and_then(|lane| lane.value_at(tick))
+        .or_else(|| param.get(project).ok())
+        .unwrap_or(param.spec().default)
+}
+
+/// Paints the shown lanes over the clips: a wash dims the clips, then each track's line with
+/// a faint fill under it and its points. One quad per pixel column (no paths: `DESIGN.md`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_lanes(
+    t: &Theme,
+    project: &Project,
+    shown: &[Param],
+    timeline: &Timeline,
+    rows: std::ops::Range<usize>,
+    lane_top: &dyn Fn(usize) -> Pixels,
+    origin_x: Pixels,
+    width: f32,
+    window: &mut Window,
+    _: &mut App,
+) {
+    let row = f32::from(theme::TRACK_ROW_HEIGHT);
+    for index in rows {
+        let (Some(track), Some(&param)) = (project.tracks.get(index), shown.get(index)) else {
+            continue;
+        };
+        let top = f32::from(lane_top(index));
+        let color = t.track_color(track);
+        let lane = lane_of(track, param).filter(|lane| !lane.points.is_empty());
+        // Dim the clips under the line.
+        window.paint_quad(fill(
+            Bounds::new(point(origin_x, px(top)), size(px(width), px(row - 1.0))),
+            Rgba {
+                a: 0.55,
+                ..t.canvas
+            },
+        ));
+        let line = if lane.is_some() {
+            widgets::mix_over(color, t.text, 0.35)
+        } else {
+            // No automation yet: the parameter's own value, faint.
+            Rgba {
+                a: 0.45,
+                ..t.text_muted
+            }
+        };
+        let under = Rgba { a: 0.16, ..color };
+        let bottom = top + row - INSET;
+        let mut previous: Option<f32> = None;
+        let columns = width.ceil() as i32;
+        for column in 0..columns {
+            let x = column as f32;
+            let tick = timeline.x_to_tick(x + 0.5).max(0.0);
+            let value = shown_value(project, track, param, tick);
+            let y = value_to_y(param, value, top, row);
+            if lane.is_some() {
+                window.paint_quad(fill(
+                    Bounds::new(
+                        point(origin_x + px(x), px(y)),
+                        size(px(1.0), px((bottom - y).max(0.0))),
+                    ),
+                    under,
+                ));
+            }
+            let (from, to) = match previous {
+                Some(before) => (before.min(y), before.max(y)),
+                None => (y, y),
+            };
+            window.paint_quad(fill(
+                Bounds::new(
+                    point(origin_x + px(x), px(from - 0.75)),
+                    size(px(1.0), px(to - from + 1.5)),
+                ),
+                line,
+            ));
+            previous = Some(y);
+        }
+        let Some(lane) = lane else {
+            continue;
+        };
+        for point_at in &lane.points {
+            let x = timeline.tick_to_x(point_at.tick as f64);
+            if x < -POINT_GRAB || x > width + POINT_GRAB {
+                continue;
+            }
+            let y = value_to_y(param, point_at.value, top, row);
+            window.paint_quad(quad(
+                Bounds::new(
+                    point(origin_x + px(x - 4.0), px(y - 4.0)),
+                    size(px(8.0), px(8.0)),
+                ),
+                px(4.0),
+                t.text,
+                px(1.5),
+                widgets::mix_over(color, t.canvas, 0.2),
+                gpui::BorderStyle::default(),
+            ));
+        }
+    }
+}
+
+impl Workspace {
+    /// Turns the automation view on or off.
+    pub(crate) fn toggle_automation_view(&mut self, cx: &mut Context<'_, Self>) {
+        self.automation.view = !self.automation.view;
+        cx.notify();
+    }
+
+    /// The parameter a track's lane shows: the one chosen, else its first automated one,
+    /// else its volume.
+    pub(crate) fn shown_param(&self, track: &Track) -> Param {
+        self.automation
+            .shown
+            .get(&track.id)
+            .copied()
+            .filter(|param| {
+                justice_core::automatable(track)
+                    .iter()
+                    .any(|(_, params)| params.contains(param))
+            })
+            .or_else(|| {
+                track
+                    .automation
+                    .iter()
+                    .find(|lane| !lane.points.is_empty())
+                    .map(|lane| lane.param)
+            })
+            .unwrap_or(Param::TrackVolume(track.id))
+    }
+
+    /// Each track's shown parameter, for the arrangement, while the view is on.
+    pub(crate) fn shown_lanes(&self) -> Option<Arc<Vec<Param>>> {
+        self.automation.view.then(|| {
+            Arc::new(
+                self.project
+                    .tracks
+                    .iter()
+                    .map(|track| self.shown_param(track))
+                    .collect(),
+            )
+        })
+    }
+
+    /// Shows `param` in its track's lane, with the automation view on.
+    pub(crate) fn show_automation(&mut self, param: Param, cx: &mut Context<'_, Self>) {
+        let Some(track) = param.track() else {
+            return;
+        };
+        self.automation.shown.insert(track, param);
+        self.automation.view = true;
+        cx.notify();
+    }
+
+    /// Removes a parameter's automation: its own value plays again.
+    pub(crate) fn clear_automation(&mut self, param: Param, cx: &mut Context<'_, Self>) {
+        let Some(index) = param
+            .track()
+            .and_then(|id| self.project.tracks.iter().position(|track| track.id == id))
+        else {
+            return;
+        };
+        let mut after = self.project.tracks.clone();
+        let track = Arc::make_mut(&mut after[index]);
+        let before = track.automation.len();
+        track.automation.retain(|lane| lane.param != param);
+        if track.automation.len() != before {
+            self.set_tracks(after, "Clear Automation", Coalesce::No, cx);
+        }
+    }
+
+    /// The lane's vertical position on screen for `lane_index`, as the arrangement paints it.
+    fn lane_top_px(&self, lane_index: usize) -> Option<f32> {
+        let bounds = self.timeline_bounds.0.get()?;
+        let row = f32::from(theme::TRACK_ROW_HEIGHT);
+        Some(
+            f32::from(bounds.origin.y + theme::STRIP_HEIGHT) + lane_index as f32 * row
+                - self.track_scroll,
+        )
+    }
+
+    /// Changes a track's lane for `param`, creating it if needed, as one edit.
+    fn edit_lane(
+        &mut self,
+        lane_index: usize,
+        param: Param,
+        label: &'static str,
+        coalesce: Coalesce,
+        cx: &mut Context<'_, Self>,
+        change: impl FnOnce(&mut AutomationLane),
+    ) {
+        let mut after = self.project.tracks.clone();
+        let Some(track) = after.get_mut(lane_index) else {
+            return;
+        };
+        let track = Arc::make_mut(track);
+        let lane = match track.automation.iter().position(|lane| lane.param == param) {
+            Some(position) => &mut track.automation[position],
+            None => {
+                track.automation.push(AutomationLane::new(param));
+                track.automation.last_mut().expect("just pushed")
+            }
+        };
+        change(lane);
+        // A lane left without points goes: its parameter's own value plays again.
+        track.automation.retain(|lane| !lane.points.is_empty());
+        self.set_tracks(after, label, coalesce, cx);
+    }
+
+    /// A press in a lane in the automation view. `x` is from the timeline's left; `y` is the
+    /// window's. False when the view is off.
+    pub(crate) fn press_automation(
+        &mut self,
+        lane_index: usize,
+        x: f32,
+        y: Pixels,
+        click_count: usize,
+        free: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        if !self.automation.view {
+            return false;
+        }
+        let (Some(track), Some(top)) = (
+            self.project.tracks.get(lane_index).cloned(),
+            self.lane_top_px(lane_index),
+        ) else {
+            return true;
+        };
+        let param = self.shown_param(&track);
+        let row = f32::from(theme::TRACK_ROW_HEIGHT);
+        let y = f32::from(y);
+        let hit = lane_of(&track, param).and_then(|lane| {
+            lane.points.iter().position(|p| {
+                let px_x = self.timeline.tick_to_x(p.tick as f64);
+                let px_y = value_to_y(param, p.value, top, row);
+                (px_x - x).abs() <= POINT_GRAB && (px_y - y).abs() <= POINT_GRAB
+            })
+        });
+        match hit {
+            Some(index) if click_count >= 2 => {
+                self.edit_lane(
+                    lane_index,
+                    param,
+                    "Remove Automation Point",
+                    Coalesce::No,
+                    cx,
+                    |lane| {
+                        lane.points.remove(index);
+                    },
+                );
+            }
+            Some(index) => {
+                let tick = lane_of(&track, param).map_or(0, |lane| lane.points[index].tick);
+                self.drag = Some(Drag::Automation {
+                    lane: lane_index,
+                    param,
+                    tick,
+                    committed: false,
+                });
+            }
+            None if click_count >= 2 => {}
+            None => {
+                let tick = self.snap_tick(self.timeline.x_to_tick(x), free) as u64;
+                let value = y_to_value(param, y, top, row);
+                self.edit_lane(lane_index, param, "Automate", Coalesce::No, cx, |lane| {
+                    lane.put(tick, value)
+                });
+                self.drag = Some(Drag::Automation {
+                    lane: lane_index,
+                    param,
+                    tick,
+                    committed: true,
+                });
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    /// Follows a point drag: it moves between its neighbours.
+    pub(crate) fn drag_automation(
+        &mut self,
+        lane_index: usize,
+        param: Param,
+        tick: u64,
+        committed: bool,
+        event: &MouseMoveEvent,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let (Some(bounds), Some(top), Some(track)) = (
+            self.timeline_bounds.0.get(),
+            self.lane_top_px(lane_index),
+            self.project.tracks.get(lane_index).cloned(),
+        ) else {
+            return;
+        };
+        let Some(lane) = lane_of(&track, param) else {
+            return;
+        };
+        let Ok(index) = lane.points.binary_search_by_key(&tick, |p| p.tick) else {
+            return;
+        };
+        let x = f32::from(event.position.x - bounds.origin.x);
+        let wanted = self.snap_tick(self.timeline.x_to_tick(x), event.modifiers.alt);
+        let low = index.checked_sub(1).map_or(0, |i| lane.points[i].tick + 1);
+        let high = lane
+            .points
+            .get(index + 1)
+            .map_or(u64::MAX, |next| next.tick.saturating_sub(1));
+        let to = (wanted.max(0.0) as u64).clamp(low, high.max(low));
+        let row = f32::from(theme::TRACK_ROW_HEIGHT);
+        let value = y_to_value(param, f32::from(event.position.y), top, row);
+        if to == tick && lane.points[index].value == value {
+            return;
+        }
+        let coalesce = if committed {
+            Coalesce::WithPrevious
+        } else {
+            Coalesce::No
+        };
+        self.edit_lane(
+            lane_index,
+            param,
+            "Move Automation Point",
+            coalesce,
+            cx,
+            |lane| {
+                lane.points.remove(index);
+                lane.put(to, value);
+            },
+        );
+        self.drag = Some(Drag::Automation {
+            lane: lane_index,
+            param,
+            tick: to,
+            committed: true,
+        });
+    }
+
+    /// A knob turned on an automated parameter: writes a point at the playhead instead of
+    /// changing the parameter's own value. During playback a turn writes as the song plays,
+    /// replacing the points it passes. True when it wrote one (the parameter is automated).
+    pub(crate) fn write_automation(
+        &mut self,
+        param: Param,
+        value: f64,
+        coalesce: Coalesce,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        if !is_automated(&self.project, param) {
+            return false;
+        }
+        let Some(lane_index) = param
+            .track()
+            .and_then(|id| self.project.tracks.iter().position(|track| track.id == id))
+        else {
+            return false;
+        };
+        let tick = self
+            .transport
+            .position(self.ticks_per_second())
+            .max(0.0)
+            .round() as u64;
+        let from = match (self.automation.writing, coalesce) {
+            (Some((written, last)), Coalesce::WithPrevious) if written == param => Some(last),
+            _ => None,
+        };
+        self.edit_lane(lane_index, param, "Automate", coalesce, cx, |lane| {
+            if let Some(from) = from {
+                lane.clear_between(from, tick);
+            }
+            lane.put(tick, value);
+        });
+        self.automation.writing = Some((param, tick));
+        true
+    }
+
+    /// The value a control shows for `param`: its automation at the playhead if it has any.
+    pub(crate) fn param_value(&self, param: Param) -> Option<f64> {
+        let tick = self.transport.position(self.ticks_per_second()).max(0.0);
+        param
+            .track()
+            .and_then(|id| self.project.track(id))
+            .and_then(|track| lane_of(track, param))
+            .and_then(|lane| lane.value_at(tick))
+            .or_else(|| param.get(&self.project).ok())
+    }
+
+    /// The project the device cards and the mixer show: with automated parameters at their
+    /// values at the playhead, so their knobs move as the song plays.
+    pub(crate) fn controls_project(&mut self, revision: u64) -> ProjectRef {
+        let lanes: Vec<(Param, &AutomationLane)> = self
+            .project
+            .tracks
+            .iter()
+            .flat_map(|track| track.automation.iter())
+            .filter(|lane| !lane.points.is_empty())
+            .map(|lane| (lane.param, lane))
+            .collect();
+        if lanes.is_empty() {
+            self.automation.controls = None;
+            return ProjectRef {
+                project: self.project.clone(),
+                revision,
+            };
+        }
+        let tick = self.transport.position(self.ticks_per_second()).max(0.0);
+        let values: Vec<(Param, f64)> = lanes
+            .iter()
+            .filter_map(|(param, lane)| Some((*param, lane.value_at(tick)?)))
+            .collect();
+        let mut key: Vec<u64> = values.iter().map(|(_, value)| value.to_bits()).collect();
+        key.push(revision);
+        let stale = self
+            .automation
+            .controls
+            .as_ref()
+            .is_none_or(|(_, made_for)| *made_for != key);
+        if stale {
+            let mut project = (*self.project).clone();
+            for (param, value) in values {
+                param.set(&mut project, value).ok();
+            }
+            self.automation.controls = Some((Arc::new(project), key));
+            self.automation.controls_revision += 1;
+        }
+        let (project, _) = self.automation.controls.as_ref().expect("made above");
+        ProjectRef {
+            project: project.clone(),
+            // Changes with the project's revision and with the values shown.
+            revision: revision ^ (self.automation.controls_revision << 40),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_and_heights_convert_both_ways() {
+        let param = Param::TrackPan(TrackId::new(1));
+        let (top, row) = (100.0, 64.0);
+        for value in [-1.0, -0.5, 0.0, 0.5, 1.0] {
+            let y = value_to_y(param, value, top, row);
+            let back = y_to_value(param, y, top, row);
+            assert!((back - value).abs() < 1e-3, "{value} -> {y} -> {back}");
+        }
+        // Up is more.
+        assert!(value_to_y(param, 1.0, top, row) < value_to_y(param, -1.0, top, row));
+    }
+}

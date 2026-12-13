@@ -1,0 +1,83 @@
+//! Playing a track's automation: at the start of every internal block, each lane's value at
+//! that moment is set on the track's own copies of its settings (volume, pan, instrument,
+//! effects), which then go to the running instrument and effects in place. Nothing here
+//! allocates, so it runs on the audio thread; the export does exactly the same, on the same
+//! block boundaries, so a song with automation exports as it plays.
+
+use justice_core::{AutomationLane, Effect, Instrument, Param, Track};
+
+/// What a block's automation changed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Changes {
+    /// Volume or pan.
+    pub mix: bool,
+    pub instrument: bool,
+    pub effects: bool,
+}
+
+/// A track's lanes that have points, with the value each set last.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Automated {
+    lanes: Vec<(AutomationLane, f64)>,
+}
+
+impl Automated {
+    /// The lanes of `track` that play (built on the UI thread).
+    pub fn new(track: &Track) -> Self {
+        Self {
+            lanes: track
+                .automation
+                .iter()
+                .filter(|lane| !lane.points.is_empty() && lane.param.track() == Some(track.id))
+                .map(|lane| (lane.clone(), f64::NAN))
+                .collect(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.lanes.is_empty()
+    }
+
+    /// Sets each lane's value at `tick` where it differs from the last one set.
+    pub fn apply(
+        &mut self,
+        tick: f64,
+        nyquist: f64,
+        volume_db: &mut f32,
+        pan: &mut f32,
+        mut instrument: Option<&mut Instrument>,
+        effects: &mut [Effect],
+    ) -> Changes {
+        let mut changes = Changes::default();
+        for (lane, last) in &mut self.lanes {
+            let Some(value) = lane.value_at(tick) else {
+                continue;
+            };
+            if value == *last {
+                continue;
+            }
+            *last = value;
+            match lane.param {
+                Param::TrackVolume(_) => {
+                    *volume_db = value as f32;
+                    changes.mix = true;
+                }
+                Param::TrackPan(_) => {
+                    *pan = value as f32;
+                    changes.mix = true;
+                }
+                Param::Effect(..) => {
+                    changes.effects |= lane.param.set_on_effects(effects, value);
+                }
+                Param::MasterVolume | Param::MasterLimiter => {}
+                _ => {
+                    if let Some(instrument) = instrument.as_deref_mut() {
+                        changes.instrument |=
+                            lane.param.set_on_instrument(instrument, value, nyquist);
+                    }
+                }
+            }
+        }
+        changes
+    }
+}

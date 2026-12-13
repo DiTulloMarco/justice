@@ -51,6 +51,8 @@ pub(crate) struct ArrangementProps {
     pub waveforms: crate::waveform::Waveforms,
     pub edge_cursor: crate::edge_cursor::EdgeCursor,
     pub tool: crate::tools::Tool,
+    /// The automation view: each track's shown parameter.
+    pub automation: Option<Arc<Vec<justice_core::Param>>>,
 }
 
 /// Bounds shared between a canvas and whoever needs them after paint. Always equal as props:
@@ -119,7 +121,14 @@ impl ArrangementProps {
                     .border_color(t.border)
                     .text_size(px(11.0))
                     .text_color(t.text_muted)
-                    .child(crate::tools::picker(t, ws, self.tool))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .child(crate::tools::picker(t, ws, self.tool))
+                            .child(automation_button(t, ws, self.automation.is_some())),
+                    )
                     .child(grid_button(
                         t,
                         ws,
@@ -172,6 +181,19 @@ impl ArrangementProps {
                                             silenced(project, track),
                                         ),
                                     };
+                                    let subtitle = self.automation.as_ref().and_then(|shown| {
+                                        let param = *shown.get(index)?;
+                                        Some(automation_chip(
+                                            t,
+                                            ws,
+                                            index,
+                                            param,
+                                            crate::automation::lane_of(track, param)
+                                                .is_some_and(|lane| !lane.points.is_empty()),
+                                            self.open_menu
+                                                == Some(crate::menu::MenuKind::Automation(index)),
+                                        ))
+                                    });
                                     track_header(
                                         t,
                                         index,
@@ -181,6 +203,7 @@ impl ArrangementProps {
                                         silenced(project, track),
                                         name,
                                         crate::dock::mute_solo(index, track, t, ws),
+                                        subtitle,
                                     )
                                     .on_click(ws.listener(
                                         move |this, event: &ClickEvent, _, cx| {
@@ -253,6 +276,7 @@ impl ArrangementProps {
             ticks_per_bar: self.project.ticks_per_bar(),
             theme: t.clone(),
             waveforms: self.waveforms.clone(),
+            automation: self.automation.clone(),
         };
         let bounds_cell = self.bounds.0.clone();
         let scene = Rc::new(scene);
@@ -334,6 +358,7 @@ struct Scene {
     ticks_per_bar: u64,
     theme: Theme,
     waveforms: crate::waveform::Waveforms,
+    automation: Option<Arc<Vec<justice_core::Param>>>,
 }
 
 /// A thin hitbox over the right end of each visible clip: the pointer shows it can be resized.
@@ -680,6 +705,14 @@ impl Workspace {
             cx.notify();
             return;
         }
+        // The automation view: the pointer edits the lanes, not the clips.
+        if let Some(lane) = lane
+            && self.press_automation(lane, x, event.position.y, event.click_count, free, cx)
+        {
+            self.select_track(lane, cx);
+            cx.notify();
+            return;
+        }
 
         if event.click_count == 1
             && let Some(anchor) = self.selection_edge_at(x)
@@ -987,6 +1020,7 @@ fn rename_field(t: &Theme, text: &SharedString, selected: bool, bounds: &BoundsC
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn track_header(
     t: &Theme,
     index: usize,
@@ -995,6 +1029,7 @@ fn track_header(
     silenced: bool,
     name: AnyElement,
     chips: Div,
+    subtitle: Option<AnyElement>,
 ) -> gpui::Stateful<Div> {
     let kind = match track.kind {
         TrackKind::Instrument => "Instrument",
@@ -1048,8 +1083,9 @@ fn track_header(
                 .min_w(px(0.0))
                 .gap(px(3.0))
                 .child(name)
-                .child(
-                    div()
+                .child(match subtitle {
+                    Some(subtitle) => div().flex().child(subtitle),
+                    None => div()
                         .flex()
                         .items_center()
                         .gap(px(6.0))
@@ -1058,7 +1094,7 @@ fn track_header(
                         .child(kind)
                         .child(div().size(px(3.0)).rounded(px(2.0)).bg(t.text_disabled))
                         .child(format::decibels(track.volume_db)),
-                ),
+                }),
         )
         .child(chips)
 }
@@ -1170,7 +1206,7 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
         // Clips. Frames of the project's rate per tick: where audio clips are in their files.
         let frames_per_tick = scene.project.sample_rate.as_f64() * 60.0
             / (scene.project.tempo.bpm() * justice_core::TICKS_PER_QUARTER as f64);
-        for (track, index) in scene.project.tracks[rows.clone()].iter().zip(rows) {
+        for (track, index) in scene.project.tracks[rows.clone()].iter().zip(rows.clone()) {
             let top = lane_top(index);
             for clip in &track.clips {
                 let x0 = timeline.tick_to_x(clip.start_tick() as f64);
@@ -1215,6 +1251,22 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                     ));
                 }
             }
+        }
+
+        // The automation view: each track's lane over its clips.
+        if let Some(shown) = &scene.automation {
+            crate::automation::paint_lanes(
+                t,
+                &scene.project,
+                shown,
+                &timeline,
+                rows.clone(),
+                &lane_top,
+                origin.x,
+                width,
+                window,
+                cx,
+            );
         }
 
         // Ruler.
@@ -1410,6 +1462,79 @@ fn with_alpha(color: Rgba, alpha: f32) -> Rgba {
         a: color.a * alpha,
         ..color
     }
+}
+
+/// The automation view's button in the arrangement header, lit while the view is on.
+fn automation_button(t: &Theme, ws: &WorkspaceHandle, on: bool) -> impl IntoElement {
+    let hover = t.control;
+    div()
+        .id("automation-view")
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(24.0))
+        .rounded(theme::RADIUS_SMALL)
+        .cursor_pointer()
+        .when(on, |button| button.bg(widgets::menu_open(t)))
+        .when(!on, |button| button.hover(move |style| style.bg(hover)))
+        .child(crate::icons::icon(
+            crate::icons::Icon::Automation,
+            14.0,
+            if on { t.accent } else { t.text_muted },
+        ))
+        .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.toggle_automation_view(cx)))
+}
+
+/// Under a track's name in the automation view: the parameter its lane shows, a chip that
+/// opens the list of the others.
+fn automation_chip(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    index: usize,
+    param: justice_core::Param,
+    automated: bool,
+    open: bool,
+) -> AnyElement {
+    let hover = widgets::mix_over(t.control, t.text, 0.08);
+    div()
+        .id(("automation-chip", index))
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .max_w_full()
+        .px(px(6.0))
+        .py(px(1.0))
+        .rounded(theme::RADIUS_SMALL)
+        .bg(if open {
+            widgets::menu_open(t)
+        } else {
+            t.control
+        })
+        .hover(move |style| style.bg(hover))
+        .cursor_pointer()
+        .text_size(px(11.0))
+        .text_color(t.text)
+        .when(automated, |chip| {
+            chip.child(div().flex_none().size(px(5.0)).rounded_full().bg(t.record))
+        })
+        .child(
+            div()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(param.name()),
+        )
+        .child(div().flex_none().text_color(t.text_muted).child("▾"))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(ws.listener(move |this, event: &ClickEvent, window, cx| {
+            this.open_menu_at(
+                crate::menu::MenuKind::Automation(index),
+                event.position(),
+                window,
+                cx,
+            );
+        }))
+        .into_any_element()
 }
 
 #[cfg(test)]

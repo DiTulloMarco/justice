@@ -88,6 +88,8 @@ actions!(
         SliceTool,
         /// The mute tool.
         MuteTool,
+        /// The automation view.
+        ToggleAutomation,
         /// Add an instrument track.
         AddTrack,
         /// Delete the selected track.
@@ -186,6 +188,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("alt-1", PointerTool, Some(CONTEXT)),
         KeyBinding::new("alt-2", SliceTool, Some(CONTEXT)),
         KeyBinding::new("alt-3", MuteTool, Some(CONTEXT)),
+        KeyBinding::new("alt-a", ToggleAutomation, Some(CONTEXT)),
         KeyBinding::new("ctrl-t", AddTrack, Some(CONTEXT)),
         KeyBinding::new("ctrl-delete", DeleteTrack, Some(CONTEXT)),
         KeyBinding::new("escape", ClearSelection, Some(CONTEXT)),
@@ -496,6 +499,13 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Ctrl+E",
         "Split the selected clips (or the selected track's) at the playhead",
         Some(Command::SplitClips),
+    ),
+    shortcut(
+        "Arrangement",
+        "Alt+A",
+        "Automation view: draw a parameter over each track; press to add a point, drag one to \
+         move it, double-click to remove it",
+        Some(Command::ToggleAutomation),
     ),
     shortcut(
         "Arrangement",
@@ -868,6 +878,13 @@ pub enum Drag {
     },
     /// Slicing with the slice tool: where, and the lane reached last.
     Slice { at: u64, last_lane: usize },
+    /// An automation point: its lane, parameter and tick now.
+    Automation {
+        lane: usize,
+        param: justice_core::Param,
+        tick: u64,
+        committed: bool,
+    },
     /// Muting with the mute tool: the state clips crossed take.
     MuteClips { muted: bool, committed: bool },
     /// A minimap's view box.
@@ -1293,6 +1310,8 @@ pub struct Workspace {
     pub(crate) minimaps: crate::minimap::Minimaps,
     /// The arrangement's tool.
     pub(crate) tool: crate::tools::Tool,
+    /// The automation view and what each lane shows.
+    pub(crate) automation: crate::automation::AutomationState,
     /// MIDI keyboards and controllers.
     pub(crate) midi: crate::midi::Midi,
     /// Device cards folded to a strip, by track and device.
@@ -1458,6 +1477,7 @@ impl Workspace {
             processing_busy: false,
             minimaps: crate::minimap::Minimaps::default(),
             tool: crate::tools::Tool::default(),
+            automation: crate::automation::AutomationState::default(),
             midi: crate::midi::Midi::default(),
             folded_devices: crate::effects::Folded::default(),
             clips: crate::clips::ClipEdit::default(),
@@ -1971,6 +1991,7 @@ impl Workspace {
             Command::DeleteClips => self.delete_selected_clips(cx),
             Command::SplitClips => self.split_clips_at_playhead(cx),
             Command::SetTool(tool) => self.set_tool(tool, cx),
+            Command::ToggleAutomation => self.toggle_automation_view(cx),
             // Ctrl+D, like Delete, acts in the focused pane.
             Command::Duplicate => match self.pane {
                 Pane::Panel(PanelId::PianoRoll) => {
@@ -2269,6 +2290,12 @@ impl Workspace {
             }
             Drag::Slice { at, last_lane } => self.drag_slice(at, last_lane, event, cx),
             Drag::MuteClips { muted, .. } => self.drag_mute(muted, event, cx),
+            Drag::Automation {
+                lane,
+                param,
+                tick,
+                committed,
+            } => self.drag_automation(lane, param, tick, committed, event, cx),
             Drag::Minimap { which, grab, span } => {
                 self.drag_minimap(which, grab, span, event, cx);
             }
@@ -2413,6 +2440,7 @@ impl Workspace {
         ArrangementProps {
             edge_cursor: self.edge_cursor.clone(),
             tool: self.tool,
+            automation: self.shown_lanes(),
             project: self.project_ref(self.revisions.arrangement),
             timeline: self.timeline,
             track_scroll: self.track_scroll,
@@ -2471,7 +2499,7 @@ impl Workspace {
         let selected = self.selected_track;
         let browser = self.browser_props();
         let devices = DevicesProps {
-            project: self.project_ref(self.revisions.devices),
+            project: self.controls_project(self.revisions.devices),
             selected,
             waveforms: self.waveforms.clone(),
             folded: self.folded_devices.clone(),
@@ -2479,7 +2507,7 @@ impl Workspace {
             open_menu: self.menu.map(|menu| menu.kind),
         };
         let mixer = MixerProps {
-            project: self.project_ref(self.revisions.mixer),
+            project: self.controls_project(self.revisions.mixer),
             selected,
             meters: self.meter_slots.clone(),
             scroll: self.mixer_scroll.clone(),
@@ -2820,6 +2848,7 @@ impl Render for Workspace {
                 MuteTool,
                 Command::SetTool(crate::tools::Tool::Mute)
             )))
+            .on_action(cx.listener(on_command!(ToggleAutomation, Command::ToggleAutomation)))
             .on_action(cx.listener(on_command!(AddTrack, Command::AddTrack)))
             .on_action(cx.listener(on_command!(DeleteTrack, Command::DeleteTrack)))
             .on_action(cx.listener(on_command!(ClearSelection, Command::ClearSelection)))

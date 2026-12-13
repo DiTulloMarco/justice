@@ -599,6 +599,53 @@ impl Param {
         })
     }
 
+    /// Its name for a lane or a menu: the undo label without "Set" ("Cutoff", "Track
+    /// Volume"). Drum pads are numbered from one.
+    #[must_use]
+    pub fn name(&self) -> String {
+        let label = self.label();
+        let name = label
+            .strip_prefix("Set ")
+            .or_else(|| label.strip_prefix("Toggle "))
+            .unwrap_or(label);
+        match self {
+            Self::Drum(_, pad, _) => format!("Pad {} {}", pad + 1, name.trim_start_matches("Pad ")),
+            Self::Effect(_, _, EffectParam::Enabled) => "On/Off".to_owned(),
+            _ => name.to_owned(),
+        }
+    }
+
+    /// The track the parameter belongs to (none for the master's).
+    #[must_use]
+    pub fn track(&self) -> Option<TrackId> {
+        match *self {
+            Self::TrackVolume(track)
+            | Self::TrackPan(track)
+            | Self::Synth(track, _)
+            | Self::Drum(track, _, _)
+            | Self::Sampler(track, _)
+            | Self::Piano(track, _)
+            | Self::Effect(track, _, _) => Some(track),
+            Self::MasterVolume | Self::MasterLimiter => None,
+        }
+    }
+
+    /// The same parameter on another track (and with effects renumbered by `effect`), for a
+    /// copy of a track.
+    #[must_use]
+    pub fn on_track(&self, to: TrackId, effect: impl Fn(EffectId) -> EffectId) -> Self {
+        match *self {
+            Self::TrackVolume(_) => Self::TrackVolume(to),
+            Self::TrackPan(_) => Self::TrackPan(to),
+            Self::Synth(_, param) => Self::Synth(to, param),
+            Self::Drum(_, pad, param) => Self::Drum(to, pad, param),
+            Self::Sampler(_, param) => Self::Sampler(to, param),
+            Self::Piano(_, param) => Self::Piano(to, param),
+            Self::Effect(_, id, param) => Self::Effect(to, effect(id), param),
+            Self::MasterVolume | Self::MasterLimiter => *self,
+        }
+    }
+
     /// Sets the value, clamped to the range (and to the project's Nyquist for the cutoff).
     ///
     /// # Errors
@@ -607,6 +654,7 @@ impl Param {
     pub fn set(&self, project: &mut Project, value: f64) -> Result<(), MissingParam> {
         let missing = MissingParam(*self);
         let value = self.spec().quantize(value);
+        let nyquist = project.sample_rate.nyquist();
         match *self {
             Self::TrackVolume(track) => {
                 project.track_mut(track).ok_or(missing)?.volume_db = value as f32;
@@ -614,13 +662,35 @@ impl Param {
             Self::TrackPan(track) => project.track_mut(track).ok_or(missing)?.pan = value as f32,
             Self::MasterVolume => project.master.volume_db = value as f32,
             Self::MasterLimiter => project.master.limiter_enabled = value >= 0.5,
-            Self::Synth(track, param) => {
-                let nyquist = project.sample_rate.nyquist();
-                let Some(Instrument::Subtractive(s)) =
-                    project.track_mut(track).and_then(|t| t.instrument.as_mut())
-                else {
+            Self::Synth(track, _)
+            | Self::Sampler(track, _)
+            | Self::Piano(track, _)
+            | Self::Drum(track, _, _) => {
+                let instrument = project
+                    .track_mut(track)
+                    .and_then(|t| t.instrument.as_mut())
+                    .ok_or(missing)?;
+                if !self.set_on_instrument(instrument, value, nyquist) {
                     return Err(missing);
-                };
+                }
+            }
+            Self::Effect(track, _, _) => {
+                let track = project.track_mut(track).ok_or(missing)?;
+                if !self.set_on_effects(&mut track.effects, value) {
+                    return Err(missing);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Sets an instrument parameter on `instrument` (the track's, or a copy of it), without
+    /// allocating; false if it is not this instrument's. The value is used as given: clamp
+    /// it with [`Spec::quantize`] first.
+    pub fn set_on_instrument(&self, instrument: &mut Instrument, value: f64, nyquist: f64) -> bool {
+        let v = value as f32;
+        match (*self, instrument) {
+            (Self::Synth(_, param), Instrument::Subtractive(s)) => {
                 let value = if param == SynthParam::Cutoff {
                     value.min(nyquist)
                 } else {
@@ -628,78 +698,61 @@ impl Param {
                 };
                 synth_set(s, param, value);
             }
-            Self::Sampler(track, param) => {
-                let Some(Instrument::Sampler(s)) =
-                    project.track_mut(track).and_then(|t| t.instrument.as_mut())
-                else {
-                    return Err(missing);
+            (Self::Sampler(_, param), Instrument::Sampler(s)) => match param {
+                SamplerParam::Root => s.root = value.round().clamp(0.0, 127.0) as u8,
+                SamplerParam::Tune => s.tune = v,
+                SamplerParam::Gain => s.gain_db = v,
+                SamplerParam::Attack => s.attack_ms = v,
+                SamplerParam::Release => s.release_ms = v,
+                // Start stays before end, with a sliver of sample between them.
+                SamplerParam::Start => s.start = v.clamp(0.0, (s.end - MIN_SPAN).max(0.0)),
+                SamplerParam::End => s.end = v.clamp((s.start + MIN_SPAN).min(1.0), 1.0),
+            },
+            (Self::Piano(_, param), Instrument::Piano(s)) => match param {
+                PianoParam::Tone => s.tone = v,
+                PianoParam::Decay => s.decay = v,
+                PianoParam::Release => s.release_ms = v,
+                PianoParam::Gain => s.gain_db = v,
+            },
+            (Self::Drum(_, pad, param), Instrument::Drums(drums)) => {
+                let Some(pad) = drums.pads.get_mut(usize::from(pad)) else {
+                    return false;
                 };
-                let v = value as f32;
                 match param {
-                    SamplerParam::Root => s.root = value.round().clamp(0.0, 127.0) as u8,
-                    SamplerParam::Tune => s.tune = v,
-                    SamplerParam::Gain => s.gain_db = v,
-                    SamplerParam::Attack => s.attack_ms = v,
-                    SamplerParam::Release => s.release_ms = v,
-                    // Start stays before end, with a sliver of sample between them.
-                    SamplerParam::Start => s.start = v.clamp(0.0, (s.end - MIN_SPAN).max(0.0)),
-                    SamplerParam::End => s.end = v.clamp((s.start + MIN_SPAN).min(1.0), 1.0),
+                    DrumParam::Level => pad.level_db = v,
+                    DrumParam::Tune => pad.tune = v,
+                    DrumParam::Decay => pad.decay = v,
                 }
             }
-            Self::Piano(track, param) => {
-                let Some(Instrument::Piano(s)) =
-                    project.track_mut(track).and_then(|t| t.instrument.as_mut())
-                else {
-                    return Err(missing);
-                };
-                let v = value as f32;
-                match param {
-                    PianoParam::Tone => s.tone = v,
-                    PianoParam::Decay => s.decay = v,
-                    PianoParam::Release => s.release_ms = v,
-                    PianoParam::Gain => s.gain_db = v,
-                }
-            }
-            Self::Effect(track, effect, param) => {
-                let effect = project
-                    .track_mut(track)
-                    .and_then(|t| t.effects.iter_mut().find(|e| e.id == effect))
-                    .ok_or(missing)?;
-                match (param, &mut effect.kind) {
-                    (EffectParam::Enabled, _) => effect.enabled = value >= 0.5,
-                    (EffectParam::DelayPingPong, EffectKind::Delay(s)) => {
-                        s.ping_pong = value >= 0.5;
-                    }
-                    (_, kind) => *effect_field(kind, param).ok_or(missing)? = value as f32,
-                }
-            }
-            Self::Drum(track, pad, param) => {
-                let pad = drum_pad_mut(project, track, pad).ok_or(missing)?;
-                let value = value as f32;
-                match param {
-                    DrumParam::Level => pad.level_db = value,
-                    DrumParam::Tune => pad.tune = value,
-                    DrumParam::Decay => pad.decay = value,
-                }
-            }
+            _ => return false,
         }
-        Ok(())
+        true
+    }
+
+    /// Sets an effect parameter in `effects` (the track's chain, or a copy of it), without
+    /// allocating; false if the effect is not there or has no such setting.
+    pub fn set_on_effects(&self, effects: &mut [crate::Effect], value: f64) -> bool {
+        let Self::Effect(_, id, param) = *self else {
+            return false;
+        };
+        let Some(effect) = effects.iter_mut().find(|e| e.id == id) else {
+            return false;
+        };
+        match (param, &mut effect.kind) {
+            (EffectParam::Enabled, _) => effect.enabled = value >= 0.5,
+            (EffectParam::DelayPingPong, EffectKind::Delay(s)) => s.ping_pong = value >= 0.5,
+            (_, kind) => match effect_field(kind, param) {
+                Some(field) => *field = value as f32,
+                None => return false,
+            },
+        }
+        true
     }
 }
 
 fn drum_pad(project: &Project, track: TrackId, pad: u8) -> Option<&DrumPad> {
     match project.track(track)?.instrument.as_ref()? {
         Instrument::Drums(drums) => drums.pads.get(usize::from(pad)),
-        Instrument::Subtractive(_)
-        | Instrument::Sampler(_)
-        | Instrument::Piano(_)
-        | Instrument::Plugin(_) => None,
-    }
-}
-
-fn drum_pad_mut(project: &mut Project, track: TrackId, pad: u8) -> Option<&mut DrumPad> {
-    match project.track_mut(track)?.instrument.as_mut()? {
-        Instrument::Drums(drums) => drums.pads.get_mut(usize::from(pad)),
         Instrument::Subtractive(_)
         | Instrument::Sampler(_)
         | Instrument::Piano(_)
