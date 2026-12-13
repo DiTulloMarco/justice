@@ -36,7 +36,7 @@ const GRAB: f32 = 6.0;
 /// The shortest a clip can be made by its markers, in seconds.
 const SHORTEST: f64 = 0.01;
 /// Clip gain range, in dB.
-const GAIN_RANGE: (f32, f32) = (-60.0, 12.0);
+pub(crate) const GAIN_RANGE: (f32, f32) = (-60.0, 12.0);
 
 /// The editor's state: the clip it shows and where its canvas is.
 #[derive(Default)]

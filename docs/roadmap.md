@@ -99,7 +99,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [ ] Monitoring and latency compensation
 - [ ] Punch-in/out and multiple takes
 - [x] Waveform display with peak cache
-- [ ] Trim, split, fade, gain, normalize
+- [x] Trim, split, fade, gain, normalize
 - [ ] Basic comping (select best take regions)
 - [x] Import WAV, FLAC, MP3, OGG, M4A/AAC and AIFF (from the browser or dropped from the file manager) and copy assets into the project
 - [x] Stereo audio clips, and windowed-sinc resampling of files at another rate

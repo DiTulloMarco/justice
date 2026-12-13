@@ -401,6 +401,17 @@ fn clip_edge_hitboxes(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window
                     ),
                     HitboxBehavior::Normal,
                 ));
+                // Its start, which trims it.
+                let (from, to) = crate::clips::start_zone(x0, x1);
+                if to > from {
+                    edges.push(window.insert_hitbox(
+                        Bounds::new(
+                            point(bounds.origin.x + px(from), top + px(4.0)),
+                            size(px(to - from), row - px(9.0)),
+                        ),
+                        HitboxBehavior::Normal,
+                    ));
+                }
             }
         }
         edges
@@ -786,7 +797,15 @@ impl Workspace {
         }
 
         if let Some(lane) = lane
-            && !self.press_clip(lane, x, event.modifiers.shift, event.modifiers.control, cx)
+            && !self.press_clip(
+                lane,
+                x,
+                f32::from(y - theme::STRIP_HEIGHT) + self.track_scroll
+                    - lane as f32 * f32::from(theme::TRACK_ROW_HEIGHT),
+                event.modifiers.shift,
+                event.modifiers.control,
+                cx,
+            )
         {
             // Empty lane: select the track, and clear the clips unless Shift adds to them.
             // Dragging on from here draws a new clip on an instrument track.
@@ -1206,6 +1225,8 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
         // Clips. Frames of the project's rate per tick: where audio clips are in their files.
         let frames_per_tick = scene.project.sample_rate.as_f64() * 60.0
             / (scene.project.tempo.bpm() * justice_core::TICKS_PER_QUARTER as f64);
+        let ticks_per_ms =
+            scene.project.tempo.bpm() * justice_core::TICKS_PER_QUARTER as f64 / 60_000.0;
         for (track, index) in scene.project.tracks[rows.clone()].iter().zip(rows.clone()) {
             let top = lane_top(index);
             for clip in &track.clips {
@@ -1229,6 +1250,18 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                     &scene.waveforms,
                     frames_per_tick,
                 );
+                if let Clip::Audio(audio) = clip {
+                    paint_fades(
+                        window,
+                        t,
+                        audio,
+                        track,
+                        &timeline,
+                        origin.x,
+                        top,
+                        ticks_per_ms,
+                    );
+                }
                 // A muted clip: faded under a wash of the canvas, its name struck through.
                 if clip.muted() {
                     let clip_bounds = Bounds::from_corners(
@@ -1535,6 +1568,78 @@ fn automation_chip(
             );
         }))
         .into_any_element()
+}
+
+/// An audio clip's fades, shaded over its body (darker where quieter), and their handles
+/// under its title bar. `top` is its lane's top.
+#[allow(clippy::too_many_arguments)]
+fn paint_fades(
+    window: &mut Window,
+    t: &Theme,
+    audio: &justice_core::AudioClip,
+    track: &Track,
+    timeline: &Timeline,
+    origin_x: Pixels,
+    top: Pixels,
+    ticks_per_ms: f64,
+) {
+    let x0 = timeline.tick_to_x(audio.start_tick as f64);
+    let x1 = timeline.tick_to_x((audio.start_tick + audio.length_ticks) as f64);
+    if x1 - x0 < 12.0 {
+        return;
+    }
+    let body_top = f32::from(top) + 4.0 + 15.0;
+    let body_height = f32::from(theme::TRACK_ROW_HEIGHT) - 9.0 - 15.0;
+    let shade = Rgba {
+        a: 0.55,
+        ..t.canvas
+    };
+    let (fade_in, fade_out) = crate::clips::fade_handles(audio, timeline, ticks_per_ms);
+    let in_end = x0 + (f64::from(audio.fade_in_ms) * ticks_per_ms) as f32 * timeline.px_per_tick;
+    let out_start =
+        x1 - (f64::from(audio.fade_out_ms) * ticks_per_ms) as f32 * timeline.px_per_tick;
+    let column = |window: &mut Window, x: f32, quiet: f32| {
+        if quiet > 0.0 {
+            window.paint_quad(fill(
+                Bounds::new(
+                    point(origin_x + px(x), px(body_top)),
+                    size(px(1.0), px(body_height * quiet.min(1.0))),
+                ),
+                shade,
+            ));
+        }
+    };
+    if in_end > x0 + 0.5 {
+        let mut x = x0.max(-1.0).floor();
+        while x < in_end.min(x1) {
+            column(window, x, 1.0 - (x + 0.5 - x0) / (in_end - x0));
+            x += 1.0;
+        }
+    }
+    if out_start < x1 - 0.5 {
+        let mut x = out_start.max(x0).floor();
+        while x < x1 {
+            column(window, x, 1.0 - (x1 - x - 0.5) / (x1 - out_start));
+            x += 1.0;
+        }
+    }
+    let handle = widgets::mix_over(t.on_track(track), t.canvas, 0.1);
+    for x in [fade_in, fade_out] {
+        window.paint_quad(quad(
+            Bounds::new(
+                point(
+                    origin_x + px(x - 3.5),
+                    top + px(crate::clips::FADE_HANDLE_Y - 3.5),
+                ),
+                size(px(7.0), px(7.0)),
+            ),
+            px(1.5),
+            handle,
+            px(1.0),
+            Rgba { a: 0.6, ..t.canvas },
+            gpui::BorderStyle::default(),
+        ));
+    }
 }
 
 #[cfg(test)]
