@@ -63,6 +63,7 @@ pub(crate) enum MenuAction {
     ForgetMidi(justice_core::Param),
     RenameTrack(usize),
     DeleteTrack(usize),
+    DuplicateTrack(usize),
     /// An audio clip's volume back to 0 dB.
     ResetClipGain(justice_core::ClipId),
     /// Split the selected clips at a tick.
@@ -367,6 +368,15 @@ impl Workspace {
                     action: MenuAction::RenameTrack(index),
                 },
                 MenuItem {
+                    label: "Duplicate track".into(),
+                    hint: Some("Ctrl+Shift+D".into()),
+                    checked: false,
+                    separated: false,
+                    enabled: true,
+                    command: true,
+                    action: MenuAction::DuplicateTrack(index),
+                },
+                MenuItem {
                     label: "Delete track".into(),
                     hint: Some("Del".into()),
                     checked: false,
@@ -629,6 +639,11 @@ impl Workspace {
                 self.delete_selected_track(cx);
             }
             MenuAction::DeleteTrack(index) => self.delete_track(index, cx),
+            // On one of several selected tracks, the menu duplicates them all.
+            MenuAction::DuplicateTrack(_) if !self.also_selected.is_empty() => {
+                self.duplicate_selected_tracks(cx);
+            }
+            MenuAction::DuplicateTrack(index) => self.duplicate_tracks(&[index], cx),
             MenuAction::AddEffect(effect) => {
                 if let Some(index) = self.selected_track {
                     self.add_effect(index, effect, cx);

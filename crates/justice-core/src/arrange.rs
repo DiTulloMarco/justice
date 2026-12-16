@@ -583,6 +583,36 @@ pub fn insert_track(base: &[Arc<Track>], index: usize, track: Track) -> Vec<Arc<
     tracks
 }
 
+/// A copy of `track` with fresh ids from `alloc` (the track, its clips and its effects),
+/// named `name`, with its automation on the copy. Plugin states are copied as the model
+/// holds them.
+#[must_use]
+pub fn duplicate_track(track: &Track, name: String, mut alloc: impl FnMut() -> u64) -> Track {
+    let mut copy = track.clone();
+    copy.id = crate::TrackId::new(alloc());
+    copy.name = name;
+    for clip in &mut copy.clips {
+        let id = crate::ClipId::new(alloc());
+        match clip {
+            Clip::Midi(midi) => midi.id = id,
+            Clip::Audio(audio) => audio.id = id,
+        }
+    }
+    let mut renumbered = std::collections::HashMap::new();
+    for effect in &mut copy.effects {
+        let id = crate::EffectId::new(alloc());
+        renumbered.insert(effect.id, id);
+        effect.id = id;
+    }
+    let to = copy.id;
+    for lane in &mut copy.automation {
+        lane.param = lane
+            .param
+            .on_track(to, |id| renumbered.get(&id).copied().unwrap_or(id));
+    }
+    copy
+}
+
 /// Removes a track.
 #[must_use]
 pub fn remove_track(base: &[Arc<Track>], id: TrackId) -> Vec<Arc<Track>> {
@@ -823,6 +853,41 @@ mod tests {
         song.stretch = 2.0;
         lane.clips.push(Clip::Audio(song));
         vec![Arc::new(lane)]
+    }
+
+    #[test]
+    fn a_duplicated_track_gets_fresh_ids_and_its_own_automation() {
+        let mut track = tracks()[0].as_ref().clone();
+        track.effects.push(crate::Effect::new(
+            crate::EffectId::new(70),
+            crate::EffectKind::Eq(crate::EqSettings::default()),
+        ));
+        track
+            .automation
+            .push(crate::AutomationLane::new(crate::Param::Effect(
+                track.id,
+                crate::EffectId::new(70),
+                crate::EffectParam::Enabled,
+            )));
+        let mut next = 100;
+        let copy = duplicate_track(&track, "a 2".into(), || {
+            next += 1;
+            next
+        });
+        assert_eq!(copy.name, "a 2");
+        assert_eq!(copy.id, TrackId::new(101));
+        let clips: Vec<u64> = copy.clips.iter().map(|clip| clip.id().get()).collect();
+        assert_eq!(clips, [102, 103]);
+        assert_eq!(copy.effects[0].id, crate::EffectId::new(104));
+        assert_eq!(
+            copy.automation[0].param,
+            crate::Param::Effect(
+                TrackId::new(101),
+                crate::EffectId::new(104),
+                crate::EffectParam::Enabled
+            )
+        );
+        assert_eq!(copy.clips[0].start_tick(), track.clips[0].start_tick());
     }
 
     #[test]
