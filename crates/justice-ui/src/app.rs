@@ -493,7 +493,7 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     shortcut(
         "Arrangement",
         "Ctrl+D",
-        "Duplicate the selected clips (or notes) after themselves",
+        "Duplicate what is selected: clips, else the selected tracks (notes in the piano roll)",
         Some(Command::Duplicate),
     ),
     shortcut(
@@ -2006,12 +2006,19 @@ impl Workspace {
             Command::SplitClips => self.split_clips_at_playhead(cx),
             Command::SetTool(tool) => self.set_tool(tool, cx),
             Command::ToggleAutomation => self.toggle_automation_view(cx),
-            // Ctrl+D, like Delete, acts in the focused pane.
+            // Ctrl+D, like Delete, acts on what is selected in the focused pane: the piano
+            // roll's notes; the arrangement's clips, else its selected tracks.
             Command::Duplicate => match self.pane {
                 Pane::Panel(PanelId::PianoRoll) => {
                     self.duplicate_selected_notes(cx);
                 }
-                Pane::Arrangement => self.duplicate_selected_clips(cx),
+                Pane::Arrangement | Pane::Panel(PanelId::Mixer) => {
+                    if self.clips.selection.is_empty() {
+                        self.duplicate_selected_tracks(cx);
+                    } else {
+                        self.duplicate_selected_clips(cx);
+                    }
+                }
                 _ => {}
             },
             Command::Quantize => self.quantize_notes(cx),

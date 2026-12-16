@@ -207,9 +207,12 @@ impl ArrangementProps {
                                     )
                                     .on_click(ws.listener(
                                         move |this, event: &ClickEvent, _, cx| {
-                                            // Picking a track sets clips aside: Delete then
-                                            // removes the track, not the clip chosen before.
+                                            // Picking a track sets clips and notes aside:
+                                            // Delete and Ctrl+D then act on the track, not
+                                            // on what was chosen before.
                                             this.clips.selection = Default::default();
+                                            this.piano.selection = Default::default();
+                                            this.pane = crate::app::Pane::Arrangement;
                                             if event.click_count() >= 2 {
                                                 this.open_track_devices(index, cx);
                                             } else if event.modifiers().shift {
