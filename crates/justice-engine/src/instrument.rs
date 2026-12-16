@@ -176,7 +176,7 @@ impl InstrumentPlayer {
     /// than mono ([`InstrumentPlayer::render_add`]).
     #[must_use]
     pub const fn is_stereo(&self) -> bool {
-        matches!(self, Self::Plugin(_))
+        matches!(self, Self::Plugin(_) | Self::Sampler(_))
     }
 
     /// Adds the output to a mono buffer of the track's own. A stereo instrument adds nothing.
@@ -184,9 +184,8 @@ impl InstrumentPlayer {
         match self {
             Self::Synth(synth) => synth.render_add(output),
             Self::Drums(kit) => kit.render_add(output),
-            Self::Sampler(sampler) => sampler.render_add(output),
             Self::Piano(piano) => piano.render_add(output),
-            Self::Plugin(_) => {}
+            Self::Sampler(_) | Self::Plugin(_) => {}
         }
     }
 
@@ -200,8 +199,14 @@ impl InstrumentPlayer {
 
     /// Writes a stereo instrument's output (overwriting both buffers).
     pub fn render_stereo(&mut self, left: &mut [f32], right: &mut [f32]) {
-        if let Self::Plugin(plugin) = self {
-            plugin.render(left, right);
+        match self {
+            Self::Plugin(plugin) => plugin.render(left, right),
+            Self::Sampler(sampler) => {
+                left.fill(0.0);
+                right.fill(0.0);
+                sampler.render_stereo_add(left, right);
+            }
+            _ => {}
         }
     }
 
