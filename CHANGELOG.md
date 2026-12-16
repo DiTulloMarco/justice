@@ -31,6 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Projects keep fewer backups: the newest 5 from saving (was 20) and the newest 3 automatic ones (was 10). Older ones are removed at the next save or automatic backup.
 - Waveforms are drawn like FL Studio's: filled in a light tint of the clip colour with a brighter loudness core, on a linear scale, more detailed when zoomed in, and as the actual wave at the deepest zoom. Browser thumbnails show each sample's real shape.
 - The volume line is no longer drawn or edited on the arrangement's clips; it lives in the audio clip editor.
 
