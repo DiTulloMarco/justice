@@ -190,6 +190,14 @@ impl InstrumentPlayer {
         }
     }
 
+    /// At the start of each engine block, before its notes: a plugin starts working on
+    /// its block (see [`PluginInstrument`]).
+    pub fn prepare(&mut self) {
+        if let Self::Plugin(plugin) = self {
+            plugin.prepare();
+        }
+    }
+
     /// Writes a stereo instrument's output (overwriting both buffers).
     pub fn render_stereo(&mut self, left: &mut [f32], right: &mut [f32]) {
         if let Self::Plugin(plugin) = self {

@@ -272,6 +272,11 @@ impl Renderer {
             let mut right = [0.0_f32; INTERNAL_BLOCK_FRAMES];
             let mut cursor = block_start;
             self.automate(block_start);
+            for track in self.tracks.iter_mut().flatten() {
+                if let Some(synth) = track.synth.as_mut() {
+                    synth.prepare();
+                }
+            }
 
             while self.next_event < self.events.len()
                 && self.events[self.next_event].frame < block_end

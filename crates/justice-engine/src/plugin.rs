@@ -6,6 +6,7 @@
 //! [`PluginSlot`]; the engine finds slots by [`DeviceKey`] when a project is swapped in. A slot
 //! outlives program swaps, so a plugin keeps its voices and tails through edits.
 
+use crate::INTERNAL_BLOCK_FRAMES;
 use justice_core::{EffectId, NoteId, TrackId};
 use std::collections::HashMap;
 use std::fmt;
@@ -41,6 +42,20 @@ pub trait PluginProcessor: Send {
     /// instrument) and the output on return. Blocks are at most
     /// [`crate::INTERNAL_BLOCK_FRAMES`] frames.
     fn process(&mut self, events: &[PluginEvent], io: [&mut [f32]; 2]);
+
+    /// Starts an instrument's block of `frames` frames without waiting for it, so several
+    /// plugins work at once; [`PluginProcessor::finish`] collects it. False when the
+    /// processor cannot split a block (then `finish` is not called).
+    fn start(&mut self, _events: &[PluginEvent], _frames: usize) -> bool {
+        false
+    }
+
+    /// The output of the block [`PluginProcessor::start`] began, waiting for it.
+    fn finish(&mut self, io: [&mut [f32]; 2]) {
+        for channel in io {
+            channel.fill(0.0);
+        }
+    }
 
     /// Stops the plugin for good, from the host's side with the slot locked: it is silent
     /// from then on.
@@ -106,6 +121,26 @@ impl PluginSlot {
         }
     }
 
+    /// Starts an instrument's block (see [`PluginProcessor::start`]); false when the plugin
+    /// is busy or cannot split a block.
+    pub fn start(&self, events: &[PluginEvent], frames: usize) -> bool {
+        self.0
+            .try_lock()
+            .is_ok_and(|mut processor| processor.start(events, frames))
+    }
+
+    /// Collects the block [`PluginSlot::start`] began; silence if the plugin is busy.
+    pub fn finish(&self, io: [&mut [f32]; 2]) {
+        match self.0.try_lock() {
+            Ok(mut processor) => processor.finish(io),
+            Err(_) => {
+                for channel in io {
+                    channel.fill(0.0);
+                }
+            }
+        }
+    }
+
     /// Locks the processor from the host's side (blocking).
     pub fn with<R>(&self, f: impl FnOnce(&mut dyn PluginProcessor) -> R) -> Option<R> {
         self.0
@@ -141,12 +176,33 @@ const MAX_EVENTS: usize = 1_024;
 
 /// A plugin as a track's instrument: the engine's note calls, queued as events for the
 /// next block.
+///
+/// The plugin runs one whole engine block ([`INTERNAL_BLOCK_FRAMES`]) at a time, one block
+/// behind: the notes of a block, each at its frame in it, play in the next one. So it is
+/// asked once a block however many notes split the block (each note of any track splits
+/// it), every plugin instrument of the mix can run at once ([`PluginInstrument::prepare`]),
+/// and every note is exactly one block late, which the delay compensation makes up
+/// ([`INSTRUMENT_LATENCY`]).
 #[derive(Clone, Debug)]
 pub struct PluginInstrument {
     slot: PluginSlot,
+    /// Notes for the next block.
     events: Vec<PluginEvent>,
+    /// The notes the current block plays.
+    sending: Vec<PluginEvent>,
     held: Vec<(NoteId, u8)>,
+    /// The current block's notes were taken ([`PluginInstrument::prepare`]).
+    prepared: bool,
+    /// Frames of the current block played so far.
+    cursor: usize,
+    /// The current block's output.
+    out: Box<[[f32; INTERNAL_BLOCK_FRAMES]; 2]>,
+    /// The current block was started and waits to be collected.
+    started: bool,
 }
+
+/// How late a plugin instrument plays, on top of the plugin's own latency.
+pub const INSTRUMENT_LATENCY: u32 = INTERNAL_BLOCK_FRAMES as u32;
 
 impl PluginInstrument {
     /// Plays the plugin in `slot` (allocates: call off the audio thread).
@@ -155,7 +211,12 @@ impl PluginInstrument {
         Self {
             slot,
             events: Vec::with_capacity(MAX_EVENTS),
+            sending: Vec::with_capacity(MAX_EVENTS),
             held: Vec::with_capacity(MAX_HELD),
+            prepared: false,
+            cursor: 0,
+            out: Box::new([[0.0; INTERNAL_BLOCK_FRAMES]; 2]),
+            started: false,
         }
     }
 
@@ -166,9 +227,17 @@ impl PluginInstrument {
     }
 
     fn push(&mut self, event: PluginEvent) {
+        // Between two blocks: the coming block takes the notes queued so far first, so
+        // this one plays in the block after it, like every note queued during a block.
+        self.prepare();
         if self.events.len() < MAX_EVENTS {
             self.events.push(event);
         }
+    }
+
+    /// Where in the next block a note queued now plays.
+    fn frame(&self) -> u32 {
+        self.cursor as u32
     }
 
     /// Starts a note.
@@ -177,7 +246,7 @@ impl PluginInstrument {
             self.held.push((note_id, pitch));
         }
         self.push(PluginEvent::NoteOn {
-            frame: 0,
+            frame: self.frame(),
             pitch,
             velocity: velocity.clamp(1, 127),
         });
@@ -189,7 +258,8 @@ impl PluginInstrument {
             let (_, pitch) = self.held.swap_remove(index);
             // Another note on the same key keeps it down.
             if !self.held.iter().any(|(_, other)| *other == pitch) {
-                self.push(PluginEvent::NoteOff { frame: 0, pitch });
+                let frame = self.frame();
+                self.push(PluginEvent::NoteOff { frame, pitch });
             }
         }
     }
@@ -226,13 +296,47 @@ impl PluginInstrument {
         self.held.len()
     }
 
-    /// Renders a block into `left` and `right` (overwriting them) and sends the queued
-    /// events with it.
+    /// At the start of a block, sends the plugin the notes of the last one without
+    /// waiting for its answer, so it works while the rest of the block is rendered.
+    /// Called again by the first note queued in a block, and by the first render.
+    pub fn prepare(&mut self) {
+        if self.cursor == 0 && !self.prepared {
+            self.prepared = true;
+            std::mem::swap(&mut self.events, &mut self.sending);
+            self.events.clear();
+            self.started = self.slot.start(&self.sending, INTERNAL_BLOCK_FRAMES);
+        }
+    }
+
+    /// Writes the next `left.len()` frames (overwriting both buffers).
     pub fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
-        left.fill(0.0);
-        right.fill(0.0);
-        self.slot.process(&self.events, [left, right]);
-        self.events.clear();
+        let mut done = 0;
+        let frames = left.len().min(right.len());
+        while done < frames {
+            if self.cursor == 0 {
+                self.prepare();
+                let [out_l, out_r] = &mut *self.out;
+                if self.started {
+                    self.slot.finish([&mut out_l[..], &mut out_r[..]]);
+                    self.started = false;
+                } else {
+                    out_l.fill(0.0);
+                    out_r.fill(0.0);
+                    self.slot
+                        .process(&self.sending, [&mut out_l[..], &mut out_r[..]]);
+                }
+                self.sending.clear();
+            }
+            let take = (frames - done).min(INTERNAL_BLOCK_FRAMES - self.cursor);
+            let range = self.cursor..self.cursor + take;
+            left[done..done + take].copy_from_slice(&self.out[0][range.clone()]);
+            right[done..done + take].copy_from_slice(&self.out[1][range]);
+            done += take;
+            self.cursor = (self.cursor + take) % INTERNAL_BLOCK_FRAMES;
+            if self.cursor == 0 {
+                self.prepared = false;
+            }
+        }
     }
 
     /// Silences everything.
@@ -298,9 +402,11 @@ pub(crate) mod tests {
         let slot = PluginSlot::new(Box::new(SinePlugin::new(48_000.0, 0.0)));
         let mut instrument = PluginInstrument::new(slot.clone());
         instrument.note_on(NoteId::new(1), 69, 127);
-        let (mut l, mut r) = (vec![0.0; 64], vec![0.0; 64]);
+        // The note plays a block later.
+        let (mut l, mut r) = (vec![0.0; 128], vec![0.0; 128]);
         instrument.render(&mut l, &mut r);
-        assert!(l.iter().any(|s| s.abs() > 0.01));
+        assert!(l[..64].iter().all(|s| *s == 0.0));
+        assert!(l[64..].iter().any(|s| s.abs() > 0.01));
 
         let guard = slot.0.lock().expect("lock");
         let (mut l, mut r) = (vec![1.0; 64], vec![1.0; 64]);
@@ -324,6 +430,8 @@ pub(crate) mod tests {
             frame: 0,
             pitch: 60
         }));
+        // Queued between blocks: they play at the start of the block after the next.
+        assert!(instrument.sending.is_empty());
         assert_eq!(instrument.held_count(), 0);
     }
 }
