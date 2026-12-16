@@ -1263,8 +1263,10 @@ impl LivePlayer {
             &mut self.right,
         );
 
-        // A previewed sample, after the master too: it is heard the same at any mix level.
+        // A previewed sample, after the master: as loud as on a centred track at 0 dB, so at
+        // the master's volume, but not mixed into the master (its limiter and meters).
         if let Some((sample, next)) = self.preview.as_mut() {
+            let gain = PREVIEW_GAIN * self.master_current;
             let end = sample.len() + self.preview_limiter.latency();
             let frames = INTERNAL_BLOCK_FRAMES.min(end.saturating_sub(*next));
             for index in 0..frames {
@@ -1274,11 +1276,9 @@ impl LivePlayer {
                 } else {
                     (0.0, 0.0)
                 };
-                let (l, r) = self.preview_limiter.process(
-                    l * PREVIEW_GAIN,
-                    r * PREVIEW_GAIN,
-                    self.state.limiter_enabled,
-                );
+                let (l, r) =
+                    self.preview_limiter
+                        .process(l * gain, r * gain, self.state.limiter_enabled);
                 self.left[index] += l;
                 self.right[index] += r;
             }
@@ -2369,19 +2369,17 @@ mod tests {
             .chunks_exact(2)
             .map(|frame| (frame[0], frame[1]))
             .unzip();
-        // Through the preview's limiter: as loud as a centred track, late by its look-ahead.
+        // Through the preview's limiter: as loud as a centred track at the master's volume,
+        // late by the limiter's look-ahead.
         let late = justice_dsp::limiter::latency_at(48_000.0);
         let middle = late + 100..late + 900;
+        let gain = PREVIEW_GAIN * justice_dsp::math::db_to_linear(project.master.volume_db);
         assert!(
             left[middle.clone()]
                 .iter()
-                .all(|s| (s - 0.5 * PREVIEW_GAIN).abs() < 1e-4)
+                .all(|s| (s - 0.5 * gain).abs() < 1e-4)
         );
-        assert!(
-            right[middle]
-                .iter()
-                .all(|s| (s + 0.25 * PREVIEW_GAIN).abs() < 1e-4)
-        );
+        assert!(right[middle].iter().all(|s| (s + 0.25 * gain).abs() < 1e-4));
         assert!(
             left[late + 1_000..].iter().all(|s| s.abs() < 1e-6),
             "it ends with the file"
@@ -2408,6 +2406,30 @@ mod tests {
         let peak = out.iter().fold(0.0_f32, |peak, s| peak.max(s.abs()));
         assert!(peak <= 1.0, "peak {peak}");
         assert!(peak > 0.8, "still loud: {peak}");
+    }
+
+    #[test]
+    fn a_preview_follows_the_master_volume_like_a_track() {
+        let mut project = Project::new(
+            "Quiet master",
+            SampleRate::new(48_000).expect("rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        project.master.volume_db = -6.0;
+        project.master.limiter_enabled = false;
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        // Let the master's volume glide to -6 dB first.
+        let mut out = vec![0.0; 2 * 48_000];
+        player.process(&mut out, 2);
+        handle.preview(Some(Arc::new(SampleBuffer::mono(vec![2.0; 4_000]))));
+        let mut out = vec![0.0; 2 * 4_096];
+        player.process(&mut out, 2);
+        let late = justice_dsp::limiter::latency_at(48_000.0);
+        let expected = 2.0 * PREVIEW_GAIN * justice_dsp::math::db_to_linear(-6.0);
+        let left = out[2 * (late + 1_000)];
+        // Over full scale, as on a track with the limiter off.
+        assert!((left - expected).abs() < 1e-3, "{left} vs {expected}");
     }
 
     #[test]

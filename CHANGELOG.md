@@ -37,7 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
-- A sample's preview sounds as it does on a track. Previews skipped the master limiter, so a float file louder than full scale (some drum kits' kicks peak at +15 dB) reached the sound card clipped and about 9 dB too loud; they now go through a limiter of their own, at the level of a centred track at 0 dB.
+- A sample's preview sounds as it does on a track. Previews skipped the master limiter, so a float file louder than full scale (some drum kits' kicks peak at +15 dB) reached the sound card clipped and about 9 dB too loud; they now go through a limiter of their own, at the level of a centred track at 0 dB, master volume included (with the limiter off, a preview and the same sample in the arrangement are the same signal).
 - The Sampler plays stereo samples in stereo; it mixed them to mono.
 - Plug-in tracks sometimes stayed silent for a note, or a note never stopped: when a plug-in answered a block late, the notes sent with the next block were thrown away. They now wait and play with the block after, at its start.
 - Plug-in instruments used far more of the audio time than they needed: each was asked for audio again at every note of any track, and Justice waited for them one after another. Each now gets one request per 64-frame block, and all of them work at the same time. With six plug-ins the CPU meter went from 59% to 22%. Plug-in instruments now play one block (1.3 ms at 48 kHz) late, which the delay compensation makes up, so they stay in time with the rest and exports are unchanged.
