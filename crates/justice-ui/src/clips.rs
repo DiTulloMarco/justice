@@ -1028,6 +1028,48 @@ impl Workspace {
         }
     }
 
+    /// M or S on one of several selected tracks: sets mute (or solo, `solo`) to `on` on all
+    /// of them, as one undo step. False (nothing done) when `track` is not part of a
+    /// selection of several.
+    pub(crate) fn set_flag_on_selection(
+        &mut self,
+        track: TrackId,
+        solo: bool,
+        on: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        if self.also_selected.is_empty() {
+            return false;
+        }
+        let main = self
+            .selected_track
+            .and_then(|index| self.project.tracks.get(index))
+            .map(|track| track.id);
+        let chosen = |id: TrackId| Some(id) == main || self.also_selected.contains(&id);
+        if !chosen(track) {
+            return false;
+        }
+        let mut after = self.project.tracks.clone();
+        for entry in &mut after {
+            if chosen(entry.id) {
+                let entry = Arc::make_mut(entry);
+                if solo {
+                    entry.solo = on;
+                } else {
+                    entry.mute = on;
+                }
+            }
+        }
+        let label = match (solo, on) {
+            (false, true) => "Mute Tracks",
+            (false, false) => "Unmute Tracks",
+            (true, true) => "Solo Tracks",
+            (true, false) => "Unsolo Tracks",
+        };
+        self.set_tracks(after, label, Coalesce::No, cx);
+        true
+    }
+
     /// Duplicates the selected track, and those Shift-selected with it, as one undo step.
     pub(crate) fn duplicate_selected_tracks(&mut self, cx: &mut Context<'_, Self>) {
         let Some(index) = self.selected_track else {

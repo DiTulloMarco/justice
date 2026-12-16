@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Audio clips have a Pitch and a Stretch knob in the clip editor, and Gain is a knob too. Pitch moves the clip in semitones without changing its timing; Stretch plays the same part of the file slower or faster at the same pitch. Ctrl+drag a clip's end in the arrangement to stretch it (MIDI clips' notes spread out with it).
+- With several tracks selected, M or S on one of them mutes or solos them all (one undo step).
 - Move tracks up and down: Shift+Up/Down in the arrangement (Shift+Left/Right in the mixer), or Shift+scroll over the track names; the Shift-selected tracks move together, and quick moves undo as one step.
 - Piano roll: Ctrl+D places the copies right after the selected notes (rounded up to the grid), not in the next bar.
 - Piano roll: Shift-click a note adds it to the selection (again: takes it out), and a Shift-drag box on empty grid adds its notes; Shift-dragging a note still duplicates the selection.
