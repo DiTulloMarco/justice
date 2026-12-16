@@ -8,10 +8,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Maximum number of backup documents kept per project.
-pub const MAX_BACKUPS: usize = 20;
+/// Backups kept per project from saving: the last few. A document with plug-ins can be
+/// several MB, so more would soon weigh more than the project's samples.
+pub const MAX_BACKUPS: usize = 5;
 /// Automatic backups kept per project (separately from the backups saving makes).
-pub const MAX_AUTOSAVES: usize = 10;
+pub const MAX_AUTOSAVES: usize = 3;
 /// How automatic backups are named in `backups/`: `autosave-<milliseconds>.jstc`.
 const AUTOSAVE_PREFIX: &str = "autosave-";
 

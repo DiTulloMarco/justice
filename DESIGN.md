@@ -166,7 +166,7 @@ Each choice applies at once: the device reopens (a gap of about 0.1 s) and playb
 
 ### Auto-backup and recovery
 
-Preferences has **Auto-backup**: Off, or every 1, 2, 5 (default), 10 or 30 minutes, remembered in `settings.json` in the config folder. A backup is written in the background only when there are unsaved changes, as `backups/autosave-*.jstc`; the document itself is never touched, and the newest 10 are kept. If Justice did not quit normally, the next start shows a banner under the top bar: "Justice closed unexpectedly. *Project* has an automatic backup from *N minutes ago* with changes that were not saved." with **Open backup** (Justice starts again on the backup, as unsaved changes, with a notice) and **Not now**.
+Preferences has **Auto-backup**: Off, or every 1, 2, 5 (default), 10 or 30 minutes, remembered in `settings.json` in the config folder. A backup is written in the background only when there are unsaved changes, as `backups/autosave-*.jstc`; the document itself is never touched, and the newest 3 are kept (beside the newest 5 that saving makes). If Justice did not quit normally, the next start shows a banner under the top bar: "Justice closed unexpectedly. *Project* has an automatic backup from *N minutes ago* with changes that were not saved." with **Open backup** (Justice starts again on the backup, as unsaved changes, with a notice) and **Not now**.
 
 ## 6. The device chain
 
