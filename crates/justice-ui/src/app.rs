@@ -64,6 +64,8 @@ actions!(
         OpenPreferences,
         /// Open another project.
         OpenProject,
+        /// Start a new project.
+        NewProject,
         /// Show or hide the browser.
         ToggleBrowser,
         /// Show or hide the device chain.
@@ -174,6 +176,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-k", ShowShortcuts, None),
         KeyBinding::new("ctrl-,", OpenAudioSettings, None),
         KeyBinding::new("ctrl-o", OpenProject, Some(CONTEXT)),
+        KeyBinding::new("ctrl-n", NewProject, Some(CONTEXT)),
         KeyBinding::new("alt-f8", ToggleBrowser, Some(CONTEXT)),
         KeyBinding::new("ctrl-alt-b", ToggleBrowser, Some(CONTEXT)),
         KeyBinding::new("f6", ToggleDevices, Some(CONTEXT)),
@@ -274,6 +277,12 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Ctrl+,",
         "Audio settings",
         Some(Command::AudioSettings),
+    ),
+    shortcut(
+        "General",
+        "Ctrl+N",
+        "New project",
+        Some(Command::NewProject),
     ),
     shortcut(
         "General",
@@ -1205,7 +1214,7 @@ pub struct Workspace {
     /// An export is running.
     pub(crate) export_busy: bool,
     /// A project to open once unsaved changes are answered for.
-    pub(crate) pending_open: Option<std::path::PathBuf>,
+    pub(crate) pending_open: Option<crate::projects::Opening>,
     pub(crate) autosave: crate::recovery::Autosave,
     /// A backup offered after Justice closed unexpectedly.
     pub(crate) recovery: Option<crate::recovery::Offer>,
@@ -2003,6 +2012,7 @@ impl Workspace {
             Command::Preferences => self.open_preferences(window, cx),
             Command::Export => self.open_export(window, cx),
             Command::OpenProject => self.prompt_open_project(cx),
+            Command::NewProject => self.request_new_project(cx),
             // Delete acts in the focused pane: the piano roll's selected notes; the
             // arrangement's selected clips, else its selected track.
             Command::DeleteNotes => match self.pane {
@@ -2185,6 +2195,7 @@ impl Workspace {
                 true,
             ),
             entry("Settings", "Preferences".into(), Command::Preferences, true),
+            entry("Project", "New Project".into(), Command::NewProject, true),
             entry(
                 "Project",
                 "Open Project…".into(),
@@ -2922,6 +2933,7 @@ impl Render for Workspace {
             .on_action(cx.listener(on_command!(OpenPreferences, Command::Preferences)))
             .on_action(cx.listener(on_command!(OpenExport, Command::Export)))
             .on_action(cx.listener(on_command!(OpenProject, Command::OpenProject)))
+            .on_action(cx.listener(on_command!(NewProject, Command::NewProject)))
             .on_action(cx.listener(|this, _: &OctaveUp, _, cx| {
                 if this.notes_have_keys() {
                     this.move_notes_or_all(0, 12, cx);

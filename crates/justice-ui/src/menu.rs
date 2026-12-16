@@ -45,6 +45,10 @@ pub(crate) enum MenuKind {
 pub(crate) struct OpenMenu {
     pub kind: MenuKind,
     pub anchor: Point<Pixels>,
+    /// The recent projects, beside the App menu, while its item is hovered.
+    pub recent_open: bool,
+    /// Whether the submenu fits right of the menu; else it opens on the left.
+    pub room_right: bool,
 }
 
 /// What choosing an item does.
@@ -78,6 +82,8 @@ pub(crate) enum MenuAction {
     SetScale(Option<justice_core::scale::Scale>),
     /// The `n`th recent project (other than the open one).
     OpenRecent(usize),
+    /// Show the recent projects beside the menu.
+    RecentProjects,
 }
 
 /// A command of the piano roll's Notes menu.
@@ -107,6 +113,10 @@ pub(crate) struct MenuItem {
 
 const WIDTH: f32 = 224.0;
 const ITEM_HEIGHT: f32 = 24.0;
+/// The recent projects' submenu: wide enough for a name and a short place.
+const RECENT_WIDTH: f32 = 340.0;
+/// Space a separated item takes above itself: margin, padding and the hairline.
+const SEPARATOR: f32 = 9.0;
 
 impl Workspace {
     /// Opens `kind` under the pointer position of the click that asked for it, or closes it
@@ -138,7 +148,8 @@ impl Workspace {
             // Below the pointer, or above it when the window ends first; kept inside it.
             let items = self.menu_items(kind);
             let separators = items.iter().filter(|item| item.separated).count();
-            let height = px(items.len() as f32 * ITEM_HEIGHT + separators as f32 * 9.0 + 10.0);
+            let height =
+                px(items.len() as f32 * ITEM_HEIGHT + separators as f32 * SEPARATOR + 10.0);
             let viewport = window.viewport_size();
             let below = at.y + px(12.0);
             let y = if below + height <= viewport.height {
@@ -150,6 +161,8 @@ impl Workspace {
             self.menu = Some(OpenMenu {
                 kind,
                 anchor: point(x, y),
+                recent_open: false,
+                room_right: x + px(WIDTH + RECENT_WIDTH) <= viewport.width,
             });
         }
         cx.notify();
@@ -436,33 +449,23 @@ impl Workspace {
                     command: true,
                     action: MenuAction::Run(command),
                 };
+                let recent = !self.recent_projects().is_empty();
                 let mut items = vec![
+                    item("New project", "Ctrl+N", false, Command::NewProject),
                     item("Open project…", "Ctrl+O", false, Command::OpenProject),
-                    item("Save", "Ctrl+S", false, Command::Save),
+                    MenuItem {
+                        label: "Recent projects".into(),
+                        hint: (!recent).then(|| "none".into()),
+                        checked: false,
+                        separated: false,
+                        enabled: recent,
+                        command: true,
+                        action: MenuAction::RecentProjects,
+                    },
+                    item("Save", "Ctrl+S", true, Command::Save),
                     item("Save as…", "Ctrl+Shift+S", false, Command::SaveAs),
                     item("Export…", "Ctrl+Shift+R", false, Command::Export),
                 ];
-                // The last projects opened or saved, under a hairline.
-                let current = self
-                    .store
-                    .as_ref()
-                    .map(|store| store.document_path().to_path_buf());
-                let recent = self.recent.others(current.as_deref());
-                items.extend(
-                    recent
-                        .iter()
-                        .take(crate::projects::RECENT_KEPT)
-                        .enumerate()
-                        .map(|(index, document)| MenuItem {
-                            label: crate::projects::project_name(document).into(),
-                            hint: Some(crate::projects::project_place(document).into()),
-                            checked: false,
-                            separated: index == 0,
-                            enabled: true,
-                            command: true,
-                            action: MenuAction::OpenRecent(index),
-                        }),
-                );
                 items.extend([
                     item("Preferences…", "", true, Command::Preferences),
                     item("Audio settings…", "Ctrl+,", false, Command::AudioSettings),
@@ -595,12 +598,32 @@ impl Workspace {
         }
     }
 
+    /// The recent projects the App menu offers: those that exist, other than the open one.
+    fn recent_projects(&self) -> Vec<std::path::PathBuf> {
+        let current = self
+            .store
+            .as_ref()
+            .map(|store| store.document_path().to_path_buf());
+        let mut recent = self.recent.others(current.as_deref());
+        recent.truncate(crate::projects::RECENT_KEPT);
+        recent
+    }
+
     fn choose(&mut self, action: MenuAction, window: &mut Window, cx: &mut Context<'_, Self>) {
+        // A click on "Recent projects" shows its submenu, as hovering does.
+        if let MenuAction::RecentProjects = action {
+            if let Some(menu) = &mut self.menu {
+                menu.recent_open = true;
+            }
+            cx.notify();
+            return;
+        }
         self.menu = None;
         match action {
             // After the click that chose it is done: a sheet the command opens takes the
             // focus, and the click must not land on it.
             MenuAction::OpenRecent(index) => self.open_recent(index, cx),
+            MenuAction::RecentProjects => {}
             MenuAction::SetScale(scale) => {
                 let before = self.project.scale;
                 self.commit(
@@ -686,6 +709,21 @@ impl Workspace {
         let menu = self.menu?;
         let items = self.menu_items(menu.kind);
         let hover = t.control;
+        // Where the "Recent projects" row sits, for its submenu.
+        let mut recent_row = None;
+        let mut y = menu.anchor.y + px(4.0);
+        for item in &items {
+            if item.separated {
+                y += px(SEPARATOR);
+            }
+            if matches!(item.action, MenuAction::RecentProjects) {
+                recent_row = Some(y);
+            }
+            y += px(ITEM_HEIGHT);
+        }
+        let submenu = recent_row
+            .filter(|_| menu.recent_open)
+            .map(|row| self.recent_submenu(t, menu, row, cx));
         let card = div()
             .id("menu")
             .absolute()
@@ -709,6 +747,7 @@ impl Workspace {
             .children(items.into_iter().enumerate().map(|(index, item)| {
                 let action = item.action;
                 let enabled = item.enabled;
+                let opens_recent = matches!(action, MenuAction::RecentProjects);
                 let label_color = if !enabled {
                     t.text_disabled
                 } else if item.checked || item.command {
@@ -736,21 +775,57 @@ impl Workspace {
                             .when(enabled, |row| {
                                 row.cursor_pointer().hover(move |style| style.bg(hover))
                             })
+                            .when(opens_recent && menu.recent_open, |row| row.bg(hover))
+                            // Hovering a row shows the recent projects on theirs, hides them
+                            // on any other.
+                            .when(menu.kind == MenuKind::App, |row| {
+                                row.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                                    if let Some(open) = &mut this.menu
+                                        && *hovered
+                                        && open.recent_open != (opens_recent && enabled)
+                                    {
+                                        open.recent_open = opens_recent && enabled;
+                                        cx.notify();
+                                    }
+                                }))
+                            })
                             .text_size(px(12.0))
                             .child(
                                 div()
+                                    .flex_none()
                                     .w(px(12.0))
                                     .text_color(t.accent)
                                     .font_weight(FontWeight::BOLD)
                                     .child(if item.checked { "✓" } else { "" }),
                             )
-                            .child(div().flex_1().text_color(label_color).child(item.label))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .truncate()
+                                    .text_color(label_color)
+                                    .child(item.label),
+                            )
                             .children(item.hint.map(|hint| {
                                 div()
+                                    .flex_none()
+                                    .max_w(px(WIDTH * 0.45))
+                                    .truncate()
                                     .text_size(px(10.0))
                                     .text_color(t.text_disabled)
                                     .child(hint)
                             }))
+                            .when(opens_recent, |row| {
+                                row.child(crate::icons::icon(
+                                    crate::icons::Icon::ChevronRight,
+                                    10.0,
+                                    if enabled {
+                                        t.text_muted
+                                    } else {
+                                        t.text_disabled
+                                    },
+                                ))
+                            })
                             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 if enabled {
                                     this.choose(action, window, cx);
@@ -774,7 +849,86 @@ impl Workspace {
                     }),
                 )
                 .child(card)
+                .children(submenu)
                 .into_any_element(),
         )
+    }
+
+    /// The recent projects, beside the App menu's row at `row`: one line each, the name in
+    /// full colour and its place muted, both cut short with an ellipsis rather than pushing
+    /// the row out of line.
+    fn recent_submenu(
+        &self,
+        t: &Theme,
+        menu: OpenMenu,
+        row: Pixels,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let hover = t.control;
+        let x = if menu.room_right {
+            menu.anchor.x + px(WIDTH - 2.0)
+        } else {
+            (menu.anchor.x - px(RECENT_WIDTH - 2.0)).max(px(4.0))
+        };
+        div()
+            .id("menu-recent")
+            .absolute()
+            .left(x)
+            .top(row - px(4.0))
+            .w(px(RECENT_WIDTH))
+            .py(px(4.0))
+            .flex()
+            .flex_col()
+            .bg(t.elevated)
+            .border_1()
+            .border_color(t.border)
+            .rounded(theme::RADIUS)
+            .shadow(vec![BoxShadow {
+                color: hsla(0.0, 0.0, 0.0, 0.35),
+                offset: point(px(0.0), px(6.0)),
+                blur_radius: px(18.0),
+                spread_radius: px(0.0),
+            }])
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .children(
+                self.recent_projects()
+                    .iter()
+                    .enumerate()
+                    .map(|(index, document)| {
+                        div()
+                            .id(("menu-recent-item", index))
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
+                            .h(px(ITEM_HEIGHT))
+                            .mx(px(4.0))
+                            .px(px(8.0))
+                            .rounded(theme::RADIUS_SMALL)
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(hover))
+                            .text_size(px(12.0))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .truncate()
+                                    .text_color(t.text)
+                                    .child(crate::projects::project_name(document)),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .max_w(px(RECENT_WIDTH * 0.45))
+                                    .truncate()
+                                    .text_size(px(10.0))
+                                    .text_color(t.text_disabled)
+                                    .child(crate::projects::project_place(document)),
+                            )
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.choose(MenuAction::OpenRecent(index), window, cx);
+                            }))
+                    }),
+            )
+            .into_any_element()
     }
 }
