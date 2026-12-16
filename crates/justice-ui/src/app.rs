@@ -566,7 +566,7 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     shortcut(
         "Piano Roll",
         "Ctrl+D",
-        "Duplicate the selected notes into the next bar",
+        "Duplicate the selected notes right after themselves",
         None,
     ),
     shortcut(

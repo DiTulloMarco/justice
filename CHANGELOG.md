@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Audio clips have a Pitch and a Stretch knob in the clip editor, and Gain is a knob too. Pitch moves the clip in semitones without changing its timing; Stretch plays the same part of the file slower or faster at the same pitch. Ctrl+drag a clip's end in the arrangement to stretch it (MIDI clips' notes spread out with it).
+- Piano roll: Ctrl+D places the copies right after the selected notes (rounded up to the grid), not in the next bar.
 - Piano roll: Shift-click a note adds it to the selection (again: takes it out), and a Shift-drag box on empty grid adds its notes; Shift-dragging a note still duplicates the selection.
 - Duplicate track (Ctrl+D after clicking a track's name, Ctrl+Shift+D from anywhere, or the track header's right-click menu): copies the selected tracks, each just below itself, with clips, devices (plug-ins with their current sound), automation and mixer settings, named "Bass 2" and so on; one undo step.
 - Audio clips in the arrangement: drag a clip's start to trim it (the audio keeps its place in the song; MIDI clips too), drag the small handles under an audio clip's title to fade it in or out (shaded on the clip), and Normalize from its right-click menu (peaks at -0.3 dB).

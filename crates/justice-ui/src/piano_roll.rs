@@ -1380,7 +1380,7 @@ impl Workspace {
         true
     }
 
-    /// Duplicates the selected notes into the next bar (Ctrl+D); false when none is selected.
+    /// Duplicates the selected notes right after themselves (Ctrl+D); false when none is selected.
     pub(crate) fn duplicate_selected_notes(&mut self, cx: &mut Context<'_, Self>) -> bool {
         if !self.has_selected_notes() {
             return false;
@@ -1389,9 +1389,9 @@ impl Workspace {
             return false;
         };
         let notes = Arc::clone(&clip.notes);
-        let bar = self.ticks_per_bar();
+        let step = self.piano_step();
         let mut next = self.project.next_id;
-        let (after, copies) = notes::duplicate_after(&notes, &self.piano.selection, bar, || {
+        let (after, copies) = notes::duplicate_after(&notes, &self.piano.selection, step, || {
             next += 1;
             next - 1
         });

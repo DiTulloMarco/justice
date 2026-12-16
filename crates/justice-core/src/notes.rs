@@ -135,17 +135,17 @@ pub fn set_velocity(notes: &[Note], selected: &BTreeSet<NoteId>, velocity: u8) -
         .collect()
 }
 
-/// Duplicates the selected notes after themselves (Ctrl+D): the block, from the bar its first
-/// note starts in to the bar its last note ends in, is copied right after itself, with new
-/// ids. Returns the notes and the copies' ids.
+/// Duplicates the selected notes after themselves (Ctrl+D): the block, from its first note's
+/// start to its last note's end (rounded up to whole `step`s, so the copy stays on the grid),
+/// is copied right after itself, with new ids. Returns the notes and the copies' ids.
 #[must_use]
 pub fn duplicate_after(
     notes: &[Note],
     selected: &BTreeSet<NoteId>,
-    bar: u64,
+    step: u64,
     mut alloc: impl FnMut() -> u64,
 ) -> (Vec<Note>, BTreeSet<NoteId>) {
-    let bar = bar.max(1);
+    let step = step.max(1);
     let chosen = || notes.iter().filter(|note| selected.contains(&note.id));
     let (Some(first), Some(last)) = (
         chosen().map(|note| note.start_tick).min(),
@@ -155,7 +155,7 @@ pub fn duplicate_after(
     ) else {
         return (notes.to_vec(), BTreeSet::new());
     };
-    let offset = last.div_ceil(bar) * bar - (first / bar) * bar;
+    let offset = (last - first).div_ceil(step) * step;
     let mut copies = BTreeSet::new();
     let mut all = notes.to_vec();
     for note in chosen() {
@@ -290,24 +290,30 @@ mod tests {
     }
 
     #[test]
-    fn duplicating_copies_the_block_to_the_next_bar_with_new_ids() {
+    fn duplicating_copies_the_block_right_after_itself_with_new_ids() {
         let notes = vec![
             Note::new(NoteId::new(1), 60, 100, 960, 480),
             Note::new(NoteId::new(2), 64, 100, 2_880, 480),
         ];
         let mut next = 10;
-        let (after, copies) = duplicate_after(
-            &notes,
-            &[NoteId::new(1), NoteId::new(2)].into(),
-            BAR,
-            || {
-                next += 1;
-                next
-            },
-        );
+        let mut alloc = || {
+            next += 1;
+            next
+        };
+        let both = [NoteId::new(1), NoteId::new(2)].into();
+        let (after, copies) = duplicate_after(&notes, &both, 240, &mut alloc);
         assert_eq!(copies.len(), 2);
         let starts: Vec<u64> = after.iter().map(|note| note.start_tick).collect();
-        assert_eq!(starts, [960, 2_880, 960 + BAR, 2_880 + BAR], "one bar on");
+        // The block runs 960..3360: 2400 long, so the copy starts where it ends.
+        assert_eq!(starts, [960, 2_880, 3_360, 5_280]);
+        // One note, 480 long, on a 1/16 grid (120): the copy follows it directly.
+        let (after, _) = duplicate_after(&notes, &[NoteId::new(1)].into(), 120, &mut alloc);
+        let starts: Vec<u64> = after.iter().map(|note| note.start_tick).collect();
+        assert_eq!(starts, [960, 1_440, 2_880]);
+        // A length off the grid rounds up to the next step.
+        let short = vec![Note::new(NoteId::new(3), 60, 100, 0, 100)];
+        let (after, _) = duplicate_after(&short, &[NoteId::new(3)].into(), 120, &mut alloc);
+        assert_eq!(after[1].start_tick, 120);
     }
 
     #[test]
