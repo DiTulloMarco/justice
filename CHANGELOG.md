@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- New project (Ctrl+N, or in the settings menu): starts Justice on an empty project, asking first about unsaved changes.
+- The settings menu's recent projects are in a "Recent projects" submenu that opens on hover; long names and folders are cut short so every row lines up.
+- The Audio and Preferences sheets have a close button (×) in their title bar.
+
 - Audio clips have a Pitch and a Stretch knob in the clip editor, and Gain is a knob too. Pitch moves the clip in semitones without changing its timing; Stretch plays the same part of the file slower or faster at the same pitch. Ctrl+drag a clip's end in the arrangement to stretch it (MIDI clips' notes spread out with it).
 - With several tracks selected, M or S on one of them mutes or solos them all (one undo step).
 - Move tracks up and down: Shift+Up/Down in the arrangement (Shift+Left/Right in the mixer), or Shift+scroll over the track names; the Shift-selected tracks move together, and quick moves undo as one step.

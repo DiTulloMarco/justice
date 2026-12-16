@@ -102,6 +102,8 @@ pub enum Command {
     Export,
     /// Open a project with the file picker.
     OpenProject,
+    /// Start a new, empty project.
+    NewProject,
     /// Delete the notes selected in the piano roll.
     DeleteNotes,
     /// Select every note in the piano roll.
@@ -596,6 +598,26 @@ fn split_keys(shortcut: &'static str) -> impl Iterator<Item = &'static str> {
         }
     }
     keys.into_iter()
+}
+
+/// A sheet's close button, at the right of its title bar beside the Esc keycap.
+pub(crate) fn close_button(t: &Theme, id: &'static str) -> gpui::Stateful<Div> {
+    let hover = t.control;
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(24.0))
+        .rounded(theme::RADIUS_SMALL)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .child(crate::icons::icon(
+            crate::icons::Icon::Close,
+            12.0,
+            t.text_muted,
+        ))
 }
 
 pub(crate) fn keycap(t: &Theme, key: &str) -> Div {

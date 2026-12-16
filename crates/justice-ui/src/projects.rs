@@ -91,13 +91,62 @@ pub(crate) fn project_place(document: &Path) -> String {
         .and_then(Path::parent)
         .unwrap_or_else(|| Path::new("/"));
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    match home
+    let full = match home
         .as_deref()
         .and_then(|home| place.strip_prefix(home).ok())
     {
         Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
         Some(rest) => format!("~/{}", rest.display()),
         None => place.display().to_string(),
+    };
+    shorten_middle(&full, PLACE_CHARS)
+}
+
+/// The longest place a recent project shows before its middle folders give way to "…".
+const PLACE_CHARS: usize = 30;
+
+/// `path` with its middle folders replaced by "…" until it fits `max` characters, keeping
+/// the first and the last: the last folders are the ones that tell projects apart.
+fn shorten_middle(path: &str, max: usize) -> String {
+    if path.chars().count() <= max {
+        return path.to_owned();
+    }
+    let parts: Vec<&str> = path.split('/').collect();
+    let head = parts[0];
+    // As many trailing folders as fit (at least one) after "head/…/".
+    let mut tail: Vec<&str> = Vec::new();
+    for part in parts[1..].iter().rev() {
+        let length = head.chars().count()
+            + 3
+            + tail
+                .iter()
+                .map(|kept| kept.chars().count() + 1)
+                .sum::<usize>()
+            + part.chars().count();
+        if !tail.is_empty() && length > max {
+            break;
+        }
+        tail.insert(0, part);
+    }
+    if tail.len() + 1 >= parts.len() {
+        return path.to_owned();
+    }
+    format!("{head}/…/{}", tail.join("/"))
+}
+
+/// What replaces the open project: a saved one, or a new, empty one.
+#[derive(Clone, Debug)]
+pub(crate) enum Opening {
+    Project(PathBuf),
+    New,
+}
+
+impl Opening {
+    fn name(&self) -> String {
+        match self {
+            Self::Project(path) => project_name(path),
+            Self::New => "a new project".to_owned(),
+        }
     }
 }
 
@@ -152,31 +201,40 @@ impl Workspace {
             self.notify_user(format!("Cannot open {}: {error}", path.display()), cx);
             return;
         }
+        self.request_opening(Opening::Project(path), cx);
+    }
+
+    /// Ctrl+N: a new, empty project, after asking about unsaved changes.
+    pub(crate) fn request_new_project(&mut self, cx: &mut Context<'_, Self>) {
+        self.request_opening(Opening::New, cx);
+    }
+
+    fn request_opening(&mut self, opening: Opening, cx: &mut Context<'_, Self>) {
         if !self.history.is_dirty() {
-            self.reopen_on(&path, cx);
+            self.reopen_on(&opening, cx);
             return;
         }
-        self.pending_open = Some(path);
+        self.pending_open = Some(opening);
         cx.notify();
     }
 
     /// The answer to "unsaved changes": save first (when it can), open anyway, or cancel.
     fn answer_open(&mut self, save: bool, open: bool, cx: &mut Context<'_, Self>) {
-        let Some(path) = self.pending_open.take() else {
+        let Some(opening) = self.pending_open.take() else {
             return;
         };
         cx.notify();
         if !open || (save && !self.save_now(cx)) {
             return;
         }
-        self.reopen_on(&path, cx);
+        self.reopen_on(&opening, cx);
     }
 
     /// The question before opening another project over unsaved changes.
     pub(crate) fn open_question_view(&self, t: &Theme, cx: &mut Context<'_, Self>) -> Option<Div> {
-        let path = self.pending_open.as_ref()?;
+        let opening = self.pending_open.as_ref()?;
         let saveable = self.store.is_some();
-        let other = project_name(path);
+        let other = opening.name();
         let button = |id: &'static str, label: &'static str, primary: bool| {
             div()
                 .id(id)
@@ -289,17 +347,23 @@ impl Workspace {
     }
 
     /// Starts Justice again on another project, then quits this one.
-    fn reopen_on(&mut self, path: &Path, cx: &mut Context<'_, Self>) {
-        if let Ok((store, _)) = ProjectStore::open(path) {
-            self.recent.remember(store.document_path());
-        }
+    fn reopen_on(&mut self, opening: &Opening, cx: &mut Context<'_, Self>) {
         // By its own path, so the new process is named `justice` like this one.
         let program = std::env::current_exe().unwrap_or_else(|_| "/proc/self/exe".into());
-        match std::process::Command::new(program)
-            .arg("ui")
-            .arg(path)
-            .spawn()
-        {
+        let mut command = std::process::Command::new(program);
+        command.arg("ui");
+        match opening {
+            Opening::Project(path) => {
+                if let Ok((store, _)) = ProjectStore::open(path) {
+                    self.recent.remember(store.document_path());
+                }
+                command.arg(path);
+            }
+            Opening::New => {
+                command.arg("--new");
+            }
+        }
+        match command.spawn() {
             Ok(_) => cx.quit(),
             Err(error) => self.notify_user(format!("Could not open the project: {error}"), cx),
         }
@@ -433,7 +497,10 @@ impl Workspace {
                             .text_color(t.text)
                             .child("Preferences"),
                     )
-                    .child(palette::keycap(t, "Esc")),
+                    .child(palette::keycap(t, "Esc"))
+                    .child(palette::close_button(t, "preferences-close").on_click(
+                        cx.listener(|this, _, window, cx| this.close_preferences(window, cx)),
+                    )),
             )
             .child(body);
 
@@ -487,5 +554,19 @@ mod tests {
         assert_eq!(others[0], documents[7]);
         assert_eq!(others.len(), RECENT_KEPT - 2);
         assert_eq!(project_name(&documents[7]), "P7");
+    }
+
+    #[test]
+    fn a_long_place_keeps_its_first_and_last_folders() {
+        assert_eq!(shorten_middle("~/Music", 30), "~/Music");
+        assert_eq!(
+            shorten_middle("~/.cache/justice-harness/scratch/long/deeper", 20),
+            "~/…/long/deeper"
+        );
+        // One very long last folder is kept whole; truncation cuts it in the view.
+        assert_eq!(
+            shorten_middle("/srv/projects/a-very-long-folder-name-indeed", 20),
+            "/…/a-very-long-folder-name-indeed"
+        );
     }
 }

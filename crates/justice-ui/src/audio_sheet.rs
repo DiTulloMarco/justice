@@ -386,7 +386,10 @@ impl Workspace {
                             .text_color(t.text)
                             .child("Audio"),
                     )
-                    .child(palette::keycap(t, "Esc")),
+                    .child(palette::keycap(t, "Esc"))
+                    .child(palette::close_button(t, "audio-close").on_click(
+                        cx.listener(|this, _, window, cx| this.close_audio_settings(window, cx)),
+                    )),
             )
             .child(body)
             .child(

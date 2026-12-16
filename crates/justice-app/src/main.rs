@@ -97,6 +97,9 @@ enum Command {
         /// changes (crash recovery).
         #[arg(long, requires = "project")]
         recover: Option<PathBuf>,
+        /// Start on a new, empty project instead of the demo arrangement.
+        #[arg(long, conflicts_with = "project")]
+        new: bool,
     },
 }
 
@@ -143,7 +146,11 @@ fn main() -> Result<()> {
             println!("{}", library.display());
             Ok(())
         }
-        Command::Ui { project, recover } => ui(project, recover),
+        Command::Ui {
+            project,
+            recover,
+            new,
+        } => ui(project, recover, new),
     }
 }
 
@@ -478,7 +485,7 @@ fn info_project(path: PathBuf) -> Result<()> {
     Ok(())
 }
 
-fn ui(project: Option<PathBuf>, recover: Option<PathBuf>) -> Result<()> {
+fn ui(project: Option<PathBuf>, recover: Option<PathBuf>, new: bool) -> Result<()> {
     let (project, store) = match project {
         Some(path) => {
             let (store, mut project) = ProjectStore::open(&path)
@@ -490,6 +497,14 @@ fn ui(project: Option<PathBuf>, recover: Option<PathBuf>) -> Result<()> {
             }
             (project, Some(store))
         }
+        None if new => (
+            Project::new(
+                "Untitled",
+                SampleRate::new(48_000).expect("valid sample rate"),
+                Tempo::new(120.0).expect("valid tempo"),
+            ),
+            None,
+        ),
         None => (
             demo_project(
                 "Justice Demo",
