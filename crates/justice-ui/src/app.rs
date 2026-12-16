@@ -1243,6 +1243,8 @@ pub struct Workspace {
     /// The browser sample being previewed, and a count that tells a stale preview (one
     /// replaced while it decoded) from the current one.
     pub(crate) previewing: Option<std::path::PathBuf>,
+    /// Tap tempo: the taps of the running session (empty when off).
+    pub(crate) taps: Vec<std::time::Instant>,
     pub(crate) preview_generation: u64,
     /// The last sample previewed, decoded: clicking it again restarts it at once.
     pub(crate) preview_cache: Option<(std::path::PathBuf, Arc<justice_engine::SampleBuffer>)>,
@@ -1440,6 +1442,7 @@ impl Workspace {
             export_open: false,
             export_busy: false,
             pending_open: None,
+            taps: Vec::new(),
             autosave: crate::recovery::Autosave::default(),
             recovery: None,
             timeline: Timeline::new(32.0, TICKS_PER_QUARTER),
@@ -2467,6 +2470,7 @@ impl Workspace {
             metronome: self.transport.metronome,
             record_armed: self.record_armed,
             tempo: format!("{:.2}", self.project.tempo.bpm()).into(),
+            tapping: !self.taps.is_empty(),
             numerator: signature.numerator(),
             denominator: signature.denominator(),
             scale: self.project.scale,
