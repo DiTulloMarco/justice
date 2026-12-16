@@ -632,6 +632,34 @@ impl Workspace {
         cx: &mut Context<'_, Self>,
     ) {
         let delta = event.delta.pixel_delta(window.line_height());
+        if event.modifiers.shift {
+            // Shift+scroll over the names moves the selected tracks: a row per wheel notch,
+            // a row per track height on a touchpad. (Shift turns the wheel sideways on some
+            // systems, so both directions count.)
+            let (dy, step) = match event.delta {
+                // A notch can come as several lines (Wayland sends 3): one row each.
+                gpui::ScrollDelta::Lines(lines) => {
+                    let lines = lines.y + lines.x;
+                    self.track_move_scroll = 0.0;
+                    if lines != 0.0 {
+                        self.move_selected_tracks(lines > 0.0, cx);
+                    }
+                    return;
+                }
+                gpui::ScrollDelta::Pixels(_) => (
+                    f32::from(delta.y) + f32::from(delta.x),
+                    f32::from(theme::TRACK_ROW_HEIGHT),
+                ),
+            };
+            self.track_move_scroll += dy;
+            while self.track_move_scroll.abs() >= step {
+                let up = self.track_move_scroll > 0.0;
+                self.track_move_scroll -= step.copysign(self.track_move_scroll);
+                self.move_selected_tracks(up, cx);
+            }
+            return;
+        }
+        self.track_move_scroll = 0.0;
         self.scroll_tracks(-f32::from(delta.y));
         cx.notify();
     }

@@ -990,6 +990,44 @@ impl Workspace {
         }
     }
 
+    /// Moves the selected track, and those Shift-selected with it, one row up or down
+    /// (Shift+Up/Down in the arrangement, Shift+scroll over the track names). One undo step
+    /// per press; quick presses join it.
+    pub(crate) fn move_selected_tracks(&mut self, up: bool, cx: &mut Context<'_, Self>) {
+        let Some(index) = self.selected_track else {
+            return;
+        };
+        let Some(main) = self.project.tracks.get(index).map(|track| track.id) else {
+            return;
+        };
+        let mut ids: BTreeSet<TrackId> = self.also_selected.iter().copied().collect();
+        ids.insert(main);
+        let Some(after) = arrange::move_tracks(&self.project.tracks, &ids, up) else {
+            return;
+        };
+        let quick = self
+            .last_track_move
+            .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(700));
+        let coalesce = if quick {
+            Coalesce::WithPrevious
+        } else {
+            Coalesce::No
+        };
+        let label = if ids.len() == 1 {
+            "Move Track"
+        } else {
+            "Move Tracks"
+        };
+        if self.set_tracks(after, label, coalesce, cx) {
+            self.last_track_move = Some(std::time::Instant::now());
+            if let Some(index) = self.project.tracks.iter().position(|t| t.id == main) {
+                self.selected_track = Some(index);
+                self.reveal_track(index);
+            }
+            cx.notify();
+        }
+    }
+
     /// Duplicates the selected track, and those Shift-selected with it, as one undo step.
     pub(crate) fn duplicate_selected_tracks(&mut self, cx: &mut Context<'_, Self>) {
         let Some(index) = self.selected_track else {

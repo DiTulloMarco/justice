@@ -613,6 +613,39 @@ pub fn duplicate_track(track: &Track, name: String, mut alloc: impl FnMut() -> u
     copy
 }
 
+/// Moves the tracks in `ids` one row up (`up`) or down, keeping their order and gaps; the
+/// tracks they pass move the other way. None when one of them is already at that edge.
+#[must_use]
+pub fn move_tracks(
+    base: &[Arc<Track>],
+    ids: &BTreeSet<crate::TrackId>,
+    up: bool,
+) -> Option<Vec<Arc<Track>>> {
+    let mut tracks = base.to_vec();
+    let chosen: Vec<usize> = (0..tracks.len())
+        .filter(|&i| ids.contains(&tracks[i].id))
+        .collect();
+    if chosen.is_empty() {
+        return None;
+    }
+    if up {
+        if chosen[0] == 0 {
+            return None;
+        }
+        for &i in &chosen {
+            tracks.swap(i - 1, i);
+        }
+    } else {
+        if *chosen.last()? + 1 >= tracks.len() {
+            return None;
+        }
+        for &i in chosen.iter().rev() {
+            tracks.swap(i, i + 1);
+        }
+    }
+    Some(tracks)
+}
+
 /// Removes a track.
 #[must_use]
 pub fn remove_track(base: &[Arc<Track>], id: TrackId) -> Vec<Arc<Track>> {
@@ -853,6 +886,25 @@ mod tests {
         song.stretch = 2.0;
         lane.clips.push(Clip::Audio(song));
         vec![Arc::new(lane)]
+    }
+
+    #[test]
+    fn moving_tracks_keeps_their_order_and_stops_at_the_edges() {
+        let make = |id: u64| Arc::new(Track::new(TrackId::new(id), "t", TrackKind::Instrument));
+        let base: Vec<Arc<Track>> = (1..=5).map(make).collect();
+        let order = |tracks: &[Arc<Track>]| -> Vec<u64> {
+            tracks.iter().map(|track| track.id.get()).collect()
+        };
+        let chosen = BTreeSet::from([TrackId::new(2), TrackId::new(4)]);
+        let up = move_tracks(&base, &chosen, true).expect("moves up");
+        assert_eq!(order(&up), [2, 1, 4, 3, 5]);
+        assert!(move_tracks(&up, &chosen, true).is_none(), "2 is at the top");
+        let down = move_tracks(&base, &chosen, false).expect("moves down");
+        assert_eq!(order(&down), [1, 3, 2, 5, 4]);
+        assert!(
+            move_tracks(&down, &chosen, false).is_none(),
+            "4 is at the bottom"
+        );
     }
 
     #[test]
