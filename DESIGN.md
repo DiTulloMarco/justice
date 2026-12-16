@@ -318,7 +318,7 @@ A built-in instrument modelled on struck strings rather than recordings, so it c
 | Piano roll: Up / Down, Left / Right | Transpose the selected notes a semitone; move them a grid step |
 | Piano roll: Shift+arrows | The same on the selected notes, or on every note of the clip when none is selected |
 | Piano roll: Ctrl+Up / Down | An octave, on the selection or every note |
-| Piano roll: Ctrl+D, Ctrl+U | Duplicate the selected notes into the next bar; quantize the selection (or every note) to the grid |
+| Piano roll: Ctrl+D, Ctrl+U | Duplicate the selected notes right after themselves (the block from the first start to the last end, rounded up to the grid); quantize the selection (or every note) to the grid |
 | Piano roll: Ctrl+Shift+U, Ctrl+Shift+L | Quantize note lengths to the grid (at least one step); legato: each note lasts until the next starts (chords together, the last keeps its length). The selection, or every note |
 | Piano roll: Alt+Up / Down | Velocity of the selection (or every note) ±10, within 1–127; quick steps are one undo step |
 | Piano roll: drag a velocity stem | Set the velocity of that note, or of the selection it belongs to |
