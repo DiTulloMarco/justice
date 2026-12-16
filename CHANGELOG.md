@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Tap tempo: click the small ring over "bpm" in time with the music; it fills while tapping, sets the tempo from your taps, and stops 2 seconds after the last one (one undo step).
 - New project (Ctrl+N, or in the settings menu): starts Justice on an empty project, asking first about unsaved changes.
 - The settings menu's recent projects are in a "Recent projects" submenu that opens on hover; long names and folders are cut short so every row lines up.
 - The Audio and Preferences sheets have a close button (×) in their title bar.
