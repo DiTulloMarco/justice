@@ -296,12 +296,13 @@ impl TopBarProps {
                         self.value_field(t, Field::Tempo, self.tempo.clone(), ws)
                             .w(px(70.0)),
                     )
-                    .child(
-                        div().relative().child(unit(t, "bpm")).child(
-                            tap_dot(t, self.tapping)
-                                .on_click(ws.listener(|this, _, _, cx| this.tap_tempo(cx))),
-                        ),
-                    ),
+                    .child(div().relative().child(unit(t, "bpm")).child(
+                        tap_dot(t, self.tapping).on_click(ws.listener(
+                            |this, event: &ClickEvent, _, cx| {
+                                this.toggle_tap_panel(event.position(), cx);
+                            },
+                        )),
+                    )),
             )
             .child(divider())
             .child(
@@ -534,8 +535,7 @@ impl Props for ClockProps {
     }
 }
 
-/// The tap-tempo dot over "bpm": a small ring, filled while tapping. Its hit area is larger
-/// than the dot, for repeated taps.
+/// The tap-tempo dot over "bpm": a small ring, filled while the tap panel is open.
 fn tap_dot(t: &Theme, tapping: bool) -> Stateful<Div> {
     let (ring, hover) = (t.text_muted, t.text);
     div()
@@ -543,8 +543,8 @@ fn tap_dot(t: &Theme, tapping: bool) -> Stateful<Div> {
         .absolute()
         .left(px(0.0))
         .right(px(0.0))
-        .top(px(-15.0))
-        .h(px(14.0))
+        .top(px(-8.0))
+        .h(px(9.0))
         .flex()
         .items_center()
         .justify_center()
@@ -564,19 +564,6 @@ fn tap_dot(t: &Theme, tapping: bool) -> Stateful<Div> {
         .group("tap-tempo")
 }
 
-/// Taps further apart than this end a tap-tempo session.
-const TAP_TIMEOUT: Duration = Duration::from_secs(2);
-/// How many of the latest taps the tempo averages.
-const TAPS_KEPT: usize = 8;
-
-/// The tempo the taps give: the average gap between them, or none before the second tap.
-fn tapped_bpm(taps: &[Instant]) -> Option<f64> {
-    let (first, last) = (taps.first()?, taps.last()?);
-    let gaps = taps.len().checked_sub(1).filter(|&gaps| gaps > 0)?;
-    let seconds = last.duration_since(*first).as_secs_f64() / gaps as f64;
-    (seconds > 0.0).then(|| 60.0 / seconds)
-}
-
 fn unit(t: &Theme, text: &'static str) -> Div {
     div()
         .text_size(px(10.0))
@@ -585,50 +572,6 @@ fn unit(t: &Theme, text: &'static str) -> Div {
 }
 
 impl Workspace {
-    /// A click on the tap-tempo dot: the first starts a session (the dot fills), each next
-    /// one sets the tempo from the taps so far. The session ends two seconds after the last
-    /// tap, and its tempo changes undo as one step.
-    pub(crate) fn tap_tempo(&mut self, cx: &mut Context<'_, Self>) {
-        let now = Instant::now();
-        if self
-            .taps
-            .last()
-            .is_some_and(|last| now.duration_since(*last) > TAP_TIMEOUT)
-        {
-            self.taps.clear();
-        }
-        self.taps.push(now);
-        if self.taps.len() > TAPS_KEPT {
-            self.taps.remove(0);
-        }
-        if let Some(bpm) = tapped_bpm(&self.taps) {
-            // The second tap starts the undo step; later ones join it.
-            let coalesce = if self.taps.len() == 2 {
-                Coalesce::No
-            } else {
-                Coalesce::WithPrevious
-            };
-            let bpm = (bpm * 10.0).round() / 10.0;
-            self.set_field(Field::Tempo, bpm, true, coalesce, cx);
-        }
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(TAP_TIMEOUT).await;
-            this.update(cx, |this, cx| {
-                if this
-                    .taps
-                    .last()
-                    .is_some_and(|last| last.elapsed() >= TAP_TIMEOUT)
-                {
-                    this.taps.clear();
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
-
     pub(crate) fn drag_value(&mut self, event: &MouseMoveEvent, cx: &mut Context<'_, Self>) {
         let Some(Drag::Value {
             field,
@@ -885,19 +828,7 @@ fn parse_cpu_ticks(stat: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_cpu_ticks, tapped_bpm};
-    use std::time::{Duration, Instant};
-
-    #[test]
-    fn taps_half_a_second_apart_are_120_bpm() {
-        let start = Instant::now();
-        let taps: Vec<Instant> = (0..4)
-            .map(|n| start + Duration::from_millis(500 * n))
-            .collect();
-        assert_eq!(tapped_bpm(&taps[..1]), None);
-        let bpm = tapped_bpm(&taps).expect("a tempo");
-        assert!((bpm - 120.0).abs() < 1e-9, "{bpm}");
-    }
+    use super::parse_cpu_ticks;
 
     #[test]
     fn parses_proc_stat_with_spaces_in_the_name() {

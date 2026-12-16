@@ -34,6 +34,7 @@ mod region;
 mod sample_files;
 mod samples;
 mod step_grid;
+mod tap;
 mod text_input;
 pub mod theme;
 pub mod timeline;
