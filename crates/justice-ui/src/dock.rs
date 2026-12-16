@@ -463,15 +463,17 @@ pub(crate) fn mute_solo(index: usize, track: &Track, t: &Theme, ws: &WorkspaceHa
                 .cursor_pointer()
                 .on_click(ws.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.commit(
-                        Edit::SetTrackMute {
-                            track: id,
-                            before: mute,
-                            after: !mute,
-                        },
-                        Coalesce::No,
-                        cx,
-                    );
+                    if !this.set_flag_on_selection(id, false, !mute, cx) {
+                        this.commit(
+                            Edit::SetTrackMute {
+                                track: id,
+                                before: mute,
+                                after: !mute,
+                            },
+                            Coalesce::No,
+                            cx,
+                        );
+                    }
                 })),
         )
         .child(
@@ -479,15 +481,17 @@ pub(crate) fn mute_solo(index: usize, track: &Track, t: &Theme, ws: &WorkspaceHa
                 .cursor_pointer()
                 .on_click(ws.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.commit(
-                        Edit::SetTrackSolo {
-                            track: id,
-                            before: solo,
-                            after: !solo,
-                        },
-                        Coalesce::No,
-                        cx,
-                    );
+                    if !this.set_flag_on_selection(id, true, !solo, cx) {
+                        this.commit(
+                            Edit::SetTrackSolo {
+                                track: id,
+                                before: solo,
+                                after: !solo,
+                            },
+                            Coalesce::No,
+                            cx,
+                        );
+                    }
                 })),
         )
 }
