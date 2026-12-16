@@ -990,6 +990,86 @@ impl Workspace {
         }
     }
 
+    /// Duplicates the selected track, and those Shift-selected with it, as one undo step.
+    pub(crate) fn duplicate_selected_tracks(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(index) = self.selected_track else {
+            return;
+        };
+        let mut indices: Vec<usize> = self
+            .project
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(i, track)| *i == index || self.also_selected.contains(&track.id))
+            .map(|(i, _)| i)
+            .collect();
+        indices.dedup();
+        self.duplicate_tracks(&indices, cx);
+    }
+
+    /// Copies the tracks at `indices`, each just after itself, with their clips, devices
+    /// (plugins with their current sound), automation and mixer settings; names them "Bass 2"
+    /// and so on. One undo step; selects the copies.
+    pub(crate) fn duplicate_tracks(&mut self, indices: &[usize], cx: &mut Context<'_, Self>) {
+        let mut sources: Vec<Track> = indices
+            .iter()
+            .filter_map(|&i| {
+                self.project
+                    .tracks
+                    .get(i)
+                    .map(|track| track.as_ref().clone())
+            })
+            .collect();
+        if sources.is_empty() {
+            return;
+        }
+        // Running plugins: the copy starts from how they sound now, not from the last save.
+        for track in &mut sources {
+            if let Some(Instrument::Plugin(device)) = &mut track.instrument
+                && let Some(state) = self.hosted.host.state((track.id, None))
+            {
+                device.state = Some(state);
+            }
+            for effect in &mut track.effects {
+                if let justice_core::EffectKind::Plugin(device) = &mut effect.kind
+                    && let Some(state) = self.hosted.host.state((track.id, Some(effect.id)))
+                {
+                    device.state = Some(state);
+                }
+            }
+        }
+        let mut after = self.project.tracks.clone();
+        let mut names: Vec<String> = after.iter().map(|track| track.name.clone()).collect();
+        let mut copies = Vec::new();
+        for source in sources {
+            let name = copy_name(&source.name, &names);
+            names.push(name.clone());
+            let copy = arrange::duplicate_track(&source, name, || {
+                Arc::make_mut(&mut self.project).alloc_id()
+            });
+            let at = after
+                .iter()
+                .position(|track| track.id == source.id)
+                .map_or(after.len(), |i| i + 1);
+            copies.push(copy.id);
+            after = arrange::insert_track(&after, at, copy);
+        }
+        let label = if copies.len() == 1 {
+            "Duplicate Track"
+        } else {
+            "Duplicate Tracks"
+        };
+        if !self.set_tracks(after, label, Coalesce::No, cx) {
+            return;
+        }
+        let position = |id: TrackId| self.project.tracks.iter().position(|t| t.id == id);
+        if let Some(first) = copies.first().copied().and_then(position) {
+            self.select_track(first, cx);
+            self.also_selected = Arc::new(copies[1..].iter().copied().collect());
+        }
+        cx.notify();
+    }
+
     /// Esc: clears the note selection if the piano roll has one, else the clip selection.
     pub(crate) fn clear_selection(&mut self, cx: &mut Context<'_, Self>) {
         if self.menu.take().is_some() {
@@ -1126,4 +1206,17 @@ impl Workspace {
         })
         .detach();
     }
+}
+
+/// The name for a copy of a track named `name`: "Bass" and "Bass 1" give "Bass 2" (or the
+/// next number not in `taken`).
+fn copy_name(name: &str, taken: &[String]) -> String {
+    let base = match name.rsplit_once(' ') {
+        Some((base, number)) if !base.is_empty() && number.parse::<u32>().is_ok() => base,
+        _ => name,
+    };
+    (2..)
+        .map(|n| format!("{base} {n}"))
+        .find(|candidate| !taken.iter().any(|name| name == candidate))
+        .unwrap_or_else(|| format!("{name} copy"))
 }

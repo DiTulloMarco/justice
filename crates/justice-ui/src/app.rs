@@ -94,6 +94,7 @@ actions!(
         AddTrack,
         /// Delete the selected track.
         DeleteTrack,
+        DuplicateTrack,
         /// Clear the selection.
         ClearSelection,
         /// Move the selected notes, or all of them when none is selected, a semitone up.
@@ -191,6 +192,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("alt-a", ToggleAutomation, Some(CONTEXT)),
         KeyBinding::new("ctrl-t", AddTrack, Some(CONTEXT)),
         KeyBinding::new("ctrl-delete", DeleteTrack, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-d", DuplicateTrack, Some(CONTEXT)),
         KeyBinding::new("escape", ClearSelection, Some(CONTEXT)),
         KeyBinding::new("ctrl-up", OctaveUp, Some(CONTEXT)),
         KeyBinding::new("ctrl-down", OctaveDown, Some(CONTEXT)),
@@ -468,6 +470,12 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Ctrl+Delete",
         "Delete the selected track",
         Some(Command::DeleteTrack),
+    ),
+    shortcut(
+        "Arrangement",
+        "Ctrl+Shift+D",
+        "Duplicate the selected tracks, with their clips and devices",
+        Some(Command::DuplicateTrack),
     ),
     shortcut(
         "Arrangement",
@@ -2013,6 +2021,7 @@ impl Workspace {
             Command::Legato => self.edit_notes(crate::piano_roll::NoteEdit::Legato, cx),
             Command::AddTrack => self.add_track(cx),
             Command::DeleteTrack => self.delete_selected_track(cx),
+            Command::DuplicateTrack => self.duplicate_selected_tracks(cx),
             Command::ClearSelection => {
                 // Esc first answers "unsaved changes" with Cancel, then ends a sample's
                 // preview, then clears selections.
@@ -2232,6 +2241,12 @@ impl Workspace {
                 "Track",
                 "Delete Track".into(),
                 Command::DeleteTrack,
+                self.selected_track.is_some(),
+            ),
+            entry(
+                "Track",
+                "Duplicate Track".into(),
+                Command::DuplicateTrack,
                 self.selected_track.is_some(),
             ),
             entry(
@@ -2862,6 +2877,7 @@ impl Render for Workspace {
             .on_action(cx.listener(on_command!(ToggleAutomation, Command::ToggleAutomation)))
             .on_action(cx.listener(on_command!(AddTrack, Command::AddTrack)))
             .on_action(cx.listener(on_command!(DeleteTrack, Command::DeleteTrack)))
+            .on_action(cx.listener(on_command!(DuplicateTrack, Command::DuplicateTrack)))
             .on_action(cx.listener(on_command!(ClearSelection, Command::ClearSelection)))
             .on_action(cx.listener(on_command!(SelectAllNotes, Command::SelectAllNotes)))
             .on_action(cx.listener(on_command!(

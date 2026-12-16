@@ -112,6 +112,8 @@ pub enum Command {
     AddTrack,
     /// Delete the selected track.
     DeleteTrack,
+    /// Duplicate the selected tracks after themselves.
+    DuplicateTrack,
     /// Duplicate the selected notes, or else clips, after themselves.
     Duplicate,
     /// Delete the selected clips.
