@@ -30,7 +30,7 @@ pub use offline::{
     render_offline, render_offline_frames, render_project_folder, render_with_plugins,
 };
 pub use plugin::{
-    DeviceKey, PluginEvent, PluginInstrument, PluginProcessor, PluginSlot, PluginSlots,
+    DeviceKey, PluginEvent, PluginInstrument, PluginProcessor, PluginSlot, PluginSlots, Start,
 };
 pub use render::{INTERNAL_BLOCK_FRAMES, RenderStats, RenderedAudio, Renderer};
 pub use sample::{

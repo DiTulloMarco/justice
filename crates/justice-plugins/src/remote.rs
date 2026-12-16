@@ -22,7 +22,7 @@ use crate::window::ForwardedKey;
 use crate::{Instance, InstanceTick, Libraries, ParamView, PluginError, PluginInfo};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use justice_engine::{INTERNAL_BLOCK_FRAMES, PluginEvent, PluginProcessor, PluginSlot};
+use justice_engine::{INTERNAL_BLOCK_FRAMES, PluginEvent, PluginProcessor, PluginSlot, Start};
 use serde::{Deserialize, Serialize};
 use std::io::{BufReader, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
@@ -452,10 +452,14 @@ impl PluginProcessor for RemoteProcessor {
         self.collect(&mut left[..frames], &mut right[..frames]);
     }
 
-    fn start(&mut self, events: &[PluginEvent], frames: usize) -> bool {
+    fn start(&mut self, events: &[PluginEvent], frames: usize) -> Start {
         let frames = frames.min(INTERNAL_BLOCK_FRAMES);
+        if self.shared.block().dead.load(Ordering::Acquire) != 0 {
+            // Gone: silent from now on (`process`), its notes with it.
+            return Start::Unsupported;
+        }
         if !self.ready() {
-            return false;
+            return Start::Busy;
         }
         {
             // An instrument: silence in.
@@ -464,7 +468,7 @@ impl PluginProcessor for RemoteProcessor {
             shared_io[1][..frames].fill(0.0);
         }
         self.send(events, frames);
-        true
+        Start::Started
     }
 
     fn finish(&mut self, io: [&mut [f32]; 2]) {

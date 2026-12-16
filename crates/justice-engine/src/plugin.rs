@@ -36,6 +36,18 @@ pub enum PluginEvent {
     AllNotesOff,
 }
 
+/// What [`PluginProcessor::start`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Start {
+    /// The block is on its way: collect it with `finish`.
+    Started,
+    /// The plugin is still on an earlier, late block: this one is silent, and its events
+    /// were not taken (send them again with the next).
+    Busy,
+    /// The processor runs blocks only whole, with `process`.
+    Unsupported,
+}
+
 /// A running plugin, driven from the audio thread.
 pub trait PluginProcessor: Send {
     /// Processes a block in place: `io` holds the input on entry (silence for an
@@ -44,10 +56,10 @@ pub trait PluginProcessor: Send {
     fn process(&mut self, events: &[PluginEvent], io: [&mut [f32]; 2]);
 
     /// Starts an instrument's block of `frames` frames without waiting for it, so several
-    /// plugins work at once; [`PluginProcessor::finish`] collects it. False when the
-    /// processor cannot split a block (then `finish` is not called).
-    fn start(&mut self, _events: &[PluginEvent], _frames: usize) -> bool {
-        false
+    /// plugins work at once; [`PluginProcessor::finish`] collects it after
+    /// [`Start::Started`].
+    fn start(&mut self, _events: &[PluginEvent], _frames: usize) -> Start {
+        Start::Unsupported
     }
 
     /// The output of the block [`PluginProcessor::start`] began, waiting for it.
@@ -121,12 +133,13 @@ impl PluginSlot {
         }
     }
 
-    /// Starts an instrument's block (see [`PluginProcessor::start`]); false when the plugin
-    /// is busy or cannot split a block.
-    pub fn start(&self, events: &[PluginEvent], frames: usize) -> bool {
-        self.0
-            .try_lock()
-            .is_ok_and(|mut processor| processor.start(events, frames))
+    /// Starts an instrument's block (see [`PluginProcessor::start`]). Busy too when the
+    /// host holds the plugin.
+    pub fn start(&self, events: &[PluginEvent], frames: usize) -> Start {
+        match self.0.try_lock() {
+            Ok(mut processor) => processor.start(events, frames),
+            Err(_) => Start::Busy,
+        }
     }
 
     /// Collects the block [`PluginSlot::start`] began; silence if the plugin is busy.
@@ -197,8 +210,8 @@ pub struct PluginInstrument {
     cursor: usize,
     /// The current block's output.
     out: Box<[[f32; INTERNAL_BLOCK_FRAMES]; 2]>,
-    /// The current block was started and waits to be collected.
-    started: bool,
+    /// What starting the current block did.
+    started: Start,
 }
 
 /// How late a plugin instrument plays, on top of the plugin's own latency.
@@ -216,7 +229,7 @@ impl PluginInstrument {
             prepared: false,
             cursor: 0,
             out: Box::new([[0.0; INTERNAL_BLOCK_FRAMES]; 2]),
-            started: false,
+            started: Start::Unsupported,
         }
     }
 
@@ -305,6 +318,31 @@ impl PluginInstrument {
             std::mem::swap(&mut self.events, &mut self.sending);
             self.events.clear();
             self.started = self.slot.start(&self.sending, INTERNAL_BLOCK_FRAMES);
+            if self.started == Start::Busy {
+                // Nothing was sent: these notes go with the next block instead of being
+                // lost (a lost note-on is a note never heard, a lost note-off one that
+                // never stops).
+                // They play at the start of it, so the plugin still gets them in order.
+                let queued = self.events.len();
+                // Never past the room the queue was built with (no allocating here).
+                let room = MAX_EVENTS.saturating_sub(queued);
+                self.events
+                    .extend(self.sending.drain(..).take(room).map(|event| match event {
+                        PluginEvent::NoteOn {
+                            pitch, velocity, ..
+                        } => PluginEvent::NoteOn {
+                            frame: 0,
+                            pitch,
+                            velocity,
+                        },
+                        PluginEvent::NoteOff { pitch, .. } => {
+                            PluginEvent::NoteOff { frame: 0, pitch }
+                        }
+                        PluginEvent::AllNotesOff => PluginEvent::AllNotesOff,
+                    }));
+                self.sending.clear();
+                self.events.rotate_left(queued);
+            }
         }
     }
 
@@ -316,14 +354,18 @@ impl PluginInstrument {
             if self.cursor == 0 {
                 self.prepare();
                 let [out_l, out_r] = &mut *self.out;
-                if self.started {
-                    self.slot.finish([&mut out_l[..], &mut out_r[..]]);
-                    self.started = false;
-                } else {
-                    out_l.fill(0.0);
-                    out_r.fill(0.0);
-                    self.slot
-                        .process(&self.sending, [&mut out_l[..], &mut out_r[..]]);
+                match std::mem::replace(&mut self.started, Start::Unsupported) {
+                    Start::Started => self.slot.finish([&mut out_l[..], &mut out_r[..]]),
+                    Start::Busy => {
+                        out_l.fill(0.0);
+                        out_r.fill(0.0);
+                    }
+                    Start::Unsupported => {
+                        out_l.fill(0.0);
+                        out_r.fill(0.0);
+                        self.slot
+                            .process(&self.sending, [&mut out_l[..], &mut out_r[..]]);
+                    }
                 }
                 self.sending.clear();
             }
@@ -413,6 +455,24 @@ pub(crate) mod tests {
         slot.process(&[], [&mut l, &mut r]);
         assert!(l.iter().chain(&r).all(|s| *s == 0.0));
         drop(guard);
+    }
+
+    #[test]
+    fn a_note_sent_while_the_plugin_is_busy_plays_once_it_is_free() {
+        let slot = PluginSlot::new(Box::new(SinePlugin::new(48_000.0, 0.0)));
+        let mut instrument = PluginInstrument::new(slot.clone());
+        let (mut l, mut r) = (vec![0.0; 64], vec![0.0; 64]);
+        instrument.render(&mut l, &mut r);
+        instrument.note_on(NoteId::new(1), 69, 127);
+        // The host holds the plugin for the next blocks: they are silent, the note waits.
+        let guard = slot.0.lock().expect("lock");
+        for _ in 0..3 {
+            instrument.render(&mut l, &mut r);
+            assert!(l.iter().all(|s| *s == 0.0));
+        }
+        drop(guard);
+        instrument.render(&mut l, &mut r);
+        assert!(l.iter().any(|s| s.abs() > 0.01), "the note was kept");
     }
 
     #[test]
