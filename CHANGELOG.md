@@ -31,6 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Plug-in tracks sometimes stayed silent for a note, or a note never stopped: when a plug-in answered a block late, the notes sent with the next block were thrown away. They now wait and play with the block after, at its start.
 - Plug-in instruments used far more of the audio time than they needed: each was asked for audio again at every note of any track, and Justice waited for them one after another. Each now gets one request per 64-frame block, and all of them work at the same time. With six plug-ins the CPU meter went from 59% to 22%. Plug-in instruments now play one block (1.3 ms at 48 kHz) late, which the delay compensation makes up, so they stay in time with the rest and exports are unchanged.
 - Audio clips lost their waveforms after a new project was first saved (Ctrl+S or Save as): the copied samples' waveforms were never loaded under their new names. A sample file that is missing is now looked for again on the next change.
 - Keys pressed in a plug-in's window no longer played notes in Justice: XWayland sends each new press as a release and a press at the same moment, which Justice took for an auto-repeat. A press now repeats only a key already held.
