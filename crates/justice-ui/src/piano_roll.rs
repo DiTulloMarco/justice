@@ -1115,9 +1115,10 @@ impl Workspace {
                     .or_else(|| notes::note_at(&notes, tick as u64, pitch).cloned());
                 if let Some(note) = hit {
                     let mut selection = (*self.piano.selection).clone();
-                    if event.modifiers.shift && event.modifiers.control {
-                        // Ctrl+Shift-click toggles the note, but a drag duplicates the
-                        // selection with it: a selected note leaves only if it is not dragged.
+                    if event.modifiers.shift {
+                        // Shift-click (or Ctrl+Shift-click) adds the note to the selection, or
+                        // takes it out; a drag duplicates the selection with it instead, so a
+                        // selected note leaves only if it is not dragged.
                         if !selection.insert(note.id) {
                             self.piano.deselect_on_release = Some(note.id);
                         }
@@ -1153,9 +1154,9 @@ impl Workspace {
                     || !self.piano.selection.is_empty()
                 {
                     // A box selects the notes it touches instead of the old ones (a click
-                    // without a drag just deselects); Ctrl+Shift adds them. With nothing
+                    // without a drag just deselects); with Shift it adds them. With nothing
                     // selected a plain drag draws a note, so the box needs Shift or Ctrl.
-                    self.piano.marquee_base = if event.modifiers.shift && event.modifiers.control {
+                    self.piano.marquee_base = if event.modifiers.shift {
                         Arc::clone(&self.piano.selection)
                     } else {
                         Arc::default()
