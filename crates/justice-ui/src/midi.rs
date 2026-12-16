@@ -99,6 +99,13 @@ impl Workspace {
                 note,
                 velocity,
             } => {
+                // While the tap panel is open, a key taps the tempo instead of playing.
+                if self.tap.is_open() {
+                    if velocity > 0 {
+                        self.tap(cx);
+                    }
+                    return;
+                }
                 let Some(track) = self.selected_track.filter(|&index| {
                     self.project
                         .tracks

@@ -1243,8 +1243,8 @@ pub struct Workspace {
     /// The browser sample being previewed, and a count that tells a stale preview (one
     /// replaced while it decoded) from the current one.
     pub(crate) previewing: Option<std::path::PathBuf>,
-    /// Tap tempo: the taps of the running session (empty when off).
-    pub(crate) taps: Vec<std::time::Instant>,
+    /// Tap tempo: its panel and the taps so far.
+    pub(crate) tap: crate::tap::TapTempo,
     pub(crate) preview_generation: u64,
     /// The last sample previewed, decoded: clicking it again restarts it at once.
     pub(crate) preview_cache: Option<(std::path::PathBuf, Arc<justice_engine::SampleBuffer>)>,
@@ -1442,7 +1442,7 @@ impl Workspace {
             export_open: false,
             export_busy: false,
             pending_open: None,
-            taps: Vec::new(),
+            tap: crate::tap::TapTempo::default(),
             autosave: crate::recovery::Autosave::default(),
             recovery: None,
             timeline: Timeline::new(32.0, TICKS_PER_QUARTER),
@@ -2063,6 +2063,8 @@ impl Workspace {
                 // preview, then clears selections.
                 if self.pending_open.take().is_some() {
                     cx.notify();
+                } else if self.tap.is_open() {
+                    self.close_tap_panel(cx);
                 } else if self.previewing.is_some() {
                     self.stop_preview(cx);
                 } else {
@@ -2470,7 +2472,7 @@ impl Workspace {
             metronome: self.transport.metronome,
             record_armed: self.record_armed,
             tempo: format!("{:.2}", self.project.tempo.bpm()).into(),
-            tapping: !self.taps.is_empty(),
+            tapping: self.tap.is_open(),
             numerator: signature.numerator(),
             denominator: signature.denominator(),
             scale: self.project.scale,
@@ -3125,6 +3127,7 @@ impl Render for Workspace {
             .children(self.export_view(t, cx))
             .children(self.open_question_view(t, cx))
             .children(self.menu_view(t, cx))
+            .children(self.tap_panel_view(t, cx))
             // The slice and mute tools' cursors over the lanes.
             .child(crate::tools::overlay(
                 self.tool,
