@@ -31,6 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Audio clips lost their waveforms after a new project was first saved (Ctrl+S or Save as): the copied samples' waveforms were never loaded under their new names. A sample file that is missing is now looked for again on the next change.
 - Keys pressed in a plug-in's window no longer played notes in Justice: XWayland sends each new press as a release and a press at the same moment, which Justice took for an auto-repeat. A press now repeats only a key already held.
 - The piano roll's keys (arrows, Ctrl+A, quantize, velocity) acted on its notes after a press in the arrangement. Keys that edit now act only in the pane of the last press.
 - Dragging from just past a clip's or note's end drew a new one instead of lengthening it: ends now grab from a little inside to 8 px past them.

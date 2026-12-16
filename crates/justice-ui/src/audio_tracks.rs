@@ -99,10 +99,17 @@ impl Workspace {
         let rate = self.project.sample_rate.get();
         let mut map: HashMap<_, _> = self.waveforms.0.as_ref().clone();
         for source in missing {
-            let peaks = Peaks::load(&self.resolve_sample(&source), rate).map(Arc::new);
-            map.insert(source, peaks);
+            let path = self.resolve_sample(&source);
+            let peaks = Peaks::load(&path, rate).map(Arc::new);
+            // A file that is not there (yet) is tried again on the next change, so a
+            // sample that turns up later still gets its waveform.
+            if peaks.is_some() || path.is_file() {
+                map.insert(source, peaks);
+            }
         }
-        self.waveforms = crate::waveform::Waveforms(Arc::new(map));
+        if map.len() != self.waveforms.0.len() {
+            self.waveforms = crate::waveform::Waveforms(Arc::new(map));
+        }
     }
 
     /// Samples dropped on the timeline at window x: audio clips starting there, as one undo
