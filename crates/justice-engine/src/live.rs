@@ -333,8 +333,9 @@ enum Garbage {
     Preview(Arc<SampleBuffer>),
 }
 
-/// Level of a preview: under full scale, so a loud file does not clip on top of the mix.
-const PREVIEW_GAIN: f32 = 0.7;
+/// Level of a preview: a centred track's (its equal-power pan), so a sample previews as
+/// loud as it plays on a track at 0 dB.
+const PREVIEW_GAIN: f32 = std::f32::consts::FRAC_1_SQRT_2;
 
 /// The metronome's click: a short sine burst with a fast exponential decay.
 #[derive(Clone, Copy, Debug, Default)]
@@ -460,6 +461,7 @@ impl EngineHandle {
             metronome: false,
             click: Click::default(),
             preview: None,
+            preview_limiter: Limiter::new(sample_rate.as_f64() as f32, DEFAULT_CEILING_DB),
             limiter: Limiter::new(sample_rate.as_f64() as f32, DEFAULT_CEILING_DB),
             loudness: Loudness::new(sample_rate.as_f64() as f32),
             left: [0.0; INTERNAL_BLOCK_FRAMES],
@@ -810,8 +812,12 @@ fn schedule_fingerprint(track: &justice_core::Track) -> u64 {
 pub struct LivePlayer {
     commands: Consumer<Command>,
     garbage: Producer<Garbage>,
-    /// The sample being previewed, and the next frame of it to play.
+    /// The sample being previewed, and the next frame of it to play (past its end while the
+    /// preview's limiter lets out its last frames).
     preview: Option<(Arc<SampleBuffer>, usize)>,
+    /// The preview's own limiter, limiting when the master's does: a file louder than full
+    /// scale previews as it sounds on a track, not clipped by the output.
+    preview_limiter: Limiter,
     telemetry: Arc<Telemetry>,
     state: Box<State>,
     playing: bool,
@@ -914,6 +920,7 @@ impl LivePlayer {
                     if let Some((old, _)) = self.preview.take() {
                         self.discard(Garbage::Preview(old));
                     }
+                    self.preview_limiter.reset();
                     self.preview = sample.map(|sample| (sample, 0));
                 }
                 Command::Live {
@@ -1258,14 +1265,25 @@ impl LivePlayer {
 
         // A previewed sample, after the master too: it is heard the same at any mix level.
         if let Some((sample, next)) = self.preview.as_mut() {
-            let frames = INTERNAL_BLOCK_FRAMES.min(sample.len().saturating_sub(*next));
+            let end = sample.len() + self.preview_limiter.latency();
+            let frames = INTERNAL_BLOCK_FRAMES.min(end.saturating_sub(*next));
             for index in 0..frames {
-                let (l, r) = sample.stereo_at(*next + index);
-                self.left[index] += l * PREVIEW_GAIN;
-                self.right[index] += r * PREVIEW_GAIN;
+                let frame = *next + index;
+                let (l, r) = if frame < sample.len() {
+                    sample.stereo_at(frame)
+                } else {
+                    (0.0, 0.0)
+                };
+                let (l, r) = self.preview_limiter.process(
+                    l * PREVIEW_GAIN,
+                    r * PREVIEW_GAIN,
+                    self.state.limiter_enabled,
+                );
+                self.left[index] += l;
+                self.right[index] += r;
             }
             *next += frames;
-            if *next >= sample.len()
+            if *next >= end
                 && let Some((done, _)) = self.preview.take()
             {
                 self.discard(Garbage::Preview(done));
@@ -2351,23 +2369,45 @@ mod tests {
             .chunks_exact(2)
             .map(|frame| (frame[0], frame[1]))
             .unzip();
+        // Through the preview's limiter: as loud as a centred track, late by its look-ahead.
+        let late = justice_dsp::limiter::latency_at(48_000.0);
+        let middle = late + 100..late + 900;
         assert!(
-            left[..1_000]
+            left[middle.clone()]
                 .iter()
-                .all(|s| (s - 0.5 * PREVIEW_GAIN).abs() < 1e-6)
+                .all(|s| (s - 0.5 * PREVIEW_GAIN).abs() < 1e-4)
         );
         assert!(
-            right[..1_000]
+            right[middle]
                 .iter()
-                .all(|s| (s + 0.25 * PREVIEW_GAIN).abs() < 1e-6)
+                .all(|s| (s + 0.25 * PREVIEW_GAIN).abs() < 1e-4)
         );
         assert!(
-            left[1_000..].iter().all(|s| *s == 0.0),
+            left[late + 1_000..].iter().all(|s| s.abs() < 1e-6),
             "it ends with the file"
         );
         // The audio thread let go of it; the UI thread frees it.
         handle.collect_garbage();
         assert_eq!(Arc::strong_count(&sample), 1);
+    }
+
+    #[test]
+    fn a_file_louder_than_full_scale_previews_limited_not_clipped() {
+        let project = Project::new(
+            "Empty",
+            SampleRate::new(48_000).expect("rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        // A float file peaking at +15.5 dB, like some drum kits' kicks.
+        let hot: Vec<f32> = (0..4_800).map(|n| 6.0 * (n as f32 * 0.02).sin()).collect();
+        handle.preview(Some(Arc::new(SampleBuffer::mono(hot))));
+        let mut out = vec![0.0; 2 * 6_000];
+        player.process(&mut out, 2);
+        let peak = out.iter().fold(0.0_f32, |peak, s| peak.max(s.abs()));
+        assert!(peak <= 1.0, "peak {peak}");
+        assert!(peak > 0.8, "still loud: {peak}");
     }
 
     #[test]

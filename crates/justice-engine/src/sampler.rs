@@ -163,8 +163,25 @@ impl Sampler {
         self.voices.iter().filter(|voice| voice.active).count()
     }
 
-    /// Adds the output to a mono buffer. The buffer is not cleared.
+    /// Adds the output to a mono buffer (a stereo sample's channels averaged). The buffer is
+    /// not cleared.
     pub fn render_add(&mut self, output: &mut [f32]) {
+        self.render_with(output.len(), |index, left, right| {
+            output[index] += 0.5 * (left + right);
+        });
+    }
+
+    /// Adds the output to a stereo pair: a stereo sample keeps its two channels, a mono one
+    /// plays on both. The buffers are not cleared.
+    pub fn render_stereo_add(&mut self, left: &mut [f32], right: &mut [f32]) {
+        self.render_with(left.len().min(right.len()), |index, l, r| {
+            left[index] += l;
+            right[index] += r;
+        });
+    }
+
+    /// Runs the voices for `frames` frames, handing each voice's frame to `emit`.
+    fn render_with(&mut self, frames: usize, mut emit: impl FnMut(usize, f32, f32)) {
         let Some(sample) = self.sample.as_deref() else {
             return;
         };
@@ -175,7 +192,7 @@ impl Sampler {
             if !voice.active {
                 continue;
             }
-            for out in output.iter_mut() {
+            for index in 0..frames {
                 let base = voice.position as usize;
                 if base >= last {
                     voice.active = false;
@@ -194,9 +211,13 @@ impl Sampler {
                     voice.level = (voice.level + self.attack_step).min(1.0);
                 }
                 let fraction = (voice.position - base as f64) as f32;
-                let (a, b) = (sample.mono_at(base), sample.mono_at(base + 1));
-                let value = a + (b - a) * fraction;
-                *out += value * voice.gain * voice.level * self.gain;
+                let ((al, ar), (bl, br)) = (sample.stereo_at(base), sample.stereo_at(base + 1));
+                let gain = voice.gain * voice.level * self.gain;
+                emit(
+                    index,
+                    (al + (bl - al) * fraction) * gain,
+                    (ar + (br - ar) * fraction) * gain,
+                );
                 voice.position += voice.rate;
             }
         }
@@ -218,6 +239,18 @@ mod tests {
         Arc::new(SampleBuffer::mono(
             (0..1_000).map(|i| i as f32 / 1_000.0).collect(),
         ))
+    }
+
+    #[test]
+    fn a_stereo_sample_keeps_its_channels() {
+        let settings = SamplerSettings::new("x.wav");
+        let sample = SampleBuffer::stereo(vec![0.5; 400], vec![-0.25; 400]);
+        let mut sampler = Sampler::new(48_000.0, &settings, Some(Arc::new(sample)));
+        sampler.note_on(NoteId::new(1), 60, 127);
+        let (mut left, mut right) = (vec![0.0; 200], vec![0.0; 200]);
+        sampler.render_stereo_add(&mut left, &mut right);
+        assert!((left[100] - 0.5).abs() < 1e-4, "{}", left[100]);
+        assert!((right[100] + 0.25).abs() < 1e-4, "{}", right[100]);
     }
 
     #[test]
