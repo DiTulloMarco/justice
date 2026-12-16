@@ -1846,6 +1846,10 @@ impl Workspace {
                     current.tracks = project.tracks;
                     crate::recovery::begin_session(Some(store.root()));
                     this.store = Some(Arc::new(store));
+                    // Samples were copied in under new names: their waveforms and the
+                    // engine's buffers are looked up by those names.
+                    let position = this.transport.position(this.ticks_per_second());
+                    this.after_project_change(position, Scope::ALL);
                     this.remember_project();
                     this.history.mark_saved();
                     this.notify_user(format!("Saved as {}", root.display()), cx);
