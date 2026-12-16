@@ -552,6 +552,12 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         None,
     ),
     shortcut(
+        "Arrangement",
+        "Shift+Up / Down, Shift+scroll on names",
+        "Move the selected tracks up or down (Shift+Left / Right in the mixer)",
+        None,
+    ),
+    shortcut(
         "Piano Roll",
         "Shift+arrows",
         "Move the selected notes, or every note when none is selected, a semitone or a grid step",
@@ -1210,6 +1216,10 @@ pub struct Workspace {
     pub(crate) selected_track: Option<usize>,
     /// Tracks selected besides `selected_track`, with Shift+click on their headers.
     pub(crate) also_selected: Arc<std::collections::BTreeSet<justice_core::TrackId>>,
+    /// When tracks were last moved, so quick moves make one undo step.
+    pub(crate) last_track_move: Option<std::time::Instant>,
+    /// Shift+scroll over the track names not yet turned into a move.
+    pub(crate) track_move_scroll: f32,
     /// The open dropdown menu, if any.
     pub(crate) menu: Option<crate::menu::OpenMenu>,
     /// The text field being edited, if any: it takes keystrokes before key bindings.
@@ -1428,6 +1438,8 @@ impl Workspace {
             transport: Transport::new(audio),
             selected_track,
             also_selected: Arc::default(),
+            last_track_move: None,
+            track_move_scroll: 0.0,
             menu: None,
             text_edit: None,
             text_bounds: crate::arrangement::BoundsCell::default(),
@@ -2919,21 +2931,29 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ShiftNotesUp, _, cx| {
                 if this.notes_have_keys() {
                     this.move_notes_or_all(0, 1, cx);
+                } else if this.pane == Pane::Arrangement {
+                    this.move_selected_tracks(true, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &ShiftNotesDown, _, cx| {
                 if this.notes_have_keys() {
                     this.move_notes_or_all(0, -1, cx);
+                } else if this.pane == Pane::Arrangement {
+                    this.move_selected_tracks(false, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &ShiftNotesLeft, _, cx| {
                 if this.notes_have_keys() {
                     this.move_notes_or_all(-1, 0, cx);
+                } else if this.pane == Pane::Panel(PanelId::Mixer) {
+                    this.move_selected_tracks(true, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &ShiftNotesRight, _, cx| {
                 if this.notes_have_keys() {
                     this.move_notes_or_all(1, 0, cx);
+                } else if this.pane == Pane::Panel(PanelId::Mixer) {
+                    this.move_selected_tracks(false, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &NudgeLeft, _, cx| {
