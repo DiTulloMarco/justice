@@ -342,20 +342,19 @@ fn has_exited(pid: i32) -> bool {
     }
 }
 
-impl PluginProcessor for RemoteProcessor {
-    fn process(&mut self, events: &[PluginEvent], io: [&mut [f32]; 2]) {
-        let [left, right] = io;
-        let frames = left.len().min(right.len()).min(INTERNAL_BLOCK_FRAMES);
+impl RemoteProcessor {
+    /// Whether the helper can take a block: alive and done with the last one.
+    fn ready(&self) -> bool {
         let block = self.shared.block();
-        // Gone, or still on a late block: silence, without waiting.
-        if block.dead.load(Ordering::Acquire) != 0
-            || block.response.load(Ordering::Acquire) != self.sequence
-        {
-            left.fill(0.0);
-            right.fill(0.0);
-            return;
-        }
-        let (shared_frames, count, slots, shared_io) = self.shared.fields();
+        block.dead.load(Ordering::Acquire) == 0
+            && block.response.load(Ordering::Acquire) == self.sequence
+    }
+
+    /// Writes the events and asks the helper for a block of `frames` frames, whose input is
+    /// already in the shared buffers.
+    fn send(&mut self, events: &[PluginEvent], frames: usize) {
+        let block = self.shared.block();
+        let (shared_frames, count, slots, _) = self.shared.fields();
         *shared_frames = frames as u32;
         let mut written = 0;
         for event in events.iter().take(MAX_EVENTS) {
@@ -386,12 +385,15 @@ impl PluginProcessor for RemoteProcessor {
             written += 1;
         }
         *count = written as u32;
-        shared_io[0][..frames].copy_from_slice(&left[..frames]);
-        shared_io[1][..frames].copy_from_slice(&right[..frames]);
         self.sequence = self.sequence.wrapping_add(1);
         block.request.store(self.sequence, Ordering::Release);
         futex_wake(&block.request);
+    }
 
+    /// Waits for the block asked for and copies its output out; silence if it is late.
+    fn collect(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let frames = left.len().min(right.len()).min(INTERNAL_BLOCK_FRAMES);
+        let block = self.shared.block();
         let start = Instant::now();
         let limit = self.deadline.unwrap_or(OFFLINE_LIMIT);
         let mut checked = start;
@@ -428,6 +430,46 @@ impl PluginProcessor for RemoteProcessor {
         }
         left.fill(0.0);
         right.fill(0.0);
+    }
+}
+
+impl PluginProcessor for RemoteProcessor {
+    fn process(&mut self, events: &[PluginEvent], io: [&mut [f32]; 2]) {
+        let [left, right] = io;
+        let frames = left.len().min(right.len()).min(INTERNAL_BLOCK_FRAMES);
+        // Gone, or still on a late block: silence, without waiting.
+        if !self.ready() {
+            left.fill(0.0);
+            right.fill(0.0);
+            return;
+        }
+        {
+            let (_, _, _, shared_io) = self.shared.fields();
+            shared_io[0][..frames].copy_from_slice(&left[..frames]);
+            shared_io[1][..frames].copy_from_slice(&right[..frames]);
+        }
+        self.send(events, frames);
+        self.collect(&mut left[..frames], &mut right[..frames]);
+    }
+
+    fn start(&mut self, events: &[PluginEvent], frames: usize) -> bool {
+        let frames = frames.min(INTERNAL_BLOCK_FRAMES);
+        if !self.ready() {
+            return false;
+        }
+        {
+            // An instrument: silence in.
+            let (_, _, _, shared_io) = self.shared.fields();
+            shared_io[0][..frames].fill(0.0);
+            shared_io[1][..frames].fill(0.0);
+        }
+        self.send(events, frames);
+        true
+    }
+
+    fn finish(&mut self, io: [&mut [f32]; 2]) {
+        let [left, right] = io;
+        self.collect(left, right);
     }
 
     fn retire(&mut self) {

@@ -9,9 +9,11 @@ use justice_core::{Project, Track};
 /// plugin effects, in a row.
 #[must_use]
 pub fn track_latency(track: &Track, plugins: &PluginSlots) -> u32 {
-    let instrument = plugins
-        .get(&(track.id, None))
-        .map_or(0, crate::plugin::PluginSlot::latency);
+    // A plugin instrument also plays a block late (see `PluginInstrument`).
+    let instrument = plugins.get(&(track.id, None)).map_or(0, |slot| {
+        slot.latency()
+            .saturating_add(crate::plugin::INSTRUMENT_LATENCY)
+    });
     track
         .effects
         .iter()

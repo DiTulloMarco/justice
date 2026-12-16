@@ -1161,6 +1161,10 @@ impl LivePlayer {
 
     fn render_block(&mut self) {
         self.automate();
+        // Plugin instruments start on this block at once, and work while the rest renders.
+        for synth in self.state.synths.iter_mut().flatten() {
+            synth.prepare();
+        }
         let mut left = [0.0_f32; INTERNAL_BLOCK_FRAMES];
         let mut right = [0.0_f32; INTERNAL_BLOCK_FRAMES];
         let mut done = 0;
@@ -2033,7 +2037,15 @@ mod tests {
             handle.set_plugins(slots());
             handle.set_project(&project);
             let out = play_from(&mut handle, &mut player, frames, buffer);
-            assert_eq!(out, offline, "buffer {buffer}");
+            // A plugin instrument plays a block late: live, the whole mix waits for it;
+            // the export trims that wait off.
+            let late = crate::plugin::INSTRUMENT_LATENCY as usize * 2;
+            assert!(out[..late].iter().all(|s| *s == 0.0), "buffer {buffer}");
+            assert_eq!(
+                out[late..],
+                offline[..offline.len() - late],
+                "buffer {buffer}"
+            );
         }
     }
 
