@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Piano roll: Roll… in the Notes menu (or "Roll Selected Notes…" in the palette) splits the selected notes into fast repeats. A small panel with a Repeats knob (×1 to ×32, drag or scroll) re-splits as you turn it, shows what each repeat is ("1/32 each"); Reset puts the notes back, Done or Esc closes it, and the whole roll is one undo step.
+- Quitting (Ctrl+Q or the window's close button) with unsaved changes asks first: Save and quit, Quit without saving, or Cancel. A project never saved offers Save as…, which quits once it is saved.
+- Save as onto the name of a project that exists asks whether to replace it; its current version is kept in its backups folder.
+
 - The Sampler is in the instrument browser (under Samplers). Loaded on its own it is empty, ready for a sample to be dropped on it.
 - Preferences: "Double-click on a sample" chooses what a double-click (or Enter) on a sample in the browser does: an audio clip at the playhead (as before) or a new track whose sampler plays it.
 - Tap tempo: the small ring over "bpm" opens a tap panel. Tap any key of the computer keyboard, a key of a MIDI keyboard or the pad in time with the music; the pad lights on each tap and the tempo follows from the second tap (one undo step per series). Esc or a click outside closes it.
@@ -40,6 +44,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The volume line is no longer drawn or edited on the arrangement's clips; it lives in the audio clip editor.
 
 ### Fixed
+
+- A project with an empty track (from Add track) could not be saved ("instrument track has no instrument"), so the save failed and the work stayed unsaved.
+- Save as onto an existing project's name failed instead of saving.
 
 - A sample's preview sounds as it does on a track. Previews skipped the master limiter, so a float file louder than full scale (some drum kits' kicks peak at +15 dB) reached the sound card clipped and about 9 dB too loud; they now go through a limiter of their own, at the level of a centred track at 0 dB, master volume included (with the limiter off, a preview and the same sample in the arrangement are the same signal).
 - The Sampler plays stereo samples in stereo; it mixed them to mono.

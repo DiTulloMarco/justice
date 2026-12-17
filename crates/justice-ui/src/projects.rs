@@ -134,20 +134,27 @@ fn shorten_middle(path: &str, max: usize) -> String {
     format!("{head}/…/{}", tail.join("/"))
 }
 
-/// What replaces the open project: a saved one, or a new, empty one.
+/// What waits on a question: opening a saved project, a new one, quitting (all over
+/// unsaved changes), or a Save as onto a project folder that exists.
 #[derive(Clone, Debug)]
 pub(crate) enum Opening {
     Project(PathBuf),
     New,
+    Quit,
+    /// Save as into this existing project folder.
+    Replace(PathBuf),
 }
 
-impl Opening {
-    fn name(&self) -> String {
-        match self {
-            Self::Project(path) => project_name(path),
-            Self::New => "a new project".to_owned(),
-        }
-    }
+/// An answer to the question.
+#[derive(Clone, Copy, Debug)]
+enum Answer {
+    Cancel,
+    /// Go on without saving (or, for Replace, replace).
+    GoOn,
+    /// Save, then go on.
+    SaveThen,
+    /// Never saved: Save as, then go on once it is saved.
+    SaveAsThen,
 }
 
 impl Workspace {
@@ -218,24 +225,55 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The answer to "unsaved changes": save first (when it can), open anyway, or cancel.
-    fn answer_open(&mut self, save: bool, open: bool, cx: &mut Context<'_, Self>) {
+    /// The answer to "unsaved changes": save first (when it can), go on anyway, or cancel.
+    fn answer_open(&mut self, answer: Answer, cx: &mut Context<'_, Self>) {
         let Some(opening) = self.pending_open.take() else {
             return;
         };
         cx.notify();
-        if !open || (save && !self.save_now(cx)) {
-            return;
+        match answer {
+            Answer::Cancel => {}
+            Answer::GoOn => self.go_on(opening, cx),
+            Answer::SaveThen => {
+                if self.save_now(cx) {
+                    self.go_on(opening, cx);
+                }
+            }
+            Answer::SaveAsThen => {
+                // Never saved: the save dialog first; a successful save goes on.
+                self.after_save = Some(opening);
+                self.run_save_as(cx);
+            }
         }
-        self.reopen_on(&opening, cx);
     }
 
-    /// The question before opening another project over unsaved changes.
+    /// Does what was asked once unsaved changes are dealt with.
+    pub(crate) fn go_on(&mut self, opening: Opening, cx: &mut Context<'_, Self>) {
+        match opening {
+            Opening::Project(_) | Opening::New => self.reopen_on(&opening, cx),
+            Opening::Quit => cx.quit(),
+            Opening::Replace(root) => self.save_into(root, true, cx),
+        }
+    }
+
+    /// Ctrl+Q, the window's close button: quits, asking first about unsaved changes.
+    /// Returns whether it may close now.
+    pub(crate) fn request_quit(&mut self, cx: &mut Context<'_, Self>) -> bool {
+        if !self.history.is_dirty() {
+            cx.quit();
+            return true;
+        }
+        self.pending_open = Some(Opening::Quit);
+        cx.notify();
+        false
+    }
+
+    /// The question before opening another project, starting a new one or quitting over
+    /// unsaved changes, or before replacing a project of the same name on Save as.
     pub(crate) fn open_question_view(&self, t: &Theme, cx: &mut Context<'_, Self>) -> Option<Div> {
         let opening = self.pending_open.as_ref()?;
         let saveable = self.store.is_some();
-        let other = opening.name();
-        let button = |id: &'static str, label: &'static str, primary: bool| {
+        let button = |id: &'static str, label: String, primary: bool, answer: Answer| {
             div()
                 .id(id)
                 .px(px(12.0))
@@ -252,34 +290,72 @@ impl Workspace {
                 .text_color(if primary { t.accent } else { t.text })
                 .cursor_pointer()
                 .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| this.answer_open(answer, cx)))
         };
-        let mut buttons = div().flex().justify_end().gap(px(8.0)).pt(px(14.0));
-        buttons = buttons.child(
-            button("open-cancel", "Cancel", false)
-                .on_click(cx.listener(|this, _, _, cx| this.answer_open(false, false, cx))),
-        );
-        buttons = buttons.child(
-            button("open-discard", "Open without saving", !saveable)
-                .on_click(cx.listener(|this, _, _, cx| this.answer_open(false, true, cx))),
-        );
-        if saveable {
-            buttons = buttons.child(
-                button("open-save", "Save and open", true)
-                    .on_click(cx.listener(|this, _, _, cx| this.answer_open(true, true, cx))),
-            );
-        }
-        let detail = if saveable {
-            format!("Save them before opening {other}?")
-        } else {
-            format!(
-                "It has never been saved: opening {other} leaves them behind. Cancel, then \
-                 Ctrl+S, to keep them."
-            )
+        let (title, detail, buttons) = match opening {
+            Opening::Replace(root) => {
+                let name = root
+                    .file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                let place = root
+                    .parent()
+                    .map_or_else(String::new, |parent| parent.display().to_string());
+                (
+                    format!("\u{201c}{name}\u{201d} already exists."),
+                    format!(
+                        "A project of that name is in {place}. Replace it with this one? Its \
+                         current version is kept in its backups folder."
+                    ),
+                    vec![
+                        button("open-cancel", "Cancel".into(), false, Answer::Cancel),
+                        button("open-discard", "Replace".into(), true, Answer::GoOn),
+                    ],
+                )
+            }
+            _ => {
+                let (go_on, verb) = match opening {
+                    Opening::Quit => ("Quit without saving".to_owned(), "quitting".to_owned()),
+                    Opening::New => (
+                        "Open without saving".to_owned(),
+                        "starting a new project".to_owned(),
+                    ),
+                    Opening::Project(path) | Opening::Replace(path) => (
+                        "Open without saving".to_owned(),
+                        format!("opening {}", project_name(path)),
+                    ),
+                };
+                let save_label = match opening {
+                    Opening::Quit => "Save and quit",
+                    _ => "Save and open",
+                };
+                let mut buttons = vec![
+                    button("open-cancel", "Cancel".into(), false, Answer::Cancel),
+                    button("open-discard", go_on, false, Answer::GoOn),
+                ];
+                buttons.push(if saveable {
+                    button("open-save", save_label.into(), true, Answer::SaveThen)
+                } else {
+                    button("open-save", "Save as…".into(), true, Answer::SaveAsThen)
+                });
+                let detail = if saveable {
+                    format!("Save them before {verb}?")
+                } else {
+                    format!(
+                        "It has never been saved: {verb} without saving loses them. Save as… \
+                         asks for a name and a folder, then goes on."
+                    )
+                };
+                (
+                    format!("{} has unsaved changes.", self.project.name),
+                    detail,
+                    buttons,
+                )
+            }
         };
         let panel = div()
             .id("open-question")
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .w(px(420.0))
+            .w(px(460.0))
             .mt(px(120.0))
             .p(px(18.0))
             .rounded(theme::RADIUS_LARGE)
@@ -292,12 +368,7 @@ impl Workspace {
                 blur_radius: px(32.0),
                 spread_radius: px(0.0),
             }])
-            .child(
-                div()
-                    .text_size(px(14.0))
-                    .text_color(t.text)
-                    .child(format!("{} has unsaved changes.", self.project.name)),
-            )
+            .child(div().text_size(px(14.0)).text_color(t.text).child(title))
             .child(
                 div()
                     .pt(px(6.0))
@@ -305,7 +376,14 @@ impl Workspace {
                     .text_color(t.text_muted)
                     .child(detail),
             )
-            .child(buttons);
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(8.0))
+                    .pt(px(14.0))
+                    .children(buttons),
+            );
         Some(
             div()
                 .absolute()
@@ -317,10 +395,6 @@ impl Workspace {
                     a: 0.45,
                     ..t.canvas
                 })
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| this.answer_open(false, false, cx)),
-                )
                 .child(panel),
         )
     }
@@ -362,6 +436,7 @@ impl Workspace {
             Opening::New => {
                 command.arg("--new");
             }
+            Opening::Quit | Opening::Replace(_) => return,
         }
         match command.spawn() {
             Ok(_) => cx.quit(),

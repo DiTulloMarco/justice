@@ -94,6 +94,8 @@ pub(crate) enum NoteCommand {
     Edit(crate::piano_roll::NoteEdit),
     Transpose(i32),
     Duplicate,
+    /// Open the Roll panel.
+    Roll,
     Delete,
 }
 
@@ -282,6 +284,7 @@ impl Workspace {
                         selected,
                         NoteCommand::Duplicate,
                     ),
+                    item("Roll…".into(), "", false, selected, NoteCommand::Roll),
                     item("Delete".into(), "Del", false, selected, NoteCommand::Delete),
                 ]
             }
@@ -685,6 +688,7 @@ impl Workspace {
                 NoteCommand::Duplicate => {
                     self.duplicate_selected_notes(cx);
                 }
+                NoteCommand::Roll => self.open_roll_panel(cx),
                 NoteCommand::Delete => self.delete_selected_notes(cx),
             },
         }
