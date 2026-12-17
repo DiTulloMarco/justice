@@ -905,7 +905,7 @@ impl Workspace {
         Some((index, self.project.midi_clip(target.track, target.clip)?))
     }
 
-    fn piano_geometry(&self) -> Option<(Bounds<Pixels>, Geometry)> {
+    pub(crate) fn piano_geometry(&self) -> Option<(Bounds<Pixels>, Geometry)> {
         let bounds = self.piano.bounds.0.get()?;
         Some((
             bounds,

@@ -942,6 +942,8 @@ pub enum Drag {
         /// Whether an edit has been committed during this drag.
         committed: bool,
     },
+    /// Turning the Roll panel's knob: pointer y and repeats at the start.
+    RollKnob { start_y: Pixels, start: u32 },
     /// Resizing the bottom dock by its top edge.
     ResizeDock {
         /// Pointer y at the start.
@@ -1215,6 +1217,8 @@ pub struct Workspace {
     pub(crate) export_busy: bool,
     /// A project to open once unsaved changes are answered for.
     pub(crate) pending_open: Option<crate::projects::Opening>,
+    /// What to do once the Save as under way has saved (quit, open another project…).
+    pub(crate) after_save: Option<crate::projects::Opening>,
     pub(crate) autosave: crate::recovery::Autosave,
     /// A backup offered after Justice closed unexpectedly.
     pub(crate) recovery: Option<crate::recovery::Offer>,
@@ -1245,6 +1249,8 @@ pub struct Workspace {
     pub(crate) previewing: Option<std::path::PathBuf>,
     /// Tap tempo: its panel and the taps so far.
     pub(crate) tap: crate::tap::TapTempo,
+    /// The Roll panel, while open.
+    pub(crate) roll: Option<crate::roll::RollPanel>,
     pub(crate) preview_generation: u64,
     /// The last sample previewed, decoded: clicking it again restarts it at once.
     pub(crate) preview_cache: Option<(std::path::PathBuf, Arc<justice_engine::SampleBuffer>)>,
@@ -1442,7 +1448,9 @@ impl Workspace {
             export_open: false,
             export_busy: false,
             pending_open: None,
+            after_save: None,
             tap: crate::tap::TapTempo::default(),
+            roll: None,
             autosave: crate::recovery::Autosave::default(),
             recovery: None,
             timeline: Timeline::new(32.0, TICKS_PER_QUARTER),
@@ -1786,7 +1794,7 @@ impl Workspace {
 
     /// Asks where to save the project: the name typed becomes the project's folder and its
     /// document (`Name/Name.jstc`), with its samples, backups and renders folders.
-    fn save_as(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn run_save_as(&mut self, cx: &mut Context<'_, Self>) {
         let directory = match &self.store {
             Some(store) => store
                 .root()
@@ -1801,10 +1809,11 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let result = picked.await;
             this.update(cx, |this, cx| match result {
-                Ok(Ok(Some(path))) => this.save_into(path, cx),
-                Ok(Ok(None)) | Err(_) => {}
+                Ok(Ok(Some(path))) => this.save_into(path, false, cx),
+                Ok(Ok(None)) | Err(_) => this.after_save = None,
                 Ok(Err(error)) => {
-                    this.notify_user(format!("The save dialog did not open ({error})."), cx)
+                    this.after_save = None;
+                    this.notify_user(format!("The save dialog did not open ({error})."), cx);
                 }
             })
             .ok();
@@ -1812,8 +1821,15 @@ impl Workspace {
         .detach();
     }
 
-    /// Saves the project as a new folder at `path`, named after its last part.
-    fn save_into(&mut self, path: std::path::PathBuf, cx: &mut Context<'_, Self>) {
+    /// Saves the project as a new folder at `path`, named after its last part. A project
+    /// folder that is already there is asked about first, then (`replace`) saved over: its
+    /// document is backed up like on any save.
+    pub(crate) fn save_into(
+        &mut self,
+        path: std::path::PathBuf,
+        replace: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
         // "Song" or "Song.jstc": either way the folder and the document are "Song".
         let root = if path.extension().is_some_and(|ext| ext == "jstc") {
             path.with_extension("")
@@ -1826,9 +1842,28 @@ impl Workspace {
             .map(|name| name.trim().to_owned())
             .filter(|name| !name.is_empty())
         else {
+            self.after_save = None;
             self.notify_user("Give the project a name to save it.", cx);
             return;
         };
+        let exists = ProjectStore::open(&root).is_ok();
+        let same = self
+            .store
+            .as_ref()
+            .is_some_and(|store| store.root().canonicalize().ok() == root.canonicalize().ok());
+        if exists && same {
+            // Save as onto the open project: an ordinary save.
+            self.save(cx);
+            if let Some(next) = self.after_save.take() {
+                self.go_on(next, cx);
+            }
+            return;
+        }
+        if exists && !replace {
+            self.pending_open = Some(crate::projects::Opening::Replace(root));
+            cx.notify();
+            return;
+        }
         self.hosted
             .host
             .store_states(Arc::make_mut(&mut self.project));
@@ -1838,7 +1873,13 @@ impl Workspace {
         let task = cx.background_executor().spawn({
             let root = root.clone();
             async move {
-                let store = ProjectStore::save_as(&root, &project)?;
+                let store = if replace {
+                    let (store, _) = ProjectStore::open(&root)?;
+                    store.save(&project)?;
+                    store
+                } else {
+                    ProjectStore::save_as(&root, &project)?
+                };
                 if let Some(previous) = previous {
                     store.copy_samples_from(&previous)?;
                 }
@@ -1865,8 +1906,14 @@ impl Workspace {
                     this.remember_project();
                     this.history.mark_saved();
                     this.notify_user(format!("Saved as {}", root.display()), cx);
+                    if let Some(next) = this.after_save.take() {
+                        this.go_on(next, cx);
+                    }
                 }
-                Err(error) => this.notify_user(format!("Save failed: {error}"), cx),
+                Err(error) => {
+                    this.after_save = None;
+                    this.notify_user(format!("Save failed: {error}"), cx);
+                }
             })
             .ok();
         })
@@ -1876,7 +1923,7 @@ impl Workspace {
     fn save(&mut self, cx: &mut Context<'_, Self>) {
         let Some(store) = self.store.clone() else {
             // Not saved yet: ask for a name and a place.
-            self.save_as(cx);
+            self.run_save_as(cx);
             return;
         };
         // Plugins keep their settings themselves: read them into the project first.
@@ -1964,8 +2011,10 @@ impl Workspace {
     ) {
         match command {
             Command::Save => self.save(cx),
-            Command::SaveAs => self.save_as(cx),
-            Command::Quit => cx.quit(),
+            Command::SaveAs => self.run_save_as(cx),
+            Command::Quit => {
+                self.request_quit(cx);
+            }
             Command::Undo => self.undo(cx),
             Command::Redo => self.redo(cx),
             Command::PlayStop => self.toggle_playback(),
@@ -2055,6 +2104,7 @@ impl Workspace {
                 self.edit_notes(crate::piano_roll::NoteEdit::QuantizeLengths, cx)
             }
             Command::Legato => self.edit_notes(crate::piano_roll::NoteEdit::Legato, cx),
+            Command::RollNotes => self.open_roll_panel(cx),
             Command::AddTrack => self.add_track(cx),
             Command::DeleteTrack => self.delete_selected_track(cx),
             Command::DuplicateTrack => self.duplicate_selected_tracks(cx),
@@ -2065,6 +2115,8 @@ impl Workspace {
                     cx.notify();
                 } else if self.tap.is_open() {
                     self.close_tap_panel(cx);
+                } else if self.roll.is_some() {
+                    self.close_roll_panel(cx);
                 } else if self.previewing.is_some() {
                     self.stop_preview(cx);
                 } else {
@@ -2266,6 +2318,12 @@ impl Workspace {
             ),
             entry(
                 "Edit",
+                "Roll Selected Notes…".into(),
+                Command::RollNotes,
+                self.has_selected_notes() && self.panels.is_visible(PanelId::PianoRoll),
+            ),
+            entry(
+                "Edit",
                 "Clear Selection".into(),
                 Command::ClearSelection,
                 true,
@@ -2365,6 +2423,7 @@ impl Workspace {
                 self.drag_minimap(which, grab, span, event, cx);
             }
             Drag::DrawClip { .. } => self.drag_draw_clip(event, cx),
+            Drag::RollKnob { start_y, start } => self.drag_roll_knob(start_y, start, event, cx),
             Drag::ClipBox { .. } => self.drag_clip_box(event, cx),
             Drag::ResizeDock {
                 start_y,
@@ -3128,6 +3187,7 @@ impl Render for Workspace {
             .children(self.open_question_view(t, cx))
             .children(self.menu_view(t, cx))
             .children(self.tap_panel_view(t, cx))
+            .children(self.roll_panel_view(t, cx))
             // The slice and mute tools' cursors over the lanes.
             .child(crate::tools::overlay(
                 self.tool,
@@ -3173,7 +3233,6 @@ pub fn run(project: Project, store: Option<ProjectStore>, recovered: bool) {
         .run(move |cx: &mut App| {
             theme::init(cx);
             cx.bind_keys(key_bindings());
-            cx.on_action(|_: &Quit, cx| cx.quit());
             cx.on_window_closed(|cx| {
                 if cx.windows().is_empty() {
                     cx.quit();
@@ -3208,8 +3267,24 @@ pub fn run(project: Project, store: Option<ProjectStore>, recovered: bool) {
             window
                 .update(cx, |workspace, window, cx| {
                     window.focus(&workspace.focus_handle(cx));
+                    // Closing the window asks first about unsaved changes.
+                    let this = cx.entity();
+                    window.on_window_should_close(cx, move |_, cx| {
+                        this.update(cx, |this, cx| this.request_quit(cx))
+                    });
                 })
                 .ok();
+            // Ctrl+Q, wherever the focus is.
+            // Deferred: the window is still handling the key that sent the action.
+            cx.on_action(move |_: &Quit, cx| {
+                cx.defer(move |cx| {
+                    window
+                        .update(cx, |workspace, _, cx| {
+                            workspace.request_quit(cx);
+                        })
+                        .ok();
+                });
+            });
             cx.activate(true);
         });
 }

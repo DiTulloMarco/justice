@@ -134,6 +134,8 @@ pub enum Command {
     QuantizeLengths,
     /// Stretch each note to the next.
     Legato,
+    /// Split the selected notes into repeats (the Roll panel).
+    RollNotes,
 }
 
 /// Which list the sheet shows.

@@ -244,9 +244,80 @@ pub fn nudge_velocity(notes: &[Note], selected: &BTreeSet<NoteId>, delta: i32) -
         .collect()
 }
 
+/// A roll: each selected note split into `pieces` equal repeats, back to back over its
+/// length, with its pitch and velocity (a note shorter than `pieces` ticks gives one repeat
+/// per tick). The first repeat keeps the note's id; the others get new ones from `alloc`.
+/// Returns the notes and the ids of every repeat of the selected notes.
+#[must_use]
+pub fn roll(
+    notes: &[Note],
+    selected: &BTreeSet<NoteId>,
+    pieces: u32,
+    mut alloc: impl FnMut() -> u64,
+) -> (Vec<Note>, BTreeSet<NoteId>) {
+    let mut all = Vec::with_capacity(notes.len());
+    let mut repeats = BTreeSet::new();
+    for note in notes {
+        if !selected.contains(&note.id) {
+            all.push(note.clone());
+            continue;
+        }
+        let pieces = u64::from(pieces.max(1)).min(note.duration_ticks.max(1));
+        let at = |n: u64| note.start_tick + note.duration_ticks * n / pieces;
+        for n in 0..pieces {
+            let id = if n == 0 {
+                note.id
+            } else {
+                NoteId::new(alloc())
+            };
+            repeats.insert(id);
+            all.push(Note {
+                id,
+                start_tick: at(n),
+                duration_ticks: (at(n + 1) - at(n)).max(1),
+                ..note.clone()
+            });
+        }
+    }
+    (sorted(all), repeats)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_roll_splits_only_the_selected_notes_evenly() {
+        let notes = vec![
+            Note::new(NoteId::new(1), 60, 90, 0, 960),
+            Note::new(NoteId::new(2), 64, 70, 960, 480),
+        ];
+        let mut next = 10;
+        let (rolled, repeats) = roll(&notes, &BTreeSet::from([NoteId::new(1)]), 4, || {
+            next += 1;
+            next
+        });
+        let pieces: Vec<_> = rolled.iter().filter(|note| note.pitch == 60).collect();
+        assert_eq!(pieces.len(), 4);
+        assert!(
+            pieces
+                .iter()
+                .all(|note| note.duration_ticks == 240 && note.velocity == 90)
+        );
+        assert_eq!(
+            pieces
+                .iter()
+                .map(|note| note.start_tick)
+                .collect::<Vec<_>>(),
+            [0, 240, 480, 720]
+        );
+        assert_eq!(pieces[0].id, NoteId::new(1));
+        assert_eq!(repeats.len(), 4);
+        // The other note is untouched; one piece is the note itself.
+        assert!(rolled.contains(&notes[1]));
+        let (same, _) = roll(&notes, &BTreeSet::from([NoteId::new(1)]), 1, || 99);
+        assert_eq!(same, notes);
+    }
 
     #[test]
     fn legato_reaches_the_next_start_chords_together_and_the_last_keeps_its_length() {

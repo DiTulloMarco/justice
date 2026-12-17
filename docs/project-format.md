@@ -88,7 +88,7 @@ Migration functions live in `justice-project/src/migrate.rs`. Each migration is 
 | `mute`, `solo` | bool | |
 | `volume_db` | float | -96 to +24 |
 | `pan` | float | -1.0 (left) to 1.0 (right) |
-| `instrument` | object or null | Tagged by `type` |
+| `instrument` | object or null | Tagged by `type`; null on an instrument track that has none yet (Add track), and on audio tracks |
 | `clips` | array | MIDI and audio clips |
 
 ### MIDI clip

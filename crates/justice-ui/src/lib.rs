@@ -31,6 +31,7 @@ mod places;
 mod projects;
 mod recovery;
 mod region;
+mod roll;
 mod sample_files;
 mod samples;
 mod step_grid;

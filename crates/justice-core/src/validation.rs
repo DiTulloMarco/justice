@@ -93,9 +93,6 @@ pub enum ValidationError {
         /// Invalid value.
         value: f32,
     },
-    /// An instrument track has no instrument.
-    #[error("instrument track {0} has no instrument")]
-    MissingInstrument(TrackId),
     /// A non-instrument track has an instrument.
     #[error("non-instrument track {0} must not have an instrument")]
     UnexpectedInstrument(TrackId),
@@ -343,7 +340,8 @@ fn validate_track(track: &Track, sample_rate: SampleRate) -> Result<(), Validati
     }
 
     match (track.kind, &track.instrument) {
-        (TrackKind::Instrument, None) => return Err(ValidationError::MissingInstrument(track.id)),
+        // An empty track (Add track): its patterns wait for an instrument from the browser.
+        (TrackKind::Instrument, None) => {}
         (TrackKind::Instrument, Some(instrument)) => {
             validate_instrument(track.id, instrument, sample_rate)?;
         }
@@ -854,7 +852,7 @@ mod tests {
     }
 
     #[test]
-    fn missing_instrument_is_rejected() {
+    fn an_instrument_track_may_wait_for_its_instrument() {
         let mut project = base_project();
         let mut track = Track::new(TrackId::new(1), "Empty", TrackKind::Instrument);
         track
@@ -862,10 +860,7 @@ mod tests {
             .push(Clip::Midi(MidiClip::new(ClipId::new(2), "Clip", 0, 3_840)));
         project.tracks.push(track.into());
         project.next_id = 3;
-        assert_eq!(
-            project.validate(),
-            Err(ValidationError::MissingInstrument(TrackId::new(1)))
-        );
+        assert_eq!(project.validate(), Ok(()));
     }
 
     #[test]
