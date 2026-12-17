@@ -33,6 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Piano roll selection: clicking a note of a larger selection selects it alone (when it is not dragged); Shift-drag on empty grid now replaces the selection like a plain box, and Ctrl+Shift-drag adds to it.
 - "Add track" (Ctrl+T) adds an empty instrument track, with no devices, instead of a Subtractive synth; patterns can be drawn on it before an instrument is loaded.
 - Projects keep fewer backups: the newest 5 from saving (was 20) and the newest 3 automatic ones (was 10). Older ones are removed at the next save or automatic backup.
 - Waveforms are drawn like FL Studio's: filled in a light tint of the clip colour with a brighter loudness core, on a linear scale, more detailed when zoomed in, and as the actual wave at the deepest zoom. Browser thumbnails show each sample's real shape.
