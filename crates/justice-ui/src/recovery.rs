@@ -33,6 +33,37 @@ pub(crate) struct AppSettings {
     pub autosave_minutes: u32,
     /// The Export sheet's last choices.
     pub export: crate::export::ExportSettings,
+    /// What a double-click (or Enter) on a sample in the browser does.
+    pub sample_double_click: SampleDoubleClick,
+}
+
+/// Where a sample double-clicked in the browser goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SampleDoubleClick {
+    /// An audio clip on a new audio track, at the playhead.
+    #[default]
+    Arrangement,
+    /// A new track whose sampler plays it.
+    Sampler,
+}
+
+impl SampleDoubleClick {
+    pub(crate) const ALL: [Self; 2] = [Self::Arrangement, Self::Sampler];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Arrangement => "Arrangement",
+            Self::Sampler => "Sampler",
+        }
+    }
+
+    pub(crate) fn detail(self) -> &'static str {
+        match self {
+            Self::Arrangement => "audio clip at the playhead",
+            Self::Sampler => "new track's sampler",
+        }
+    }
 }
 
 impl Default for AppSettings {
@@ -40,6 +71,7 @@ impl Default for AppSettings {
         Self {
             autosave_minutes: 5,
             export: crate::export::ExportSettings::default(),
+            sample_double_click: SampleDoubleClick::default(),
         }
     }
 }
@@ -244,6 +276,16 @@ impl Workspace {
     }
 
     /// Changes how often backups are written (the settings menu).
+    pub(crate) fn set_sample_double_click(
+        &mut self,
+        choice: SampleDoubleClick,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.app_settings.sample_double_click = choice;
+        self.app_settings.save();
+        cx.notify();
+    }
+
     pub(crate) fn set_autosave_minutes(&mut self, minutes: u32, cx: &mut Context<'_, Self>) {
         self.app_settings.autosave_minutes = minutes;
         self.app_settings.save();

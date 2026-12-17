@@ -130,9 +130,13 @@ impl Workspace {
         self.place_samples(samples, lane, start, cx);
     }
 
-    /// A sample double-clicked in the browser: an audio track playing it from the playhead,
-    /// on the grid.
+    /// A sample double-clicked in the browser (or Enter on it): as Preferences say, an audio
+    /// track playing it from the playhead, on the grid, or a new track's sampler.
     pub(crate) fn add_sample_track(&mut self, sample: &SampleFile, cx: &mut Context<'_, Self>) {
+        if self.app_settings.sample_double_click == crate::recovery::SampleDoubleClick::Sampler {
+            self.add_sampler_tracks(std::slice::from_ref(sample), None, cx);
+            return;
+        }
         let position = self.transport.position(self.ticks_per_second()).max(0.0);
         let start = self.snap_tick(position, false) as u64;
         self.place_samples(std::slice::from_ref(sample), None, start, cx);

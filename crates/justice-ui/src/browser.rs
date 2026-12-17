@@ -158,7 +158,7 @@ struct Plugin {
 }
 
 /// Built-in instruments. Installed instruments (CLAP, VST3, VST2) are listed with them.
-const PLUGINS: [Plugin; 3] = [
+const PLUGINS: [Plugin; 4] = [
     Plugin {
         name: "Subtractive",
         group: "Synths",
@@ -173,6 +173,11 @@ const PLUGINS: [Plugin; 3] = [
         name: "Drums",
         group: "Drums",
         plugin: PluginKind::Drums,
+    },
+    Plugin {
+        name: "Sampler",
+        group: "Samplers",
+        plugin: PluginKind::Sampler,
     },
 ];
 
@@ -762,7 +767,7 @@ impl BrowserProps {
         out.push(note(
             t,
             "Click a sample to hear it, again to hear it from the start; double-click adds it \
-             as a track at the playhead. Drag it onto the timeline for an audio clip, onto the \
+             to the arrangement or a new sampler, as Preferences say. Drag it onto the timeline for an audio clip, onto the \
              track list for a sampler, or onto a drum pad. Files and folders can be dropped \
              here from your file manager too. Arrow keys move through the list once you click \
              in it; Enter adds a sample or loads a plug-in.",

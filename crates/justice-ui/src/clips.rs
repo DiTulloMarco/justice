@@ -24,7 +24,10 @@ pub(crate) fn is_automatic_name(name: &str) -> bool {
     name.rsplit_once(' ').is_some_and(|(base, n)| {
         n.parse::<u32>().is_ok()
             && (base == "Synth"
+                || base == "Track"
                 || base == "Drums"
+                || base == "Piano"
+                || base == "Sampler"
                 || justice_core::presets::presets()
                     .iter()
                     .any(|preset| preset.name == base))
@@ -708,7 +711,8 @@ impl Workspace {
         let Some(track) = self.project.tracks.get(lane).cloned() else {
             return;
         };
-        if track.instrument.is_none() {
+        // Instrument tracks take patterns, with or without an instrument yet.
+        if track.kind != TrackKind::Instrument {
             return;
         }
         let bar = self.ticks_per_bar().max(1);
@@ -807,8 +811,16 @@ impl Workspace {
     }
 
     /// Adds an instrument track at the end (Ctrl+T), selected and ready to play.
+    /// Adds an empty instrument track at the end ("Track 2"): no devices until an
+    /// instrument is loaded from the browser, but it takes patterns already.
     pub(crate) fn add_track(&mut self, cx: &mut Context<'_, Self>) {
-        self.add_track_with("Synth", Instrument::default(), cx);
+        let index = self.project.tracks.len();
+        let name = self.free_track_name("Track");
+        let track = Track::new(TrackId::new(self.alloc_id()), name, TrackKind::Instrument);
+        let after = arrange::insert_track(&self.project.tracks, index, track);
+        if self.set_tracks(after, "Add Track", Coalesce::No, cx) {
+            self.select_track(index, cx);
+        }
     }
 
     /// The first free numbered name for `base`: "Synth 2" if "Synth 1" exists.

@@ -22,6 +22,8 @@ pub(crate) enum PluginKind {
     Subtractive,
     Drums,
     Piano,
+    /// The sampler, empty until a sample is dropped on it.
+    Sampler,
     Effect(crate::effects::EffectType),
 }
 
@@ -32,6 +34,7 @@ impl PluginKind {
             Self::Subtractive | Self::Effect(_) => Instrument::default(),
             Self::Drums => Instrument::Drums(DrumSettings::default()),
             Self::Piano => Instrument::Piano(justice_core::PianoSettings::default()),
+            Self::Sampler => Instrument::Sampler(justice_core::SamplerSettings::new(String::new())),
         }
     }
 
@@ -49,6 +52,7 @@ impl PluginKind {
             Self::Subtractive => "Subtractive",
             Self::Drums => "Drums",
             Self::Piano => "Piano",
+            Self::Sampler => "Sampler",
             Self::Effect(effect) => effect.name(),
         }
     }
@@ -59,6 +63,7 @@ impl PluginKind {
             Self::Subtractive | Self::Effect(_) => "Synth",
             Self::Drums => "Drums",
             Self::Piano => "Piano",
+            Self::Sampler => "Sampler",
         }
     }
 }
@@ -227,10 +232,10 @@ impl Workspace {
         if crate::clips::is_automatic_name(&track.name) {
             track.name = self.free_track_name(kind.track_name());
         }
-        let label = if kind == PluginKind::Piano {
-            "Load Piano"
-        } else {
-            "Load Drums"
+        let label = match kind {
+            PluginKind::Piano => "Load Piano",
+            PluginKind::Sampler => "Load Sampler",
+            _ => "Load Drums",
         };
         if self.set_tracks(after, label, Coalesce::No, cx) {
             self.select_track(index, cx);
@@ -243,7 +248,9 @@ impl Workspace {
         match kind {
             PluginKind::Subtractive => self.load_preset(0, true, cx),
             PluginKind::Drums => self.add_drum_track(kind.instrument(), "Drums", cx),
-            PluginKind::Piano => self.add_track_with("Piano", kind.instrument(), cx),
+            PluginKind::Piano | PluginKind::Sampler => {
+                self.add_track_with(kind.track_name(), kind.instrument(), cx);
+            }
             PluginKind::Effect(effect) => match self.selected_track {
                 Some(index) => self.add_effect(index, effect, cx),
                 None => self.notify_user("Select a track to add the effect to.", cx),

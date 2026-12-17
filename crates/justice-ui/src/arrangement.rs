@@ -842,7 +842,7 @@ impl Workspace {
             // Dragging on from here draws a new clip on an instrument track.
             if !event.modifiers.shift {
                 self.clips.selection = Arc::default();
-                if self.project.tracks[lane].instrument.is_some() {
+                if self.project.tracks[lane].kind == justice_core::TrackKind::Instrument {
                     let tick = self.timeline.x_to_tick(x).max(0.0);
                     let step = if free { 1 } else { self.grid_step().max(1) };
                     self.drag = Some(Drag::DrawClip {
