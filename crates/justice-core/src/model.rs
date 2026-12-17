@@ -780,7 +780,8 @@ impl Project {
     pub fn sample_sources(&self) -> Vec<String> {
         let mut sources: Vec<String> = Vec::new();
         let mut add = |source: &str| {
-            if !sources.iter().any(|kept| kept == source) {
+            // An empty sampler has no file yet.
+            if !source.is_empty() && !sources.iter().any(|kept| kept == source) {
                 sources.push(source.to_owned());
             }
         };

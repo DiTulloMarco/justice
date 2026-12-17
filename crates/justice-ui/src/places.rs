@@ -522,7 +522,7 @@ impl Workspace {
     }
 
     /// A click on a sample in the browser: selects it and plays it from the start, also
-    /// when it is already playing. A double-click adds it as an audio track at the playhead.
+    /// when it is already playing. A double-click adds it to the arrangement or a new sampler (Preferences).
     pub(crate) fn click_sample(
         &mut self,
         sample: &SampleFile,

@@ -1306,7 +1306,11 @@ fn sampler_card(
                 .justify_center()
                 .text_size(px(10.0))
                 .text_color(t.text_muted)
-                .child("File not found: drop a sample here")
+                .child(if sampler.sample.is_empty() {
+                    "Drop a sample here"
+                } else {
+                    "File not found: drop a sample here"
+                })
         });
     device_card(t, ws, project, (track, None), "Sampler", "INSTRUMENT", None).child(
         div()

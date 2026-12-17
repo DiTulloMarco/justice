@@ -406,6 +406,27 @@ impl Workspace {
             })
             .into_any_element()
         });
+        let current = self.app_settings.sample_double_click;
+        let double_clicks = crate::recovery::SampleDoubleClick::ALL
+            .into_iter()
+            .enumerate()
+            .map(|(index, choice_value)| {
+                let selected = choice_value == current;
+                choice(
+                    t,
+                    ("prefs-double-click", index).into(),
+                    choice_value.label().to_owned(),
+                    choice_value.detail().to_owned(),
+                    selected,
+                    true,
+                )
+                .when(!selected, |chip| {
+                    chip.on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_sample_double_click(choice_value, cx);
+                    }))
+                })
+                .into_any_element()
+            });
         let minutes = self.app_settings.autosave_minutes;
         let intervals = crate::recovery::AUTOSAVE_CHOICES
             .into_iter()
@@ -445,6 +466,14 @@ impl Workspace {
             .child(note(
                 t,
                 "The height of every entry in the browser, with its text, icons and waveforms."
+                    .to_owned(),
+            ))
+            .child(palette::group_heading(t, "Double-click on a sample"))
+            .child(choice_row().children(double_clicks))
+            .child(note(
+                t,
+                "What a double-click (or Enter) on a sample in the browser does: an audio clip on \
+                 a new track at the playhead, or a new track whose sampler plays it."
                     .to_owned(),
             ))
             .child(palette::group_heading(t, "Auto-backup"))

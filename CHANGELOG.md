@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- The Sampler is in the instrument browser (under Samplers). Loaded on its own it is empty, ready for a sample to be dropped on it.
+- Preferences: "Double-click on a sample" chooses what a double-click (or Enter) on a sample in the browser does: an audio clip at the playhead (as before) or a new track whose sampler plays it.
 - Tap tempo: the small ring over "bpm" opens a tap panel. Tap any key of the computer keyboard, a key of a MIDI keyboard or the pad in time with the music; the pad lights on each tap and the tempo follows from the second tap (one undo step per series). Esc or a click outside closes it.
 - New project (Ctrl+N, or in the settings menu): starts Justice on an empty project, asking first about unsaved changes.
 - The settings menu's recent projects are in a "Recent projects" submenu that opens on hover; long names and folders are cut short so every row lines up.
@@ -31,6 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- "Add track" (Ctrl+T) adds an empty instrument track, with no devices, instead of a Subtractive synth; patterns can be drawn on it before an instrument is loaded.
 - Projects keep fewer backups: the newest 5 from saving (was 20) and the newest 3 automatic ones (was 10). Older ones are removed at the next save or automatic backup.
 - Waveforms are drawn like FL Studio's: filled in a light tint of the clip colour with a brighter loudness core, on a linear scale, more detailed when zoomed in, and as the actual wave at the deepest zoom. Browser thumbnails show each sample's real shape.
 - The volume line is no longer drawn or edited on the arrangement's clips; it lives in the audio clip editor.
