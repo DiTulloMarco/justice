@@ -93,6 +93,9 @@ pub(crate) struct PianoRoll {
     pub copies: Vec<(NoteId, NoteId)>,
     /// A Ctrl+Shift-click on a selected note: deselect it on release, unless it was dragged.
     pub deselect_on_release: Option<NoteId>,
+    /// A plain click on a note of a larger selection: if it is not dragged, the selection
+    /// becomes that note alone when the button is let go.
+    pub select_only_on_release: Option<NoteId>,
     /// The clip's length when the current gesture started: it grows to fit the notes and
     /// shrinks back, within the gesture, to no less than this.
     pub base_length: Option<u64>,
@@ -147,6 +150,7 @@ impl Default for PianoRoll {
             marquee_base: Arc::default(),
             copies: Vec::new(),
             deselect_on_release: None,
+            select_only_on_release: None,
             base_length: None,
             velocity_nudge: None,
         }
@@ -1124,6 +1128,10 @@ impl Workspace {
                         }
                     } else if !selection.contains(&note.id) {
                         selection = BTreeSet::from([note.id]);
+                    } else if selection.len() > 1 {
+                        // Kept while the press may still drag them all; a click selects it
+                        // alone.
+                        self.piano.select_only_on_release = Some(note.id);
                     }
                     self.piano.selection = Arc::new(selection);
                     let end = note.start_tick + note.duration_ticks;
@@ -1154,9 +1162,10 @@ impl Workspace {
                     || !self.piano.selection.is_empty()
                 {
                     // A box selects the notes it touches instead of the old ones (a click
-                    // without a drag just deselects); with Shift it adds them. With nothing
-                    // selected a plain drag draws a note, so the box needs Shift or Ctrl.
-                    self.piano.marquee_base = if event.modifiers.shift {
+                    // without a drag just deselects), with or without Shift; Ctrl+Shift adds
+                    // them. With nothing selected a plain drag draws a note, so the box needs
+                    // Shift or Ctrl.
+                    self.piano.marquee_base = if event.modifiers.shift && event.modifiers.control {
                         Arc::clone(&self.piano.selection)
                     } else {
                         Arc::default()
@@ -1493,6 +1502,19 @@ impl Workspace {
             let mut selection = (*self.piano.selection).clone();
             selection.remove(&id);
             self.piano.selection = Arc::new(selection);
+        }
+        // A click (no drag) on a note of a larger selection selects it alone.
+        let alone = self.piano.select_only_on_release.take();
+        if let (
+            Some(id),
+            Drag::Notes {
+                mode: NoteDrag::Move,
+                committed: false,
+                ..
+            },
+        ) = (alone, drag)
+        {
+            self.piano.selection = Arc::new(BTreeSet::from([id]));
         }
         if let Drag::Notes {
             label: "Draw Note", ..
