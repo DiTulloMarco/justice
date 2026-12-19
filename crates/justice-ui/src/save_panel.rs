@@ -139,6 +139,19 @@ fn today() -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
+/// What was typed for `{input.name}` when `template` made `name`: the shortest run of its
+/// leading " - " parts that the template turns back into `name`; `name` itself when none
+/// does (a name typed some other way).
+pub(crate) fn typed_name(template: &str, name: &str, project: &Project) -> String {
+    let parts: Vec<&str> = name.split(" - ").collect();
+    (1..=parts.len())
+        .map(|count| parts[..count].join(" - "))
+        .find(|candidate| {
+            render(template, &[("name".to_owned(), candidate.clone())], project) == name
+        })
+        .unwrap_or_else(|| name.to_owned())
+}
+
 /// A word as a field label: "name" → "Name", "take_no" → "Take no".
 fn label(word: &str) -> String {
     let spaced = word.replace(['_', '-'], " ");
@@ -183,7 +196,8 @@ impl Workspace {
         let current = self.project.name.trim();
         let start_name = if self.store.is_some() || !matches!(current, "Untitled" | "Justice Demo")
         {
-            current.to_owned()
+            // A name the template made: what was typed, so Save as does not apply it twice.
+            typed_name(self.name_template(), current, &self.project)
         } else {
             String::new()
         };
@@ -557,7 +571,7 @@ impl Workspace {
                         })),
                 )
         });
-        let place = crate::projects::shorten_middle(&panel.folder.display().to_string(), 44);
+        let place = crate::projects::shorten_middle(&panel.folder.display().to_string(), 34);
         let card = div()
             .id("save-panel")
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -651,9 +665,13 @@ impl Workspace {
                     )
                     .when(exists, |preview| {
                         preview.child(
-                            div().text_size(px(11.0)).text_color(t.record).child(
-                                "A project of this name is there: saving asks to replace it.",
-                            ),
+                            div()
+                                .text_size(px(11.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(t.record)
+                                .child(
+                                    "A project of this name is there: saving asks to replace it.",
+                                ),
                         )
                     }),
             )
@@ -757,6 +775,25 @@ mod tests {
             render("{input.name}", &name("  "), &project(120.0, None)),
             ""
         );
+    }
+
+    #[test]
+    fn save_as_finds_the_typed_name_in_a_templated_one() {
+        let template = "{input.name} - {project.scale} - {project.bpm}BPM";
+        let b_minor = Some(Scale {
+            root: 11,
+            mode: Mode::Minor,
+        });
+        let song = project(108.0, b_minor);
+        assert_eq!(
+            typed_name(template, "keep it - Bm - 108BPM", &song),
+            "keep it"
+        );
+        // A name with its own " - " still comes back whole.
+        assert_eq!(typed_name(template, "a - b - Bm - 108BPM", &song), "a - b");
+        // Not made by the template: kept as it is.
+        assert_eq!(typed_name(template, "demo", &song), "demo");
+        assert_eq!(typed_name("{input.name}", "demo", &song), "demo");
     }
 
     #[test]
