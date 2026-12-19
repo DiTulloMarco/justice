@@ -9,6 +9,8 @@ use justice_core::{Effect, EffectId, EffectKind};
 use justice_dsp::compressor::Compressor;
 use justice_dsp::delay::Delay;
 use justice_dsp::eq::{Eq, EqSettings};
+use justice_dsp::filter::FilterMode;
+use justice_dsp::fx::{Chorus, Saturator, StereoFilter};
 use justice_dsp::reverb::Reverb;
 use std::hash::{Hash, Hasher};
 
@@ -18,6 +20,9 @@ enum Dsp {
     Compressor(Compressor),
     Delay(Delay),
     Reverb(Box<Reverb>),
+    Filter(Box<StereoFilter>),
+    Saturation(Box<Saturator>),
+    Chorus(Box<Chorus>),
     Plugin(PluginSlot),
 }
 
@@ -81,6 +86,11 @@ impl EffectChain {
                     EffectKind::Compressor(_) => Dsp::Compressor(Compressor::new(sample_rate)),
                     EffectKind::Delay(_) => Dsp::Delay(Delay::new(sample_rate)),
                     EffectKind::Reverb(_) => Dsp::Reverb(Box::new(Reverb::new(sample_rate))),
+                    EffectKind::Filter(_) => Dsp::Filter(Box::new(StereoFilter::new(sample_rate))),
+                    EffectKind::Saturation(_) => {
+                        Dsp::Saturation(Box::new(Saturator::new(sample_rate)))
+                    }
+                    EffectKind::Chorus(_) => Dsp::Chorus(Box::new(Chorus::new(sample_rate))),
                     EffectKind::Plugin(_) => {
                         Dsp::Plugin(plugin(effect.id).unwrap_or_else(PluginSlot::silent))
                     }
@@ -91,8 +101,12 @@ impl EffectChain {
         let mut chain = Self { units };
         chain.set_settings(effects);
         for unit in &mut chain.units {
-            if let Dsp::Delay(delay) = &mut unit.dsp {
-                delay.settle();
+            match &mut unit.dsp {
+                Dsp::Delay(delay) => delay.settle(),
+                Dsp::Filter(filter) => filter.settle(),
+                Dsp::Saturation(saturator) => saturator.settle(),
+                Dsp::Chorus(chorus) => chorus.settle(),
+                _ => {}
             }
         }
         chain
@@ -130,6 +144,20 @@ impl EffectChain {
                 (Dsp::Reverb(r), EffectKind::Reverb(s)) => {
                     r.set(s.size, s.damping, s.predelay_ms, s.mix);
                 }
+                (Dsp::Filter(f), EffectKind::Filter(s)) => {
+                    let mode = match s.kind {
+                        justice_core::FilterKind::LowPass => FilterMode::LowPass,
+                        justice_core::FilterKind::BandPass => FilterMode::BandPass,
+                        justice_core::FilterKind::HighPass => FilterMode::HighPass,
+                    };
+                    f.set(mode, s.cutoff_hz, s.resonance, s.mix);
+                }
+                (Dsp::Saturation(d), EffectKind::Saturation(s)) => {
+                    d.set(s.drive_db, s.output_db, s.mix);
+                }
+                (Dsp::Chorus(c), EffectKind::Chorus(s)) => {
+                    c.set(s.rate_hz, s.depth, s.mix);
+                }
                 _ => {}
             }
         }
@@ -165,6 +193,21 @@ impl EffectChain {
                         (*l, *r) = reverb.process(*l, *r);
                     }
                 }
+                Dsp::Filter(filter) => {
+                    for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+                        (*l, *r) = filter.process(*l, *r);
+                    }
+                }
+                Dsp::Saturation(saturator) => {
+                    for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+                        (*l, *r) = saturator.process(*l, *r);
+                    }
+                }
+                Dsp::Chorus(chorus) => {
+                    for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+                        (*l, *r) = chorus.process(*l, *r);
+                    }
+                }
                 Dsp::Plugin(slot) => slot.process(&[], [&mut *left, &mut *right]),
             }
         }
@@ -178,6 +221,9 @@ impl EffectChain {
                 Dsp::Compressor(c) => c.reset(),
                 Dsp::Delay(d) => d.reset(),
                 Dsp::Reverb(r) => r.reset(),
+                Dsp::Filter(f) => f.reset(),
+                Dsp::Saturation(s) => s.reset(),
+                Dsp::Chorus(c) => c.reset(),
                 // A plugin keeps its own state.
                 Dsp::Plugin(_) => {}
             }

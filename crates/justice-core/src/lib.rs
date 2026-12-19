@@ -22,13 +22,13 @@ pub use demo::demo_project;
 pub use edit::{Coalesce, Edit, EditError, History};
 pub use ids::{ClipId, DeviceId, EffectId, NoteId, SceneId, TrackId};
 pub use model::{
-    AudioClip, Clip, CompressorSettings, DelaySettings, DeviceSlot, DrumPad, DrumSettings,
-    DrumSound, Effect, EffectKind, EnvelopeSettings, EqSettings, FIRST_SLICE_KEY, FilterKind,
-    FilterSettings, GAIN_POINT_CEILING_DB, GAIN_POINT_FLOOR_DB, GainPoint, Instrument,
-    MAX_DRUM_PADS, MAX_SLICES, Master, MidiClip, MidiMapping, Note, OscillatorSettings,
-    PITCH_RANGE_SEMITONES, PianoSettings, PluginDevice, PluginFormat, Project, ReverbSettings,
-    STRETCH_RANGE, SamplerSettings, SliceBy, SubtractiveSettings, Track, TrackKind, Waveform,
-    points_level,
+    AudioClip, ChorusSettings, Clip, CompressorSettings, DelaySettings, DeviceSlot, DrumPad,
+    DrumSettings, DrumSound, Effect, EffectKind, EnvelopeSettings, EqSettings, FIRST_SLICE_KEY,
+    FilterEffectSettings, FilterKind, FilterSettings, GAIN_POINT_CEILING_DB, GAIN_POINT_FLOOR_DB,
+    GainPoint, Instrument, MAX_DRUM_PADS, MAX_SLICES, Master, MidiClip, MidiMapping, Note,
+    OscillatorSettings, PITCH_RANGE_SEMITONES, PianoSettings, PluginDevice, PluginFormat, Project,
+    ReverbSettings, STRETCH_RANGE, SamplerSettings, SaturationSettings, SliceBy,
+    SubtractiveSettings, Track, TrackKind, Waveform, points_level,
 };
 pub use param::{
     DrumParam, EffectParam, MissingParam, Param, PianoParam, SamplerParam, Scale, Spec, SynthParam,

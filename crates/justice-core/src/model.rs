@@ -569,6 +569,12 @@ pub enum EffectKind {
     Delay(DelaySettings),
     /// Reverb.
     Reverb(ReverbSettings),
+    /// Resonant filter.
+    Filter(FilterEffectSettings),
+    /// Saturation.
+    Saturation(SaturationSettings),
+    /// Chorus.
+    Chorus(ChorusSettings),
     /// A third-party plugin.
     Plugin(PluginDevice),
 }
@@ -582,6 +588,9 @@ impl EffectKind {
             Self::Compressor(_) => "Compressor",
             Self::Delay(_) => "Delay",
             Self::Reverb(_) => "Reverb",
+            Self::Filter(_) => "Filter",
+            Self::Saturation(_) => "Saturation",
+            Self::Chorus(_) => "Chorus",
             Self::Plugin(plugin) => &plugin.name,
         }
     }
@@ -670,6 +679,75 @@ impl Default for DelaySettings {
             feedback: 0.35,
             mix: 0.25,
             ping_pong: false,
+        }
+    }
+}
+
+/// A resonant filter on the track.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct FilterEffectSettings {
+    /// Low-, band- or high-pass.
+    pub kind: FilterKind,
+    /// Cutoff, Hz, 20..=20000.
+    pub cutoff_hz: f32,
+    /// Resonance (Q), 0.5..=12.
+    pub resonance: f32,
+    /// Filtered signal in the output, 0..=1.
+    pub mix: f32,
+}
+
+impl Default for FilterEffectSettings {
+    fn default() -> Self {
+        Self {
+            kind: FilterKind::LowPass,
+            cutoff_hz: 2_000.0,
+            resonance: 0.707,
+            mix: 1.0,
+        }
+    }
+}
+
+/// Saturation: a warm tanh curve.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SaturationSettings {
+    /// Gain into the curve, dB, 0..=36.
+    pub drive_db: f32,
+    /// Level after it, dB, -24..=12.
+    pub output_db: f32,
+    /// Saturated signal in the output, 0..=1.
+    pub mix: f32,
+}
+
+impl Default for SaturationSettings {
+    fn default() -> Self {
+        Self {
+            drive_db: 6.0,
+            output_db: 0.0,
+            mix: 1.0,
+        }
+    }
+}
+
+/// Chorus.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ChorusSettings {
+    /// Sweep rate, Hz, 0.05..=5.
+    pub rate_hz: f32,
+    /// Sweep depth, 0..=1.
+    pub depth: f32,
+    /// Chorus in the output, 0..=1.
+    pub mix: f32,
+}
+
+impl Default for ChorusSettings {
+    fn default() -> Self {
+        Self {
+            rate_hz: 0.8,
+            depth: 0.5,
+            mix: 0.5,
         }
     }
 }

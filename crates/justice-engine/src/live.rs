@@ -1971,8 +1971,9 @@ mod tests {
     /// The demo with every effect on its first track and a piano on its second.
     fn demo_with_effects() -> Project {
         use justice_core::{
-            CompressorSettings, DelaySettings, Effect, EffectId, EffectKind, EqSettings,
-            Instrument, PianoSettings, ReverbSettings,
+            ChorusSettings, CompressorSettings, DelaySettings, Effect, EffectId, EffectKind,
+            EqSettings, FilterEffectSettings, FilterKind, Instrument, PianoSettings,
+            ReverbSettings, SaturationSettings,
         };
         let mut project = demo();
         let first = project.next_id;
@@ -2000,10 +2001,30 @@ mod tests {
                 EffectId::new(first + 3),
                 EffectKind::Reverb(ReverbSettings::default()),
             ),
+            Effect::new(
+                EffectId::new(first + 4),
+                EffectKind::Filter(FilterEffectSettings {
+                    kind: FilterKind::BandPass,
+                    resonance: 3.0,
+                    ..FilterEffectSettings::default()
+                }),
+            ),
+            Effect::new(
+                EffectId::new(first + 5),
+                EffectKind::Saturation(SaturationSettings {
+                    drive_db: 18.0,
+                    mix: 0.7,
+                    ..SaturationSettings::default()
+                }),
+            ),
+            Effect::new(
+                EffectId::new(first + 6),
+                EffectKind::Chorus(ChorusSettings::default()),
+            ),
         ];
         Arc::make_mut(&mut project.tracks[1]).instrument =
             Some(Instrument::Piano(PianoSettings::default()));
-        project.next_id = first + 4;
+        project.next_id = first + 7;
         project.validate().expect("valid");
         project
     }
