@@ -84,12 +84,23 @@ Migration functions live in `justice-project/src/migrate.rs`. Each migration is 
 | --- | --- | --- |
 | `id` | integer | Unique |
 | `name` | string | Display name |
-| `kind` | `"instrument"`, `"audio"`, `"bus"` | v1 implements instrument |
+| `kind` | `"instrument"`, `"audio"`, `"bus"` | `"bus"` is a return track: no instrument, no sends; it plays what tracks send it through its effects |
 | `mute`, `solo` | bool | |
 | `volume_db` | float | -96 to +24 |
 | `pan` | float | -1.0 (left) to 1.0 (right) |
 | `instrument` | object or null | Tagged by `type`; null on an instrument track that has none yet (Add track), and on audio tracks |
 | `clips` | array | MIDI and audio clips |
+| `sends` | array | Optional, omitted when empty: sends to return tracks, at most one per return |
+
+A send:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `to` | integer | The return track's id; a send to a track that is missing or not a return is ignored |
+| `level_db` | float | -60 (off) to +6 |
+| `pre_fader` | bool | Optional, default false: taken after the track's volume and pan; true takes it before them |
+
+A send is automated like the other mixer controls, with an automation lane whose parameter is `{"send": [track, return]}`. Deleting a return removes the sends to it.
 
 ### MIDI clip
 

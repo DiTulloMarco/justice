@@ -16,6 +16,7 @@ pub mod plugin;
 pub mod render;
 pub mod sample;
 pub mod sampler;
+mod sends;
 pub mod stretch;
 pub mod synth;
 pub mod wav;

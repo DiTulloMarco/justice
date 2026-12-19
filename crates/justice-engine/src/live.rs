@@ -227,6 +227,9 @@ struct TrackProgram {
     volume_db: f32,
     pan: f32,
     audible: bool,
+    /// A return track: it plays what tracks send it, after them.
+    bus: bool,
+    sends: Vec<crate::sends::SendTap>,
 }
 
 /// Everything the audio thread plays, built on the UI thread.
@@ -245,6 +248,8 @@ struct State {
     master_gain: f32,
     limiter_enabled: bool,
     meters: Arc<TrackMeters>,
+    /// The returns' inputs, by track index (empty for other tracks).
+    inputs: Vec<[Vec<f32>; 2]>,
     /// The metronome waits for the plugins' latency like the tracks.
     click_delay: crate::latency::Delay,
     nyquist: f64,
@@ -469,6 +474,7 @@ impl EngineHandle {
             master_gain: 1.0,
             limiter_enabled: false,
             meters: meters.clone(),
+            inputs: Vec::new(),
             click_delay: crate::latency::Delay::default(),
             nyquist: sample_rate.nyquist(),
         });
@@ -499,6 +505,7 @@ impl EngineHandle {
             stop_fade: (crate::audio_clips::STOP_FADE_SECONDS * sample_rate.as_f64()).round()
                 as u32,
             delay_buf: [[0.0; INTERNAL_BLOCK_FRAMES]; 2],
+            send_buf: [[0.0; INTERNAL_BLOCK_FRAMES]; 2],
             programs: 0,
             live: VecDeque::with_capacity(LIVE_QUEUE),
             last_callback: None,
@@ -709,13 +716,26 @@ impl EngineHandle {
         timed.sample_rate = rate;
 
         let any_solo = project.tracks.iter().any(|track| track.solo);
-        let (delays, latency) = crate::latency::compensation(project, &self.plugins);
+        let compensation = crate::latency::compensation(project, &self.plugins);
+        let latency = compensation.total;
         let mut tracks = Vec::with_capacity(project.tracks.len());
         let mut synths = Vec::with_capacity(project.tracks.len());
         let mut chains = Vec::with_capacity(project.tracks.len());
         let mut summaries = Vec::with_capacity(project.tracks.len());
-        for (track, delay) in project.tracks.iter().zip(delays) {
-            let audible = if any_solo { track.solo } else { !track.mute };
+        for ((track, delay), send_delay) in project
+            .tracks
+            .iter()
+            .zip(compensation.master)
+            .zip(compensation.sends)
+        {
+            let bus = track.kind == TrackKind::Bus;
+            let audible = if bus {
+                crate::sends::return_audible(project, track)
+            } else if any_solo {
+                track.solo
+            } else {
+                !track.mute
+            };
             let (pan_left, pan_right) = equal_power_pan(track.pan);
             let settings = match (&track.kind, &track.instrument) {
                 (TrackKind::Instrument, Some(instrument)) => Some(
@@ -794,6 +814,8 @@ impl EngineHandle {
                 volume_db: track.volume_db,
                 pan: track.pan,
                 audible,
+                bus,
+                sends: crate::sends::taps(project, track, send_delay),
             });
             summaries.push(summary);
         }
@@ -818,6 +840,7 @@ impl EngineHandle {
             master_gain: db_to_linear(project.master.volume_db),
             limiter_enabled: project.master.limiter_enabled,
             meters: self.meters.clone(),
+            inputs: crate::sends::inputs(project, INTERNAL_BLOCK_FRAMES),
             // The metronome joins after the limiter: it waits for the limiter's look-ahead too.
             click_delay: crate::latency::Delay::new(
                 latency + justice_dsp::limiter::latency_at(rate.as_f64() as f32) as u32,
@@ -896,6 +919,8 @@ pub struct LivePlayer {
     stop_fade: u32,
     /// A delayed track's mix, before its delay.
     delay_buf: [[f32; INTERNAL_BLOCK_FRAMES]; 2],
+    /// A delayed send, before its delay.
+    send_buf: [[f32; INTERNAL_BLOCK_FRAMES]; 2],
     /// Programs swapped in so far.
     programs: u32,
     /// Live notes waiting for their frame, in order (never grows past [`LIVE_QUEUE`]).
@@ -1070,6 +1095,15 @@ impl LivePlayer {
                 .and_then(|from| self.state.tracks.get_mut(from))
             {
                 track.current = old.current;
+                // Sends glide on too, and keep what their delays hold.
+                for tap in &mut track.sends {
+                    if let Some(was) = old.sends.iter_mut().find(|was| was.to == tap.to) {
+                        tap.current = was.current;
+                        if was.delay.frames() == tap.delay.frames() {
+                            std::mem::swap(&mut tap.delay, &mut was.delay);
+                        }
+                    }
+                }
                 // An unchanged delay keeps what it holds (the old, empty one is freed with
                 // the old program).
                 if old.delay.frames() == track.delay.frames() {
@@ -1251,6 +1285,7 @@ impl LivePlayer {
                 &mut track.pan,
                 track.settings.as_mut().map(|spec| &mut spec.instrument),
                 &mut track.effects,
+                &mut track.sends,
             );
             if changes.mix {
                 track.gain = if track.audible {
@@ -1467,8 +1502,11 @@ impl LivePlayer {
             synths,
             chains,
             meters,
+            inputs,
             ..
         } = &mut *self.state;
+        crate::sends::clear(inputs, frames);
+        let send_buf = &mut self.send_buf;
         let delay_buf = &mut self.delay_buf;
         let glide = self.glide;
         let edge = self.stop_fade;
@@ -1478,6 +1516,9 @@ impl LivePlayer {
             .zip(chains.iter_mut())
             .enumerate()
         {
+            if track.bus {
+                continue;
+            }
             let audio = frame.filter(|_| !track.audio.is_empty());
             // A track with effects runs on while stopped: its echoes and reverb ring out.
             if synth.is_none() && audio.is_none() && chain.is_none() && track.tail.is_none() {
@@ -1554,9 +1595,67 @@ impl LivePlayer {
             } else {
                 (&mut left[..frames], &mut right[..frames])
             };
+            let chain = chain.as_deref_mut().unwrap_or(&mut none);
+            let mono = chain.is_empty() && !stereo_ready;
             let peak = crate::render::mix_track(
                 buffer,
                 stereo_ready,
+                chain,
+                [&mut effect_l[..frames], &mut effect_r[..frames]],
+                &mut track.current,
+                [track.gain * track.pan_left, track.gain * track.pan_right],
+                glide,
+                out_l,
+                out_r,
+            );
+            if !track.sends.is_empty() {
+                let source: [&[f32]; 2] = if mono {
+                    [&buffer[..], &buffer[..]]
+                } else {
+                    [&effect_l[..frames], &effect_r[..frames]]
+                };
+                crate::sends::feed(
+                    &mut track.sends,
+                    track.volume_db,
+                    track.pan,
+                    source,
+                    glide,
+                    inputs,
+                    send_buf,
+                );
+            }
+            if delayed {
+                crate::render::add_delayed(&mut track.delay, delay_buf, frames, left, right);
+            }
+            if let Some(meter) = meters.peaks.get(index) {
+                raise_pair(meter, peak);
+            }
+        }
+
+        // The returns, after every track has fed them.
+        for (index, (track, chain)) in tracks.iter_mut().zip(chains.iter_mut()).enumerate() {
+            if !track.bus {
+                continue;
+            }
+            let [input_l, input_r] = &inputs[index];
+            let [effect_l, effect_r] = &mut self.effect_buf;
+            effect_l[..frames].copy_from_slice(&input_l[..frames]);
+            effect_r[..frames].copy_from_slice(&input_r[..frames]);
+            let buffer = &mut self.track_buf[..frames];
+            buffer.fill(0.0);
+            let mut none = crate::effects::EffectChain::default();
+            let delayed = track.delay.frames() > 0;
+            let [delay_l, delay_r] = &mut *delay_buf;
+            let (out_l, out_r) = if delayed {
+                delay_l[..frames].fill(0.0);
+                delay_r[..frames].fill(0.0);
+                (&mut delay_l[..frames], &mut delay_r[..frames])
+            } else {
+                (&mut left[..frames], &mut right[..frames])
+            };
+            let peak = crate::render::mix_track(
+                buffer,
+                true,
                 chain.as_deref_mut().unwrap_or(&mut none),
                 [&mut effect_l[..frames], &mut effect_r[..frames]],
                 &mut track.current,
@@ -1901,6 +2000,61 @@ mod tests {
             offline.iter().any(|s| s.abs() > 0.01),
             "the demo makes sound"
         );
+        for buffer in [37, 64, 128, 256, 1_000] {
+            let live = play(&project, frames, buffer);
+            assert_eq!(live, offline, "buffer {buffer}");
+        }
+    }
+
+    /// The demo with a reverb return: the lead sends to it after its fader (automated),
+    /// the bass before.
+    fn demo_with_return() -> Project {
+        use justice_core::{Effect, EffectId, EffectKind, ReverbSettings, TrackKind, TrackSend};
+        let mut project = demo();
+        let id = TrackId::new(project.alloc_id());
+        let effect = EffectId::new(project.alloc_id());
+        let mut bus = justice_core::Track::new(id, "Reverb", TrackKind::Bus);
+        bus.effects.push(Effect::new(
+            effect,
+            EffectKind::Reverb(ReverbSettings::default()),
+        ));
+        bus.volume_db = -3.0;
+        project.tracks.push(bus.into());
+        let lead = std::sync::Arc::make_mut(&mut project.tracks[0]);
+        lead.sends.push(TrackSend {
+            to: id,
+            level_db: -6.0,
+            pre_fader: false,
+        });
+        let mut lane = justice_core::AutomationLane::new(justice_core::Param::Send(lead.id, id));
+        lane.put(0, -40.0);
+        lane.put(justice_core::TICKS_PER_QUARTER * 2, 0.0);
+        lead.automation.push(lane);
+        let bass = std::sync::Arc::make_mut(&mut project.tracks[1]);
+        bass.sends.push(TrackSend {
+            to: id,
+            level_db: -12.0,
+            pre_fader: true,
+        });
+        project.validate().expect("valid");
+        project
+    }
+
+    #[test]
+    fn with_a_return_live_output_matches_the_offline_render_at_any_buffer_size() {
+        let project = demo_with_return();
+        let frames = 48_000 * 2;
+        let offline = Renderer::new(&project, frames as u64)
+            .expect("renderer")
+            .render()
+            .expect("render")
+            .samples;
+        let dry = Renderer::new(&demo(), frames as u64)
+            .expect("renderer")
+            .render()
+            .expect("render")
+            .samples;
+        assert_ne!(offline, dry, "the return adds to the mix");
         for buffer in [37, 64, 128, 256, 1_000] {
             let live = play(&project, frames, buffer);
             assert_eq!(live, offline, "buffer {buffer}");

@@ -646,12 +646,22 @@ pub fn move_tracks(
     Some(tracks)
 }
 
-/// Removes a track.
+/// Removes a track, and the other tracks' sends to it (with their automation).
 #[must_use]
 pub fn remove_track(base: &[Arc<Track>], id: TrackId) -> Vec<Arc<Track>> {
     base.iter()
         .filter(|track| track.id != id)
-        .cloned()
+        .map(|track| {
+            if track.send_to(id).is_none() {
+                return Arc::clone(track);
+            }
+            let mut track = (**track).clone();
+            track.sends.retain(|send| send.to != id);
+            track
+                .automation
+                .retain(|lane| !matches!(lane.param, crate::Param::Send(_, to) if to == id));
+            Arc::new(track)
+        })
         .collect()
 }
 
@@ -659,6 +669,30 @@ pub fn remove_track(base: &[Arc<Track>], id: TrackId) -> Vec<Arc<Track>> {
 mod tests {
     use super::*;
     use crate::{AudioClip, Note, TrackKind};
+
+    #[test]
+    fn removing_a_return_removes_the_sends_to_it() {
+        let bus = TrackId::new(2);
+        let mut source = Track::new(TrackId::new(1), "Lead", TrackKind::Instrument);
+        source.sends.push(crate::TrackSend {
+            to: bus,
+            level_db: -6.0,
+            pre_fader: false,
+        });
+        source
+            .automation
+            .push(crate::AutomationLane::new(crate::Param::Send(
+                source.id, bus,
+            )));
+        let tracks = vec![
+            Arc::new(source),
+            Arc::new(Track::new(bus, "Return", TrackKind::Bus)),
+        ];
+        let after = remove_track(&tracks, bus);
+        assert_eq!(after.len(), 1);
+        assert!(after[0].sends.is_empty());
+        assert!(after[0].automation.is_empty());
+    }
 
     fn clip(id: u64, start: u64, notes: &[u64]) -> Clip {
         Clip::Midi(MidiClip {

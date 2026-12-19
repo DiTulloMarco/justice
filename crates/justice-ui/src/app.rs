@@ -811,6 +811,8 @@ impl Scope {
                 }
                 // The mixer shows each effect's power.
                 Param::Effect(..) => only(false, true, true),
+                // Send knobs are on the strips and the track's device panel.
+                Param::Send(..) => only(false, true, true),
             },
             Edit::SetTracks { .. } | Edit::SetMidiMap { .. } | Edit::SetScale { .. } => Self::ALL,
             // The arrangement previews the clip's notes.
@@ -2170,6 +2172,7 @@ impl Workspace {
             Command::Legato => self.edit_notes(crate::piano_roll::NoteEdit::Legato, cx),
             Command::RollNotes => self.open_roll_panel(cx),
             Command::AddTrack => self.add_track(cx),
+            Command::AddReturnTrack => self.add_return_track(cx),
             Command::DeleteTrack => self.delete_selected_track(cx),
             Command::DuplicateTrack => self.duplicate_selected_tracks(cx),
             Command::ClearSelection => {
@@ -2408,6 +2411,12 @@ impl Workspace {
                 "Track",
                 "Add Instrument Track".into(),
                 Command::AddTrack,
+                true,
+            ),
+            entry(
+                "Track",
+                "Add Return Track".into(),
+                Command::AddReturnTrack,
                 true,
             ),
             entry(

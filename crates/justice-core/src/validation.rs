@@ -93,6 +93,16 @@ pub enum ValidationError {
         /// Invalid value.
         value: f32,
     },
+    /// A send is out of range, sends to its own track, repeats a return, or is on a return.
+    #[error("track {track}: send to {to} is invalid: {reason}")]
+    InvalidSend {
+        /// Track holding the send.
+        track: TrackId,
+        /// The return it sends to.
+        to: TrackId,
+        /// What is wrong.
+        reason: &'static str,
+    },
     /// A non-instrument track has an instrument.
     #[error("non-instrument track {0} must not have an instrument")]
     UnexpectedInstrument(TrackId),
@@ -337,6 +347,29 @@ fn validate_track(track: &Track, sample_rate: SampleRate) -> Result<(), Validati
             parameter: "pan",
             value: track.pan,
         });
+    }
+
+    let mut sent = HashSet::new();
+    for send in &track.sends {
+        let invalid = |reason| ValidationError::InvalidSend {
+            track: track.id,
+            to: send.to,
+            reason,
+        };
+        if track.kind == TrackKind::Bus {
+            return Err(invalid("a return track has no sends"));
+        }
+        if send.to == track.id {
+            return Err(invalid("a track cannot send to itself"));
+        }
+        if !sent.insert(send.to) {
+            return Err(invalid("more than one send to the same return"));
+        }
+        if !send.level_db.is_finite()
+            || !(crate::SEND_OFF_DB..=crate::SEND_MAX_DB).contains(&send.level_db)
+        {
+            return Err(invalid("level out of range"));
+        }
     }
 
     match (track.kind, &track.instrument) {
@@ -845,6 +878,58 @@ mod tests {
             bad.validate(),
             Err(ValidationError::InvalidPlugin { .. })
         ));
+    }
+
+    #[test]
+    fn sends_round_trip_old_tracks_save_as_before_and_bad_sends_are_rejected() {
+        use crate::model::{TrackKind, TrackSend};
+        let mut project = base_project();
+        project.tracks.push(valid_instrument_track().into());
+        project
+            .tracks
+            .push(Track::new(TrackId::new(3), "Reverb", TrackKind::Bus).into());
+        project.next_id = 4;
+        let plain = serde_json::to_string(&project).expect("serialize");
+        assert!(
+            !plain.contains("sends"),
+            "no sends: nothing new in the file"
+        );
+
+        let send = TrackSend {
+            to: TrackId::new(3),
+            level_db: -6.0,
+            pre_fader: true,
+        };
+        std::sync::Arc::make_mut(&mut project.tracks[0])
+            .sends
+            .push(send);
+        project.validate().expect("valid send");
+        let json = serde_json::to_string(&project).expect("serialize");
+        let back: Project = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back.tracks[0].sends, vec![send]);
+
+        let bad = |change: &dyn Fn(&mut Project)| {
+            let mut bad = project.clone();
+            change(&mut bad);
+            matches!(bad.validate(), Err(ValidationError::InvalidSend { .. }))
+        };
+        assert!(bad(&|p| std::sync::Arc::make_mut(&mut p.tracks[0]).sends
+            [0]
+        .level_db = 7.0));
+        assert!(bad(&|p| {
+            let track = std::sync::Arc::make_mut(&mut p.tracks[0]);
+            track.sends.push(track.sends[0]);
+        }));
+        assert!(bad(&|p| std::sync::Arc::make_mut(&mut p.tracks[0]).sends
+            [0]
+        .to = TrackId::new(1)));
+        assert!(bad(&|p| std::sync::Arc::make_mut(&mut p.tracks[1])
+            .sends
+            .push(TrackSend {
+                to: TrackId::new(1),
+                level_db: 0.0,
+                pre_fader: false,
+            })));
     }
 
     #[test]

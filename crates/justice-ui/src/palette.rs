@@ -116,6 +116,8 @@ pub enum Command {
     ToggleComputerKeys,
     /// Add an instrument track after the selected one.
     AddTrack,
+    /// Add a return track at the end.
+    AddReturnTrack,
     /// Delete the selected track.
     DeleteTrack,
     /// Duplicate the selected tracks after themselves.

@@ -163,6 +163,37 @@ pub fn pan_knob(t: &Theme, pan: f32) -> AnyElement {
     .into_any_element()
 }
 
+/// A send's knob, the size of the pan knob: its arc fills from off; amber when the send
+/// is taken before the fader, the accent after it. Off, only the groove shows.
+pub fn send_knob(t: &Theme, normalized: f32, pre_fader: bool) -> AnyElement {
+    let normalized = normalized.clamp(0.0, 1.0);
+    let on = normalized > 0.0;
+    let arc = on.then(|| icons::knob_arc(normalized, false)).flatten();
+    let groove = t.control;
+    let fill = if pre_fader { t.meter_warn } else { t.accent };
+    let pointer = if on { t.text } else { t.text_disabled };
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, cx| {
+            let unit = TransformationMatrix::unit();
+            window
+                .paint_svg(bounds, icons::KNOB_TRACK.into(), unit, groove.into(), cx)
+                .ok();
+            if let Some(arc) = arc.clone() {
+                window.paint_svg(bounds, arc, unit, fill.into(), cx).ok();
+            }
+            let center = bounds.center();
+            let cap = PAN_KNOB_SIZE / 2.0 - 5.0;
+            let angle = KNOB_START + KNOB_SWEEP * normalized;
+            window.paint_quad(disc(center, cap, groove));
+            window.paint_quad(disc(polar(center, cap - 2.5, angle), 1.3, pointer));
+        },
+    )
+    .flex_none()
+    .size(px(PAN_KNOB_SIZE))
+    .into_any_element()
+}
+
 /// A labelled discrete value (waveform, filter type) styled like a knob slot.
 pub fn selector(t: &Theme, label: &'static str, value: &'static str) -> AnyElement {
     div()

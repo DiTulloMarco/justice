@@ -1829,7 +1829,11 @@ fn channel_strip(
         }))
         .child(strip_name(
             t,
-            SharedString::from(track.name.clone()),
+            // A return shows the letter its send knobs carry.
+            match crate::sends::letter(project, track.id) {
+                Some(letter) => SharedString::from(format!("{letter} · {}", track.name)),
+                None => SharedString::from(track.name.clone()),
+            },
             div()
                 .flex()
                 .items_center()
@@ -1847,6 +1851,7 @@ fn channel_strip(
                     |v| format::pan(v as f32),
                 ))),
         ))
+        .children(crate::sends::strip_sends(t, ws, project, track))
         .when(!track.effects.is_empty(), |strip| {
             strip.child(strip_effects(t, ws, track))
         })
@@ -2020,6 +2025,11 @@ fn device_chain(
             None if track.kind == justice_core::TrackKind::Audio => {
                 empty_slot(t, "Audio track", "Plays its audio clips")
             }
+            None if track.kind == justice_core::TrackKind::Bus => empty_slot(
+                t,
+                "Return track",
+                "Plays what tracks send it, through these effects",
+            ),
             None => empty_slot(t, "No instrument", "Instruments come from the browser"),
         }
         .into_any_element()
@@ -2065,6 +2075,7 @@ fn device_chain(
             ws,
             open_menu == Some(crate::menu::MenuKind::AddEffect),
         ))
+        .children(crate::sends::sends_card(t, ws, project, track))
         .drag_over::<crate::drag::Dragged>(|style, _, _, _| style)
         .on_drop(ws.listener(
             move |this, dragged: &crate::drag::Dragged, _, cx| match dragged {

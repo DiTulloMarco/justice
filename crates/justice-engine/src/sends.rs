@@ -1,0 +1,178 @@
+//! Sends: part of a track's signal goes to return tracks (bus tracks), which run it through
+//! their own effects and add it to the master.
+//!
+//! A send taps the track after its effects: before its volume and pan (pre-fader), or after
+//! them (post-fader, the default; the tap applies the volume and pan itself, so a send
+//! keeps flowing from a track that solo silences elsewhere only when its return is the one
+//! soloed). Each return's input is summed for a span of frames, then the return renders
+//! after every other track. Its buffers come with the program: nothing here allocates.
+
+use justice_core::{Project, Track, TrackId, TrackKind, TrackSend};
+use justice_dsp::math::{db_to_linear, equal_power_pan};
+use justice_dsp::smooth::step;
+
+/// One send of a track, as the audio thread plays it.
+#[derive(Clone, Debug)]
+pub(crate) struct SendTap {
+    /// The return track.
+    pub to: TrackId,
+    /// The return's index among the tracks.
+    pub bus: usize,
+    pub level_db: f32,
+    pub pre_fader: bool,
+    /// Whether the track feeds this return at all: not muted, and not silenced by a solo
+    /// elsewhere (a soloed return still hears its tracks).
+    pub flows: bool,
+    /// The gain per side now, gliding to [`SendTap::target`].
+    pub current: [f32; 2],
+    /// Waits like the track does (see [`crate::latency`]), so returns line up.
+    pub delay: crate::latency::Delay,
+}
+
+impl SendTap {
+    /// The gain per side for a track at `volume_db` and `pan`.
+    pub fn target(&self, volume_db: f32, pan: f32) -> [f32; 2] {
+        if !self.flows {
+            return [0.0; 2];
+        }
+        let level = TrackSend::gain(self.level_db);
+        if self.pre_fader {
+            [level; 2]
+        } else {
+            let gain = level * db_to_linear(volume_db);
+            let (left, right) = equal_power_pan(pan);
+            [gain * left, gain * right]
+        }
+    }
+}
+
+/// Whether the solo state lets anything through `track`'s own output.
+fn soloed_in(track: &Track, any_solo: bool) -> bool {
+    !any_solo || track.solo
+}
+
+/// A track's sends to the project's returns, each delayed by `delay` frames. Sends to a
+/// track that is missing or not a return are left out.
+pub(crate) fn taps(project: &Project, track: &Track, delay: u32) -> Vec<SendTap> {
+    if track.kind == TrackKind::Bus {
+        return Vec::new();
+    }
+    let any_solo = project.tracks.iter().any(|track| track.solo);
+    track
+        .sends
+        .iter()
+        .filter_map(|send| {
+            let bus = project
+                .tracks
+                .iter()
+                .position(|other| other.id == send.to && other.kind == TrackKind::Bus)?;
+            let to = &project.tracks[bus];
+            let flows = !track.mute && (soloed_in(track, any_solo) || to.solo);
+            let mut tap = SendTap {
+                to: send.to,
+                bus,
+                level_db: send.level_db,
+                pre_fader: send.pre_fader,
+                flows,
+                current: [0.0; 2],
+                delay: crate::latency::Delay::new(delay),
+            };
+            tap.current = tap.target(track.volume_db, track.pan);
+            Some(tap)
+        })
+        .collect()
+}
+
+/// Whether a return track sounds: not muted and, while something is soloed, soloed itself
+/// or fed by a soloed track.
+pub(crate) fn return_audible(project: &Project, bus: &Track) -> bool {
+    if bus.mute {
+        return false;
+    }
+    let any_solo = project.tracks.iter().any(|track| track.solo);
+    !any_solo
+        || bus.solo
+        || project.tracks.iter().any(|track| {
+            track.solo
+                && !track.mute
+                && track
+                    .send_to(bus.id)
+                    .is_some_and(|send| TrackSend::gain(send.level_db) > 0.0)
+        })
+}
+
+/// Input buffers for the returns, by track index (empty for other tracks).
+pub(crate) fn inputs(project: &Project, frames: usize) -> Vec<[Vec<f32>; 2]> {
+    project
+        .tracks
+        .iter()
+        .map(|track| {
+            if track.kind == TrackKind::Bus {
+                [vec![0.0; frames], vec![0.0; frames]]
+            } else {
+                [Vec::new(), Vec::new()]
+            }
+        })
+        .collect()
+}
+
+/// Clears the returns' inputs for a span of `frames`.
+pub(crate) fn clear(inputs: &mut [[Vec<f32>; 2]], frames: usize) {
+    for [left, right] in inputs {
+        if !left.is_empty() {
+            left[..frames].fill(0.0);
+            right[..frames].fill(0.0);
+        }
+    }
+}
+
+/// Adds a track's signal after its effects, `source`, to its returns' inputs through its
+/// sends, gliding each send's gain by `glide` per sample. `scratch` holds a delayed send.
+pub(crate) fn feed(
+    taps: &mut [SendTap],
+    volume_db: f32,
+    pan: f32,
+    source: [&[f32]; 2],
+    glide: f32,
+    inputs: &mut [[Vec<f32>; 2]],
+    scratch: &mut [impl AsMut<[f32]>; 2],
+) {
+    let frames = source[0].len().min(source[1].len());
+    for tap in taps {
+        let target = tap.target(volume_db, pan);
+        if target == [0.0; 2] && tap.current == [0.0; 2] {
+            continue;
+        }
+        let Some([in_l, in_r]) = inputs.get_mut(tap.bus) else {
+            continue;
+        };
+        if in_l.len() < frames {
+            continue;
+        }
+        if tap.delay.frames() == 0 {
+            for index in 0..frames {
+                let gain_l = step(&mut tap.current[0], target[0], glide);
+                let gain_r = step(&mut tap.current[1], target[1], glide);
+                in_l[index] += source[0][index] * gain_l;
+                in_r[index] += source[1][index] * gain_r;
+            }
+        } else {
+            let [scratch_l, scratch_r] = scratch;
+            let (scratch_l, scratch_r) = (
+                &mut scratch_l.as_mut()[..frames],
+                &mut scratch_r.as_mut()[..frames],
+            );
+            for index in 0..frames {
+                let gain_l = step(&mut tap.current[0], target[0], glide);
+                let gain_r = step(&mut tap.current[1], target[1], glide);
+                scratch_l[index] = source[0][index] * gain_l;
+                scratch_r[index] = source[1][index] * gain_r;
+            }
+            tap.delay.process(scratch_l, scratch_r);
+            for index in 0..frames {
+                in_l[index] += scratch_l[index];
+                in_r[index] += scratch_r[index];
+            }
+        }
+    }
+}

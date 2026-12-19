@@ -996,10 +996,32 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
         .child(div().child("Add track"))
         .child(
             div()
-                .ml_auto()
                 .text_size(px(10.0))
                 .text_color(t.text_disabled)
                 .child("Ctrl+T"),
+        )
+        .child(
+            div()
+                .id("add-return")
+                .ml_auto()
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .px(px(6.0))
+                .py(px(2.0))
+                .rounded(crate::theme::RADIUS_SMALL)
+                .text_size(px(11.0))
+                .hover(|style| style.bg(t.control).text_color(t.text))
+                .child(crate::icons::icon(
+                    crate::icons::Icon::Plus,
+                    12.0,
+                    t.text_muted,
+                ))
+                .child("Add return")
+                .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.add_return_track(cx);
+                })),
         )
         .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.add_track(cx)))
         .on_drop(ws.listener(|this, dragged: &Dragged, _, cx| {
@@ -1084,7 +1106,7 @@ fn track_header(
     let kind = match track.kind {
         TrackKind::Instrument => "Instrument",
         TrackKind::Audio => "Audio",
-        TrackKind::Bus => "Bus",
+        TrackKind::Bus => "Return",
     };
     let color = t.track_color(track);
     let dimmed = silenced;

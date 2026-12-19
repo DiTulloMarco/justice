@@ -19,6 +19,8 @@ pub enum Param {
     TrackVolume(TrackId),
     /// A track's pan, -1 (left) to 1 (right).
     TrackPan(TrackId),
+    /// The level of a track's send to a return track, in decibels (the track, the return).
+    Send(TrackId, TrackId),
     /// The master volume, in decibels.
     MasterVolume,
     /// The master limiter, on (1) or off (0).
@@ -468,6 +470,11 @@ impl Param {
             Self::TrackVolume(_) => Spec::linear(-60.0, 6.0, 0.0),
             Self::MasterVolume => Spec::linear(-60.0, 6.0, -3.0),
             Self::TrackPan(_) => Spec::linear(-1.0, 1.0, 0.0).bipolar(),
+            Self::Send(..) => Spec::linear(
+                f64::from(crate::SEND_OFF_DB),
+                f64::from(crate::SEND_MAX_DB),
+                f64::from(crate::SEND_OFF_DB),
+            ),
             Self::MasterLimiter => Spec::linear(0.0, 1.0, 1.0).stepped(1.0),
             Self::Synth(_, param) => match param {
                 SynthParam::Waveform => Spec::linear(0.0, 3.0, 1.0).stepped(1.0),
@@ -538,6 +545,7 @@ impl Param {
         match self {
             Self::TrackVolume(_) => "Set Track Volume",
             Self::TrackPan(_) => "Set Track Pan",
+            Self::Send(..) => "Set Send Level",
             Self::MasterVolume => "Set Master Volume",
             Self::MasterLimiter => "Toggle Master Limiter",
             Self::Synth(_, param) => match param {
@@ -600,6 +608,9 @@ impl Param {
                 f64::from(project.track(track).ok_or_else(missing)?.volume_db)
             }
             Self::TrackPan(track) => f64::from(project.track(track).ok_or_else(missing)?.pan),
+            Self::Send(track, to) => {
+                f64::from(project.track(track).ok_or_else(missing)?.send_level(to))
+            }
             Self::MasterVolume => f64::from(project.master.volume_db),
             Self::MasterLimiter => f64::from(u8::from(project.master.limiter_enabled)),
             Self::Synth(track, param) => {
@@ -693,6 +704,7 @@ impl Param {
         match *self {
             Self::TrackVolume(track)
             | Self::TrackPan(track)
+            | Self::Send(track, _)
             | Self::Synth(track, _)
             | Self::Drum(track, _, _)
             | Self::Sampler(track, _)
@@ -709,6 +721,7 @@ impl Param {
         match *self {
             Self::TrackVolume(_) => Self::TrackVolume(to),
             Self::TrackPan(_) => Self::TrackPan(to),
+            Self::Send(_, bus) => Self::Send(to, bus),
             Self::Synth(_, param) => Self::Synth(to, param),
             Self::Drum(_, pad, param) => Self::Drum(to, pad, param),
             Self::Sampler(_, param) => Self::Sampler(to, param),
@@ -732,6 +745,10 @@ impl Param {
                 project.track_mut(track).ok_or(missing)?.volume_db = value as f32;
             }
             Self::TrackPan(track) => project.track_mut(track).ok_or(missing)?.pan = value as f32,
+            Self::Send(track, to) => project
+                .track_mut(track)
+                .ok_or(missing)?
+                .set_send_level(to, value as f32),
             Self::MasterVolume => project.master.volume_db = value as f32,
             Self::MasterLimiter => project.master.limiter_enabled = value >= 0.5,
             Self::Synth(track, _)

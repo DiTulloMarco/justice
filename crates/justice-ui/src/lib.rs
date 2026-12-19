@@ -37,6 +37,7 @@ mod roll;
 mod sample_files;
 mod samples;
 mod save_panel;
+mod sends;
 mod slicing;
 mod step_grid;
 mod tap;

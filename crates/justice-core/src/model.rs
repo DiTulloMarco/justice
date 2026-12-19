@@ -1261,6 +1261,40 @@ pub struct Track {
     /// Parameters of this track that change over the song: one lane per parameter.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub automation: Vec<crate::automation::AutomationLane>,
+    /// Sends to return tracks (bus tracks), at most one per return. A return without one
+    /// gets nothing from this track. Return tracks have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sends: Vec<TrackSend>,
+}
+
+/// The lowest send level, dB: at or below it a send is off.
+pub const SEND_OFF_DB: f32 = -60.0;
+/// The highest send level, dB.
+pub const SEND_MAX_DB: f32 = 6.0;
+
+/// Part of a track's signal sent to a return track.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrackSend {
+    /// The return track (a bus track).
+    pub to: TrackId,
+    /// Level, dB, [`SEND_OFF_DB`]..=[`SEND_MAX_DB`]; at [`SEND_OFF_DB`] the send is off.
+    pub level_db: f32,
+    /// Taken before the track's volume and pan (true), or after them (false, the default).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pre_fader: bool,
+}
+
+impl TrackSend {
+    /// The send's linear gain: 0 when off.
+    #[must_use]
+    pub fn gain(level_db: f32) -> f32 {
+        if level_db <= SEND_OFF_DB {
+            0.0
+        } else {
+            10_f32.powf(level_db / 20.0)
+        }
+    }
 }
 
 impl Track {
@@ -1279,6 +1313,31 @@ impl Track {
             clips: Vec::new(),
             effects: Vec::new(),
             automation: Vec::new(),
+            sends: Vec::new(),
+        }
+    }
+
+    /// The send to return `to`, if this track has one.
+    #[must_use]
+    pub fn send_to(&self, to: TrackId) -> Option<&TrackSend> {
+        self.sends.iter().find(|send| send.to == to)
+    }
+
+    /// The level of the send to return `to`, dB; [`SEND_OFF_DB`] without one.
+    #[must_use]
+    pub fn send_level(&self, to: TrackId) -> f32 {
+        self.send_to(to).map_or(SEND_OFF_DB, |send| send.level_db)
+    }
+
+    /// Sets the level of the send to `to`, adding the send if there is none.
+    pub fn set_send_level(&mut self, to: TrackId, level_db: f32) {
+        match self.sends.iter_mut().find(|send| send.to == to) {
+            Some(send) => send.level_db = level_db,
+            None => self.sends.push(TrackSend {
+                to,
+                level_db,
+                pre_fader: false,
+            }),
         }
     }
 

@@ -91,7 +91,10 @@ pub fn automatable(track: &crate::Track) -> Vec<(String, Vec<Param>)> {
     let id = track.id;
     let mut groups = vec![(
         "Mixer".to_owned(),
-        vec![Param::TrackVolume(id), Param::TrackPan(id)],
+        [Param::TrackVolume(id), Param::TrackPan(id)]
+            .into_iter()
+            .chain(track.sends.iter().map(|send| Param::Send(id, send.to)))
+            .collect(),
     )];
     let instrument: Option<(&str, Vec<Param>)> = match &track.instrument {
         Some(Instrument::Subtractive(_)) => Some((

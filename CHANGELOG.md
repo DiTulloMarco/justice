@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Return tracks and sends: Add return (beside Add track) makes a return track for shared effects; every mixer strip gets a send knob per return (A, B, C…), and the device panel a Sends card. Sends are post-fader by default; a click on the letter makes one pre-fader. Send levels can be automated; live playback and export match.
+
 - An app icon (`packaging/justice.svg`), installed by `make install` for launchers and the window.
 
 - Plug-in manager (Settings → Plug-ins…): every plug-in with its maker, format, version, path, status and where the project uses it. Turn plug-ins or whole formats off, prefer a format when a plug-in is installed in several (VST3 first by default), block a plug-in that crashed (never loaded or scanned again), add scan folders per format, and rescan one plug-in or all. A library that crashes the scan no longer loses the whole list: the rest are found and the crashed ones are offered for blocking.

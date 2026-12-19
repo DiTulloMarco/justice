@@ -23,17 +23,55 @@ pub fn track_latency(track: &Track, plugins: &PluginSlots) -> u32 {
         .fold(instrument, u32::saturating_add)
 }
 
-/// Each track's compensating delay, in project order, and the mix's latency (the largest
-/// track latency).
+/// The compensating delays of a project's tracks.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Compensation {
+    /// Each track's delay on its way to the master, in project order.
+    pub master: Vec<u32>,
+    /// Each track's delay on its way to the returns (its sends), in project order.
+    pub sends: Vec<u32>,
+    /// How late the whole mix is.
+    pub total: u32,
+}
+
+/// Each track's compensating delays and the mix's latency.
+///
+/// Tracks other than returns wait for the slowest of them (`A`), so their sends reach the
+/// returns together; a return then adds its own latency, so each waits for the slowest
+/// return (`B`), and the tracks' own way to the master waits `B` more. The mix is `A + B`
+/// late. Without returns this is each track waiting for the slowest.
 #[must_use]
-pub fn compensation(project: &Project, plugins: &PluginSlots) -> (Vec<u32>, u32) {
+pub fn compensation(project: &Project, plugins: &PluginSlots) -> Compensation {
     let latencies: Vec<u32> = project
         .tracks
         .iter()
         .map(|track| track_latency(track, plugins))
         .collect();
-    let most = latencies.iter().copied().max().unwrap_or(0);
-    (latencies.iter().map(|own| most - own).collect(), most)
+    let is_bus = |index: usize| project.tracks[index].kind == justice_core::TrackKind::Bus;
+    let most = |bus: bool| {
+        latencies
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| is_bus(*index) == bus)
+            .map(|(_, own)| *own)
+            .max()
+            .unwrap_or(0)
+    };
+    let (tracks, returns) = (most(false), most(true));
+    let mut compensation = Compensation {
+        total: tracks + returns,
+        ..Compensation::default()
+    };
+    for (index, own) in latencies.iter().enumerate() {
+        if is_bus(index) {
+            compensation.master.push(returns - own);
+            compensation.sends.push(0);
+        } else {
+            compensation.master.push(tracks - own + returns);
+            compensation.sends.push(tracks - own);
+        }
+    }
+    compensation
 }
 
 /// A fixed stereo delay. Built off the audio thread; `process` does not allocate.

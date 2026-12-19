@@ -68,6 +68,9 @@ struct TrackRenderer {
     audible: bool,
     /// Waits for the project's slowest plugin (see [`crate::latency`]).
     delay: crate::latency::Delay,
+    /// A return track: it plays what tracks send it, after them.
+    bus: bool,
+    sends: Vec<crate::sends::SendTap>,
 }
 
 /// A compiled render graph for a project.
@@ -86,6 +89,9 @@ pub struct Renderer {
     effect_buf: [Vec<f32>; 2],
     /// A delayed track's mix, before its delay.
     delay_buf: [Vec<f32>; 2],
+    /// The returns' inputs, by track index, and a delayed send before its delay.
+    inputs: Vec<[Vec<f32>; 2]>,
+    send_buf: [Vec<f32>; 2],
     /// The mix's plugin latency: rendered on past the end and trimmed off the start.
     latency: u64,
     frames_per_tick: f64,
@@ -128,10 +134,23 @@ impl Renderer {
 
         let any_solo = project.tracks.iter().any(|track| track.solo);
         let mut tracks = Vec::with_capacity(project.tracks.len());
-        let (delays, latency) = crate::latency::compensation(project, plugins);
+        let compensation = crate::latency::compensation(project, plugins);
+        let latency = compensation.total;
 
-        for (track, delay) in project.tracks.iter().zip(delays) {
-            let audible = if any_solo { track.solo } else { !track.mute };
+        for ((track, delay), send_delay) in project
+            .tracks
+            .iter()
+            .zip(compensation.master)
+            .zip(compensation.sends)
+        {
+            let bus = track.kind == TrackKind::Bus;
+            let audible = if bus {
+                crate::sends::return_audible(project, track)
+            } else if any_solo {
+                track.solo
+            } else {
+                !track.mute
+            };
             let gain = if audible {
                 db_to_linear(track.volume_db)
             } else {
@@ -152,7 +171,7 @@ impl Renderer {
 
             let audio = crate::audio_clips::regions(track, project, &mut samples);
             tracks.push(
-                (synth.is_some() || !audio.is_empty()).then(|| TrackRenderer {
+                (synth.is_some() || !audio.is_empty() || bus).then(|| TrackRenderer {
                     synth,
                     effects: crate::effects::EffectChain::with_plugins(
                         project.sample_rate.as_f64() as f32,
@@ -171,6 +190,8 @@ impl Renderer {
                     pan: track.pan,
                     audible,
                     delay: crate::latency::Delay::new(delay),
+                    bus,
+                    sends: crate::sends::taps(project, track, send_delay),
                 }),
             );
         }
@@ -197,6 +218,11 @@ impl Renderer {
                 vec![0.0; INTERNAL_BLOCK_FRAMES],
                 vec![0.0; INTERNAL_BLOCK_FRAMES],
             ],
+            inputs: crate::sends::inputs(project, INTERNAL_BLOCK_FRAMES),
+            send_buf: [
+                vec![0.0; INTERNAL_BLOCK_FRAMES],
+                vec![0.0; INTERNAL_BLOCK_FRAMES],
+            ],
             latency,
             frames_per_tick: project.sample_rate.as_f64() * 60.0
                 / (project.tempo.bpm() * justice_core::TICKS_PER_QUARTER as f64),
@@ -219,6 +245,7 @@ impl Renderer {
                 &mut track.pan,
                 track.settings.as_mut().map(|spec| &mut spec.instrument),
                 &mut track.effect_settings,
+                &mut track.sends,
             );
             if changes.mix {
                 track.gain = if track.audible {
@@ -381,10 +408,14 @@ impl Renderer {
             track_buf,
             effect_buf,
             delay_buf,
+            inputs,
+            send_buf,
             ..
         } = self;
+        crate::sends::clear(inputs, frames);
 
-        for track in tracks.iter_mut().flatten() {
+        // Tracks first, feeding the returns; then the returns.
+        for track in tracks.iter_mut().flatten().filter(|track| !track.bus) {
             let buffer = &mut track_buf[..frames];
             buffer.fill(0.0);
             let [effect_l, effect_r] = effect_buf;
@@ -421,9 +452,62 @@ impl Renderer {
             } else {
                 (&mut left[..frames], &mut right[..frames])
             };
+            let mono = track.effects.is_empty() && !stereo_ready;
             mix_track(
                 buffer,
                 stereo_ready,
+                &mut track.effects,
+                [&mut effect_l[..frames], &mut effect_r[..frames]],
+                &mut track.current,
+                target,
+                glide,
+                out_l,
+                out_r,
+            );
+            if !track.sends.is_empty() {
+                let source: [&[f32]; 2] = if mono {
+                    [&buffer[..], &buffer[..]]
+                } else {
+                    [&effect_l[..frames], &effect_r[..frames]]
+                };
+                crate::sends::feed(
+                    &mut track.sends,
+                    track.volume_db,
+                    track.pan,
+                    source,
+                    glide,
+                    inputs,
+                    send_buf,
+                );
+            }
+            if delayed {
+                add_delayed(&mut track.delay, delay_buf, frames, left, right);
+            }
+        }
+
+        for (index, slot) in tracks.iter_mut().enumerate() {
+            let Some(track) = slot.as_mut().filter(|track| track.bus) else {
+                continue;
+            };
+            let [input_l, input_r] = &inputs[index];
+            let [effect_l, effect_r] = effect_buf;
+            effect_l[..frames].copy_from_slice(&input_l[..frames]);
+            effect_r[..frames].copy_from_slice(&input_r[..frames]);
+            let buffer = &mut track_buf[..frames];
+            buffer.fill(0.0);
+            let target = [track.gain * track.pan_left, track.gain * track.pan_right];
+            let delayed = track.delay.frames() > 0;
+            let [delay_l, delay_r] = delay_buf;
+            let (out_l, out_r) = if delayed {
+                delay_l[..frames].fill(0.0);
+                delay_r[..frames].fill(0.0);
+                (&mut delay_l[..frames], &mut delay_r[..frames])
+            } else {
+                (&mut left[..frames], &mut right[..frames])
+            };
+            mix_track(
+                buffer,
+                true,
                 &mut track.effects,
                 [&mut effect_l[..frames], &mut effect_r[..frames]],
                 &mut track.current,
@@ -661,5 +745,96 @@ mod tests {
         assert!(audio.samples.is_empty());
         assert_eq!(audio.stats.frames, 0);
         assert_eq!(audio.stats.peak, 0.0);
+    }
+
+    /// The single note with a return (no effects) it sends to.
+    fn with_return(level_db: f32, pre_fader: bool) -> Project {
+        let mut project = single_note_project(0.0);
+        project.master.limiter_enabled = false;
+        let bus = TrackId::new(10);
+        project
+            .tracks
+            .push(Track::new(bus, "Return", justice_core::TrackKind::Bus).into());
+        std::sync::Arc::make_mut(&mut project.tracks[0])
+            .sends
+            .push(justice_core::TrackSend {
+                to: bus,
+                level_db,
+                pre_fader,
+            });
+        project.next_id = 11;
+        project
+    }
+
+    fn render(project: &Project) -> Vec<f32> {
+        Renderer::new(project, 24_000)
+            .expect("renderer")
+            .render()
+            .expect("render")
+            .samples
+    }
+
+    fn ratio(a: &[f32], b: &[f32]) -> f32 {
+        let energy = |s: &[f32]| s.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>();
+        (energy(a) / energy(b)).sqrt() as f32
+    }
+
+    #[test]
+    fn a_send_adds_the_track_again_through_its_return() {
+        let mut dry = single_note_project(0.0);
+        dry.master.limiter_enabled = false;
+        let dry = render(&dry);
+        // Direct: s * pan(0) = 0.707 s. Through the return: 0.707 s again, times the
+        // return's own centre pan: 0.5 s. Together 1.207 s, 1.707 times the dry level.
+        let wet = render(&with_return(0.0, false));
+        assert!(
+            (ratio(&wet, &dry) - 1.707).abs() < 0.01,
+            "{}",
+            ratio(&wet, &dry)
+        );
+        // Off: as dry.
+        assert_eq!(render(&with_return(justice_core::SEND_OFF_DB, false)), dry);
+    }
+
+    #[test]
+    fn post_fader_follows_the_fader_and_pre_fader_does_not() {
+        let quiet = |pre| {
+            let mut project = with_return(0.0, pre);
+            std::sync::Arc::make_mut(&mut project.tracks[0]).volume_db = -60.0;
+            render(&project)
+        };
+        let silent = |samples: &[f32]| samples.iter().all(|s| s.abs() < 0.002);
+        assert!(silent(&quiet(false)), "post-fader: as quiet as the track");
+        assert!(!silent(&quiet(true)), "pre-fader: still sends");
+    }
+
+    #[test]
+    fn mute_stops_the_sends_and_solo_keeps_the_returns_it_feeds() {
+        let silent = |samples: &[f32]| samples.iter().all(|s| *s == 0.0);
+        let mut muted = with_return(0.0, true);
+        std::sync::Arc::make_mut(&mut muted.tracks[0]).mute = true;
+        assert!(silent(&render(&muted)), "a muted track sends nothing");
+
+        let mut soloed = with_return(0.0, false);
+        std::sync::Arc::make_mut(&mut soloed.tracks[0]).solo = true;
+        assert_eq!(render(&soloed), render(&with_return(0.0, false)));
+
+        // Another track soloed: the lead and the return it feeds are both silent.
+        let mut other = with_return(0.0, false);
+        let mut lone = Track::new(TrackId::new(20), "Other", justice_core::TrackKind::Audio);
+        lone.solo = true;
+        other.tracks.push(lone.into());
+        other.next_id = 21;
+        assert!(silent(&render(&other)));
+
+        // The return soloed: it still hears the lead, whose own output is silent.
+        let mut bus_solo = with_return(0.0, false);
+        std::sync::Arc::make_mut(&mut bus_solo.tracks[1]).solo = true;
+        let samples = render(&bus_solo);
+        assert!(!silent(&samples));
+        let mut dry = single_note_project(0.0);
+        dry.master.limiter_enabled = false;
+        // Only the return's 0.5 s: 0.707 of the dry level.
+        assert!((ratio(&samples, &render(&dry)) - 0.707).abs() < 0.01);
     }
 }

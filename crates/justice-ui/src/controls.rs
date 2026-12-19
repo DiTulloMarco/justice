@@ -93,6 +93,31 @@ pub(crate) fn pan_knob(
     )
 }
 
+/// A send's knob for `param` (a [`Param::Send`]): drag, scroll, double-click for off.
+pub(crate) fn send_knob(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    param: Param,
+    pre_fader: bool,
+) -> AnyElement {
+    let spec = param.spec();
+    let value = param.get(project).unwrap_or(spec.default);
+    bind(
+        div()
+            .cursor(gpui::CursorStyle::Arrow)
+            .child(widgets::send_knob(
+                t,
+                spec.to_normalized(value) as f32,
+                pre_fader,
+            )),
+        ws,
+        param,
+        || KNOB_TRAVEL,
+        marker(t, project, param),
+    )
+}
+
 /// A selector for a stepped `param`: shows `names[value]`; a click steps to the next one.
 pub(crate) fn selector(
     t: &Theme,

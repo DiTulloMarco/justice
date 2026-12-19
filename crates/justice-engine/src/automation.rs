@@ -39,6 +39,7 @@ impl Automated {
     }
 
     /// Sets each lane's value at `tick` where it differs from the last one set.
+    #[allow(clippy::too_many_arguments)]
     pub fn apply(
         &mut self,
         tick: f64,
@@ -47,6 +48,7 @@ impl Automated {
         pan: &mut f32,
         mut instrument: Option<&mut Instrument>,
         effects: &mut [Effect],
+        sends: &mut [crate::sends::SendTap],
     ) -> Changes {
         let mut changes = Changes::default();
         for (lane, last) in &mut self.lanes {
@@ -68,6 +70,11 @@ impl Automated {
                 }
                 Param::Effect(..) => {
                     changes.effects |= lane.param.set_on_effects(effects, value);
+                }
+                Param::Send(_, to) => {
+                    for tap in sends.iter_mut().filter(|tap| tap.to == to) {
+                        tap.level_db = value as f32;
+                    }
                 }
                 Param::MasterVolume | Param::MasterLimiter => {}
                 _ => {
