@@ -8,9 +8,11 @@ pkgdesc='A Linux-first, GPU-accelerated digital audio workstation'
 arch=('x86_64' 'aarch64')
 url='https://github.com/DiTulloMarco/justice'
 license=('MIT OR Apache-2.0')
+# vulkan-icd-loader and wayland are loaded at run time (namcap cannot see them);
+# pipewire is the audio server Justice talks to.
 depends=(
-  'alsa-lib' 'dbus' 'gcc-libs' 'glibc' 'libpipewire' 'libxcb' 'libxkbcommon'
-  'libxkbcommon-x11' 'pipewire' 'systemd-libs' 'vulkan-icd-loader' 'wayland'
+  'alsa-lib' 'dbus' 'glibc' 'hicolor-icon-theme' 'libgcc' 'libpipewire' 'libxcb'
+  'libxkbcommon' 'libxkbcommon-x11' 'pipewire' 'systemd-libs' 'vulkan-icd-loader' 'wayland'
 )
 makedepends=('cargo' 'clang' 'git' 'pkgconf')
 optdepends=('vulkan-driver: GPU rendering (the driver for your graphics card)')

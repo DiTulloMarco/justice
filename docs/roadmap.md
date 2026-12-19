@@ -176,7 +176,7 @@ Bonus:
 
 **Goal:** installable by normal users.
 
-- [ ] AUR package
+- [~] AUR package (`packaging/aur/PKGBUILD`, `justice-git`: builds from git, installs the binary, icon, desktop entry, file type and licences under `/usr`, namcap-clean; not yet published to the AUR)
 - [ ] AppImage
 - [x] Desktop entry and icon (`make install` adds a desktop entry with the icon, `packaging/justice.svg`, and makes Justice the default app for `.jstc` projects)
 - [ ] Signed releases and checksums
