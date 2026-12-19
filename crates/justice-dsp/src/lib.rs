@@ -5,6 +5,7 @@ pub mod compressor;
 pub mod delay;
 pub mod envelope;
 pub mod filter;
+pub mod interpolate;
 pub mod limiter;
 pub mod loudness;
 pub mod math;

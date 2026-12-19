@@ -240,10 +240,11 @@ fn sample_frame(
         *active = false;
         return (0.0, 0.0);
     }
-    let base = position.floor() as usize;
-    let fraction = (*position - base as f64) as f32;
-    let a = sample.mono_at(base);
-    let b = sample.mono_at((base + 1).min(sample.len() - 1));
+    // Band-limited, as the sampler reads (see `justice_dsp::interpolate`).
+    let right = sample.is_stereo().then_some(sample.right.as_slice());
+    let (left, right) =
+        justice_dsp::interpolate::frame(&sample.left, right, *position, f64::from(ratio));
+    let value = 0.5 * (left + right);
     let fade_from = end * 0.8;
     let envelope = if decay < 1.0 && *position > fade_from {
         ((end - *position) / (end - fade_from)) as f32
@@ -251,7 +252,7 @@ fn sample_frame(
         1.0
     };
     *position += f64::from(ratio);
-    ((a + (b - a) * fraction) * envelope, 1.0)
+    (value * envelope, 1.0)
 }
 
 /// A drum machine with a voice per pad.
@@ -269,6 +270,8 @@ impl DrumKit {
         settings: &DrumSettings,
         samples: &[Option<Arc<SampleBuffer>>],
     ) -> Self {
+        // Built here, off the audio thread.
+        justice_dsp::interpolate::prepare();
         let mut kit = Self {
             pads: Vec::with_capacity(MAX_DRUM_PADS),
             sample_rate,
