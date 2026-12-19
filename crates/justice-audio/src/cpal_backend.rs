@@ -3,9 +3,13 @@
 
 use crate::config::{AudioConfig, MAX_BUFFER_FRAMES, MIN_BUFFER_FRAMES};
 use crate::device::{AudioBackend, AudioDeviceInfo, AudioError, RunningStream, StreamEvent};
+use crate::input::{INPUT_RING_SECONDS, InputDeviceInfo, InputLevel, RunningInput};
+use crate::settings::InputChannels;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, ErrorKind, SampleFormat, StreamConfig, SupportedBufferSize};
 use justice_core::SampleRate;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Prefix of the ids of devices on PipeWire.
 const PIPEWIRE: &str = "pipewire:";
@@ -113,6 +117,174 @@ impl CpalBackend {
             .map_err(|e| AudioError::Unavailable(e.to_string()))?
             .find(|device| device.id().is_ok_and(|d| d.to_string() == id))
             .ok_or_else(|| AudioError::DeviceNotFound(id.to_owned()))
+    }
+}
+
+/// Whether a device belongs in a list of inputs to choose from. Under PipeWire, cpal also
+/// lists the default stand-ins (the system default input is offered by name instead, as
+/// "System input") and other apps' streams.
+fn is_choosable_input(id: &str) -> bool {
+    !id.starts_with(PIPEWIRE) || !is_pipewire_default(id) || id.ends_with("input_default")
+}
+
+impl CpalBackend {
+    fn default_input_id(&self) -> Option<String> {
+        self.host
+            .default_input_device()
+            .and_then(|device| device.id().ok())
+            .map(|id| id.to_string())
+    }
+
+    fn input_info(&self, device: &cpal::Device, default: Option<&str>) -> Option<InputDeviceInfo> {
+        let id = device.id().ok()?.to_string();
+        let name = if is_pipewire_default(&id) {
+            "System input".to_owned()
+        } else {
+            device
+                .description()
+                .map_or_else(|_| id.clone(), |d| d.name().to_owned())
+        };
+        let ranges: Vec<_> = device
+            .supported_input_configs()
+            .ok()?
+            .filter(|range| range.sample_format() == SampleFormat::F32)
+            .collect();
+        let channels = ranges.iter().map(|range| range.channels()).max()?;
+        let sample_rates = COMMON_SAMPLE_RATES
+            .into_iter()
+            .filter(|rate| {
+                ranges
+                    .iter()
+                    .any(|range| (range.min_sample_rate()..=range.max_sample_rate()).contains(rate))
+            })
+            .collect();
+        Some(InputDeviceInfo {
+            is_default: default == Some(id.as_str()),
+            id,
+            name,
+            channels,
+            sample_rates,
+        })
+    }
+
+    /// Lists the input devices that record 32-bit float at a common rate, default first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the audio system cannot be reached.
+    pub fn input_devices(&self) -> Result<Vec<InputDeviceInfo>, AudioError> {
+        let default = self.default_input_id();
+        let mut devices: Vec<_> = self
+            .host
+            .input_devices()
+            .map_err(|e| AudioError::Unavailable(e.to_string()))?
+            .filter(|device| {
+                device
+                    .id()
+                    .is_ok_and(|id| is_choosable_input(&id.to_string()))
+            })
+            .filter_map(|device| self.input_info(&device, default.as_deref()))
+            .filter(|device| !device.sample_rates.is_empty() && device.id != "alsa:null")
+            .collect();
+        devices.sort_by_key(|device| !device.is_default);
+        Ok(devices)
+    }
+
+    /// Opens input device `id` at `rate` (the output's), taking `channels` of it into a
+    /// ring. `on_lost` runs, possibly on the device's thread, when it goes away.
+    ///
+    /// # Errors
+    ///
+    /// [`AudioError::DeviceNotFound`] when it is not there, [`AudioError::InputRate`] when
+    /// it cannot record at `rate`, [`AudioError::InputChannels`] when it lacks the channels,
+    /// and [`AudioError::StreamStart`] when it will not open.
+    pub fn start_input(
+        &mut self,
+        id: &str,
+        rate: u32,
+        channels: InputChannels,
+    ) -> Result<RunningInput, AudioError> {
+        let handle = self
+            .host
+            .input_devices()
+            .map_err(|e| AudioError::Unavailable(e.to_string()))?
+            .find(|device| device.id().is_ok_and(|d| d.to_string() == id))
+            .ok_or_else(|| AudioError::DeviceNotFound(id.to_owned()))?;
+        let default = self.default_input_id();
+        let info = self
+            .input_info(&handle, default.as_deref())
+            .ok_or_else(|| AudioError::StreamStart("it records no 32-bit float".to_owned()))?;
+        if !channels.fits(info.channels) {
+            return Err(AudioError::InputChannels {
+                device: info.name,
+                channels: channels.label(),
+            });
+        }
+        let needed = channels.first() + channels.width() as u16;
+        let ranges: Vec<_> = handle
+            .supported_input_configs()
+            .map_err(|e| AudioError::StreamStart(e.to_string()))?
+            .filter(|range| {
+                range.sample_format() == SampleFormat::F32 && range.channels() >= needed
+            })
+            .collect();
+        // The fewest channels that hold the chosen ones, at the output's rate.
+        let range = ranges
+            .iter()
+            .filter(|range| (range.min_sample_rate()..=range.max_sample_rate()).contains(&rate))
+            .min_by_key(|range| range.channels())
+            .ok_or_else(|| AudioError::InputRate {
+                device: info.name.clone(),
+                rate,
+            })?;
+        let device_channels = range.channels();
+        let config = StreamConfig {
+            channels: device_channels,
+            sample_rate: rate,
+            buffer_size: BufferSize::Default,
+        };
+        let capacity = (rate * INPUT_RING_SECONDS) as usize * channels.width();
+        let (mut producer, consumer) = rtrb::RingBuffer::new(capacity);
+        let level = Arc::new(InputLevel::default());
+        let lost = Arc::new(AtomicBool::new(false));
+        let (callback_level, error_lost) = (level.clone(), lost.clone());
+        let stream = handle
+            .build_input_stream(
+                config,
+                move |data: &[f32], _| {
+                    crate::input::deliver(
+                        data,
+                        usize::from(device_channels),
+                        channels,
+                        &mut producer,
+                        &callback_level,
+                    );
+                },
+                move |error: cpal::Error| {
+                    if matches!(
+                        error.kind(),
+                        ErrorKind::DeviceNotAvailable
+                            | ErrorKind::StreamInvalidated
+                            | ErrorKind::HostUnavailable
+                    ) {
+                        error_lost.store(true, Ordering::Release);
+                    }
+                },
+                None,
+            )
+            .map_err(|e| AudioError::StreamStart(e.to_string()))?;
+        stream
+            .play()
+            .map_err(|e| AudioError::StreamStart(e.to_string()))?;
+        Ok(RunningInput {
+            device: info,
+            channels,
+            sample_rate: rate,
+            samples: Some(consumer),
+            level,
+            lost,
+            _stream: Box::new(stream),
+        })
     }
 }
 

@@ -26,6 +26,101 @@ pub struct AudioSettings {
     /// unplugged, when only its id is known.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub names: BTreeMap<String, String>,
+    /// The audio input; off unless the user chose a device, so Justice never opens a
+    /// microphone on its own. Files from before inputs existed load with it off.
+    #[serde(skip_serializing_if = "InputSettings::is_off")]
+    pub input: InputSettings,
+}
+
+/// Which input to record from.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InputSettings {
+    /// The input device's id; `None` opens no input.
+    pub device: Option<String>,
+    /// Which of its channels to take.
+    pub channels: InputChannels,
+}
+
+impl InputSettings {
+    /// Whether no input is chosen.
+    #[must_use]
+    pub fn is_off(&self) -> bool {
+        self.device.is_none()
+    }
+}
+
+/// The channels of an input device recorded: one (mono) or a pair (stereo). Channels count
+/// from 0 here and from 1 in [`InputChannels::label`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InputChannels {
+    /// One channel, by index.
+    Mono(u16),
+    /// Two neighbouring channels, by the first one's index: `Stereo(2)` takes 3 and 4.
+    Stereo(u16),
+}
+
+impl Default for InputChannels {
+    fn default() -> Self {
+        Self::Mono(0)
+    }
+}
+
+impl InputChannels {
+    /// Every choice a device with `count` channels offers: each channel alone, then each
+    /// pair (1/2, 3/4, …; an odd last channel has no pair).
+    #[must_use]
+    pub fn choices(count: u16) -> Vec<Self> {
+        let mono = (0..count).map(Self::Mono);
+        let stereo = (0..count / 2).map(|pair| Self::Stereo(pair * 2));
+        mono.chain(stereo).collect()
+    }
+
+    /// How many channels it records: 1 or 2.
+    #[must_use]
+    pub const fn width(self) -> usize {
+        match self {
+            Self::Mono(_) => 1,
+            Self::Stereo(_) => 2,
+        }
+    }
+
+    /// The first channel's index.
+    #[must_use]
+    pub const fn first(self) -> u16 {
+        match self {
+            Self::Mono(first) | Self::Stereo(first) => first,
+        }
+    }
+
+    /// Whether a device with `count` channels has them.
+    #[must_use]
+    pub fn fits(self, count: u16) -> bool {
+        usize::from(self.first()) + self.width() <= usize::from(count)
+    }
+
+    /// The channels as the user counts them: "1", "3/4".
+    #[must_use]
+    pub fn label(self) -> String {
+        match self {
+            Self::Mono(first) => format!("{}", first + 1),
+            Self::Stereo(first) => format!("{}/{}", first + 1, first + 2),
+        }
+    }
+
+    /// Its samples from one interleaved frame of the device: one or two, in `out`.
+    /// Returns how many were written; 0 when the frame is too short.
+    #[inline]
+    pub fn take(self, frame: &[f32], out: &mut [f32; 2]) -> usize {
+        let first = usize::from(self.first());
+        let width = self.width();
+        let Some(samples) = frame.get(first..first + width) else {
+            return 0;
+        };
+        out[..width].copy_from_slice(samples);
+        width
+    }
 }
 
 /// What is remembered for one device.
@@ -195,6 +290,71 @@ mod tests {
         let loaded = AudioSettings::load_from(&path).expect("load");
         assert_eq!(loaded.device, None);
         assert_eq!(loaded.for_device("x").buffer_frames, MIN_BUFFER_FRAMES);
+    }
+
+    #[test]
+    fn input_is_off_by_default_and_round_trips() {
+        let path = scratch("input");
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+        // A file from before inputs: no input.
+        std::fs::write(&path, r#"{"device": "alsa:hw:1", "devices": {}}"#).expect("write");
+        let old = AudioSettings::load_from(&path).expect("load");
+        assert!(old.input.is_off());
+        assert_eq!(AudioSettings::default().input, InputSettings::default());
+        // Off is not written at all.
+        old.save_to(&path).expect("save");
+        let text = std::fs::read_to_string(&path).expect("read");
+        assert!(!text.contains("input"), "{text}");
+
+        for channels in [InputChannels::Mono(0), InputChannels::Stereo(2)] {
+            let settings = AudioSettings {
+                input: InputSettings {
+                    device: Some("pipewire:mic".to_owned()),
+                    channels,
+                },
+                ..old.clone()
+            };
+            settings.save_to(&path).expect("save");
+            assert_eq!(AudioSettings::load_from(&path).expect("load"), settings);
+        }
+        let text = std::fs::read_to_string(&path).expect("read");
+        assert!(text.contains(r#""stereo": 2"#), "{text}");
+    }
+
+    #[test]
+    fn channel_choices_and_pairs() {
+        use InputChannels::{Mono, Stereo};
+        assert_eq!(InputChannels::choices(0), []);
+        assert_eq!(InputChannels::choices(1), [Mono(0)]);
+        assert_eq!(InputChannels::choices(2), [Mono(0), Mono(1), Stereo(0)]);
+        assert_eq!(
+            InputChannels::choices(5),
+            [
+                Mono(0),
+                Mono(1),
+                Mono(2),
+                Mono(3),
+                Mono(4),
+                Stereo(0),
+                Stereo(2)
+            ]
+        );
+        assert_eq!(Stereo(2).label(), "3/4");
+        assert_eq!(Mono(0).label(), "1");
+        assert!(Stereo(2).fits(4));
+        assert!(!Stereo(2).fits(3));
+        assert!(!Mono(1).fits(1));
+        for count in 0..9 {
+            assert!(InputChannels::choices(count).iter().all(|c| c.fits(count)));
+        }
+
+        let frame = [0.1, 0.2, 0.3, 0.4];
+        let mut out = [0.0; 2];
+        assert_eq!(Stereo(2).take(&frame, &mut out), 2);
+        assert_eq!(out, [0.3, 0.4]);
+        assert_eq!(Mono(1).take(&frame, &mut out), 1);
+        assert_eq!(out[0], 0.2);
+        assert_eq!(Stereo(4).take(&frame, &mut out), 0, "past the frame");
     }
 
     #[test]

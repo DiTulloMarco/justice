@@ -48,6 +48,23 @@ pub enum AudioError {
     /// The stream could not be started.
     #[error("could not start audio stream: {0}")]
     StreamStart(String),
+    /// The input device does not record at the output's rate, and inputs are not
+    /// resampled.
+    #[error("{device} does not record at {rate} Hz, the output's rate (inputs are not resampled)")]
+    InputRate {
+        /// The input device's name.
+        device: String,
+        /// The output's rate.
+        rate: u32,
+    },
+    /// The input device does not have the channels chosen.
+    #[error("{device} has no input channel {channels}")]
+    InputChannels {
+        /// The input device's name.
+        device: String,
+        /// The channels chosen, as the user counts them ("3/4").
+        channels: String,
+    },
 }
 
 /// A running output stream. Dropping it stops the audio.

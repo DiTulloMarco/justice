@@ -1667,6 +1667,7 @@ impl Workspace {
             self.refresh_audio_devices(cx);
         }
         self.watch_chosen_device(cx);
+        self.poll_audio_input(cx);
         let audio = self.transport.audio_mut()?;
         audio.engine.collect_garbage();
         let telemetry = audio.engine.telemetry();

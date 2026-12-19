@@ -1,4 +1,5 @@
-//! The audio settings sheet (Ctrl+,): output device, buffer size and sample rate.
+//! The audio settings sheet (Ctrl+,): output device, buffer size and sample rate, and the
+//! input to record from (none unless chosen).
 //!
 //! It drops from the top like the command palette and applies each choice at once:
 //! the engine restarts on the new setup within a few milliseconds, and playback carries on
@@ -11,15 +12,38 @@ use crate::{
     widgets,
 };
 use gpui::{
-    Context, Div, FontWeight, MouseButton, SharedString, Stateful, Window, div, prelude::*, px,
+    AnyElement, Context, Div, FontWeight, MouseButton, SharedString, Stateful, Window, div,
+    prelude::*, px,
 };
-use justice_audio::{AudioDeviceInfo, BUFFER_CHOICES};
+use justice_audio::{AudioDeviceInfo, AudioError, BUFFER_CHOICES, InputChannels, InputDeviceInfo};
 use std::time::{Duration, Instant};
 
 /// Open sheet state: the devices found when it opened.
 pub(crate) struct AudioSheet {
     /// `None` while the devices are being listed, on a background thread.
     devices: Option<Result<Vec<AudioDeviceInfo>, String>>,
+    /// The input devices, likewise.
+    inputs: Option<Result<Vec<InputDeviceInfo>, String>>,
+    /// The input's level shown, per channel, linear: the latest peak, falling slowly.
+    input_level: [f32; 2],
+}
+
+/// How much the input meter keeps of its last level each poll, so peaks fall smoothly.
+const INPUT_METER_FALL: f32 = 0.85;
+
+/// What to tell the user when the chosen input `name` did not open.
+fn input_trouble(name: &str, error: &AudioError) -> String {
+    match error {
+        AudioError::DeviceNotFound(_) => {
+            format!("Input {name} is not connected; the input is off. Playback carries on.")
+        }
+        AudioError::InputRate { .. } | AudioError::InputChannels { .. } => {
+            format!("The input is off: {error}. Playback carries on.")
+        }
+        _ => {
+            format!("Input {name} did not open, so the input is off: {error}. Playback carries on.")
+        }
+    }
 }
 
 /// How often to look for the chosen device while playing on another one.
@@ -82,7 +106,100 @@ impl Workspace {
     pub(crate) fn refresh_audio_devices(&mut self, cx: &mut Context<'_, Self>) {
         if self.audio_sheet.is_some() {
             self.list_devices(cx, |_, _, _| {});
+            self.list_inputs(cx);
         }
+    }
+
+    /// The input's periodic housekeeping, from the top bar's poll: tells the user once why
+    /// the chosen input is not open, closes one that went away, and feeds the sheet's meter.
+    pub(crate) fn poll_audio_input(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(audio) = self.transport.audio_mut() else {
+            return;
+        };
+        if let Some(input) = audio.input.take_if(|input| input.is_lost()) {
+            audio.input_error = Some(AudioError::DeviceNotFound(input.device.id.clone()));
+            audio.input_error_shown = true;
+            let notice = format!(
+                "Input {} was disconnected; the input is off until you choose it again. \
+                 Playback carries on.",
+                input.device.name
+            );
+            self.notify_device(notice, cx);
+            return;
+        }
+        if !audio.input_error_shown
+            && let Some(error) = audio.input_error.clone()
+        {
+            audio.input_error_shown = true;
+            let id = self.audio_settings.input.device.clone().unwrap_or_default();
+            let notice = input_trouble(self.audio_settings.name_of(&id), &error);
+            self.notify_device(notice, cx);
+            return;
+        }
+        let peaks = audio
+            .input
+            .as_ref()
+            .map_or([0.0; 2], |input| input.level().take_peaks());
+        if let Some(sheet) = self.audio_sheet.as_mut() {
+            let shown = sheet.input_level;
+            sheet.input_level = [0, 1].map(|c| peaks[c].max(shown[c] * INPUT_METER_FALL));
+            if sheet.input_level != shown {
+                cx.notify();
+            }
+        }
+    }
+
+    /// Lists the input devices for the open sheet on a background thread.
+    fn list_inputs(&mut self, cx: &mut Context<'_, Self>) {
+        let listing = cx
+            .background_executor()
+            .spawn(async { crate::audio::input_devices().map_err(|error| error.to_string()) });
+        cx.spawn(async move |this, cx| {
+            let inputs = listing.await;
+            this.update(cx, |this, cx| {
+                if let Ok(inputs) = &inputs {
+                    let mut changed = false;
+                    for input in inputs {
+                        changed |= this.audio_settings.remember_name(&input.id, &input.name);
+                    }
+                    if changed && this.audio_settings.input.device.is_some() {
+                        this.audio_settings.save().ok();
+                    }
+                }
+                if let Some(sheet) = this.audio_sheet.as_mut() {
+                    sheet.inputs = Some(inputs);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Chooses the input (`None`: none), saves it and opens it, leaving the output alone.
+    fn choose_input(
+        &mut self,
+        id: Option<String>,
+        channels: InputChannels,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.audio_settings.input.device = id;
+        self.audio_settings.input.channels = channels;
+        if let Err(error) = self.audio_settings.save() {
+            self.notify_user(format!("Audio settings not saved: {error}"), cx);
+        }
+        let settings = self.audio_settings.input.clone();
+        let Some(audio) = self.transport.audio_mut() else {
+            cx.notify();
+            return;
+        };
+        if let Err(error) = audio.open_input(&settings) {
+            audio.input_error_shown = true;
+            let id = settings.device.unwrap_or_default();
+            let notice = input_trouble(self.audio_settings.name_of(&id), &error);
+            self.notify_device(notice, cx);
+        }
+        cx.notify();
     }
 
     /// Lists the output devices on a background thread (ALSA is asked what each one
@@ -114,10 +231,15 @@ impl Workspace {
     /// Opens the sheet, listing the devices there are now (plugged in since start included).
     pub(crate) fn open_audio_settings(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.palette = None;
-        self.audio_sheet = Some(AudioSheet { devices: None });
+        self.audio_sheet = Some(AudioSheet {
+            devices: None,
+            inputs: None,
+            input_level: [0.0; 2],
+        });
         window.focus(&self.palette_focus);
         cx.notify();
         self.list_devices(cx, |_, _, _| {});
+        self.list_inputs(cx);
     }
 
     fn close_audio_settings(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -324,6 +446,8 @@ impl Workspace {
             ),
         };
 
+        let input_rows = self.input_rows(t, sheet, cx);
+
         let body = div()
             .id("audio-settings-body")
             .flex()
@@ -343,7 +467,8 @@ impl Workspace {
                 "Smaller buffers answer faster but need more CPU; raise it if you hear dropouts. \
                  Settings are kept per device."
                     .to_owned(),
-            ));
+            ))
+            .children(input_rows);
 
         let panel = div()
             .id("audio-settings")
@@ -432,6 +557,204 @@ impl Workspace {
                 .child(panel),
         )
     }
+}
+
+impl Workspace {
+    /// The sheet's input section: the devices (none first), the chosen one's channels and
+    /// its level.
+    fn input_rows(&self, t: &Theme, sheet: &AudioSheet, cx: &Context<'_, Self>) -> Vec<AnyElement> {
+        let chosen = self.audio_settings.input.device.as_deref();
+        let audio = self.transport.audio();
+        let open = audio.and_then(|audio| audio.input.as_ref());
+        let error = audio.and_then(|audio| audio.input_error.as_ref());
+        let inputs: &[InputDeviceInfo] = match &sheet.inputs {
+            Some(Ok(inputs)) => inputs,
+            _ => &[],
+        };
+        let mut rows = vec![
+            palette::group_heading(t, "Input device").into_any_element(),
+            device_row(
+                t,
+                "audio-input-none".into(),
+                "None".into(),
+                "Justice opens no input".into(),
+                chosen.is_none(),
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.choose_input(None, InputChannels::default(), cx);
+            }))
+            .into_any_element(),
+        ];
+        for (index, input) in inputs.iter().enumerate() {
+            let is_chosen = chosen == Some(input.id.as_str());
+            let mut detail = format!(
+                "{} · {} channel{}",
+                input.id,
+                input.channels,
+                if input.channels == 1 { "" } else { "s" }
+            );
+            if input.is_default {
+                detail.push_str(" · default");
+            }
+            if is_chosen && let Some(error) = error {
+                detail = format!("Off: {error}");
+            }
+            let id = input.id.clone();
+            let keep = self.audio_settings.input.channels;
+            let count = input.channels;
+            rows.push(
+                device_row(
+                    t,
+                    ("audio-input", index).into(),
+                    input.name.clone().into(),
+                    detail.into(),
+                    is_chosen,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    // The channels chosen stay when this device has them; else its first.
+                    let channels = if keep.fits(count) {
+                        keep
+                    } else {
+                        InputChannels::default()
+                    };
+                    this.choose_input(Some(id.clone()), channels, cx);
+                }))
+                .into_any_element(),
+            );
+        }
+        if let (Some(Ok(_)), Some(chosen)) = (&sheet.inputs, chosen)
+            && !inputs.iter().any(|input| input.id == chosen)
+        {
+            rows.push(
+                device_row(
+                    t,
+                    "audio-input-missing".into(),
+                    self.audio_settings.name_of(chosen).to_owned().into(),
+                    "Not connected · choose it again when it is plugged in".into(),
+                    true,
+                )
+                .into_any_element(),
+            );
+        }
+        match &sheet.inputs {
+            None => rows.push(note(t, "Looking for inputs…".to_owned()).into_any_element()),
+            Some(Err(error)) => {
+                rows.push(note(t, format!("Could not list inputs: {error}")).into_any_element())
+            }
+            Some(Ok(_)) => {}
+        }
+
+        // The chosen device's channels: each alone (mono) or in pairs (stereo).
+        let count = inputs
+            .iter()
+            .find(|input| Some(input.id.as_str()) == chosen)
+            .map(|input| input.channels)
+            .or(open.map(|input| input.device.channels));
+        if let (Some(id), Some(count)) = (chosen, count) {
+            rows.push(palette::group_heading(t, "Input channels").into_any_element());
+            let current = self.audio_settings.input.channels;
+            let chips = InputChannels::choices(count).into_iter().map(|channels| {
+                let selected = channels == current;
+                let id = id.to_owned();
+                let key = match channels {
+                    InputChannels::Mono(first) => usize::from(first),
+                    InputChannels::Stereo(first) => 1_000 + usize::from(first),
+                };
+                choice(
+                    t,
+                    ("audio-input-channels", key).into(),
+                    channels.label(),
+                    if channels.width() == 1 {
+                        "mono"
+                    } else {
+                        "stereo"
+                    }
+                    .to_owned(),
+                    selected,
+                    true,
+                )
+                .when(!selected, |chip| {
+                    chip.on_click(cx.listener(move |this, _, _, cx| {
+                        this.choose_input(Some(id.clone()), channels, cx);
+                    }))
+                })
+                .into_any_element()
+            });
+            rows.push(choice_row().children(chips).into_any_element());
+        }
+        if let Some(input) = open {
+            rows.push(input_meter(t, input.channels.width(), sheet.input_level));
+            rows.push(
+                note(
+                    t,
+                    format!(
+                        "Recording from {} at {} Hz, the output's rate.",
+                        input.device.name, input.sample_rate
+                    ),
+                )
+                .into_any_element(),
+            );
+        }
+        rows
+    }
+}
+
+/// The input's level: a bar per channel recorded, from −60 dB to 0 dB.
+fn input_meter(t: &Theme, width: usize, level: [f32; 2]) -> AnyElement {
+    let bar = |linear: f32| {
+        let db = 20.0 * linear.max(1.0e-6).log10();
+        let fill = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
+        let color = if linear >= 1.0 {
+            t.record
+        } else if db > -6.0 {
+            t.meter_warn
+        } else {
+            t.accent
+        };
+        div()
+            .h(px(4.0))
+            .w_full()
+            .rounded(px(2.0))
+            .bg(t.control)
+            .child(
+                div()
+                    .h_full()
+                    .w(gpui::relative(fill))
+                    .rounded(px(2.0))
+                    .bg(color),
+            )
+    };
+    let peak = level[..width].iter().copied().fold(0.0_f32, f32::max);
+    let readout = if peak < 1.0e-6 {
+        "−∞ dB".to_owned()
+    } else {
+        format!("{:.0} dB", 20.0 * peak.log10())
+    };
+    div()
+        .id("audio-input-meter")
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .px(px(16.0))
+        .pt(px(8.0))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .gap(px(3.0))
+                .children(level[..width].iter().map(|&linear| bar(linear))),
+        )
+        .child(
+            div()
+                .flex_none()
+                .w(px(52.0))
+                .text_size(px(10.0))
+                .font_family(theme::mono_font())
+                .text_color(t.text_muted)
+                .child(readout),
+        )
+        .into_any_element()
 }
 
 /// A device row: a radio mark, the name and a quiet detail line.

@@ -2,7 +2,7 @@
 
 use justice_audio::{
     AudioBackend, AudioConfig, AudioDeviceInfo, AudioError, AudioSettings, CpalBackend,
-    RunningStream, StreamEvent,
+    InputDeviceInfo, InputSettings, RunningInput, RunningStream, StreamEvent,
 };
 use justice_core::SampleRate;
 use justice_engine::{EngineHandle, Telemetry};
@@ -19,6 +19,13 @@ pub struct LiveAudio {
     pub stream: RunningStream,
     /// Set from the audio thread when the device goes away.
     lost: Arc<AtomicBool>,
+    /// The input recorded from, when the user chose one and it opened. Its trouble never
+    /// stops the output.
+    pub input: Option<RunningInput>,
+    /// Why the chosen input is not open (missing, wrong rate, would not start, went away).
+    pub input_error: Option<AudioError>,
+    /// Whether `input_error` was shown to the user already.
+    pub input_error_shown: bool,
 }
 
 /// A started engine, and whether it is not on the device the settings asked for.
@@ -67,6 +74,32 @@ impl LiveAudio {
         })
     }
 
+    /// Opens the input the settings choose, at the output's rate, after closing the one
+    /// open; with none chosen it only closes. The output plays on whatever happens here.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the input did not open; it is also kept in `input_error`.
+    pub fn open_input(&mut self, settings: &InputSettings) -> Result<(), AudioError> {
+        self.input = None;
+        self.input_error = None;
+        self.input_error_shown = false;
+        let Some(id) = settings.device.as_deref() else {
+            return Ok(());
+        };
+        let rate = self.stream.config.sample_rate.get();
+        match CpalBackend::new().start_input(id, rate, settings.channels) {
+            Ok(input) => {
+                self.input = Some(input);
+                Ok(())
+            }
+            Err(error) => {
+                self.input_error = Some(error.clone());
+                Err(error)
+            }
+        }
+    }
+
     fn start_on(
         backend: &mut CpalBackend,
         device: Option<&str>,
@@ -104,11 +137,17 @@ impl LiveAudio {
         )?;
         let engine =
             engine.ok_or_else(|| AudioError::StreamStart("engine not built".to_owned()))?;
-        Ok(Self {
+        let mut audio = Self {
             engine,
             stream,
             lost,
-        })
+            input: None,
+            input_error: None,
+            input_error_shown: false,
+        };
+        // An input that will not open is reported later; the output plays regardless.
+        let _ = audio.open_input(&settings.input);
+        Ok(audio)
     }
 
     /// Whether the device went away; the stream no longer plays.
@@ -133,4 +172,14 @@ pub fn devices() -> Result<Vec<AudioDeviceInfo>, AudioError> {
         .collect();
     devices.sort_by_key(|device| !device.is_default);
     Ok(devices)
+}
+
+/// The input devices Justice can record from, default first: those that record 32-bit
+/// float at a common rate. Listing asks each what it supports; it records nothing.
+///
+/// # Errors
+///
+/// Returns an error if the audio system cannot be reached.
+pub fn input_devices() -> Result<Vec<InputDeviceInfo>, AudioError> {
+    CpalBackend::new().input_devices()
 }

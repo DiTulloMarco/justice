@@ -3,6 +3,7 @@
 pub mod config;
 pub mod cpal_backend;
 pub mod device;
+pub mod input;
 #[cfg(target_os = "linux")]
 mod rt_guard;
 pub mod settings;
@@ -14,6 +15,7 @@ pub use cpal_backend::{COMMON_SAMPLE_RATES, CpalBackend};
 pub use device::{
     AudioBackend, AudioDeviceInfo, AudioError, NullBackend, RunningStream, StreamEvent,
 };
+pub use input::{INPUT_RING_SECONDS, InputDeviceInfo, InputLevel, RunningInput};
 #[cfg(target_os = "linux")]
 pub use rt_guard::demotions;
 
@@ -26,4 +28,6 @@ pub fn promote_audio_thread(frames: u32, rate: u32) {
         rt_guard::enter();
     }
 }
-pub use settings::{AudioSettings, BUFFER_CHOICES, DeviceSettings, config_dir};
+pub use settings::{
+    AudioSettings, BUFFER_CHOICES, DeviceSettings, InputChannels, InputSettings, config_dir,
+};
