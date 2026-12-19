@@ -180,7 +180,12 @@ pub struct PluginHost {
     /// Devices whose editor is open but off the screen.
     hidden: std::collections::HashSet<DeviceKey>,
     isolation: Isolation,
+    /// Safe mode: plugins stay in the project (with their state) but none is started.
+    safe: bool,
 }
+
+/// The reason a plugin did not start in safe mode.
+pub const SAFE_MODE: &str = "Safe mode: plug-ins are not loaded";
 
 /// Where plugins run.
 enum Isolation {
@@ -208,6 +213,7 @@ impl PluginHost {
             kept: HashMap::new(),
             crashed: HashMap::new(),
             hidden: std::collections::HashSet::new(),
+            safe: false,
             isolation: Isolation::InProcess,
         }
     }
@@ -259,6 +265,21 @@ impl PluginHost {
         self.failed
             .get(&(key, plugin_id.to_owned()))
             .map(String::as_str)
+    }
+
+    /// Safe mode: plugins are not started (a project whose plugin crashes can still open).
+    /// Turning it off lets them start at the next [`Self::sync`].
+    pub fn set_safe(&mut self, safe: bool) {
+        self.safe = safe;
+        if !safe {
+            self.failed.retain(|_, reason| reason != SAFE_MODE);
+        }
+    }
+
+    /// Whether plugins are held back (see [`Self::set_safe`]).
+    #[must_use]
+    pub const fn is_safe(&self) -> bool {
+        self.safe
     }
 
     /// Sets the plugins found by a scan; devices that failed may be tried again.
@@ -348,6 +369,15 @@ impl PluginHost {
                     None => None,
                 },
             };
+            if self.safe {
+                // Not started; its saved state stays in the project untouched.
+                if let Some(state) = state {
+                    self.kept.insert((key, device.plugin_id.clone()), state);
+                }
+                self.failed
+                    .insert((key, device.plugin_id.clone()), SAFE_MODE.to_owned());
+                continue;
+            }
             match self.start(device, state.as_deref()) {
                 Ok(loaded) => {
                     self.loaded.insert(key, loaded);

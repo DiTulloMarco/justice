@@ -392,7 +392,8 @@ impl Workspace {
 
     /// Opens the offered backup: Justice starts again on its project, with the backup's
     /// contents as unsaved changes.
-    pub(crate) fn restore_offer(&mut self, cx: &mut Context<'_, Self>) {
+    /// "Open backup" (`safe`: without loading plug-ins, for one that crashed Justice).
+    pub(crate) fn restore_offer(&mut self, safe: bool, cx: &mut Context<'_, Self>) {
         let Some(offer) = self.recovery.clone() else {
             return;
         };
@@ -411,6 +412,9 @@ impl Workspace {
             Some(project) => command.arg(project).arg("--recover").arg(&offer.backup),
             None => command.arg("--unsaved").arg(&offer.backup),
         };
+        if safe {
+            command.arg("--safe");
+        }
         let started = command.spawn();
         match started {
             Ok(_) => cx.quit(),
@@ -482,8 +486,17 @@ impl Workspace {
                                 .text_color(t.text)
                                 .child(text),
                         )
-                        .child(button("recovery-open", "Open backup", true).on_click(
-                            cx.listener(|this, _: &ClickEvent, _, cx| this.restore_offer(cx)),
+                        .child(
+                            button("recovery-open", "Open backup", true).on_click(cx.listener(
+                                |this, _: &ClickEvent, _, cx| {
+                                    this.restore_offer(false, cx);
+                                },
+                            )),
+                        )
+                        .child(button("recovery-safe", "Without plug-ins", false).on_click(
+                            cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.restore_offer(true, cx);
+                            }),
                         ))
                         .child(button("recovery-dismiss", "Not now", false).on_click(
                             cx.listener(|this, _: &ClickEvent, _, cx| this.dismiss_offer(cx)),

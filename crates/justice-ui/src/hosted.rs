@@ -68,6 +68,10 @@ pub(crate) struct Hosted {
     pub(crate) hidden_by_press: Vec<DeviceKey>,
 }
 
+/// Set before the window opens when Justice starts in safe mode (`justice ui --safe`).
+pub(crate) static START_SAFE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 impl Hosted {
     pub(crate) fn new(sample_rate: f64) -> Self {
         // Each plug-in in a helper process (`justice plugin-host`), so one that crashes or
@@ -89,6 +93,7 @@ impl Hosted {
         };
         let catalog = justice_plugins::load_cache().unwrap_or_default();
         host.set_catalog(catalog.clone());
+        host.set_safe(START_SAFE.load(std::sync::atomic::Ordering::Relaxed));
         Self {
             host,
             catalog: Arc::new(catalog),
@@ -351,6 +356,26 @@ impl Workspace {
     }
 
     /// Starts a crashed plugin again, with the state it last reported.
+    /// Whether any track uses a plug-in.
+    pub(crate) fn has_plugins(&self) -> bool {
+        !justice_project::repair::plugins(&self.project).is_empty()
+    }
+
+    /// Leaves safe mode: the project's plug-ins start.
+    pub(crate) fn load_plugins(&mut self, cx: &mut Context<'_, Self>) {
+        self.hosted.host.set_safe(false);
+        if self.sync_plugins() {
+            let position = self.transport.position(self.ticks_per_second());
+            self.transport.project_changed(&self.project, position);
+        }
+        let errors = self.hosted.host.take_errors();
+        if !errors.is_empty() {
+            self.notify_user(errors.join("; "), cx);
+        }
+        self.refresh_plugin_views();
+        cx.notify();
+    }
+
     pub(crate) fn reload_plugin(&mut self, key: DeviceKey, cx: &mut Context<'_, Self>) {
         self.hosted.host.reload(key);
         if self.sync_plugins() {
@@ -565,6 +590,25 @@ pub(crate) fn plugin_body(
                 None => format!("{} did not start; this device is silent.", device.name),
             }
         };
+        if view.and_then(|view| view.failure.as_deref()) == Some(justice_plugins::SAFE_MODE) {
+            return body
+                .child(note(format!(
+                    "Safe mode: {} is not loaded, so this device is silent. Its settings are \
+                     kept.",
+                    device.name
+                )))
+                .child(
+                    button(
+                        t,
+                        ("plugin-load", crate::dock::device_number(key)),
+                        "Load plug-ins",
+                    )
+                    .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.load_plugins(cx);
+                    })),
+                );
+        }
         if view.is_some_and(|view| view.crashed) {
             return body.child(note(text)).child(
                 button(
