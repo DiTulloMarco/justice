@@ -257,7 +257,7 @@ pub(crate) fn effect_body(
                         project,
                         p(EffectParam::FilterType),
                         "Type",
-                        &["Low-pass", "Band-pass", "High-pass"],
+                        &["Low", "Band", "High"],
                     ),
                     knob(EffectParam::FilterCutoff, "Cutoff", hertz),
                     knob(EffectParam::FilterResonance, "Res", |v| format!("{v:.2}")),

@@ -83,14 +83,9 @@ impl StereoFilter {
     }
 }
 
-/// Taps of the half-band filters used to run the saturator at twice the rate.
-const OVERSAMPLE_TAPS: usize = 63;
-/// The delay the two filters add, in frames at the track's rate.
-const OVERSAMPLE_DELAY: usize = OVERSAMPLE_TAPS - 1;
-
-/// A Kaiser-windowed sinc low-pass at a quarter of the doubled rate (just below the track's
-/// Nyquist), about 80 dB down in its stopband.
-fn half_band_taps() -> Vec<f32> {
+/// A Kaiser-windowed half-band low-pass (cutoff at a quarter of its rate), `2 * center + 1`
+/// taps, about 80 dB down in its stopband. Every other tap but the centre is zero.
+fn half_band(center: usize) -> Vec<f64> {
     fn bessel_i0(x: f64) -> f64 {
         let (mut sum, mut term) = (1.0, 1.0);
         for k in 1..40 {
@@ -100,15 +95,14 @@ fn half_band_taps() -> Vec<f32> {
         sum
     }
     let beta = 8.0;
-    let cutoff = 0.225;
-    let middle = (OVERSAMPLE_TAPS - 1) as f64 / 2.0;
-    let mut taps: Vec<f64> = (0..OVERSAMPLE_TAPS)
+    let middle = center as f64;
+    let mut taps: Vec<f64> = (0..=2 * center)
         .map(|n| {
             let t = n as f64 - middle;
             let sinc = if t == 0.0 {
-                2.0 * cutoff
+                0.5
             } else {
-                (2.0 * std::f64::consts::PI * cutoff * t).sin() / (std::f64::consts::PI * t)
+                (0.5 * std::f64::consts::PI * t).sin() / (std::f64::consts::PI * t)
             };
             let ratio = t / middle;
             sinc * bessel_i0(beta * (1.0 - ratio * ratio).max(0.0).sqrt()) / bessel_i0(beta)
@@ -118,45 +112,192 @@ fn half_band_taps() -> Vec<f32> {
     for tap in &mut taps {
         *tap /= sum;
     }
-    taps.into_iter().map(|tap| tap as f32).collect()
+    taps
 }
 
-/// One channel's state: the filters' histories (at twice the rate) and the dry delay.
+/// Some of a filter's taps, applied to a history at ages `start..start + taps.len()`;
+/// stored oldest first so a dot product runs over contiguous memory.
+#[derive(Clone, Debug)]
+struct Phase {
+    start: usize,
+    taps: Vec<f32>,
+}
+
+impl Phase {
+    /// The taps `(age, tap)` given, without the zeros at either end.
+    fn new(mut taps: Vec<(usize, f64)>) -> Self {
+        taps.retain(|(_, tap)| tap.abs() > 1e-12);
+        taps.sort_by_key(|(age, _)| *age);
+        let start = taps.first().map_or(0, |(age, _)| *age);
+        let end = taps.last().map_or(0, |(age, _)| *age + 1);
+        let mut dense = vec![0.0f32; end - start];
+        for (age, tap) in taps {
+            dense[age - start] = tap as f32;
+        }
+        dense.reverse();
+        Self { start, taps: dense }
+    }
+
+    fn reach(&self) -> usize {
+        self.start + self.taps.len()
+    }
+
+    fn apply(&self, history: &History) -> f32 {
+        let samples = history.span(self.start, self.taps.len());
+        self.taps.iter().zip(samples).map(|(t, x)| t * x).sum()
+    }
+}
+
+/// The last samples of a signal, stored twice over so any run of them is contiguous.
+#[derive(Clone, Debug)]
+struct History {
+    samples: Vec<f32>,
+    newest: usize,
+}
+
+impl History {
+    fn new(length: usize) -> Self {
+        let length = length.max(1);
+        Self {
+            samples: vec![0.0; 2 * length],
+            newest: 0,
+        }
+    }
+
+    fn push(&mut self, x: f32) {
+        let length = self.samples.len() / 2;
+        self.newest = (self.newest + 1) % length;
+        self.samples[self.newest] = x;
+        self.samples[self.newest + length] = x;
+    }
+
+    /// `count` samples, oldest first, the newest of them `age` samples old.
+    fn span(&self, age: usize, count: usize) -> &[f32] {
+        let length = self.samples.len() / 2;
+        let end = self.newest + length - age + 1;
+        &self.samples[end - count..end]
+    }
+
+    fn clear(&mut self) {
+        self.samples.fill(0.0);
+    }
+}
+
+/// Doubling and halving the rate with a half-band filter, polyphase: only the taps that
+/// meet a sample are computed.
+#[derive(Clone, Debug)]
+struct HalfBand {
+    /// The two outputs per input when doubling.
+    up: [Phase; 2],
+    /// When halving: the taps on even-numbered and on odd-numbered samples.
+    down: [Phase; 2],
+}
+
+impl HalfBand {
+    fn new(center: usize) -> Self {
+        let taps = half_band(center);
+        let up = [0, 1].map(|phase| {
+            Phase::new(
+                taps.iter()
+                    .enumerate()
+                    .filter(|(n, _)| n % 2 == phase)
+                    .map(|(n, tap)| ((n - phase) / 2, 2.0 * tap))
+                    .collect(),
+            )
+        });
+        // Halving at even output m: s[2m - n]; n even reads the even samples at age n / 2,
+        // n odd the odd samples at age (n + 1) / 2 - 1 (the newest odd one is s[2m - 1]).
+        let down = [0, 1].map(|phase| {
+            Phase::new(
+                taps.iter()
+                    .enumerate()
+                    .filter(|(n, _)| n % 2 == phase)
+                    .map(|(n, tap)| (if phase == 0 { n / 2 } else { n.div_ceil(2) - 1 }, *tap))
+                    .collect(),
+            )
+        });
+        Self { up, down }
+    }
+
+    /// Frames of delay doubling then halving adds, at the lower rate.
+    const fn delay(center: usize) -> usize {
+        center
+    }
+}
+
+/// One stage's state for one channel.
+#[derive(Clone, Debug)]
+struct Stage {
+    input: History,
+    even: History,
+    odd: History,
+}
+
+impl Stage {
+    fn new(filter: &HalfBand) -> Self {
+        Self {
+            input: History::new(filter.up[0].reach().max(filter.up[1].reach())),
+            even: History::new(filter.down[0].reach()),
+            odd: History::new(filter.down[1].reach()),
+        }
+    }
+
+    fn up(&mut self, filter: &HalfBand, x: f32) -> [f32; 2] {
+        self.input.push(x);
+        [
+            filter.up[0].apply(&self.input),
+            filter.up[1].apply(&self.input),
+        ]
+    }
+
+    fn down(&mut self, filter: &HalfBand, [first, second]: [f32; 2]) -> f32 {
+        self.even.push(first);
+        let out = filter.down[0].apply(&self.even) + filter.down[1].apply(&self.odd);
+        self.odd.push(second);
+        flush_denormal(out)
+    }
+
+    fn clear(&mut self) {
+        self.input.clear();
+        self.even.clear();
+        self.odd.clear();
+    }
+}
+
+/// Centre of the first stage's filter (1x to 2x): 63 taps.
+const FIRST_CENTER: usize = 31;
+/// Centre of the second stage's (2x to 4x): its band to keep is narrow, so 25 taps do.
+const SECOND_CENTER: usize = 12;
+
+/// One channel: both stages, the curve's memory and the dry delay.
 #[derive(Clone, Debug)]
 struct SaturatorChannel {
-    up: Vec<f32>,
-    down: Vec<f32>,
+    first: Stage,
+    second: Stage,
     dry: Vec<f32>,
-    position: usize,
     dry_position: usize,
     last: f32,
+    last_integral: f32,
 }
 
 impl SaturatorChannel {
-    fn new() -> Self {
+    fn new(first: &HalfBand, second: &HalfBand) -> Self {
         Self {
-            up: vec![0.0; OVERSAMPLE_TAPS],
-            down: vec![0.0; OVERSAMPLE_TAPS],
-            dry: vec![0.0; OVERSAMPLE_DELAY / 2],
-            position: 0,
+            first: Stage::new(first),
+            second: Stage::new(second),
+            dry: vec![0.0; Saturator::LATENCY],
             dry_position: 0,
             last: 0.0,
+            last_integral: 0.0,
         }
     }
 
     fn reset(&mut self) {
-        self.up.fill(0.0);
-        self.down.fill(0.0);
+        self.first.clear();
+        self.second.clear();
         self.dry.fill(0.0);
         self.last = 0.0;
-    }
-
-    fn convolve(taps: &[f32], history: &[f32], newest: usize) -> f32 {
-        let len = history.len();
-        taps.iter()
-            .enumerate()
-            .map(|(k, tap)| tap * history[(newest + len - k) % len])
-            .sum()
+        self.last_integral = 0.0;
     }
 
     /// The dry input from as long ago as the wet path takes.
@@ -167,32 +308,31 @@ impl SaturatorChannel {
         out
     }
 
-    /// `x` (already driven) through the curve at twice the rate.
-    fn process(&mut self, taps: &[f32], x: f32) -> f32 {
-        let mut kept = 0.0;
-        for (phase, input) in [x * 2.0, 0.0].into_iter().enumerate() {
-            self.up[self.position] = input;
-            let upsampled = Self::convolve(taps, &self.up, self.position);
-            let shaped = self.shape(upsampled);
-            self.down[self.position] = shaped;
-            if phase == 0 {
-                kept = Self::convolve(taps, &self.down, self.position);
-            }
-            self.position = (self.position + 1) % OVERSAMPLE_TAPS;
+    /// `x` (already driven) through the curve at four times the rate.
+    fn process(&mut self, first: &HalfBand, second: &HalfBand, x: f32) -> f32 {
+        let doubled = self.first.up(first, x);
+        let mut halved = [0.0; 2];
+        for (slot, y) in halved.iter_mut().zip(doubled) {
+            let [a, b] = self.second.up(second, y);
+            let shaped = [self.shape(a), self.shape(b)];
+            *slot = self.second.down(second, shaped);
         }
-        flush_denormal(kept)
+        self.first.down(first, halved)
     }
 
     /// tanh with first-order antiderivative anti-aliasing.
     fn shape(&mut self, x: f32) -> f32 {
         let previous = self.last;
-        self.last = x;
+        let integral = tanh_integral(x);
         let step = x - previous;
-        if step.abs() < 1e-4 {
+        let y = if step.abs() < 1e-4 {
             ((x + previous) * 0.5).tanh()
         } else {
-            (tanh_integral(x) - tanh_integral(previous)) / step
-        }
+            (integral - self.last_integral) / step
+        };
+        self.last = x;
+        self.last_integral = integral;
+        y
     }
 }
 
@@ -202,21 +342,29 @@ fn tanh_integral(x: f32) -> f32 {
     a + (-2.0 * a).exp().ln_1p() - std::f32::consts::LN_2
 }
 
-/// A warm saturator: a tanh curve run at twice the rate, with antiderivative
-/// anti-aliasing, so heavy drive does not fold harmonics back down as harsh tones. It adds
-/// [`Saturator::LATENCY`] frames of delay (the dry signal is delayed to match).
+/// The level, as a peak, at which a change of drive keeps the loudness: about -18 dBFS.
+const REFERENCE: f32 = 0.125;
+
+/// A warm saturator: a tanh curve run at four times the rate, with antiderivative
+/// anti-aliasing, so heavy drive does not fold harmonics back down as harsh tones. A signal
+/// near -18 dBFS keeps its level at any drive. It adds [`Saturator::LATENCY`] frames of
+/// delay (the dry signal is delayed to match).
 #[derive(Clone, Debug)]
 pub struct Saturator {
     drive: Smoothed,
     output: Smoothed,
     mix: Smoothed,
-    taps: Vec<f32>,
+    first: HalfBand,
+    second: HalfBand,
     channels: [SaturatorChannel; 2],
+    /// The level compensation for `compensated_for` (recomputed when the drive moves).
+    compensation: f32,
+    compensated_for: f32,
 }
 
 impl Saturator {
     /// Frames of delay the saturator adds.
-    pub const LATENCY: usize = OVERSAMPLE_DELAY / 2;
+    pub const LATENCY: usize = HalfBand::delay(FIRST_CENTER) + SECOND_CENTER / 2;
 
     /// A saturator at `sample_rate` (allocates its filters).
     #[must_use]
@@ -226,12 +374,21 @@ impl Saturator {
             smoothed.snap(value);
             smoothed
         };
+        let first = HalfBand::new(FIRST_CENTER);
+        let second = HalfBand::new(SECOND_CENTER);
+        let channels = [
+            SaturatorChannel::new(&first, &second),
+            SaturatorChannel::new(&first, &second),
+        ];
         Self {
             drive: snapped(1.0),
             output: snapped(1.0),
             mix: snapped(1.0),
-            taps: half_band_taps(),
-            channels: [SaturatorChannel::new(), SaturatorChannel::new()],
+            first,
+            second,
+            channels,
+            compensation: 1.0,
+            compensated_for: 1.0,
         }
     }
 
@@ -249,16 +406,25 @@ impl Saturator {
         }
     }
 
+    /// The gain after the curve that keeps [`REFERENCE`] at its level (1 at no drive).
+    fn compensation(drive: f32) -> f32 {
+        let unity = REFERENCE.tanh() / REFERENCE;
+        REFERENCE / (REFERENCE * drive).tanh() * unity
+    }
+
     #[inline]
     pub fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
         let drive = self.drive.tick();
         let output = self.output.tick();
         let mix = self.mix.tick();
-        // Louder drive is evened out a little, so the knob mostly changes colour.
-        let gain = output / drive.sqrt();
+        if drive != self.compensated_for {
+            self.compensation = Self::compensation(drive);
+            self.compensated_for = drive;
+        }
+        let gain = output * self.compensation;
         let [l, r] = &mut self.channels;
-        let wet_l = l.process(&self.taps, left * drive) * gain;
-        let wet_r = r.process(&self.taps, right * drive) * gain;
+        let wet_l = l.process(&self.first, &self.second, left * drive) * gain;
+        let wet_r = r.process(&self.first, &self.second, right * drive) * gain;
         let dry_l = l.delayed(left);
         let dry_r = r.delayed(right);
         (dry_l + (wet_l - dry_l) * mix, dry_r + (wet_r - dry_r) * mix)
@@ -446,7 +612,7 @@ mod tests {
         };
         let ratio = level(13_000.0) / level(hz);
         let db = 20.0 * ratio.log10();
-        // A plain tanh leaves it near -17 dB; oversampling with ADAA, about -74 dB.
+        // A plain tanh leaves it near -17 dB; oversampling with ADAA, far below.
         assert!(db < -60.0, "aliased 7th harmonic at {db:.1} dB");
     }
 
@@ -462,11 +628,70 @@ mod tests {
             .zip(&input[200..])
             .map(|(y, x)| y - x)
             .collect();
-        // Antiderivative anti-aliasing delays by half a sample at the doubled rate (a quarter
-        // here): at 1 kHz that alone is 3.3 %, and harmless when mixed (its comb's first
-        // notch would be far above hearing).
+        // Antiderivative anti-aliasing delays by half a sample at four times the rate (an
+        // eighth here): at 1 kHz that alone is 1.6 %, and harmless when mixed.
         let ratio = rms(&error) / rms(&input[200..]);
-        assert!(ratio < 0.04, "wet differs from the delayed dry by {ratio}");
+        assert!(ratio < 0.02, "wet differs from the delayed dry by {ratio}");
+    }
+
+    #[test]
+    fn saturation_keeps_the_level_at_any_drive() {
+        // A -18 dB RMS sine at C7, the level should stay within a few dB at any drive.
+        let input: Vec<f32> = sine(2_093.0, 48_000).iter().map(|x| x * 0.25).collect();
+        let dry = 20.0 * rms(&input).log10();
+        for drive in [0.0, 12.0, 24.0, 36.0] {
+            let mut saturator = Saturator::new(RATE);
+            saturator.set(drive, 0.0, 1.0);
+            saturator.settle();
+            let out: Vec<f32> = input.iter().map(|&x| saturator.process(x, x).0).collect();
+            let wet = 20.0 * rms(&out[4_800..]).log10();
+            assert!(
+                (wet - dry).abs() < 3.0,
+                "drive {drive}: {wet:.1} dB against {dry:.1}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_high_note_driven_hard_does_not_fold_back() {
+        // C7 at full drive: tester's harsh case (fold-back at -49 dB when run at twice the
+        // rate). Every harmonic that could fold into the audible band, at 2x or 4x.
+        let f0 = 2_093.0f32;
+        let mut saturator = Saturator::new(RATE);
+        saturator.set(36.0, 0.0, 1.0);
+        saturator.settle();
+        let out: Vec<f32> = sine(f0, 48_000)
+            .into_iter()
+            .map(|x| saturator.process(x * 0.5, x * 0.5).0)
+            .collect();
+        // Blackman-Harris windowed, so the strong harmonics do not leak into the lines
+        // measured between them.
+        let span = &out[8_000..];
+        let length = span.len() as f64;
+        let level = |f: f32| {
+            let (mut re, mut im) = (0.0f64, 0.0f64);
+            for (n, x) in span.iter().enumerate() {
+                let phase = std::f64::consts::TAU * n as f64 / length;
+                let window = 0.35875 - 0.48829 * phase.cos() + 0.14128 * (2.0 * phase).cos()
+                    - 0.01168 * (3.0 * phase).cos();
+                let w = f64::from(TAU * f / RATE) * n as f64;
+                re += f64::from(*x) * window * w.cos();
+                im += f64::from(*x) * window * w.sin();
+            }
+            (re * re + im * im).sqrt()
+        };
+        let fundamental = level(f0);
+        let mut worst = f64::MIN;
+        for rate in [96_000.0f32, 192_000.0] {
+            for n in 1..200 {
+                let folded = rate - n as f32 * f0;
+                if (200.0..20_000.0).contains(&folded) {
+                    let db = 20.0 * (level(folded) / fundamental).log10();
+                    worst = worst.max(db);
+                }
+            }
+        }
+        assert!(worst < -70.0, "fold-back at {worst:.1} dB");
     }
 
     #[test]
