@@ -382,6 +382,9 @@ impl Workspace {
         {
             return self.set_tracks(tracks, "Set Track Volumes", coalesce, cx);
         }
+        if let Some(changed) = self.set_param_and_reslice(param, after, coalesce, cx) {
+            return changed;
+        }
         self.commit(
             Edit::SetParam {
                 param,
@@ -391,7 +394,6 @@ impl Workspace {
             coalesce,
             cx,
         );
-        self.after_sampler_param(param, cx);
         true
     }
 }

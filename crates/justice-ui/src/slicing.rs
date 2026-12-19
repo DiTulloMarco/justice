@@ -105,25 +105,44 @@ impl Workspace {
         });
     }
 
-    /// After a slice knob turned (sensitivity, count), the slices follow in the same step.
-    pub(crate) fn after_sampler_param(&mut self, param: Param, cx: &mut Context<'_, Self>) {
+    /// A slice knob (sensitivity, count), or Start and End with equal slices: the value and
+    /// the slices it cuts change as one edit, so a whole drag is one undo step. `None` when
+    /// `param` does not re-cut (it is set the usual way).
+    pub(crate) fn set_param_and_reslice(
+        &mut self,
+        param: Param,
+        value: f64,
+        coalesce: Coalesce,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<bool> {
         let Param::Sampler(track, which) = param else {
-            return;
+            return None;
         };
-        let Some(index) = self.project.tracks.iter().position(|t| t.id == track) else {
-            return;
-        };
+        let index = self.project.tracks.iter().position(|t| t.id == track)?;
+        let sampler = self.sampler_at(index)?;
         // Equal slices follow Start and End too; slices at hits keep their places.
-        let recut = match which {
-            SamplerParam::Sensitivity | SamplerParam::Slices => true,
-            SamplerParam::Start | SamplerParam::End => self
-                .sampler_at(index)
-                .is_some_and(|sampler| sampler.slice && sampler.slice_by == SliceBy::Equal),
-            _ => false,
+        let label = match which {
+            SamplerParam::Sensitivity | SamplerParam::Slices => "Slice Sample",
+            SamplerParam::Start | SamplerParam::End
+                if sampler.slice && sampler.slice_by == SliceBy::Equal =>
+            {
+                if which == SamplerParam::Start {
+                    "Set Sample Start"
+                } else {
+                    "Set Sample End"
+                }
+            }
+            _ => return None,
         };
-        if recut {
-            self.reslice(index, Coalesce::WithPrevious, cx);
-        }
+        let mut project = (*self.project).clone();
+        param.set(&mut project, value).ok()?;
+        let Some(Instrument::Sampler(changed)) = project.tracks[index].instrument.as_ref() else {
+            return None;
+        };
+        let slices = self.make_slices(changed);
+        let mut changed = changed.clone();
+        changed.slices = slices;
+        Some(self.edit_sampler(index, label, coalesce, cx, |sampler| *sampler = changed))
     }
 
     /// Turns slice mode on or off; the first time on, the sample is cut.
