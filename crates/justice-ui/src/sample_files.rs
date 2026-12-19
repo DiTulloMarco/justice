@@ -71,80 +71,6 @@ pub(crate) fn collect_into(project: &mut Project, root: &Path) -> HashMap<String
     renamed
 }
 
-/// Every file under `roots` by file name (lower case), at most `cap` files.
-fn index_files(roots: &[PathBuf], cap: usize) -> HashMap<String, Vec<PathBuf>> {
-    let mut index: HashMap<String, Vec<PathBuf>> = HashMap::new();
-    let mut pending: Vec<(PathBuf, usize)> = roots.iter().map(|root| (root.clone(), 0)).collect();
-    let mut seen = 0;
-    while let Some((folder, depth)) = pending.pop() {
-        let Ok(entries) = std::fs::read_dir(&folder) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            if kind.is_dir() {
-                if depth < 12 {
-                    pending.push((path, depth + 1));
-                }
-            } else if kind.is_file() {
-                seen += 1;
-                if seen > cap {
-                    return index;
-                }
-                if let Some(name) = path.file_name() {
-                    index
-                        .entry(name.to_string_lossy().to_lowercase())
-                        .or_default()
-                        .push(path);
-                }
-            }
-        }
-    }
-    index
-}
-
-/// The best stand-in for `missing` among files of the same name: the one sharing the most
-/// trailing folder names with it (ties: none, unless only one exists).
-fn best_match(missing: &Path, candidates: &[PathBuf]) -> Option<PathBuf> {
-    let parents = |path: &Path| -> Vec<String> {
-        path.parent()
-            .map(|parent| {
-                parent
-                    .components()
-                    .rev()
-                    .map(|part| part.as_os_str().to_string_lossy().to_lowercase())
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    let wanted = parents(missing);
-    let score = |candidate: &PathBuf| {
-        parents(candidate)
-            .iter()
-            .zip(&wanted)
-            .take_while(|(a, b)| a == b)
-            .count()
-    };
-    let best = candidates.iter().map(score).max()?;
-    let mut top = candidates
-        .iter()
-        .filter(|candidate| score(candidate) == best);
-    let first = top.next()?;
-    // Two equally good copies elsewhere: no guess, unless they are the same file.
-    match top.next() {
-        Some(other)
-            if std::fs::metadata(other).map(|m| m.len()).ok()
-                != std::fs::metadata(first).map(|m| m.len()).ok() =>
-        {
-            None
-        }
-        _ => Some(first.clone()),
-    }
-}
-
 impl Workspace {
     /// Looks for the project's samples that are not where it says, and points it at the
     /// copies found (one undo step, so the project counts as changed and the next save
@@ -168,27 +94,7 @@ impl Workspace {
         if let Some(store) = &self.store {
             roots.push(store.root().join("samples"));
         }
-        let index = index_files(&roots, 400_000);
-        let mut found: HashMap<String, String> = HashMap::new();
-        let mut still_missing: Vec<String> = Vec::new();
-        for (source, path) in &missing {
-            let name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().to_lowercase())
-                .unwrap_or_default();
-            match index
-                .get(&name)
-                .and_then(|candidates| best_match(path, candidates))
-            {
-                Some(stand_in) => {
-                    found.insert(source.clone(), stand_in.display().to_string());
-                }
-                None => still_missing.push(
-                    path.file_name()
-                        .map_or_else(|| source.clone(), |n| n.to_string_lossy().into_owned()),
-                ),
-            }
-        }
+        let (found, still_missing) = justice_project::repair::find_samples(&missing, &roots);
         if !found.is_empty() {
             let mut after = (*self.project).clone();
             after.rename_samples(|source| found.get(source).cloned());
@@ -251,21 +157,24 @@ mod tests {
         std::fs::write(kit.join("Clap.wav"), b"kit clap").expect("write");
         std::fs::write(other.join("Clap.wav"), b"another clap!").expect("write");
         std::fs::write(third.join("Snare.wav"), b"snare").expect("write");
-        let index = index_files(&[dir.path().to_path_buf()], 1_000);
+        let index = justice_project::repair::index_files(&[dir.path().to_path_buf()], 1_000);
         // Its folder was renamed ("Kit @label" → "Kit"), but "Claps" still matches both:
         // two different files tie, so no guess.
         let missing = Path::new("/gone/Kit @label/Claps/Clap.wav");
-        assert_eq!(best_match(missing, &index["clap.wav"]), None);
+        assert_eq!(
+            justice_project::repair::best_match(missing, &index["clap.wav"]),
+            None
+        );
         // One more folder in common picks one.
         let missing = Path::new("/gone/Kit/Claps/Clap.wav");
         assert_eq!(
-            best_match(missing, &index["clap.wav"]),
+            justice_project::repair::best_match(missing, &index["clap.wav"]),
             Some(kit.join("Clap.wav"))
         );
         // A single file of that name is taken wherever it is.
         let missing = Path::new("/gone/Snares/Snare.wav");
         assert_eq!(
-            best_match(missing, &index["snare.wav"]),
+            justice_project::repair::best_match(missing, &index["snare.wav"]),
             Some(third.join("Snare.wav"))
         );
     }

@@ -84,6 +84,18 @@ pub(crate) fn project_name(document: &Path) -> String {
         .to_owned()
 }
 
+/// The folder name a repair of the project at `path` is saved as.
+fn repaired_name(path: &Path) -> String {
+    let root = if path.is_dir() {
+        path.to_path_buf()
+    } else {
+        path.parent().map_or_else(PathBuf::new, Path::to_path_buf)
+    };
+    justice_project::repair::repaired_target(&root)
+        .file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+}
+
 /// `text` starting with a capital letter.
 fn sentence(text: &str) -> String {
     let mut chars = text.chars();
@@ -366,7 +378,7 @@ impl Workspace {
             Opening::Repair(path, error) => (
                 format!("\u{201c}{}\u{201d} cannot be opened.", project_name(path)),
                 format!(
-                    "{}. Justice can read what it still can and save it as \u{201c}{} (repaired)\u{201d} \
+                    "{}. Justice can read what it still can and save it as \u{201c}{}\u{201d} \
                      beside it. The original is not changed.",
                     sentence(error),
                     project_name(path)
