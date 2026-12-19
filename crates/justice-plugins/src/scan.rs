@@ -53,6 +53,10 @@ pub struct SearchPaths {
     /// `$VST_PATH`, `~/.vst`, `~/.lxvst`, `/usr/lib/vst`, `/usr/lib/lxvst`,
     /// `/usr/local/lib/vst`, `/usr/local/lib/lxvst`.
     pub vst2: Vec<PathBuf>,
+    /// Libraries never loaded (blocked in the plug-in manager): `$JUSTICE_PLUGIN_SKIP`.
+    pub skip: Vec<PathBuf>,
+    /// Only this library, when rescanning one: `$JUSTICE_PLUGIN_ONLY`.
+    pub only: Option<PathBuf>,
 }
 
 impl SearchPaths {
@@ -81,6 +85,12 @@ pub fn default_paths() -> SearchPaths {
         paths
     };
     SearchPaths {
+        skip: std::env::var_os(crate::manager::SKIP_VARIABLE)
+            .map(|value| std::env::split_paths(&value).collect())
+            .unwrap_or_default(),
+        only: std::env::var_os(crate::manager::ONLY_VARIABLE)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from),
         clap: paths(
             "CLAP_PATH",
             &[".clap"],
@@ -147,6 +157,9 @@ pub fn find_bundles(paths: &SearchPaths) -> Vec<(PluginFormat, PathBuf)> {
     }
     bundles.sort();
     bundles.dedup();
+    bundles.retain(|(_, path)| {
+        !paths.skip.contains(path) && paths.only.as_ref().is_none_or(|only| only == path)
+    });
     bundles
 }
 
@@ -244,8 +257,18 @@ pub fn scan_report(paths: &SearchPaths) -> ScanReport {
 /// Scans in a child process running `program plugins --json`, so a bundle that crashes
 /// takes only the child down. Blocks until it is done: call off the UI thread.
 pub fn scan_isolated(program: &Path) -> Result<ScanReport, String> {
+    scan_isolated_with(program, &[])
+}
+
+/// [`scan_isolated`], with the child's `environment` set (extra folders, libraries to skip
+/// or the one to scan: [`crate::manager::PluginSettings::scan_environment`]).
+pub fn scan_isolated_with(
+    program: &Path,
+    environment: &[(String, std::ffi::OsString)],
+) -> Result<ScanReport, String> {
     let output = std::process::Command::new(program)
         .args(["plugins", "--json"])
+        .envs(environment.iter().map(|(name, value)| (name, value)))
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .output()
@@ -308,6 +331,7 @@ mod tests {
             clap: vec![dir.path().to_path_buf(), dir.path().join("missing")],
             vst3: vec![vst3],
             vst2: vec![vst2],
+            ..SearchPaths::default()
         };
         let found: Vec<_> = find_bundles(&paths)
             .iter()
@@ -339,5 +363,27 @@ mod tests {
         });
         assert!(plugins.is_empty());
         assert_eq!(failed.len(), 1);
+    }
+
+    #[test]
+    fn blocked_libraries_are_skipped_and_one_can_be_scanned_alone() {
+        let dir = tempfile::tempdir().expect("dir");
+        for name in ["A.clap", "B.clap", "C.clap"] {
+            std::fs::write(dir.path().join(name), b"").expect("write");
+        }
+        let mut paths = SearchPaths {
+            clap: vec![dir.path().to_path_buf()],
+            skip: vec![dir.path().join("B.clap")],
+            ..SearchPaths::default()
+        };
+        let names = |paths: &SearchPaths| -> Vec<String> {
+            find_bundles(paths)
+                .iter()
+                .map(|(_, path)| path.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(names(&paths), ["A.clap", "C.clap"]);
+        paths.only = Some(dir.path().join("C.clap"));
+        assert_eq!(names(&paths), ["C.clap"]);
     }
 }

@@ -98,6 +98,8 @@ pub enum Command {
     AudioSettings,
     /// Open the preferences.
     Preferences,
+    /// Open the plug-in manager.
+    PluginManager,
     /// Open the Export sheet.
     Export,
     /// Open a project with the file picker.

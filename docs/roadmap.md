@@ -140,7 +140,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [~] Plugin editor windows: embedded X11 (through XWayland), else floating. Tried with Surge XT and LSP.
 - [x] Crash isolation and rescanning: scanning runs in a child process and can be repeated from the browser; each running plug-in has its own helper process (`justice plugin-host`), so one that crashes or hangs silences its device (with Reload) instead of taking Justice down.
 - [x] **Plug-ins in separate processes:** one `justice plugin-host` per plug-in, shared-memory audio, a crashed plug-in silences its device and offers a reload while Justice keeps running ([audio-quality.md](audio-quality.md) item 10). `JUSTICE_PLUGINS_IN_PROCESS=1` runs them inside Justice instead.
-- [ ] **Plug-in manager:** a sheet listing every installed plug-in (name, maker, format, version, path, status: OK, failed to scan, crashed, blocked):
+- [x] **Plug-in manager:** a sheet listing every installed plug-in (name, maker, format, version, path, status: OK, failed to scan, crashed, blocked):
   - enable or disable a plug-in, or a whole format, so it no longer shows in the browser;
   - prefer one format when a plug-in is installed in several (VST3 over VST2 by default), so the duplicate is hidden;
   - a blocklist: a plug-in that crashed is offered for blocking, and a blocked one is never loaded or scanned;

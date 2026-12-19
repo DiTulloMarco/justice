@@ -476,6 +476,7 @@ impl Workspace {
                 items.extend([
                     item("Preferences…", "Ctrl+Shift+,", true, Command::Preferences),
                     item("Audio settings…", "Ctrl+,", false, Command::AudioSettings),
+                    item("Plug-ins…", "", false, Command::PluginManager),
                     item(
                         "Keyboard shortcuts",
                         "Ctrl+K",

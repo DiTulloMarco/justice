@@ -60,7 +60,14 @@ pub(crate) struct Hosted {
     pub(crate) views: Arc<HashMap<DeviceKey, PluginView>>,
     stale: bool,
     refreshed: Option<Instant>,
-    scanning: bool,
+    pub(crate) scanning: bool,
+    /// The plug-in manager's settings (`plugins.json`).
+    pub(crate) settings: justice_plugins::manager::PluginSettings,
+    /// What the browser lists: the catalog less plug-ins turned off, blocked, or installed
+    /// in a preferred format too.
+    pub(crate) listed: Arc<Vec<PluginInfo>>,
+    /// Libraries that crashed during the last scan, offered for blocking.
+    pub(crate) scan_crashed: Vec<(justice_plugins::PluginFormat, std::path::PathBuf)>,
     /// Late plug-in blocks already logged.
     late_reported: u64,
     /// Editors the current press in Justice's window hid: a press on one's "Close editor"
@@ -93,6 +100,11 @@ impl Hosted {
         };
         let catalog = justice_plugins::load_cache().unwrap_or_default();
         host.set_catalog(catalog.clone());
+        let settings = plugin_settings_path()
+            .map(|path| justice_plugins::manager::PluginSettings::load(&path))
+            .unwrap_or_default();
+        host.set_settings(settings.clone());
+        let listed = Arc::new(settings.listed(&catalog));
         host.set_safe(START_SAFE.load(std::sync::atomic::Ordering::Relaxed));
         Self {
             host,
@@ -101,6 +113,9 @@ impl Hosted {
             stale: true,
             refreshed: None,
             scanning: false,
+            settings,
+            listed,
+            scan_crashed: Vec::new(),
             late_reported: 0,
             hidden_by_press: Vec::new(),
         }
@@ -110,6 +125,11 @@ impl Hosted {
     pub(crate) fn invalidate(&mut self) {
         self.stale = true;
     }
+}
+
+/// Where the plug-in manager's settings are kept: `plugins.json` beside `browser.json`.
+pub(crate) fn plugin_settings_path() -> Option<std::path::PathBuf> {
+    Some(justice_audio::config_dir()?.join("plugins.json"))
 }
 
 /// The device a plugin becomes in the project.
@@ -220,6 +240,16 @@ impl Workspace {
 
     /// Scans for plugins again, in a child process.
     pub(crate) fn rescan_plugins(&mut self, cx: &mut Context<'_, Self>) {
+        self.scan_plugins(None, cx);
+    }
+
+    /// Scans every plug-in library again (`only`: just that one), in a child process, with
+    /// the plug-in manager's folders and blocked libraries.
+    pub(crate) fn scan_plugins(
+        &mut self,
+        only: Option<std::path::PathBuf>,
+        cx: &mut Context<'_, Self>,
+    ) {
         if self.hosted.scanning {
             return;
         }
@@ -234,18 +264,78 @@ impl Workspace {
             return;
         }
         self.hosted.scanning = true;
-        let task = cx
-            .background_executor()
-            .spawn(async move { justice_plugins::scan_isolated(&program) });
+        let settings = self.hosted.settings.clone();
+        let one = only.clone();
+        let task = cx.background_executor().spawn(async move {
+            let environment = settings.scan_environment(one.as_deref());
+            let result = justice_plugins::scan::scan_isolated_with(&program, &environment);
+            if result.is_ok() || one.is_some() {
+                return (result, Vec::new());
+            }
+            // A library crashed the scan: scan them one by one, to keep the others and find
+            // which crash.
+            let mut report = justice_plugins::ScanReport::default();
+            let mut crashed = Vec::new();
+            for (format, bundle) in justice_plugins::find_bundles(&settings.search_paths()) {
+                let environment = settings.scan_environment(Some(&bundle));
+                match justice_plugins::scan::scan_isolated_with(&program, &environment) {
+                    Ok(mut one) => {
+                        report.plugins.append(&mut one.plugins);
+                        report.failed.append(&mut one.failed);
+                    }
+                    Err(_) => crashed.push((format, bundle)),
+                }
+            }
+            report
+                .plugins
+                .sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+            if let Err(error) = justice_plugins::save_cache(&report.plugins) {
+                eprintln!("justice: plug-in list not saved: {error}");
+            }
+            (Ok(report), crashed)
+        });
         cx.spawn(async move |this, cx| {
-            let result = task.await;
+            let (result, crashed) = task.await;
             this.update(cx, |this, cx| {
                 this.hosted.scanning = false;
+                if !crashed.is_empty() {
+                    let names: Vec<String> = crashed
+                        .iter()
+                        .map(|(_, path)| path.display().to_string())
+                        .collect();
+                    this.notify_user(
+                        format!(
+                            "These plug-ins crashed while being scanned: {}. The others were                              found. Block them in Settings → Plug-ins….",
+                            names.join(", ")
+                        ),
+                        cx,
+                    );
+                }
+                this.hosted.scan_crashed = crashed;
                 match result {
                     Ok(report) => {
-                        let found = report.plugins;
+                        let mut found = report.plugins;
+                        // One library rescanned: the rest of the list stays.
+                        if let Some(only) = &only {
+                            let mut whole: Vec<PluginInfo> = this
+                                .hosted
+                                .catalog
+                                .iter()
+                                .filter(|info| info.path != *only)
+                                .cloned()
+                                .collect();
+                            whole.append(&mut found);
+                            whole.sort_by(|a, b| {
+                                a.name.to_lowercase().cmp(&b.name.to_lowercase())
+                            });
+                            found = whole;
+                            if let Err(error) = justice_plugins::save_cache(&found) {
+                                eprintln!("justice: plug-in list not saved: {error}");
+                            }
+                        }
                         if *this.hosted.catalog != found {
                             this.hosted.host.set_catalog(found.clone());
+                            this.hosted.listed = Arc::new(this.hosted.settings.listed(&found));
                             this.hosted.catalog = Arc::new(found);
                             let position = this.transport.position(this.ticks_per_second());
                             if this.sync_plugins() {
@@ -610,16 +700,38 @@ pub(crate) fn plugin_body(
                 );
         }
         if view.is_some_and(|view| view.crashed) {
+            // A plug-in that crashed can be blocked: never loaded or scanned again.
+            let plugin_id = device.plugin_id.clone();
             return body.child(note(text)).child(
-                button(
-                    t,
-                    ("plugin-reload", crate::dock::device_number(key)),
-                    "Reload",
-                )
-                .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
-                    cx.stop_propagation();
-                    this.reload_plugin(key, cx);
-                })),
+                div()
+                    .flex()
+                    .gap(px(6.0))
+                    .child(
+                        button(
+                            t,
+                            ("plugin-reload", crate::dock::device_number(key)),
+                            "Reload",
+                        )
+                        .on_click(ws.listener(
+                            move |this, _: &ClickEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.reload_plugin(key, cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        button(
+                            t,
+                            ("plugin-block", crate::dock::device_number(key)),
+                            "Block plug-in",
+                        )
+                        .on_click(ws.listener(
+                            move |this, _: &ClickEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.block_plugin(&plugin_id, cx);
+                            },
+                        )),
+                    ),
             );
         }
         return body.child(note(text)).child(
