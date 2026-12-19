@@ -189,11 +189,7 @@ impl Workspace {
     /// The second half of [`Self::place_samples`], with the files decoded.
     fn place_decoded(
         &mut self,
-        decoded: Vec<(
-            SampleFile,
-            String,
-            Option<(Arc<justice_engine::SampleBuffer>, Arc<Peaks>)>,
-        )>,
+        decoded: Vec<Decoded>,
         lane: Option<usize>,
         start: u64,
         cx: &mut Context<'_, Self>,
@@ -322,6 +318,14 @@ impl Workspace {
         self.set_tracks(after, "Load Sample", Coalesce::No, cx);
     }
 }
+
+/// A dropped file after decoding: the file, the path the project stores, and its audio
+/// with its waveform (`None` when it could not be read).
+type Decoded = (
+    SampleFile,
+    String,
+    Option<(Arc<justice_engine::SampleBuffer>, Arc<Peaks>)>,
+);
 
 /// Files over this size get a "Reading…" notice while they decode.
 const LONG_FILE_BYTES: u64 = 8 * 1024 * 1024;
