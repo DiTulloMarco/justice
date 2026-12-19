@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Alt+R opens Roll for the selected notes in the piano roll.
+- Ctrl+Shift+, opens Preferences, next to Ctrl+, for Audio settings.
 - Preferences → "Automatic backups kept": how many automatic backups each project keeps (1, 3, 5, 10 or 20; 3 by default).
 
 - `justice repair --relink FOLDER…` looks for missing samples by file name in those folders.
