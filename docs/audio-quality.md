@@ -187,8 +187,8 @@ fails without the fix.
 - Effects flush denormals; pan is equal-power; export is 24-bit.
 - Saturation runs at four times the rate (polyphase Kaiser half-band filters of 63 and 25
   taps) with antiderivative anti-aliasing: a C7 sine at full drive folds back below −100 dB
-  (a plain tanh, about −17 dB), at about 1.5 % of a core per instance. A −18 dBFS signal
-  keeps its level at any drive. It adds 37 frames of delay, matched on its dry signal.
+  (a plain tanh, about −17 dB), at about 1.5 % of a core per instance. Its loudness holds at
+  any drive and input level (a fixed compensation, then a slow ~300 ms gain match). It adds 37 frames of delay, matched on its dry signal.
 - Files at another rate are resampled with a 32-tap windowed sinc (within −80 dB of ideal
   on a test tone, no aliasing when going down in rate).
 - A one-hour playback of the 24-track demo had no dropouts.
