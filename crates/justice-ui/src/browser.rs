@@ -1021,6 +1021,26 @@ impl Props for BrowserProps {
                     }))
                     .into_any_element(),
             );
+            rows.push(
+                div()
+                    .id("plugin-manager-open")
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .h(px(24.0))
+                    .mx(px(4.0))
+                    .px(px(6.0))
+                    .rounded(theme::RADIUS_SMALL)
+                    .text_size(px(11.0))
+                    .text_color(t.text_muted)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover))
+                    .child("Manage plug-ins…")
+                    .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
+                        this.open_plugin_manager(cx);
+                    }))
+                    .into_any_element(),
+            );
         }
         if self.filter.shows_samples() {
             self.samples_section(t, ws, searching, &matches, &mut rows);

@@ -1278,6 +1278,8 @@ pub struct Workspace {
     pub(crate) recent: crate::projects::RecentProjects,
     /// The Preferences sheet is open.
     pub(crate) preferences_open: bool,
+    /// The plug-in manager is open (`plugin_manager.rs`).
+    pub(crate) plugin_manager_open: bool,
     /// The Export sheet is open.
     pub(crate) export_open: bool,
     /// An export is running.
@@ -1516,6 +1518,7 @@ impl Workspace {
             app_settings: crate::recovery::AppSettings::load(),
             recent: crate::projects::RecentProjects::load(),
             preferences_open: false,
+            plugin_manager_open: false,
             export_open: false,
             export_busy: false,
             pending_open: None,
@@ -2125,6 +2128,7 @@ impl Workspace {
             Command::OpenProject => self.prompt_open_project(cx),
             Command::NewProject => self.request_new_project(cx),
             Command::Backups => self.open_backups(cx),
+            Command::PluginManager => self.open_plugin_manager(cx),
             // Delete acts in the focused pane: the piano roll's selected notes; the
             // arrangement's selected clips, else its selected track.
             Command::DeleteNotes => match self.pane {
@@ -2179,6 +2183,8 @@ impl Workspace {
                     self.close_save_panel(cx);
                 } else if self.backups.is_some() {
                     self.close_backups(cx);
+                } else if self.plugin_manager_open {
+                    self.close_plugin_manager(cx);
                 } else if self.roll.is_some() {
                     self.close_roll_panel(cx);
                 } else if self.previewing.is_some() {
@@ -2316,6 +2322,12 @@ impl Workspace {
                 true,
             ),
             entry("Settings", "Preferences".into(), Command::Preferences, true),
+            entry(
+                "Settings",
+                "Plug-in Manager".into(),
+                Command::PluginManager,
+                true,
+            ),
             entry("Project", "New Project".into(), Command::NewProject, true),
             entry(
                 "Project",
@@ -2688,7 +2700,7 @@ impl Workspace {
                 .as_ref()
                 .is_some_and(|edit| edit.target == crate::text_input::TextTarget::BrowserSearch),
             samples: self.samples.clone(),
-            hosted: self.hosted.catalog.clone(),
+            hosted: self.hosted.listed.clone(),
             settings: self.browser_settings.clone(),
             places: self.places.clone(),
             listings: self.folder_listings.clone(),
@@ -3284,6 +3296,7 @@ impl Render for Workspace {
             .children(self.preferences_view(t, cx))
             .children(self.export_view(t, cx))
             .children(self.backups_view(t, cx))
+            .children(self.plugin_manager_view(t, cx))
             .children(self.save_panel_view(t, cx))
             .children(self.open_question_view(t, cx))
             .children(self.menu_view(t, cx))

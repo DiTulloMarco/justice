@@ -29,6 +29,7 @@ mod palette;
 pub mod panels;
 mod piano_roll;
 mod places;
+mod plugin_manager;
 mod projects;
 mod recovery;
 mod region;

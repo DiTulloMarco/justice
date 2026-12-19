@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Plug-in manager (Settings → Plug-ins…): every plug-in with its maker, format, version, path, status and where the project uses it. Turn plug-ins or whole formats off, prefer a format when a plug-in is installed in several (VST3 first by default), block a plug-in that crashed (never loaded or scanned again), add scan folders per format, and rescan one plug-in or all. A library that crashes the scan no longer loses the whole list: the rest are found and the crashed ones are offered for blocking.
+
 - Three built-in effects: Filter (low-, band- or high-pass with resonance), Saturation (warm, anti-aliased drive) and Chorus (stereo width). All can be automated.
 - Alt+R opens Roll for the selected notes in the piano roll.
 - Ctrl+Shift+, opens Preferences, next to Ctrl+, for Audio settings.

@@ -15,6 +15,7 @@ mod clap;
 mod denormals;
 pub mod editor;
 mod handlers;
+pub mod manager;
 mod processor;
 pub mod remote;
 pub mod scan;
@@ -182,6 +183,8 @@ pub struct PluginHost {
     isolation: Isolation,
     /// Safe mode: plugins stay in the project (with their state) but none is started.
     safe: bool,
+    /// The plug-in manager's settings: plug-ins turned off or blocked are not started.
+    settings: manager::PluginSettings,
 }
 
 /// The reason a plugin did not start in safe mode.
@@ -214,6 +217,7 @@ impl PluginHost {
             crashed: HashMap::new(),
             hidden: std::collections::HashSet::new(),
             safe: false,
+            settings: manager::PluginSettings::default(),
             isolation: Isolation::InProcess,
         }
     }
@@ -276,6 +280,15 @@ impl PluginHost {
         }
     }
 
+    /// Takes the plug-in manager's settings: devices whose plug-in is now turned off or
+    /// blocked stop at the next [`Self::sync`] (keeping their state), and those let back
+    /// start.
+    pub fn set_settings(&mut self, settings: manager::PluginSettings) {
+        self.settings = settings;
+        self.failed
+            .retain(|_, reason| reason != manager::DISABLED && reason != manager::BLOCKED);
+    }
+
     /// Whether plugins are held back (see [`Self::set_safe`]).
     #[must_use]
     pub const fn is_safe(&self) -> bool {
@@ -333,9 +346,13 @@ impl PluginHost {
             .loaded
             .iter()
             .filter(|(key, loaded)| {
-                wanted
-                    .get(key)
-                    .is_none_or(|device| device.plugin_id != loaded.plugin_id)
+                wanted.get(key).is_none_or(|device| {
+                    device.plugin_id != loaded.plugin_id
+                        || self
+                            .settings
+                            .refusal(&device.plugin_id, device.format)
+                            .is_some()
+                })
             })
             .map(|(key, _)| *key)
             .collect();
@@ -369,6 +386,15 @@ impl PluginHost {
                     None => None,
                 },
             };
+            if let Some(reason) = self.settings.refusal(&device.plugin_id, device.format) {
+                // Turned off or blocked: not started, its state kept for when it is let back.
+                if let Some(state) = state {
+                    self.kept.insert((key, device.plugin_id.clone()), state);
+                }
+                self.failed
+                    .insert((key, device.plugin_id.clone()), reason.to_owned());
+                continue;
+            }
             if self.safe {
                 // Not started; its saved state stays in the project untouched.
                 if let Some(state) = state {
