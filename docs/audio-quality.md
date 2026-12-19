@@ -85,7 +85,14 @@ fails without the fix.
 
 ## Instruments and input
 
-- [ ] **6. Pitched samples are interpolated linearly.**
+- [x] **6. Pitched samples are interpolated linearly.**
+  - *Fixed (2026-12-19):* the Sampler and drum pads read through `justice_dsp::interpolate`,
+    a windowed-sinc reader (8 zero crossings each side, Kaiser window, one table) whose
+    kernel widens with the pitch ratio up to 4×. Tests, linear vs now: a 5 kHz tone read
+    1.37× faster leaves -35.5 dB vs -102.5 dB of spurious energy; 15 kHz read at 0.7×,
+    -13.2 dB vs -91.5 dB of images; 15 kHz read 2× faster (past Nyquist) aliases at -3 dB vs
+    -91.7 dB. Cost: 0.42% of a core per stereo voice at 1×, 0.73% at 2×, 1.36% at 4×
+    (`interpolation_cost`, ignored test).
   - *Heard:* drum pads and the Sampler sound dull, or add aliasing, when played far from the
     sample's own pitch. Near the root note they are clean.
   - *Why:* `drums.rs` and `sampler.rs` read between frames with linear interpolation.

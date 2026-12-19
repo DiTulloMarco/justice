@@ -52,6 +52,8 @@ impl Sampler {
         settings: &SamplerSettings,
         sample: Option<Arc<SampleBuffer>>,
     ) -> Self {
+        // Built here, off the audio thread.
+        justice_dsp::interpolate::prepare();
         let mut sampler = Self {
             voices: vec![Voice::default(); VOICES],
             sample: None,
@@ -210,14 +212,16 @@ impl Sampler {
                 } else if voice.level < 1.0 {
                     voice.level = (voice.level + self.attack_step).min(1.0);
                 }
-                let fraction = (voice.position - base as f64) as f32;
-                let ((al, ar), (bl, br)) = (sample.stereo_at(base), sample.stereo_at(base + 1));
-                let gain = voice.gain * voice.level * self.gain;
-                emit(
-                    index,
-                    (al + (bl - al) * fraction) * gain,
-                    (ar + (br - ar) * fraction) * gain,
+                // Band-limited: no dullness or aliasing far from the sample's own pitch.
+                let right = sample.is_stereo().then_some(sample.right.as_slice());
+                let (left, right) = justice_dsp::interpolate::frame(
+                    &sample.left,
+                    right,
+                    voice.position,
+                    voice.rate,
                 );
+                let gain = voice.gain * voice.level * self.gain;
+                emit(index, left * gain, right * gain);
                 voice.position += voice.rate;
             }
         }
