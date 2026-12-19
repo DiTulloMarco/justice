@@ -107,10 +107,21 @@ impl Workspace {
 
     /// After a slice knob turned (sensitivity, count), the slices follow in the same step.
     pub(crate) fn after_sampler_param(&mut self, param: Param, cx: &mut Context<'_, Self>) {
-        let Param::Sampler(track, SamplerParam::Sensitivity | SamplerParam::Slices) = param else {
+        let Param::Sampler(track, which) = param else {
             return;
         };
-        if let Some(index) = self.project.tracks.iter().position(|t| t.id == track) {
+        let Some(index) = self.project.tracks.iter().position(|t| t.id == track) else {
+            return;
+        };
+        // Equal slices follow Start and End too; slices at hits keep their places.
+        let recut = match which {
+            SamplerParam::Sensitivity | SamplerParam::Slices => true,
+            SamplerParam::Start | SamplerParam::End => self
+                .sampler_at(index)
+                .is_some_and(|sampler| sampler.slice && sampler.slice_by == SliceBy::Equal),
+            _ => false,
+        };
+        if recut {
             self.reslice(index, Coalesce::WithPrevious, cx);
         }
     }
