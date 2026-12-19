@@ -181,6 +181,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-p", OpenCommandPalette, None),
         KeyBinding::new("ctrl-k", ShowShortcuts, None),
         KeyBinding::new("ctrl-,", OpenAudioSettings, None),
+        KeyBinding::new("ctrl-shift-,", OpenPreferences, None),
         KeyBinding::new("ctrl-o", OpenProject, Some(CONTEXT)),
         KeyBinding::new("ctrl-n", NewProject, Some(CONTEXT)),
         KeyBinding::new("alt-f8", ToggleBrowser, Some(CONTEXT)),
@@ -286,6 +287,12 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Ctrl+,",
         "Audio settings",
         Some(Command::AudioSettings),
+    ),
+    shortcut(
+        "General",
+        "Ctrl+Shift+,",
+        "Preferences",
+        Some(Command::Preferences),
     ),
     shortcut(
         "General",
