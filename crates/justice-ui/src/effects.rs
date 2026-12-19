@@ -30,10 +30,21 @@ pub(crate) enum EffectType {
     Compressor,
     Delay,
     Reverb,
+    Filter,
+    Saturation,
+    Chorus,
 }
 
 impl EffectType {
-    pub(crate) const ALL: [Self; 4] = [Self::Eq, Self::Compressor, Self::Delay, Self::Reverb];
+    pub(crate) const ALL: [Self; 7] = [
+        Self::Eq,
+        Self::Compressor,
+        Self::Filter,
+        Self::Saturation,
+        Self::Chorus,
+        Self::Delay,
+        Self::Reverb,
+    ];
 
     pub(crate) fn kind(self) -> EffectKind {
         match self {
@@ -41,6 +52,9 @@ impl EffectType {
             Self::Compressor => EffectKind::Compressor(CompressorSettings::default()),
             Self::Delay => EffectKind::Delay(DelaySettings::default()),
             Self::Reverb => EffectKind::Reverb(ReverbSettings::default()),
+            Self::Filter => EffectKind::Filter(justice_core::FilterEffectSettings::default()),
+            Self::Saturation => EffectKind::Saturation(justice_core::SaturationSettings::default()),
+            Self::Chorus => EffectKind::Chorus(justice_core::ChorusSettings::default()),
         }
     }
 
@@ -50,6 +64,9 @@ impl EffectType {
             Self::Compressor => "Compressor",
             Self::Delay => "Delay",
             Self::Reverb => "Reverb",
+            Self::Filter => "Filter",
+            Self::Saturation => "Saturation",
+            Self::Chorus => "Chorus",
         }
     }
 
@@ -60,6 +77,9 @@ impl EffectType {
             Self::Compressor => "dynamics",
             Self::Delay => "echo",
             Self::Reverb => "space",
+            Self::Filter => "tone sweep",
+            Self::Saturation => "warmth",
+            Self::Chorus => "width",
         }
     }
 }
@@ -226,6 +246,47 @@ pub(crate) fn effect_body(
                 ],
             ),
             ("OUT", vec![knob(EffectParam::ReverbMix, "Mix", percent)]),
+        ],
+        EffectKind::Filter(_) => vec![
+            (
+                "FILTER",
+                vec![
+                    controls::selector(
+                        t,
+                        ws,
+                        project,
+                        p(EffectParam::FilterType),
+                        "Type",
+                        &["Low-pass", "Band-pass", "High-pass"],
+                    ),
+                    knob(EffectParam::FilterCutoff, "Cutoff", hertz),
+                    knob(EffectParam::FilterResonance, "Res", |v| format!("{v:.2}")),
+                ],
+            ),
+            ("OUT", vec![knob(EffectParam::FilterMix, "Mix", percent)]),
+        ],
+        EffectKind::Saturation(_) => vec![
+            (
+                "DRIVE",
+                vec![knob(EffectParam::SaturationDrive, "Drive", gain)],
+            ),
+            (
+                "OUT",
+                vec![
+                    knob(EffectParam::SaturationOutput, "Output", gain),
+                    knob(EffectParam::SaturationMix, "Mix", percent),
+                ],
+            ),
+        ],
+        EffectKind::Chorus(_) => vec![
+            (
+                "SWEEP",
+                vec![
+                    knob(EffectParam::ChorusRate, "Rate", |v| format!("{v:.2} Hz")),
+                    knob(EffectParam::ChorusDepth, "Depth", percent),
+                ],
+            ),
+            ("OUT", vec![knob(EffectParam::ChorusMix, "Mix", percent)]),
         ],
         // A plugin's card body is `hosted::plugin_body`.
         EffectKind::Plugin(_) => Vec::new(),

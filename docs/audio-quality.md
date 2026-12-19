@@ -185,6 +185,9 @@ fails without the fix.
 - Oscillators are band-limited (polyBLEP); the filter is a TPT state-variable filter, stable
   under fast changes.
 - Effects flush denormals; pan is equal-power; export is 24-bit.
+- Saturation runs at twice the rate (63-tap Kaiser half-band filters) with antiderivative
+  anti-aliasing: a 5 kHz tone driven by 30 dB folds back at about −74 dB (a plain tanh,
+  about −17 dB). It adds 31 frames of delay, matched on its dry signal.
 - Files at another rate are resampled with a 32-tap windowed sinc (within −80 dB of ideal
   on a test tone, no aliasing when going down in rate).
 - A one-hour playback of the 24-track demo had no dropouts.

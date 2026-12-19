@@ -75,6 +75,16 @@ pub enum EffectParam {
     ReverbDamping,
     ReverbPredelay,
     ReverbMix,
+    FilterType,
+    FilterCutoff,
+    FilterResonance,
+    FilterMix,
+    SaturationDrive,
+    SaturationOutput,
+    SaturationMix,
+    ChorusRate,
+    ChorusDepth,
+    ChorusMix,
 }
 
 impl EffectParam {
@@ -110,6 +120,18 @@ impl EffectParam {
                 Self::ReverbPredelay,
                 Self::ReverbMix,
             ],
+            EffectKind::Filter(_) => &[
+                Self::FilterType,
+                Self::FilterCutoff,
+                Self::FilterResonance,
+                Self::FilterMix,
+            ],
+            EffectKind::Saturation(_) => &[
+                Self::SaturationDrive,
+                Self::SaturationOutput,
+                Self::SaturationMix,
+            ],
+            EffectKind::Chorus(_) => &[Self::ChorusRate, Self::ChorusDepth, Self::ChorusMix],
             // A plugin's parameters are its own, saved in its state.
             EffectKind::Plugin(_) => &[],
         }
@@ -137,6 +159,14 @@ impl EffectParam {
             Self::ReverbSize => Spec::linear(0.0, 1.0, 0.6),
             Self::ReverbDamping => Spec::linear(0.0, 1.0, 0.4),
             Self::ReverbPredelay => Spec::linear(0.0, 200.0, 10.0),
+            Self::FilterType => Spec::linear(0.0, 2.0, 0.0).stepped(1.0),
+            Self::FilterCutoff => hz(20.0, 20_000.0, 2_000.0),
+            Self::FilterResonance => hz(0.5, 12.0, 0.707),
+            Self::FilterMix | Self::SaturationMix => Spec::linear(0.0, 1.0, 1.0),
+            Self::SaturationDrive => Spec::linear(0.0, 36.0, 6.0),
+            Self::SaturationOutput => Spec::linear(-24.0, 12.0, 0.0),
+            Self::ChorusRate => hz(0.05, 5.0, 0.8),
+            Self::ChorusDepth | Self::ChorusMix => Spec::linear(0.0, 1.0, 0.5),
         }
     }
 
@@ -163,6 +193,16 @@ impl EffectParam {
             Self::ReverbDamping => "Set Damping",
             Self::ReverbPredelay => "Set Pre-delay",
             Self::ReverbMix => "Set Reverb Mix",
+            Self::FilterType => "Set Filter Type",
+            Self::FilterCutoff => "Set Filter Cutoff",
+            Self::FilterResonance => "Set Filter Resonance",
+            Self::FilterMix => "Set Filter Mix",
+            Self::SaturationDrive => "Set Drive",
+            Self::SaturationOutput => "Set Saturation Output",
+            Self::SaturationMix => "Set Saturation Mix",
+            Self::ChorusRate => "Set Chorus Rate",
+            Self::ChorusDepth => "Set Chorus Depth",
+            Self::ChorusMix => "Set Chorus Mix",
         }
     }
 }
@@ -190,6 +230,15 @@ fn effect_field(kind: &mut EffectKind, param: EffectParam) -> Option<&mut f32> {
         (EffectKind::Reverb(s), E::ReverbDamping) => &mut s.damping,
         (EffectKind::Reverb(s), E::ReverbPredelay) => &mut s.predelay_ms,
         (EffectKind::Reverb(s), E::ReverbMix) => &mut s.mix,
+        (EffectKind::Filter(s), E::FilterCutoff) => &mut s.cutoff_hz,
+        (EffectKind::Filter(s), E::FilterResonance) => &mut s.resonance,
+        (EffectKind::Filter(s), E::FilterMix) => &mut s.mix,
+        (EffectKind::Saturation(s), E::SaturationDrive) => &mut s.drive_db,
+        (EffectKind::Saturation(s), E::SaturationOutput) => &mut s.output_db,
+        (EffectKind::Saturation(s), E::SaturationMix) => &mut s.mix,
+        (EffectKind::Chorus(s), E::ChorusRate) => &mut s.rate_hz,
+        (EffectKind::Chorus(s), E::ChorusDepth) => &mut s.depth,
+        (EffectKind::Chorus(s), E::ChorusMix) => &mut s.mix,
         _ => return None,
     })
 }
@@ -604,6 +653,7 @@ impl Param {
                     (EffectParam::DelayPingPong, EffectKind::Delay(s)) => {
                         f64::from(u8::from(s.ping_pong))
                     }
+                    (EffectParam::FilterType, EffectKind::Filter(s)) => filter_index(s.kind),
                     _ => {
                         let mut kind = effect.kind.clone();
                         f64::from(*effect_field(&mut kind, param).ok_or_else(missing)?)
@@ -773,12 +823,30 @@ impl Param {
         match (param, &mut effect.kind) {
             (EffectParam::Enabled, _) => effect.enabled = value >= 0.5,
             (EffectParam::DelayPingPong, EffectKind::Delay(s)) => s.ping_pong = value >= 0.5,
+            (EffectParam::FilterType, EffectKind::Filter(s)) => s.kind = filter_at(value),
             (_, kind) => match effect_field(kind, param) {
                 Some(field) => *field = value as f32,
                 None => return false,
             },
         }
         true
+    }
+}
+
+/// A filter type as a stepped parameter value: low-, band-, high-pass.
+fn filter_index(kind: crate::FilterKind) -> f64 {
+    match kind {
+        crate::FilterKind::LowPass => 0.0,
+        crate::FilterKind::BandPass => 1.0,
+        crate::FilterKind::HighPass => 2.0,
+    }
+}
+
+fn filter_at(value: f64) -> crate::FilterKind {
+    match value.round() as i64 {
+        ..=0 => crate::FilterKind::LowPass,
+        1 => crate::FilterKind::BandPass,
+        _ => crate::FilterKind::HighPass,
     }
 }
 
