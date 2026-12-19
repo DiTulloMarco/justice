@@ -178,7 +178,7 @@ Bonus:
 
 - [ ] AUR package
 - [ ] AppImage
-- [~] Desktop entry and icon (`make install` adds a desktop entry and makes Justice the default app for `.jstc` projects; no icon yet)
+- [x] Desktop entry and icon (`make install` adds a desktop entry with the icon, `packaging/justice.svg`, and makes Justice the default app for `.jstc` projects)
 - [ ] Signed releases and checksums
 - [ ] Crash reporting (opt-in, local-first)
 - [ ] Documentation and tutorial project

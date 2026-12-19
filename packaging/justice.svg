@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Justice: waveform bars balanced on a beam, in the app's palette (DESIGN.md). -->
+  <defs>
+    <linearGradient id="surface" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#252830"/>
+      <stop offset="1" stop-color="#141619"/>
+    </linearGradient>
+    <linearGradient id="bar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#E5394A"/>
+      <stop offset="1" stop-color="#C82333"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#surface)"/>
+  <rect x="8.5" y="8.5" width="239" height="239" rx="51.5" fill="none" stroke="#323642"/>
+  <!-- The beam. -->
+  <rect x="40" y="158" width="176" height="6" rx="3" fill="#EBEBFA" fill-opacity="0.6"/>
+  <!-- Bars, symmetric about the centre, standing on the beam. -->
+  <rect x="50" y="126" width="16" height="28" rx="8" fill="url(#bar)" fill-opacity="0.7"/>
+  <rect x="78" y="96" width="16" height="58" rx="8" fill="url(#bar)" fill-opacity="0.85"/>
+  <rect x="106" y="62" width="16" height="92" rx="8" fill="url(#bar)"/>
+  <rect x="134" y="62" width="16" height="92" rx="8" fill="url(#bar)"/>
+  <rect x="162" y="96" width="16" height="58" rx="8" fill="url(#bar)" fill-opacity="0.85"/>
+  <rect x="190" y="126" width="16" height="28" rx="8" fill="url(#bar)" fill-opacity="0.7"/>
+  <!-- The stand under the beam. -->
+  <path d="M128 164 L110 200 H146 Z" fill="#EBEBFA" fill-opacity="0.35"/>
+</svg>

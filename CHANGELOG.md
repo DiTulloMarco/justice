@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- An app icon (`packaging/justice.svg`), installed by `make install` for launchers and the window.
+
 - Plug-in manager (Settings → Plug-ins…): every plug-in with its maker, format, version, path, status and where the project uses it. Turn plug-ins or whole formats off, prefer a format when a plug-in is installed in several (VST3 first by default), block a plug-in that crashed (never loaded or scanned again), add scan folders per format, and rescan one plug-in or all. A library that crashes the scan no longer loses the whole list: the rest are found and the crashed ones are offered for blocking.
 
 - Three built-in effects: Filter (low-, band- or high-pass with resonance), Saturation (warm, anti-aliased drive) and Chorus (stereo width). All can be automated.
@@ -79,6 +81,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The volume line is no longer drawn or edited on the arrangement's clips; it lives in the audio clip editor.
 
 ### Fixed
+
+- `make install` no longer claims Justice is the default app for `.jstc` projects when setting it failed (a missing config folder); it creates the folder first.
 
 - The Sampler plays a sample exactly as recorded at its root note (the band-limited reader no longer dulls the top of the band when nothing is pitched), and in Equal slice mode moving Start or End cuts the slices again.
 

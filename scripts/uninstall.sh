@@ -10,6 +10,7 @@ hypr="$config/hypr"
 # Asked before the binary goes: the library is the user's and stays.
 library="$("$prefix/bin/justice" samples 2>/dev/null || true)"
 rm -f "$prefix/bin/justice" "$data/applications/justice.desktop"
+rm -f "$data/icons/hicolor/scalable/apps/justice.svg"
 # The .jstc file type and its default app.
 rm -f "$data/mime/packages/justice.xml"
 if command -v update-mime-database >/dev/null && [[ -d "$data/mime" ]]; then

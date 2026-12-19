@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Installs Justice for the current user: the binary, a desktop entry that opens .jstc
-# projects by default, the sample
+# Installs Justice for the current user: the binary, its icon, a desktop entry that opens
+# .jstc projects by default, the sample
 # library folder (with the drum machine's sounds as a starter kit) and, on
 # Hyprland with a Lua config, the focus integration (packaging/hyprland).
 # Usage: scripts/install.sh [--no-build]   (PREFIX defaults to ~/.local)
@@ -30,8 +30,16 @@ Terminal=false
 Categories=AudioVideo;Audio;Music;
 MimeType=application/x-justice-project;
 StartupWMClass=justice
+Icon=justice
 DESKTOP
 echo "Installed $data/applications/justice.desktop"
+
+# The app icon, for launchers and the window.
+install -Dm644 "$root/packaging/justice.svg" "$data/icons/hicolor/scalable/apps/justice.svg"
+if command -v gtk-update-icon-cache >/dev/null && [[ -f "$data/icons/hicolor/index.theme" ]]; then
+  gtk-update-icon-cache -q "$data/icons/hicolor" || true
+fi
+echo "Installed $data/icons/hicolor/scalable/apps/justice.svg"
 
 # Project documents (.jstc) get their own file type, opened with Justice by default.
 install -d "$data/mime/packages"
@@ -51,10 +59,14 @@ fi
 if command -v update-desktop-database >/dev/null; then
   update-desktop-database "$data/applications" >/dev/null 2>&1 || true
 fi
-if command -v xdg-mime >/dev/null; then
-  xdg-mime default justice.desktop application/x-justice-project
+# xdg-mime writes mimeapps.list in the config folder, which must exist.
+install -d "$config"
+if command -v xdg-mime >/dev/null \
+  && xdg-mime default justice.desktop application/x-justice-project 2>/dev/null; then
+  echo "Set Justice as the default app for .jstc projects"
+else
+  echo "Could not set Justice as the default app for .jstc projects (xdg-mime failed)"
 fi
-echo "Set Justice as the default app for .jstc projects"
 
 # The sample library: every sample the browser lists lives here. The starter kit
 # is written once; files added by the user are never touched.
