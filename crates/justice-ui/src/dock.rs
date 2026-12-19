@@ -560,6 +560,12 @@ fn effect_rows(room: Option<f32>, count: usize, cap: usize) -> usize {
         .unwrap_or(0)
 }
 
+/// Whether a strip that shows none of its `count` effects (`rows` is 0) has room for a
+/// line saying how many it has, so a short strip still hints at them.
+fn effect_hint(room: Option<f32>, count: usize, rows: usize) -> bool {
+    rows == 0 && count > 0 && room.is_some_and(|room| MORE_LINE <= room + 0.5)
+}
+
 impl PartialEq for MixerProps {
     fn eq(&self, other: &Self) -> bool {
         // The scroll handle is the workspace's, always the same one.
@@ -1887,6 +1893,7 @@ fn channel_strip(
     };
     let count = track.effects.len();
     let rows = effect_rows(room.room(track.id), count, cap);
+    let hint = effect_hint(room.room(track.id), count, rows);
     // Measures, after layout, the room the effect rows had; renders again when that
     // fits another number of rows.
     let measure = |part: usize| {
@@ -1904,7 +1911,8 @@ fn channel_strip(
                 }
                 let now = entry.0 + entry.1.max(0.0);
                 drop(cells);
-                if effect_rows(Some(now), count, cap) != rows {
+                let fits = effect_rows(Some(now), count, cap);
+                if fits != rows || effect_hint(Some(now), count, fits) != hint {
                     window.request_animation_frame();
                 }
             },
@@ -1966,6 +1974,20 @@ fn channel_strip(
                 .when(count > 0, |extras| extras.child(measure(0)))
                 .when(rows > 0, |extras| {
                     extras.child(strip_effects(t, ws, track, rows))
+                })
+                .when(hint, |extras| {
+                    extras.child(
+                        div()
+                            .flex_none()
+                            .text_size(px(9.0))
+                            .text_color(t.text_muted)
+                            .text_center()
+                            .child(if count == 1 {
+                                SharedString::from("1 effect")
+                            } else {
+                                SharedString::from(format!("{count} effects"))
+                            }),
+                    )
                 }),
         )
         .child(
@@ -2243,7 +2265,7 @@ fn notes_button(
 
 #[cfg(test)]
 mod tests {
-    use super::effect_rows;
+    use super::{effect_hint, effect_rows};
 
     #[test]
     fn a_strip_shows_only_effect_rows_that_fit_whole() {
@@ -2258,5 +2280,15 @@ mod tests {
         assert_eq!(effect_rows(Some(34.0), 2, 3), 2);
         assert_eq!(effect_rows(Some(500.0), 5, 3), 3);
         assert_eq!(effect_rows(Some(500.0), 0, 3), 0);
+    }
+
+    #[test]
+    fn a_strip_too_short_for_an_effect_row_says_how_many_it_has() {
+        // Room for the line but not a row and its "+N more".
+        assert!(effect_hint(Some(20.0), 10, 0));
+        assert!(!effect_hint(Some(10.0), 10, 0), "no room for the line");
+        assert!(!effect_hint(Some(20.0), 0, 0), "no effects");
+        assert!(!effect_hint(Some(40.0), 10, 1), "a row shows");
+        assert!(!effect_hint(None, 10, 0), "not measured yet");
     }
 }
