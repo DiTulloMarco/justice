@@ -987,6 +987,33 @@ pub(crate) fn section(t: &Theme, label: &'static str, controls: Vec<AnyElement>)
         .child(div().flex().gap(px(2.0)).children(controls))
 }
 
+/// A small latched text chip ("Slice", "Hits").
+fn text_chip(
+    t: &Theme,
+    id: impl Into<gpui::ElementId>,
+    label: &'static str,
+    active: bool,
+) -> gpui::Stateful<Div> {
+    let hover = widgets::mix_over(t.control, t.text, 0.08);
+    div()
+        .id(id)
+        .flex_none()
+        .h(px(18.0))
+        .px(px(7.0))
+        .flex()
+        .items_center()
+        .rounded(theme::RADIUS_SMALL)
+        .text_size(px(10.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .cursor_pointer()
+        .bg(if active { t.accent } else { t.control })
+        .text_color(if active { t.on_accent } else { t.text_muted })
+        .when(!active, move |chip| {
+            chip.hover(move |style| style.bg(hover))
+        })
+        .child(label)
+}
+
 /// The device's preset, as a dropdown: the factory preset its settings match, or "Custom"
 /// once a knob has moved.
 fn preset_button(
@@ -1161,6 +1188,11 @@ fn sampler_card(
     let (color, accent, canvas_bg) = (t.accent, t.accent, t.canvas);
     let missing = peaks.is_none();
     let (start, end) = (sampler.start, sampler.end);
+    // Slice mode: the markers, drawn and grabbed on the waveform.
+    let slicing = sampler.slice;
+    let marks = std::sync::Arc::new(sampler.slices.clone());
+    let painted_marks = marks.clone();
+    let band = gpui::Rgba { a: 0.07, ..t.text };
     let shade = gpui::Rgba {
         a: 0.62,
         ..t.canvas
@@ -1209,6 +1241,23 @@ fn sampler_card(
                 cx.stop_propagation();
                 let width = bounds.size.width;
                 let at = f32::from(event.position.x - bounds.left()) / f32::from(width).max(1.0);
+                if slicing {
+                    // Drag a marker; a double-click adds one, or removes the one there.
+                    let grab = crate::slicing::GRAB_PX / f32::from(width).max(1.0);
+                    if event.click_count >= 2 {
+                        this.toggle_slice_marker(index, at, grab, cx);
+                    } else if let Some(marker) = crate::slicing::marker_near(&marks, at, grab) {
+                        this.drag = Some(crate::app::Drag::SliceMarker {
+                            index,
+                            marker,
+                            left: bounds.left(),
+                            width,
+                            committed: false,
+                        });
+                        cx.notify();
+                    }
+                    return;
+                }
                 // A double-click gives the whole sample back.
                 if event.click_count >= 2 {
                     this.set_param(
@@ -1273,6 +1322,34 @@ fn sampler_card(
                     };
                     window.paint_quad(gpui::fill(span(bounds.left(), x_at(start)), shade));
                     window.paint_quad(gpui::fill(span(x_at(end), bounds.right()), shade));
+                    if slicing {
+                        // Every other slice banded; each marker a line with a tab.
+                        for (slice, &marker) in painted_marks.iter().enumerate() {
+                            let x = x_at(marker);
+                            if slice % 2 == 1 {
+                                let next = painted_marks.get(slice + 1).copied().unwrap_or(end);
+                                window.paint_quad(gpui::fill(span(x, x_at(next)), band));
+                            }
+                            window.paint_quad(gpui::fill(
+                                gpui::Bounds::new(
+                                    gpui::point(x, bounds.top()),
+                                    gpui::size(px(1.0), bounds.size.height),
+                                ),
+                                accent,
+                            ));
+                            window.paint_quad(
+                                gpui::fill(
+                                    gpui::Bounds::new(
+                                        gpui::point(x, bounds.bottom() - px(7.0)),
+                                        gpui::size(px(7.0), px(7.0)),
+                                    ),
+                                    accent,
+                                )
+                                .corner_radii(px(2.0)),
+                            );
+                        }
+                        return;
+                    }
                     for (fraction, top) in [(start, true), (end, false)] {
                         let x = x_at(fraction).min(bounds.right() - px(2.0));
                         window.paint_quad(gpui::fill(
@@ -1306,6 +1383,22 @@ fn sampler_card(
             .absolute()
             .inset_0(),
         )
+        // Each slice's key, where there is room for it.
+        .when(slicing && !missing, |wave| {
+            let marks = &sampler.slices;
+            wave.children(marks.iter().enumerate().filter_map(|(slice, &marker)| {
+                let next = marks.get(slice + 1).copied().unwrap_or(end);
+                ((next - marker) * 300.0 >= 22.0).then(|| {
+                    div()
+                        .absolute()
+                        .top(px(2.0))
+                        .left(px(marker * 300.0 + 3.0))
+                        .text_size(px(8.0))
+                        .text_color(t.text_muted)
+                        .child(crate::slicing::slice_key(slice))
+                })
+            }))
+        })
         .when(missing, |wave| {
             wave.flex()
                 .items_center()
@@ -1333,13 +1426,28 @@ fn sampler_card(
                     .border_color(t.border)
                     .child(
                         div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
                             .w(px(300.0))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_size(px(10.0))
-                            .text_color(t.text)
-                            .child(name),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_size(px(10.0))
+                                    .text_color(t.text)
+                                    .child(name),
+                            )
+                            .child(
+                                text_chip(t, ("sampler-slice", index), "Slice", slicing).on_click(
+                                    ws.listener(move |this, _, _, cx| {
+                                        this.toggle_slicing(index, cx);
+                                    }),
+                                ),
+                            ),
                     )
                     .child(wave),
             )
@@ -1351,21 +1459,70 @@ fn sampler_card(
                     knob(justice_core::SamplerParam::End, "End", percent),
                 ],
             ))
+            .when(slicing, |card| {
+                let by = sampler.slice_by;
+                let pick = |label, value: justice_core::SliceBy| {
+                    text_chip(t, ("slice-by", value as usize), label, by == value).on_click(
+                        ws.listener(move |this, _, _, cx| this.set_slice_by(index, value, cx)),
+                    )
+                };
+                let amount = match by {
+                    justice_core::SliceBy::Transients => {
+                        knob(justice_core::SamplerParam::Sensitivity, "Sens.", percent)
+                    }
+                    justice_core::SliceBy::Equal => {
+                        knob(justice_core::SamplerParam::Slices, "Slices", |v| {
+                            format!("{}", v.round())
+                        })
+                    }
+                };
+                card.child(section(
+                    t,
+                    "SLICE",
+                    vec![
+                        div()
+                            .flex()
+                            .flex_col()
+                            .justify_center()
+                            .gap(px(4.0))
+                            .child(pick("Hits", justice_core::SliceBy::Transients))
+                            .child(pick("Equal", justice_core::SliceBy::Equal))
+                            .into_any_element(),
+                        amount,
+                    ],
+                ))
+            })
             .child(section(
                 t,
                 "PLAY",
-                vec![
-                    knob(justice_core::SamplerParam::Root, "Root", |v| {
-                        crate::computer_keys::pitch_name(v.round() as u8)
-                    }),
-                    knob(justice_core::SamplerParam::Tune, "Tune", |v| {
-                        format!("{v:+.2} st")
-                    }),
-                    knob(justice_core::SamplerParam::Gain, "Gain", |v| {
-                        format::decibels(v as f32)
-                    }),
-                ],
+                (!slicing)
+                    .then(|| {
+                        knob(justice_core::SamplerParam::Root, "Root", |v| {
+                            crate::computer_keys::pitch_name(v.round() as u8)
+                        })
+                    })
+                    .into_iter()
+                    .chain([
+                        knob(justice_core::SamplerParam::Tune, "Tune", |v| {
+                            format!("{v:+.2} st")
+                        }),
+                        knob(justice_core::SamplerParam::Gain, "Gain", |v| {
+                            format::decibels(v as f32)
+                        }),
+                    ])
+                    .collect(),
             ))
+            .when(!slicing, |card| {
+                let key = |v: f64| crate::computer_keys::pitch_name(v.round() as u8);
+                card.child(section(
+                    t,
+                    "KEYS",
+                    vec![
+                        knob(justice_core::SamplerParam::LowKey, "Low", key),
+                        knob(justice_core::SamplerParam::HighKey, "High", key),
+                    ],
+                ))
+            })
             .child(
                 section(
                     t,

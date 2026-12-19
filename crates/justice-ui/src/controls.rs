@@ -391,6 +391,7 @@ impl Workspace {
             coalesce,
             cx,
         );
+        self.after_sampler_param(param, cx);
         true
     }
 }

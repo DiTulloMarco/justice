@@ -215,6 +215,14 @@ pub enum SamplerParam {
     Start,
     /// Where notes stop in the sample, as a fraction of its length.
     End,
+    /// The lowest note that plays the sample.
+    LowKey,
+    /// The highest note that plays the sample.
+    HighKey,
+    /// How readily a rise in level starts a slice.
+    Sensitivity,
+    /// How many equal slices.
+    Slices,
 }
 
 /// A parameter of a drum machine pad.
@@ -453,6 +461,12 @@ impl Param {
                 SamplerParam::Release => time(80.0),
                 SamplerParam::Start => Spec::linear(0.0, 1.0, 0.0),
                 SamplerParam::End => Spec::linear(0.0, 1.0, 1.0),
+                SamplerParam::LowKey => Spec::linear(0.0, 127.0, 0.0).stepped(1.0),
+                SamplerParam::HighKey => Spec::linear(0.0, 127.0, 127.0).stepped(1.0),
+                SamplerParam::Sensitivity => Spec::linear(0.0, 1.0, 0.5),
+                SamplerParam::Slices => {
+                    Spec::linear(2.0, crate::MAX_SLICES as f64, 8.0).stepped(1.0)
+                }
             },
             Self::Piano(_, param) => match param {
                 PianoParam::Tone => Spec::linear(-1.0, 1.0, 0.0).bipolar(),
@@ -505,6 +519,10 @@ impl Param {
                 SamplerParam::Release => "Set Sampler Release",
                 SamplerParam::Start => "Set Sample Start",
                 SamplerParam::End => "Set Sample End",
+                SamplerParam::LowKey => "Set Lowest Key",
+                SamplerParam::HighKey => "Set Highest Key",
+                SamplerParam::Sensitivity => "Set Slice Sensitivity",
+                SamplerParam::Slices => "Set Slice Count",
             },
             Self::Piano(_, param) => match param {
                 PianoParam::Tone => "Set Piano Tone",
@@ -557,6 +575,10 @@ impl Param {
                     SamplerParam::Release => f64::from(s.release_ms),
                     SamplerParam::Start => f64::from(s.start),
                     SamplerParam::End => f64::from(s.end),
+                    SamplerParam::LowKey => f64::from(s.low_key),
+                    SamplerParam::HighKey => f64::from(s.high_key),
+                    SamplerParam::Sensitivity => f64::from(s.slice_sensitivity),
+                    SamplerParam::Slices => f64::from(s.slice_count),
                 }
             }
             Self::Piano(track, param) => {
@@ -707,6 +729,16 @@ impl Param {
                 // Start stays before end, with a sliver of sample between them.
                 SamplerParam::Start => s.start = v.clamp(0.0, (s.end - MIN_SPAN).max(0.0)),
                 SamplerParam::End => s.end = v.clamp((s.start + MIN_SPAN).min(1.0), 1.0),
+                SamplerParam::LowKey => {
+                    s.low_key = value.round().clamp(0.0, f64::from(s.high_key)) as u8;
+                }
+                SamplerParam::HighKey => {
+                    s.high_key = value.round().clamp(f64::from(s.low_key), 127.0) as u8;
+                }
+                SamplerParam::Sensitivity => s.slice_sensitivity = v.clamp(0.0, 1.0),
+                SamplerParam::Slices => {
+                    s.slice_count = value.round().clamp(2.0, crate::MAX_SLICES as f64) as u8;
+                }
             },
             (Self::Piano(_, param), Instrument::Piano(s)) => match param {
                 PianoParam::Tone => s.tone = v,

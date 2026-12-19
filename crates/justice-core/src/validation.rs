@@ -456,6 +456,39 @@ fn validate_instrument(
                 1.0,
             )?;
             validate_instrument_value(track, "gain_db", f64::from(sampler.gain_db), -60.0, 12.0)?;
+            if sampler.low_key > sampler.high_key || sampler.high_key > 127 {
+                return Err(ValidationError::InvalidInstrumentParameter {
+                    track,
+                    parameter: "low_key",
+                    value: f32::from(sampler.low_key),
+                });
+            }
+            let rising = sampler.slices.windows(2).all(|pair| pair[0] < pair[1]);
+            let inside = sampler
+                .slices
+                .iter()
+                .all(|at| at.is_finite() && (0.0..1.0).contains(at));
+            if sampler.slices.len() > crate::MAX_SLICES || !rising || !inside {
+                return Err(ValidationError::InvalidInstrumentParameter {
+                    track,
+                    parameter: "slices",
+                    value: sampler.slices.len() as f32,
+                });
+            }
+            validate_instrument_value(
+                track,
+                "slice_sensitivity",
+                f64::from(sampler.slice_sensitivity),
+                0.0,
+                1.0,
+            )?;
+            validate_instrument_value(
+                track,
+                "slice_count",
+                f64::from(sampler.slice_count),
+                2.0,
+                crate::MAX_SLICES as f64,
+            )?;
             validate_instrument_value(
                 track,
                 "attack_ms",

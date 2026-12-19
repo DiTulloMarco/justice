@@ -36,6 +36,13 @@ pub(crate) struct Peaks {
 
 impl Peaks {
     /// Reads a file and reduces it.
+    /// The level envelope (loudest sample of each run of frames) and the run's length,
+    /// for finding transients.
+    pub(crate) fn envelope(&self) -> (Vec<f32>, usize) {
+        let levels = self.fine.iter().map(|(lo, hi)| (-lo).max(*hi)).collect();
+        (levels, FINE)
+    }
+
     pub(crate) fn load(path: &Path, rate: u32) -> Option<Self> {
         let buffer = justice_engine::load_sample(path, rate).ok()?;
         Some(Self::from_buffer(&buffer, rate))

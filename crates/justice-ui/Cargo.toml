@@ -14,6 +14,7 @@ workspace = true
 [dependencies]
 justice-audio.workspace = true
 justice-core.workspace = true
+justice-dsp.workspace = true
 justice-engine.workspace = true
 justice-midi.workspace = true
 justice-plugins.workspace = true

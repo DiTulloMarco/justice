@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Sampler slicing: the Slice chip cuts the sample at its hits (with a sensitivity knob) or into equal parts, and plays slice after slice on the keys from C3 up. Markers can be dragged on the waveform, and a double-click adds or removes one.
+- Sampler key range: Low and High knobs set the notes that play the sample.
+
 - `justice repair <project>`: reads a damaged project as far as it goes and lists what was left out, its plug-ins and its missing samples; `--remove-plugins [NAME…]` and `--drop-missing-samples` fix them. The result is saved as "<name> (repaired)" beside the original, which is never changed.
 - A project that cannot be opened (from Recent or Open, or when Justice starts on it) offers Repair instead of only an error, then opens the repaired copy.
 
@@ -65,6 +68,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The volume line is no longer drawn or edited on the arrangement's clips; it lives in the audio clip editor.
 
 ### Fixed
+
+- The shortcuts sheet lists each group once (the Arrangement heading appeared three times).
 
 - Notes played on the computer keyboard or a MIDI keyboard keep their timing: each starts a fixed time after the key (one audio buffer and 1.3 ms) instead of anywhere up to a buffer late.
 
