@@ -99,6 +99,7 @@ impl ClapInstance {
         let latency = read_latency(&mut instance);
         let (params_in, params_in_rx) = rtrb::RingBuffer::new(1_024);
         let (params_out_tx, params_out) = rtrb::RingBuffer::new(4_096);
+        let ranges = param_ranges(&mut instance);
         let processor = ClapProcessor::new(
             stopped,
             inputs,
@@ -106,6 +107,7 @@ impl ClapInstance {
             note_port,
             params_in_rx,
             params_out_tx,
+            ranges,
         );
         Ok(Self {
             instance,
@@ -120,6 +122,24 @@ impl ClapInstance {
 }
 
 /// The plugin's latency in frames (0 when it reports none).
+/// Each parameter's id and range, by id: automation arrives normalized and CLAP wants the
+/// plain value (read on the main thread, for the audio thread).
+fn param_ranges(instance: &mut PluginInstance<JusticeHost>) -> Vec<(u32, f64, f64)> {
+    let handle = instance.plugin_handle();
+    let Some(ext) = handle.get_extension::<PluginParams>() else {
+        return Vec::new();
+    };
+    let mut buffer = ParamInfoBuffer::new();
+    let mut ranges = Vec::new();
+    for index in 0..ext.count(&handle) {
+        if let Some(info) = ext.get_info(&handle, index, &mut buffer) {
+            ranges.push((info.id.get(), info.min_value, info.max_value));
+        }
+    }
+    ranges.sort_by_key(|(id, _, _)| *id);
+    ranges
+}
+
 fn read_latency(instance: &mut PluginInstance<JusticeHost>) -> u32 {
     let handle = instance.plugin_handle();
     handle

@@ -246,6 +246,14 @@ impl Renderer {
                 track.settings.as_mut().map(|spec| &mut spec.instrument),
                 &mut track.effect_settings,
                 &mut track.sends,
+                &mut |device, id, value| match device {
+                    None => {
+                        if let Some(synth) = track.synth.as_mut() {
+                            synth.plugin_param(id, value);
+                        }
+                    }
+                    Some(effect) => track.effects.plugin_param(effect, id, value),
+                },
             );
             if changes.mix {
                 track.gain = if track.audible {

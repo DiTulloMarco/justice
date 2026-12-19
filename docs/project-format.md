@@ -102,6 +102,8 @@ A send:
 
 A send is automated like the other mixer controls, with an automation lane whose parameter is `{"send": [track, return]}`. Deleting a return removes the sends to it.
 
+A hosted plug-in's parameter is automated with a lane whose parameter is `{"plugin": [track, effect, id]}`: the track's id, the effect's id (`null` for the track's instrument) and the plug-in's own parameter id. Its point values are normalized, 0 to 1 across the parameter's range, whatever range the plug-in reports.
+
 ### MIDI clip
 
 ```json

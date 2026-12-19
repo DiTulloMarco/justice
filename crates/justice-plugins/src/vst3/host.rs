@@ -494,6 +494,20 @@ impl ParamChanges {
         }
     }
 
+    /// Adds a change at `offset` frames into the block, after those already added.
+    pub fn add_at(&self, id: ParamID, offset: int32, value: ParamValue) {
+        if let Some(queue) = self.queue(id) {
+            // SAFETY: see `EventList`.
+            let points = unsafe { &mut *queue.points.get() };
+            let later = points.last().is_some_and(|last| last.0 < offset);
+            if (points.is_empty() || later) && points.len() < MAX_POINTS {
+                points.push((offset, value));
+            } else if let Some(last) = points.last_mut() {
+                *last = (offset, value);
+            }
+        }
+    }
+
     /// Every change's last value: (id, value).
     pub fn last_values(&self) -> impl Iterator<Item = (ParamID, ParamValue)> + '_ {
         self.queues[..self.used.get()].iter().filter_map(|queue| {

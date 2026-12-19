@@ -813,6 +813,8 @@ impl Scope {
                 Param::Effect(..) => only(false, true, true),
                 // Send knobs are on the strips and the track's device panel.
                 Param::Send(..) => only(false, true, true),
+                // A plug-in's parameter shows on its card.
+                Param::Plugin(..) => only(false, false, true),
             },
             Edit::SetTracks { .. } | Edit::SetMidiMap { .. } | Edit::SetScale { .. } => Self::ALL,
             // The arrangement previews the clip's notes.
@@ -1282,6 +1284,8 @@ pub struct Workspace {
     pub(crate) preferences_open: bool,
     /// The plug-in manager is open (`plugin_manager.rs`).
     pub(crate) plugin_manager_open: bool,
+    /// Hosted plug-ins' parameters as the window knows them (`plugin_params.rs`).
+    pub(crate) plugin_params: crate::plugin_params::PluginParams,
     /// The Export sheet is open.
     pub(crate) export_open: bool,
     /// An export is running.
@@ -1521,6 +1525,7 @@ impl Workspace {
             recent: crate::projects::RecentProjects::load(),
             preferences_open: false,
             plugin_manager_open: false,
+            plugin_params: crate::plugin_params::PluginParams::default(),
             export_open: false,
             export_busy: false,
             pending_open: None,
@@ -1855,7 +1860,11 @@ impl Workspace {
     fn undo(&mut self, cx: &mut Context<'_, Self>) {
         let position = self.transport.position(self.ticks_per_second());
         let scope = self.history.next_undo().map_or(Scope::ALL, Scope::of);
+        let edit = self.history.next_undo().cloned();
         let result = self.history.undo(Arc::make_mut(&mut self.project));
+        if let (Ok(Some(_)), Some(edit)) = (&result, &edit) {
+            self.replay_plugin_edit(edit, false);
+        }
         self.after_project_change(position, scope);
         match result {
             Ok(Some(label)) => self.notify_user(format!("Undo {label}"), cx),
@@ -1867,7 +1876,11 @@ impl Workspace {
     fn redo(&mut self, cx: &mut Context<'_, Self>) {
         let position = self.transport.position(self.ticks_per_second());
         let scope = self.history.next_redo().map_or(Scope::ALL, Scope::of);
+        let edit = self.history.next_redo().cloned();
         let result = self.history.redo(Arc::make_mut(&mut self.project));
+        if let (Ok(Some(_)), Some(edit)) = (&result, &edit) {
+            self.replay_plugin_edit(edit, true);
+        }
         self.after_project_change(position, scope);
         match result {
             Ok(Some(label)) => self.notify_user(format!("Redo {label}"), cx),
@@ -2674,6 +2687,7 @@ impl Workspace {
             edge_cursor: self.edge_cursor.clone(),
             tool: self.tool,
             automation: self.shown_lanes(),
+            param_names: self.plugin_params.names.clone(),
             project: self.project_ref(self.revisions.arrangement),
             timeline: self.timeline,
             track_scroll: self.track_scroll,

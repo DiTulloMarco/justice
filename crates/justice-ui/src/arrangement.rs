@@ -53,6 +53,8 @@ pub(crate) struct ArrangementProps {
     pub tool: crate::tools::Tool,
     /// The automation view: each track's shown parameter.
     pub automation: Option<Arc<Vec<justice_core::Param>>>,
+    /// Hosted plug-ins' parameter names, for their lanes.
+    pub param_names: Arc<std::collections::HashMap<justice_core::Param, String>>,
 }
 
 /// Bounds shared between a canvas and whoever needs them after paint. Always equal as props:
@@ -187,7 +189,10 @@ impl ArrangementProps {
                                             t,
                                             ws,
                                             index,
-                                            param,
+                                            self.param_names
+                                                .get(&param)
+                                                .cloned()
+                                                .unwrap_or_else(|| param.name()),
                                             crate::automation::lane_of(track, param)
                                                 .is_some_and(|lane| !lane.points.is_empty()),
                                             self.open_menu
@@ -1577,7 +1582,7 @@ fn automation_chip(
     t: &Theme,
     ws: &WorkspaceHandle,
     index: usize,
-    param: justice_core::Param,
+    name: String,
     automated: bool,
     open: bool,
 ) -> AnyElement {
@@ -1608,7 +1613,7 @@ fn automation_chip(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .child(param.name()),
+                .child(name),
         )
         .child(div().flex_none().text_color(t.text_muted).child("▾"))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

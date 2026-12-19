@@ -113,7 +113,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [x] Mixer with channel strips, sends and master (volume, pan, mute, solo, master volume and limiter editable; return tracks with sends, pre or post fader, automatable)
 - [x] Built-in effects: EQ, compressor, delay, reverb, filter, limiter, saturation, chorus (all on tracks, the limiter on the master; saturation runs at four times the rate with antiderivative anti-aliasing: below −100 dB of fold-back on a C7 at full drive)
 - [x] Effect chain editing and bypass (add, move, remove, power, fold; power from the mixer strip too)
-- [~] Automation lanes for any parameter: built-in instruments', effects' and the mixer's, drawn in the arrangement, written by turning a knob, played live and in exports alike. Missing: plug-in parameters, the master's, curves between points
+- [~] Automation lanes for any parameter: built-in instruments', effects' and the mixer's, drawn in the arrangement, written by turning a knob, played live and in exports alike. Plug-in parameters too (CLAP, VST3, VST2). Missing: the master's, curves between points
 - [ ] Sidechain routing
 - [~] Metering (peak, RMS, LUFS) (peak meters per track and master; short-term and integrated LUFS, true peak and limiter gain reduction on the master; RMS measured but not shown)
 - [x] PDC verification with latency-inducing devices (a 300-frame test plug-in lines up live and exported; LSP's Limiter lines up in an export)
@@ -136,7 +136,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 
 **Goal:** third-party sound.
 
-- [~] CLAP host: scanning, instruments and effects, parameters, state, exports, latency compensation (CLAP, VST3 and VST2). Missing: the transport event, parameter undo and automation.
+- [~] CLAP host: scanning, instruments and effects, parameters, state, exports, latency compensation (CLAP, VST3 and VST2). Parameter undo and automation done (a turn on the card or in the plug-in's editor is one undo step; lanes for plug-in parameters, sample-accurate in CLAP and VST3, at block starts in VST2). Missing: the transport event.
 - [~] Plugin editor windows: embedded X11 (through XWayland), else floating. Tried with Surge XT and LSP.
 - [x] Crash isolation and rescanning: scanning runs in a child process and can be repeated from the browser; each running plug-in has its own helper process (`justice plugin-host`), so one that crashes or hangs silences its device (with Reload) instead of taking Justice down.
 - [x] **Plug-ins in separate processes:** one `justice plugin-host` per plug-in, shared-memory audio, a crashed plug-in silences its device and offers a reload while Justice keeps running ([audio-quality.md](audio-quality.md) item 10). `JUSTICE_PLUGINS_IN_PROCESS=1` runs them inside Justice instead.

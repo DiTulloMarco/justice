@@ -49,6 +49,7 @@ impl Automated {
         mut instrument: Option<&mut Instrument>,
         effects: &mut [Effect],
         sends: &mut [crate::sends::SendTap],
+        plugin: &mut dyn FnMut(Option<justice_core::EffectId>, u32, f64),
     ) -> Changes {
         let mut changes = Changes::default();
         for (lane, last) in &mut self.lanes {
@@ -76,6 +77,7 @@ impl Automated {
                         tap.level_db = value as f32;
                     }
                 }
+                Param::Plugin(_, device, id) => plugin(device, id, value),
                 Param::MasterVolume | Param::MasterLimiter => {}
                 _ => {
                     if let Some(instrument) = instrument.as_deref_mut() {

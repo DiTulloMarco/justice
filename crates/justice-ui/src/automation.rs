@@ -194,9 +194,10 @@ impl Workspace {
             .get(&track.id)
             .copied()
             .filter(|param| {
-                justice_core::automatable(track)
-                    .iter()
-                    .any(|(_, params)| params.contains(param))
+                matches!(param, Param::Plugin(id, _, _) if *id == track.id)
+                    || justice_core::automatable(track)
+                        .iter()
+                        .any(|(_, params)| params.contains(param))
             })
             .or_else(|| {
                 track

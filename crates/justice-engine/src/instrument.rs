@@ -189,6 +189,13 @@ impl InstrumentPlayer {
         }
     }
 
+    /// Sets a plugin instrument's parameter (normalized); other instruments ignore it.
+    pub fn plugin_param(&mut self, id: u32, value: f64) {
+        if let Self::Plugin(plugin) = self {
+            plugin.param(id, value);
+        }
+    }
+
     /// At the start of each engine block, before its notes: a plugin starts working on
     /// its block (see [`PluginInstrument`]).
     pub fn prepare(&mut self) {

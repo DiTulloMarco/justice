@@ -30,6 +30,7 @@ pub mod panels;
 mod piano_roll;
 mod places;
 mod plugin_manager;
+mod plugin_params;
 mod projects;
 mod recovery;
 mod region;

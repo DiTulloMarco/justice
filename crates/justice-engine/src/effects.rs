@@ -23,11 +23,16 @@ enum Dsp {
     Filter(Box<StereoFilter>),
     Saturation(Box<Saturator>),
     Chorus(Box<Chorus>),
-    Plugin(PluginSlot),
+    /// A plugin, and the parameter changes for its next block.
+    Plugin(PluginSlot, Vec<crate::plugin::PluginEvent>),
 }
+
+/// Most parameter changes queued for a plugin effect between two blocks; more are dropped.
+const MAX_PLUGIN_PARAMS: usize = 256;
 
 #[derive(Clone, Debug)]
 struct Unit {
+    id: EffectId,
     enabled: bool,
     dsp: Dsp,
 }
@@ -91,11 +96,16 @@ impl EffectChain {
                         Dsp::Saturation(Box::new(Saturator::new(sample_rate)))
                     }
                     EffectKind::Chorus(_) => Dsp::Chorus(Box::new(Chorus::new(sample_rate))),
-                    EffectKind::Plugin(_) => {
-                        Dsp::Plugin(plugin(effect.id).unwrap_or_else(PluginSlot::silent))
-                    }
+                    EffectKind::Plugin(_) => Dsp::Plugin(
+                        plugin(effect.id).unwrap_or_else(PluginSlot::silent),
+                        Vec::with_capacity(MAX_PLUGIN_PARAMS),
+                    ),
                 };
-                Unit { enabled: true, dsp }
+                Unit {
+                    id: effect.id,
+                    enabled: true,
+                    dsp,
+                }
             })
             .collect();
         let mut chain = Self { units };
@@ -208,7 +218,27 @@ impl EffectChain {
                         (*l, *r) = chorus.process(*l, *r);
                     }
                 }
-                Dsp::Plugin(slot) => slot.process(&[], [&mut *left, &mut *right]),
+                Dsp::Plugin(slot, params) => {
+                    slot.process(params, [&mut *left, &mut *right]);
+                    params.clear();
+                }
+            }
+        }
+    }
+
+    /// Sets a parameter (normalized) of plugin effect `effect`, from the next span on.
+    pub fn plugin_param(&mut self, effect: EffectId, id: u32, value: f64) {
+        for unit in &mut self.units {
+            if unit.id == effect
+                && let Dsp::Plugin(_, params) = &mut unit.dsp
+            {
+                if let Some(queued) = params.iter_mut().find(|event| {
+                    matches!(event, crate::plugin::PluginEvent::Param { id: other, .. } if *other == id)
+                }) {
+                    *queued = crate::plugin::PluginEvent::Param { frame: 0, id, value };
+                } else if params.len() < MAX_PLUGIN_PARAMS {
+                    params.push(crate::plugin::PluginEvent::Param { frame: 0, id, value });
+                }
             }
         }
     }
@@ -225,7 +255,7 @@ impl EffectChain {
                 Dsp::Saturation(s) => s.reset(),
                 Dsp::Chorus(c) => c.reset(),
                 // A plugin keeps its own state.
-                Dsp::Plugin(_) => {}
+                Dsp::Plugin(..) => {}
             }
         }
     }

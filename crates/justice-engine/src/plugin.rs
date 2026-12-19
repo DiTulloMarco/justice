@@ -13,8 +13,8 @@ use std::fmt;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// A note event for a plugin, at a frame inside the block being processed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A note or parameter event for a plugin, at a frame inside the block being processed.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PluginEvent {
     /// A key goes down.
     NoteOn {
@@ -34,6 +34,15 @@ pub enum PluginEvent {
     },
     /// Every sounding note stops at once (transport jumps, stopping, a new program).
     AllNotesOff,
+    /// A parameter changes (automation).
+    Param {
+        /// Frame in the block.
+        frame: u32,
+        /// The plugin's id for the parameter.
+        id: u32,
+        /// The new value, normalized (0..=1); the host scales it to the parameter's range.
+        value: f64,
+    },
 }
 
 /// What [`PluginProcessor::start`] did.
@@ -265,6 +274,12 @@ impl PluginInstrument {
         });
     }
 
+    /// Sets a parameter (normalized), at the frame a note queued now would play.
+    pub fn param(&mut self, id: u32, value: f64) {
+        let frame = self.frame();
+        self.push(PluginEvent::Param { frame, id, value });
+    }
+
     /// Releases a note.
     pub fn note_off(&mut self, note_id: NoteId) {
         if let Some(index) = self.held.iter().position(|(id, _)| *id == note_id) {
@@ -339,6 +354,11 @@ impl PluginInstrument {
                             PluginEvent::NoteOff { frame: 0, pitch }
                         }
                         PluginEvent::AllNotesOff => PluginEvent::AllNotesOff,
+                        PluginEvent::Param { id, value, .. } => PluginEvent::Param {
+                            frame: 0,
+                            id,
+                            value,
+                        },
                     }));
                 self.sending.clear();
                 self.events.rotate_left(queued);
@@ -422,6 +442,7 @@ pub(crate) mod tests {
                         .push((pitch, 0.0, f32::from(velocity) / 127.0 * 0.2)),
                     PluginEvent::NoteOff { pitch, .. } => self.keys.retain(|k| k.0 != pitch),
                     PluginEvent::AllNotesOff => self.keys.clear(),
+                    PluginEvent::Param { .. } => {}
                 }
             }
             let [left, right] = io;

@@ -1286,6 +1286,18 @@ impl LivePlayer {
                 track.settings.as_mut().map(|spec| &mut spec.instrument),
                 &mut track.effects,
                 &mut track.sends,
+                &mut |device, id, value| match device {
+                    None => {
+                        if let Some(synth) = synth.as_mut() {
+                            synth.plugin_param(id, value);
+                        }
+                    }
+                    Some(effect) => {
+                        if let Some(chain) = chain.as_mut() {
+                            chain.plugin_param(effect, id, value);
+                        }
+                    }
+                },
             );
             if changes.mix {
                 track.gain = if track.audible {
@@ -2335,6 +2347,79 @@ mod tests {
             .map(|(a, b)| (a - b).abs())
             .fold(0.0, f32::max);
         assert!(worst < 1.0e-6, "live lines up: off by {worst}");
+    }
+
+    /// A plugin effect whose gain is its parameter 7, set by parameter events at their
+    /// frames.
+    struct GainPlugin {
+        gain: f32,
+    }
+
+    impl crate::plugin::PluginProcessor for GainPlugin {
+        fn process(&mut self, events: &[crate::plugin::PluginEvent], io: [&mut [f32]; 2]) {
+            let [left, right] = io;
+            for (index, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
+                for event in events {
+                    if let crate::plugin::PluginEvent::Param {
+                        frame,
+                        id: 7,
+                        value,
+                    } = *event
+                        && frame as usize == index
+                    {
+                        self.gain = value as f32;
+                    }
+                }
+                *l *= self.gain;
+                *r *= self.gain;
+            }
+        }
+    }
+
+    #[test]
+    fn plugin_parameter_automation_plays_live_as_in_an_export() {
+        use crate::plugin::{PluginSlot, PluginSlots};
+        use justice_core::{AutomationLane, Effect, EffectId, EffectKind, Param, PluginDevice};
+        let mut project = demo();
+        project.master.limiter_enabled = false;
+        let effect = EffectId::new(project.alloc_id());
+        let bass = project.tracks[1].id;
+        let track = Arc::make_mut(&mut project.tracks[1]);
+        track.effects.push(Effect::new(
+            effect,
+            EffectKind::Plugin(PluginDevice::new("test.gain", "Gain")),
+        ));
+        let steady = project.clone();
+        let mut lane = AutomationLane::new(Param::Plugin(bass, Some(effect), 7));
+        lane.put(0, 0.0);
+        lane.put(justice_core::TICKS_PER_QUARTER * 4, 1.0);
+        Arc::make_mut(&mut project.tracks[1]).automation.push(lane);
+        project.validate().expect("valid");
+        let slots = || {
+            let mut slots = PluginSlots::new();
+            slots.insert(
+                (bass, Some(effect)),
+                PluginSlot::new(Box::new(GainPlugin { gain: 1.0 })),
+            );
+            slots
+        };
+        let frames = 48_000 * 2;
+        let export = |project: &Project| {
+            Renderer::with_plugins(project, frames as u64, None, &slots())
+                .expect("renderer")
+                .render()
+                .expect("render")
+                .samples
+        };
+        let offline = export(&project);
+        assert_ne!(offline, export(&steady), "the automation is heard");
+        for buffer in [37, 64, 128, 1_000] {
+            let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+            handle.set_plugins(slots());
+            handle.set_project(&project);
+            let out = play_from(&mut handle, &mut player, frames, buffer);
+            assert_eq!(out, offline, "buffer {buffer}");
+        }
     }
 
     #[test]

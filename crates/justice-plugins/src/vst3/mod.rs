@@ -1011,11 +1011,19 @@ impl PluginProcessor for Vst3Processor {
                         }
                     }
                 }
+                PluginEvent::Param { .. } => {}
             }
         }
         self.changes_in.clear();
         while let Ok((id, value)) = self.params_in.pop() {
             self.changes_in.add(id, value);
+        }
+        // Automation, at its frame (VST3 values are normalized already).
+        for event in events {
+            if let PluginEvent::Param { frame, id, value } = *event {
+                self.changes_in
+                    .add_at(id, frame as i32, value.clamp(0.0, 1.0));
+            }
         }
         self.changes_out.clear();
 

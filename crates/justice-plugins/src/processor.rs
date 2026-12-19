@@ -66,6 +66,8 @@ pub struct ClapProcessor {
     params_in: rtrb::Consumer<(u32, f64)>,
     /// Parameter changes the plugin made (its own editor, automation): (id, value).
     params_out: rtrb::Producer<(u32, f64)>,
+    /// Each parameter's (id, min, max), by id: automation comes normalized.
+    ranges: Vec<(u32, f64, f64)>,
     steady_time: u64,
 }
 
@@ -78,6 +80,7 @@ impl ClapProcessor {
         note_port: Option<NotePort>,
         params_in: rtrb::Consumer<(u32, f64)>,
         params_out: rtrb::Producer<(u32, f64)>,
+        ranges: Vec<(u32, f64, f64)>,
     ) -> Self {
         Self {
             processor: Some(processor.into()),
@@ -88,6 +91,7 @@ impl ClapProcessor {
             events_out: EventBuffer::with_capacity(2_048),
             params_in,
             params_out,
+            ranges,
             steady_time: 0,
         }
     }
@@ -100,11 +104,27 @@ impl ClapProcessor {
                     .push(&ParamValueEvent::new(0, id, Pckn::match_all(), value));
             }
         }
+        for event in events {
+            if let PluginEvent::Param { frame, id, value } = *event
+                && let Ok(index) = self.ranges.binary_search_by_key(&id, |(id, _, _)| *id)
+                && let Some(clap_id) = ClapId::from_raw(id)
+            {
+                let (_, min, max) = self.ranges[index];
+                let plain = min + value.clamp(0.0, 1.0) * (max - min);
+                self.events_in.push(&ParamValueEvent::new(
+                    frame,
+                    clap_id,
+                    Pckn::match_all(),
+                    plain,
+                ));
+            }
+        }
         let Some(port) = self.note_port else {
             return;
         };
         for event in events {
             match (*event, port.midi) {
+                (PluginEvent::Param { .. }, _) => {}
                 (
                     PluginEvent::NoteOn {
                         frame,

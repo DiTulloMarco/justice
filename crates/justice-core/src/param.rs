@@ -35,6 +35,11 @@ pub enum Param {
     Piano(TrackId, PianoParam),
     /// A setting of an effect in a track's chain.
     Effect(TrackId, EffectId, EffectParam),
+    /// A hosted plug-in's parameter, by the plug-in's own id: on the track's instrument
+    /// (`None`) or one of its effects. Its value is normalized, 0..=1, and lives in the
+    /// plug-in, not the project: [`Param::get`] cannot read it and [`Param::set`] leaves
+    /// the project alone (the host sends it to the plug-in).
+    Plugin(TrackId, Option<EffectId>, u32),
 }
 
 /// A setting of the piano.
@@ -476,6 +481,7 @@ impl Param {
                 f64::from(crate::SEND_OFF_DB),
             ),
             Self::MasterLimiter => Spec::linear(0.0, 1.0, 1.0).stepped(1.0),
+            Self::Plugin(..) => Spec::linear(0.0, 1.0, 0.0),
             Self::Synth(_, param) => match param {
                 SynthParam::Waveform => Spec::linear(0.0, 3.0, 1.0).stepped(1.0),
                 SynthParam::Octave => Spec::linear(-4.0, 4.0, 0.0).stepped(1.0).bipolar(),
@@ -546,6 +552,7 @@ impl Param {
             Self::TrackVolume(_) => "Set Track Volume",
             Self::TrackPan(_) => "Set Track Pan",
             Self::Send(..) => "Set Send Level",
+            Self::Plugin(..) => "Set Plug-in Parameter",
             Self::MasterVolume => "Set Master Volume",
             Self::MasterLimiter => "Toggle Master Limiter",
             Self::Synth(_, param) => match param {
@@ -604,6 +611,8 @@ impl Param {
     pub fn get(&self, project: &Project) -> Result<f64, MissingParam> {
         let missing = || MissingParam(*self);
         Ok(match *self {
+            // The value is the plug-in's own.
+            Self::Plugin(..) => return Err(missing()),
             Self::TrackVolume(track) => {
                 f64::from(project.track(track).ok_or_else(missing)?.volume_db)
             }
@@ -709,7 +718,8 @@ impl Param {
             | Self::Drum(track, _, _)
             | Self::Sampler(track, _)
             | Self::Piano(track, _)
-            | Self::Effect(track, _, _) => Some(track),
+            | Self::Effect(track, _, _)
+            | Self::Plugin(track, _, _) => Some(track),
             Self::MasterVolume | Self::MasterLimiter => None,
         }
     }
@@ -727,6 +737,7 @@ impl Param {
             Self::Sampler(_, param) => Self::Sampler(to, param),
             Self::Piano(_, param) => Self::Piano(to, param),
             Self::Effect(_, id, param) => Self::Effect(to, effect(id), param),
+            Self::Plugin(_, device, id) => Self::Plugin(to, device.map(effect), id),
             Self::MasterVolume | Self::MasterLimiter => *self,
         }
     }
@@ -741,6 +752,10 @@ impl Param {
         let value = self.spec().quantize(value);
         let nyquist = project.sample_rate.nyquist();
         match *self {
+            // Nothing in the project: the host sends the value to the plug-in.
+            Self::Plugin(track, _, _) => {
+                project.track(track).ok_or(missing)?;
+            }
             Self::TrackVolume(track) => {
                 project.track_mut(track).ok_or(missing)?.volume_db = value as f32;
             }

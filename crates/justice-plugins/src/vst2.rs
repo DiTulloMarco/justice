@@ -693,11 +693,19 @@ impl PluginProcessor for Vst2Processor {
                         }
                     }
                 }
+                PluginEvent::Param { .. } => {}
             }
         }
         let Some(effect) = self.effect.as_ref() else {
             return;
         };
+        // Automation: VST2 has no timed parameter changes, so they apply at the block's
+        // start (values are normalized already).
+        for event in events {
+            if let PluginEvent::Param { id, value, .. } = *event {
+                effect.set_param(id as i32, value.clamp(0.0, 1.0) as f32);
+            }
+        }
         if !self.pending.is_empty() {
             self.events.store_events(self.pending.iter().copied());
             effect.dispatch(

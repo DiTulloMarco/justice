@@ -73,6 +73,8 @@ pub(crate) struct Hosted {
     /// Editors the current press in Justice's window hid: a press on one's "Close editor"
     /// closes it rather than showing it again.
     pub(crate) hidden_by_press: Vec<DeviceKey>,
+    /// Parameter lists read for the cards since the last tick, for editor turns.
+    pub(crate) read_params: Vec<(DeviceKey, Vec<ParamView>)>,
 }
 
 /// Set before the window opens when Justice starts in safe mode (`justice ui --safe`).
@@ -118,6 +120,7 @@ impl Hosted {
             scan_crashed: Vec::new(),
             late_reported: 0,
             hidden_by_press: Vec::new(),
+            read_params: Vec::new(),
         }
     }
 
@@ -394,6 +397,10 @@ impl Workspace {
         if self.hosted.stale && due && self.refresh_plugin_views() {
             cx.notify();
         }
+        let lists = std::mem::take(&mut self.hosted.read_params);
+        if !lists.is_empty() {
+            self.take_editor_turns(lists, cx);
+        }
     }
 
     /// Reads the selected track's plugin cards again. Returns whether they changed.
@@ -415,6 +422,9 @@ impl Workspace {
                 let host = &mut self.hosted.host;
                 let mut params = host.params(key);
                 let total = params.len();
+                // Every parameter, before the card keeps a few: editor turns are found in it.
+                self.hosted.read_params.push((key, params.clone()));
+                let host = &mut self.hosted.host;
                 // Empty slots ("M1: -", "-") say nothing; with an editor one row is
                 // enough, and the card stays as tall as the others.
                 params.retain(|param| !is_empty_slot(&param.name));
@@ -586,6 +596,8 @@ impl Workspace {
     }
 
     fn start_plugin_param_drag(&mut self, key: DeviceKey, param: &ParamView, y: Pixels) {
+        // The drag's first change starts its undo step.
+        self.plugin_params.dragging = false;
         let span = (param.max - param.min).max(f64::EPSILON);
         self.drag = Some(Drag::PluginParam {
             key,
@@ -618,7 +630,7 @@ impl Workspace {
         if stepped {
             value = value.round();
         }
-        self.set_plugin_param(key, id, value, cx);
+        self.set_plugin_param(key, id, value, true, cx);
     }
 
     fn set_plugin_param(
@@ -626,9 +638,10 @@ impl Workspace {
         key: DeviceKey,
         id: u32,
         value: f64,
+        drag: bool,
         cx: &mut Context<'_, Self>,
     ) {
-        self.hosted.host.set_param(key, id, value);
+        self.turn_plugin_param(key, id, value, drag, cx);
         // Shown at once; the plugin's own text for it follows with the next refresh.
         let mut views = (*self.hosted.views).clone();
         if let Some(param) = views
@@ -812,10 +825,18 @@ pub(crate) fn plugin_body(
                 ws.listener(move |this, event: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     if event.click_count >= 2 {
-                        this.set_plugin_param(key, id, default, cx);
+                        this.set_plugin_param(key, id, default, false, cx);
                     } else {
                         this.start_plugin_param_drag(key, &start, event.position.y);
                     }
+                }),
+            )
+            // Right-click: its automation lane in the arrangement.
+            .on_mouse_down(
+                MouseButton::Right,
+                ws.listener(move |this, _: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.show_automation(justice_core::Param::Plugin(key.0, key.1, id), cx);
                 }),
             )
     });

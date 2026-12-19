@@ -148,6 +148,10 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<'_, Self>,
     ) {
+        if let MenuKind::Automation(index) = kind {
+            // The plug-ins' parameters, read now, join the list.
+            self.learn_track_plugin_params(index);
+        }
         {
             // Below the pointer, or above it when the window ends first; kept inside it.
             let items = self.menu_items(kind);
@@ -563,12 +567,14 @@ impl Workspace {
                 };
                 let shown = self.shown_param(track);
                 let mut items = Vec::new();
-                for (group, params) in justice_core::automatable(track) {
+                let mut groups = justice_core::automatable(track);
+                groups.extend(self.plugin_param_groups(index));
+                for (group, params) in groups {
                     for (position, param) in params.into_iter().enumerate() {
                         let automated = crate::automation::lane_of(track, param)
                             .is_some_and(|lane| !lane.points.is_empty());
                         items.push(MenuItem {
-                            label: param.name().into(),
+                            label: self.param_name(param).into(),
                             hint: Some(
                                 if automated {
                                     format!("{group} · automated")

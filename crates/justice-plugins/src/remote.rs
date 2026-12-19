@@ -54,14 +54,18 @@ const OFFLINE_LIMIT: Duration = Duration::from_secs(20);
 const EVENT_NOTE_ON: u32 = 1;
 const EVENT_NOTE_OFF: u32 = 2;
 const EVENT_ALL_OFF: u32 = 3;
+const EVENT_PARAM: u32 = 4;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct RawEvent {
     kind: u32,
     frame: u32,
+    /// A note's pitch, or a parameter's id.
     pitch: u32,
     velocity: u32,
+    /// A parameter's value.
+    value: f64,
 }
 
 /// The shared block, as both processes map it. Plain fields are written by one side at a
@@ -368,18 +372,28 @@ impl RemoteProcessor {
                     frame,
                     pitch: u32::from(pitch),
                     velocity: u32::from(velocity),
+                    value: 0.0,
                 },
                 PluginEvent::NoteOff { frame, pitch } => RawEvent {
                     kind: EVENT_NOTE_OFF,
                     frame,
                     pitch: u32::from(pitch),
                     velocity: 0,
+                    value: 0.0,
                 },
                 PluginEvent::AllNotesOff => RawEvent {
                     kind: EVENT_ALL_OFF,
                     frame: 0,
                     pitch: 0,
                     velocity: 0,
+                    value: 0.0,
+                },
+                PluginEvent::Param { frame, id, value } => RawEvent {
+                    kind: EVENT_PARAM,
+                    frame,
+                    pitch: id,
+                    velocity: 0,
+                    value,
                 },
             };
             written += 1;
@@ -1004,6 +1018,11 @@ impl Helper {
                             EVENT_NOTE_OFF => PluginEvent::NoteOff {
                                 frame: event.frame,
                                 pitch,
+                            },
+                            EVENT_PARAM => PluginEvent::Param {
+                                frame: event.frame,
+                                id: event.pitch,
+                                value: event.value,
                             },
                             _ => PluginEvent::AllNotesOff,
                         });
