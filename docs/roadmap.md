@@ -168,7 +168,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 
 Bonus:
 
-- [ ] **Compress backups:** write backups (from saving and automatic) compressed, e.g. zstd as `.jstc.zst`; a document is mostly repeated text and plug-in state, so it should shrink several times. Restoring, crash recovery and `justice repair` read both forms.
+- [x] **Compress backups:** write backups (from saving and automatic) compressed (done: gzip `.jstc.gz` with flate2, already in the build, instead of zstd); a document is mostly repeated text and plug-in state, so it should shrink several times. Restoring, crash recovery and `justice repair` read both forms.
 
 **Exit criterion:** a project whose plug-in crashes on load opens in safe mode, the plug-in is removed with the helper, and the repaired project plays; with auto-backup at 1 minute, killing Justice loses at most a minute of work.
 

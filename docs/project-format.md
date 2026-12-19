@@ -174,7 +174,7 @@ Audio clips are part of the schema but not implemented in the first vertical sli
 1. Serialize the envelope to pretty JSON.
 2. Write to `<name>.jstc.tmp` in the project directory.
 3. Flush and fsync the file.
-4. If `<name>.jstc` exists, copy it to `backups/<name>-<millis>.jstc`, where `millis` is the UTC Unix epoch in milliseconds, zero-padded to 13 digits.
+4. If `<name>.jstc` exists, write it gzip-compressed to `backups/<name>-<millis>.jstc.gz` (older versions copied it as `.jstc`; both are read), where `millis` is the UTC Unix epoch in milliseconds, zero-padded to 13 digits.
 5. Atomically rename the temp file over `<name>.jstc`.
 6. Prune the oldest backups so that at most 5 remain.
 
@@ -197,7 +197,7 @@ Validation errors include the file path and a precise message. A malformed proje
 - Keep the newest 5 backups; older ones are deleted on save.
 - Backup names use the UTC Unix epoch in milliseconds, zero-padded to 13 digits (`<name>-0000000000000.jstc`), so lexical order matches creation order.
 - A "Restore backup" action copies a chosen backup over the main document after saving the current state as a new backup.
-- Autosave (to `backups/autosave-<millis>.jstc`) and age-based pruning are planned but not implemented yet.
+- Autosave writes `backups/autosave-<millis>.jstc.gz` (the newest 3 are kept). Unsaved projects are backed up to `unsaved/<session>.jstc.gz` in the config folder.
 
 ## Portability
 

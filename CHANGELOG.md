@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Backups are compressed (`.jstc.gz`), several times smaller; older `.jstc` backups still open and restore.
+
 - Backups… in the settings menu: a project's backups, newest first, with how they differ from the project now (tracks added or gone, length). Open one as unsaved changes, or Restore it as the project (the current version is backed up first).
 
 - Mixer: select several strips with Shift-click, or Shift+Left/Right to grow or shrink the selection. M, S and the volume fader of one of them then act on all of them, as one undo step (each volume moves by the same number of dB). Moving tracks in the mixer is now Ctrl+Shift+Left/Right.
