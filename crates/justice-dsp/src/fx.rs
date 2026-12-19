@@ -348,7 +348,7 @@ const REFERENCE: f32 = 0.125;
 /// A warm saturator: a tanh curve run at four times the rate, with antiderivative
 /// anti-aliasing, so heavy drive does not fold harmonics back down as harsh tones. A signal
 /// keeps its loudness at any drive: a fixed compensation gets it close, and a slow gain match
-/// (about 300 ms) evens out the rest at any input level; the Output knob changes it on
+/// (about a second) evens out the rest at any input level; the Output knob changes it on
 /// purpose. It adds [`Saturator::LATENCY`] frames of delay (the dry signal is delayed to
 /// match).
 #[derive(Clone, Debug)]
@@ -458,8 +458,9 @@ impl Saturator {
     }
 }
 
-/// How slowly the saturator's gain match follows the level, in seconds.
-const GAIN_MATCH_SECONDS: f32 = 0.3;
+/// How slowly the saturator's gain match follows the level, in seconds: longer than a beat,
+/// so it does not ride the level within one (0.3 s moved it up to 3 dB on a drum loop).
+const GAIN_MATCH_SECONDS: f32 = 1.0;
 /// Power below which the gain match stays near unity (about -100 dBFS).
 const POWER_FLOOR: f32 = 1e-10;
 
@@ -665,7 +666,7 @@ mod tests {
         // A sine at C7, quiet (-18 dB RMS) and hot (-9 dB RMS, a synth played loud): the
         // level stays within about a dB at any drive.
         for amplitude in [0.25f32, 0.7] {
-            let input: Vec<f32> = sine(2_093.0, 96_000)
+            let input: Vec<f32> = sine(2_093.0, 240_000)
                 .iter()
                 .map(|x| x * 2.0 * amplitude)
                 .collect();
@@ -675,7 +676,7 @@ mod tests {
                 saturator.set(drive, 0.0, 1.0);
                 saturator.settle();
                 let out: Vec<f32> = input.iter().map(|&x| saturator.process(x, x).0).collect();
-                let wet = 20.0 * rms(&out[48_000..]).log10();
+                let wet = 20.0 * rms(&out[144_000..]).log10();
                 assert!(
                     (wet - dry).abs() < 1.5,
                     "at {dry:.1} dB, drive {drive}: {wet:.1} dB"
