@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Preferences → "Automatic backups kept": how many automatic backups each project keeps (1, 3, 5, 10 or 20; 3 by default).
+
 - `justice repair --relink FOLDER…` looks for missing samples by file name in those folders.
 - After a crash, plug-ins wait until the recovery banner is answered ("Open backup", "Without plug-ins" or "Not now"), so a plug-in that crashed Justice while loading cannot stop you choosing to open without it.
 

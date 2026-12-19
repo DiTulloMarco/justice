@@ -27,6 +27,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 /// The intervals offered, in minutes; 0 is off.
 pub(crate) const AUTOSAVE_CHOICES: [u32; 6] = [0, 1, 2, 5, 10, 30];
+
+/// How many automatic backups a project may keep.
+pub(crate) const KEEP_CHOICES: [usize; 5] = [1, 3, 5, 10, 20];
 /// How often the workspace checks whether a backup is due.
 const CHECK_EVERY: Duration = Duration::from_secs(10);
 
@@ -36,6 +39,8 @@ const CHECK_EVERY: Duration = Duration::from_secs(10);
 pub(crate) struct AppSettings {
     /// Minutes between automatic backups; 0 turns them off.
     pub autosave_minutes: u32,
+    /// How many automatic backups each project keeps (the newest).
+    pub autosave_keep: usize,
     /// The Export sheet's last choices.
     pub export: crate::export::ExportSettings,
     /// What a double-click (or Enter) on a sample in the browser does.
@@ -79,6 +84,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             autosave_minutes: 5,
+            autosave_keep: justice_project::MAX_AUTOSAVES,
             export: crate::export::ExportSettings::default(),
             sample_double_click: SampleDoubleClick::default(),
             save_folder: None,
@@ -352,9 +358,10 @@ impl Workspace {
         self.autosave.last_at = Some(Instant::now());
         self.autosave.running = true;
         let session = self.autosave.session.clone();
+        let keep = self.app_settings.autosave_keep;
         let task = cx.background_executor().spawn(async move {
             match store {
-                Some(store) => store.autosave(&project),
+                Some(store) => store.autosave_keeping(&project, keep),
                 // Never saved: the session's one backup in the shared folder.
                 None => unsaved_backups().write(&session, &project),
             }
@@ -379,6 +386,14 @@ impl Workspace {
         cx: &mut Context<'_, Self>,
     ) {
         self.app_settings.sample_double_click = choice;
+        self.app_settings.save();
+        cx.notify();
+    }
+
+    /// Changes how many automatic backups a project keeps (Preferences); the extra ones go
+    /// at the next backup.
+    pub(crate) fn set_autosave_keep(&mut self, keep: usize, cx: &mut Context<'_, Self>) {
+        self.app_settings.autosave_keep = keep;
         self.app_settings.save();
         cx.notify();
     }
