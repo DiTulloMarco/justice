@@ -371,7 +371,7 @@ pub(crate) fn scan(path: &Path) -> Result<Vec<PluginInfo>, PluginError> {
         id: plugin_id(plugin.uniqueId, path),
         name,
         vendor: effect.string(op::GET_VENDOR_STRING, 0),
-        version: version.to_string(),
+        version: vst2_version(version),
         path: path.to_path_buf(),
         format: PluginFormat::Vst2,
         kind,
@@ -771,5 +771,28 @@ impl PluginProcessor for Vst2Processor {
             effect.dispatch(op::STOP_PROCESS, 0, 0, ptr::null_mut(), 0.0);
             effect.dispatch(op::MAINS_CHANGED, 0, 0, ptr::null_mut(), 0.0);
         }
+    }
+}
+
+/// A VST2 vendor version as people write it: plug-ins report it as a plain number, mostly
+/// 0xMMmmpp (1.0.7 = 0x10007 = 65543), older ones as 1234 for 1.2.3.4.
+fn vst2_version(raw: isize) -> String {
+    match raw {
+        ..=0 => String::new(),
+        1..=9999 => {
+            let digits: Vec<String> = raw.to_string().chars().map(String::from).collect();
+            digits.join(".")
+        }
+        _ => format!("{}.{}.{}", raw >> 16, (raw >> 8) & 0xFF, raw & 0xFF),
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    #[test]
+    fn vendor_versions_read_as_people_write_them() {
+        assert_eq!(super::vst2_version(0x10007), "1.0.7");
+        assert_eq!(super::vst2_version(1234), "1.2.3.4");
+        assert_eq!(super::vst2_version(0), "");
     }
 }

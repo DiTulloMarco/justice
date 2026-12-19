@@ -361,6 +361,22 @@ impl PluginHost {
                 .get(key)
                 .is_some_and(|device| device.plugin_id == *plugin_id)
         });
+        // A crashed device that is now blocked or turned off says so instead of "crashed".
+        let refused: Vec<DeviceKey> = self
+            .crashed
+            .keys()
+            .filter(|key| {
+                wanted.get(*key).is_some_and(|device| {
+                    self.settings
+                        .refusal(&device.plugin_id, device.format)
+                        .is_some()
+                })
+            })
+            .copied()
+            .collect();
+        for key in refused {
+            self.reload(key);
+        }
         let mut changed = !stale.is_empty();
         for key in stale {
             self.retire(key, true);
