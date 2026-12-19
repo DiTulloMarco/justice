@@ -98,9 +98,10 @@ impl Workspace {
         self.change_plugin_settings(cx, |settings, catalog| settings.block(&info, catalog));
         self.notify_user(
             format!(
-                "{} is blocked: it will not load or be scanned again. Unblock it in the plug-in \
-                 manager (Settings → Plug-ins…).",
-                info.name
+                "{} ({}) is blocked: it will not load or be scanned again. Its other formats \
+                 stay. Unblock it in the plug-in manager (Settings → Plug-ins…).",
+                info.name,
+                info.format.label()
             ),
             cx,
         );
@@ -300,7 +301,11 @@ impl Workspace {
         });
 
         // Every plug-in, instruments first, then the blocked ones (no longer scanned).
-        let mut sorted: Vec<&PluginInfo> = catalog.iter().collect();
+        // A blocked one is listed once, at the bottom with Unblock.
+        let mut sorted: Vec<&PluginInfo> = catalog
+            .iter()
+            .filter(|info| !settings.is_blocked(&info.id))
+            .collect();
         sorted.sort_by_key(|info| {
             (
                 info.kind != PluginKind::Instrument,
