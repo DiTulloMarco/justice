@@ -82,6 +82,8 @@ pub(crate) enum MenuAction {
     SetScale(Option<justice_core::scale::Scale>),
     /// The `n`th recent project (other than the open one).
     OpenRecent(usize),
+    /// Open an unsaved session's automatic backup (by its place in the list).
+    OpenUnsaved(usize),
     /// Show the recent projects beside the menu.
     RecentProjects,
 }
@@ -452,7 +454,8 @@ impl Workspace {
                     command: true,
                     action: MenuAction::Run(command),
                 };
-                let recent = !self.recent_projects().is_empty();
+                let recent =
+                    !self.recent_projects().is_empty() || !self.unsaved_sessions().is_empty();
                 let mut items = vec![
                     item("New project", "Ctrl+N", false, Command::NewProject),
                     item("Open project…", "Ctrl+O", false, Command::OpenProject),
@@ -626,6 +629,7 @@ impl Workspace {
             // After the click that chose it is done: a sheet the command opens takes the
             // focus, and the click must not land on it.
             MenuAction::OpenRecent(index) => self.open_recent(index, cx),
+            MenuAction::OpenUnsaved(index) => self.open_unsaved(index, cx),
             MenuAction::RecentProjects => {}
             MenuAction::SetScale(scale) => {
                 let before = self.project.scale;
@@ -858,6 +862,67 @@ impl Workspace {
         )
     }
 
+    /// Recent projects' "Unsaved sessions": the automatic backups of projects never saved
+    /// (this session's own left out), newest first, each "Unsaved session" and its age.
+    fn unsaved_rows(&self, t: &Theme, cx: &mut Context<'_, Self>) -> Vec<AnyElement> {
+        let sessions = self.unsaved_sessions();
+        if sessions.is_empty() {
+            return Vec::new();
+        }
+        let hover = t.control;
+        let mut rows = vec![
+            div()
+                .mx(px(12.0))
+                .pt(px(if self.recent_projects().is_empty() {
+                    4.0
+                } else {
+                    8.0
+                }))
+                .pb(px(4.0))
+                .when(!self.recent_projects().is_empty(), |header| {
+                    header.mt(px(4.0)).border_t_1().border_color(t.border)
+                })
+                .text_size(px(10.0))
+                .text_color(t.text_disabled)
+                .child("UNSAVED SESSIONS")
+                .into_any_element(),
+        ];
+        rows.extend(sessions.iter().enumerate().map(|(index, (_, written))| {
+            div()
+                .id(("menu-unsaved-item", index))
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .h(px(ITEM_HEIGHT))
+                .mx(px(4.0))
+                .px(px(8.0))
+                .rounded(theme::RADIUS_SMALL)
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover))
+                .text_size(px(12.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_color(t.text)
+                        .child("Unsaved session"),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(10.0))
+                        .text_color(t.text_disabled)
+                        .child(crate::recovery::ago(*written)),
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.choose(MenuAction::OpenUnsaved(index), window, cx);
+                }))
+                .into_any_element()
+        }));
+        rows
+    }
+
     /// The recent projects, beside the App menu's row at `row`: one line each, the name in
     /// full colour and its place muted, both cut short with an ellipsis rather than pushing
     /// the row out of line.
@@ -933,6 +998,7 @@ impl Workspace {
                             }))
                     }),
             )
+            .children(self.unsaved_rows(t, cx))
             .into_any_element()
     }
 }

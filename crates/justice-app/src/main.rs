@@ -100,6 +100,9 @@ enum Command {
         /// Start on a new, empty project instead of the demo arrangement.
         #[arg(long, conflicts_with = "project")]
         new: bool,
+        /// Open this automatic backup of an unsaved session, as unsaved changes.
+        #[arg(long, conflicts_with_all = ["project", "new"])]
+        unsaved: Option<PathBuf>,
     },
 }
 
@@ -150,7 +153,8 @@ fn main() -> Result<()> {
             project,
             recover,
             new,
-        } => ui(project, recover, new),
+            unsaved,
+        } => ui(project, recover, new, unsaved),
     }
 }
 
@@ -485,7 +489,18 @@ fn info_project(path: PathBuf) -> Result<()> {
     Ok(())
 }
 
-fn ui(project: Option<PathBuf>, recover: Option<PathBuf>, new: bool) -> Result<()> {
+fn ui(
+    project: Option<PathBuf>,
+    recover: Option<PathBuf>,
+    new: bool,
+    unsaved: Option<PathBuf>,
+) -> Result<()> {
+    if let Some(backup) = unsaved {
+        let project = justice_project::unsaved::read(&backup)
+            .with_context(|| format!("could not read the backup {}", backup.display()))?;
+        justice_ui::run(project, None, true, Some(backup));
+        return Ok(());
+    }
     let (project, store) = match project {
         Some(path) => {
             let (store, mut project) = ProjectStore::open(&path)
@@ -515,6 +530,6 @@ fn ui(project: Option<PathBuf>, recover: Option<PathBuf>, new: bool) -> Result<(
         ),
     };
 
-    justice_ui::run(project, store, recover.is_some());
+    justice_ui::run(project, store, recover.is_some(), None);
     Ok(())
 }
