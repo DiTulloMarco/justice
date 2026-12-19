@@ -1622,7 +1622,7 @@ impl Workspace {
         workspace.recovery = crate::recovery::find_offer(&crashed);
         // After a crash, plug-ins wait for the banner's answer: one that crashed Justice
         // while loading must not stop "Without plug-ins" being chosen.
-        if workspace.recovery.is_some() && workspace.has_plugins() {
+        if workspace.offer_is_here() && workspace.has_plugins() {
             workspace.hosted.host.set_safe(true);
         }
         workspace.start_plugins(cx);

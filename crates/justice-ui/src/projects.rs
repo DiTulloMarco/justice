@@ -695,18 +695,12 @@ impl Workspace {
             .children(save_preferences)
             .child(palette::group_heading(t, "Auto-backup"))
             .child(choice_row().children(intervals))
+            .child(choice_row().mt(px(6.0)).children(keeps))
             .child(note(
                 t,
-                "How often a saved project with changes is backed up, beside it; after a crash \
-                 Justice offers the newest backup. Your own saves are never overwritten."
-                    .to_owned(),
-            ))
-            .child(palette::group_heading(t, "Automatic backups kept"))
-            .child(choice_row().children(keeps))
-            .child(note(
-                t,
-                "How many automatic backups each project keeps; the oldest goes first. They are \
-                 compressed, a few kilobytes each without plug-ins."
+                "How often a saved project with changes is backed up beside it, and how many \
+                 backups it keeps (the oldest goes first). After a crash Justice offers the \
+                 newest. Your own saves are never overwritten."
                     .to_owned(),
             ));
 

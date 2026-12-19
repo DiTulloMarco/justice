@@ -446,6 +446,23 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Whether the offered backup is of the project open now (not another one).
+    pub(crate) fn offer_is_here(&self) -> bool {
+        match (&self.recovery, &self.store) {
+            (
+                Some(Offer {
+                    project: Some(root),
+                    ..
+                }),
+                Some(store),
+            ) => {
+                let same = |path: &Path| std::fs::canonicalize(path).unwrap_or(path.to_path_buf());
+                same(store.root()) == same(root)
+            }
+            _ => false,
+        }
+    }
+
     /// Whether plug-ins wait only for the crash banner's answer.
     fn plugins_held_for_offer(&self) -> bool {
         self.hosted.host.is_safe()
@@ -455,16 +472,23 @@ impl Workspace {
     /// The banner offering a backup after a crash.
     pub(crate) fn recovery_view(&self, t: &Theme, cx: &mut Context<'_, Self>) -> Option<Div> {
         let offer = self.recovery.as_ref()?;
-        let text = SharedString::from(format!(
-            "Justice closed unexpectedly. {} has an automatic backup from {} with changes \
-             that were not saved.",
-            if offer.project.is_some() {
-                format!("“{}”", offer.name)
-            } else {
-                offer.name.clone()
-            },
-            ago(offer.written)
-        ));
+        let when = ago(offer.written);
+        let text = SharedString::from(match &offer.project {
+            Some(_) if self.offer_is_here() => format!(
+                "Justice closed unexpectedly. “{}” has an automatic backup from {when} with \
+                 changes that were not saved.",
+                offer.name
+            ),
+            Some(_) => format!(
+                "Justice closed unexpectedly while another project, “{}”, was open. Its \
+                 automatic backup from {when} has changes that were not saved.",
+                offer.name
+            ),
+            None => format!(
+                "Justice closed unexpectedly while an unsaved project was open. Its automatic \
+                 backup is from {when}."
+            ),
+        });
         let text = if self.plugins_held_for_offer() {
             SharedString::from(format!("{text} Plug-ins wait until you choose."))
         } else {

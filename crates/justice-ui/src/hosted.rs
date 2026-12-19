@@ -680,11 +680,21 @@ pub(crate) fn plugin_body(
         };
         if view.and_then(|view| view.failure.as_deref()) == Some(justice_plugins::SAFE_MODE) {
             return body
-                .child(note(format!(
-                    "Safe mode: {} is not loaded, so this device is silent. Its settings are \
-                     kept.",
-                    device.name
-                )))
+                .child(note(
+                    if START_SAFE.load(std::sync::atomic::Ordering::Relaxed) {
+                        format!(
+                            "Safe mode: {} is not loaded, so this device is silent. Its \
+                             settings are kept.",
+                            device.name
+                        )
+                    } else {
+                        format!(
+                            "{} waits for your answer to the recovery banner above. Its \
+                             settings are kept.",
+                            device.name
+                        )
+                    },
+                ))
                 .child(
                     button(
                         t,
@@ -696,6 +706,25 @@ pub(crate) fn plugin_body(
                         this.load_plugins(cx);
                     })),
                 );
+        }
+        let refused = view
+            .and_then(|view| view.failure.as_deref())
+            .is_some_and(|reason| {
+                reason.starts_with(justice_plugins::manager::DISABLED)
+                    || reason.starts_with(justice_plugins::manager::BLOCKED)
+            });
+        if refused {
+            return body.child(note(text)).child(
+                button(
+                    t,
+                    ("plugin-manage", crate::dock::device_number(key)),
+                    "Plug-in manager…",
+                )
+                .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.open_plugin_manager(cx);
+                })),
+            );
         }
         if view.is_some_and(|view| view.crashed) {
             // A plug-in that crashed can be blocked: never loaded or scanned again.
