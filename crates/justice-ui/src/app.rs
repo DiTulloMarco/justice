@@ -3264,6 +3264,7 @@ pub fn run(
     store: Option<ProjectStore>,
     recovered: bool,
     unsaved: Option<std::path::PathBuf>,
+    broken: Option<(std::path::PathBuf, String)>,
 ) {
     Application::new()
         .with_assets(crate::icons::Assets)
@@ -3297,6 +3298,9 @@ pub fn run(
                                     None,
                                     Some(&workspace.unsaved_backup_path()),
                                 );
+                            }
+                            if let Some((path, error)) = broken {
+                                workspace.ask_to_repair(path, error);
                             }
                             if recovered {
                                 workspace.history.mark_unsaved();

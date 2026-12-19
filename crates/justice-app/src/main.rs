@@ -55,6 +55,19 @@ enum Command {
         /// Project folder or `.jstc` document.
         project: PathBuf,
     },
+    /// Rescue a project that will not open or crashes Justice. With no options it only
+    /// reports; fixes are saved as a new "<name> (repaired)" folder beside the original,
+    /// which is never changed.
+    Repair {
+        /// Project folder or `.jstc` document.
+        project: PathBuf,
+        /// Remove plug-ins: the ones named (case ignored), or all of them with no names.
+        #[arg(long, num_args = 0.., value_name = "NAME")]
+        remove_plugins: Option<Vec<String>>,
+        /// Drop what plays samples that are not found (audio clips, sampler and pad samples).
+        #[arg(long)]
+        drop_missing_samples: bool,
+    },
     /// List the audio output devices and what each supports.
     Devices,
     /// List the MIDI keyboards and controllers Justice connects to.
@@ -131,6 +144,11 @@ fn main() -> Result<()> {
             format,
         } => render_project(project, output, tail, format.as_deref()),
         Command::Info { project } => info_project(project),
+        Command::Repair {
+            project,
+            remove_plugins,
+            drop_missing_samples,
+        } => repair_project(&project, remove_plugins, drop_missing_samples),
         Command::Devices => devices(),
         Command::Midi => midi_sources(),
         Command::Plugins { json } => list_plugins(json),
@@ -456,6 +474,68 @@ fn devices() -> Result<()> {
     Ok(())
 }
 
+fn repair_project(
+    path: &std::path::Path,
+    remove_plugins: Option<Vec<String>>,
+    drop_missing_samples: bool,
+) -> Result<()> {
+    use justice_project::repair;
+    let mut rescued = repair::rescue(path)
+        .with_context(|| format!("could not read a project at {}", path.display()))?;
+    let mut changed = !rescued.left_out.is_empty();
+    if rescued.left_out.is_empty() {
+        println!("The document reads correctly.");
+    } else {
+        println!("Left out, because it could not be read:");
+        for what in &rescued.left_out {
+            println!("  - {what}");
+        }
+    }
+    let plugins = repair::plugins(&rescued.project);
+    if plugins.is_empty() {
+        println!("No plug-ins.");
+    } else {
+        println!("Plug-ins (a crashing one can be removed with --remove-plugins NAME):");
+        for plugin in &plugins {
+            let place = plugin
+                .effect
+                .map_or_else(|| "instrument".to_owned(), |n| format!("effect {}", n + 1));
+            println!(
+                "  - {} [{}] on \"{}\", {place}",
+                plugin.name, plugin.format, plugin.track
+            );
+        }
+    }
+    let missing = repair::missing_samples(&rescued.project, &rescued.root);
+    if missing.is_empty() {
+        println!("All samples are found.");
+    } else {
+        println!("Samples not found (--drop-missing-samples removes what plays them):");
+        for sample in &missing {
+            println!("  - {sample}");
+        }
+    }
+    if let Some(names) = remove_plugins {
+        for removed in repair::remove_plugins(&mut rescued.project, &names) {
+            println!("Removed {removed}.");
+            changed = true;
+        }
+    }
+    if drop_missing_samples {
+        for dropped in repair::drop_samples(&mut rescued.project, &missing) {
+            println!("Dropped {dropped}.");
+            changed = true;
+        }
+    }
+    if changed {
+        let target = repair::write_repaired(&rescued.root, &rescued.project)
+            .context("could not save the repaired project")?;
+        println!("Saved the repaired project as {}", target.display());
+        println!("The original was not changed.");
+    }
+    Ok(())
+}
+
 fn info_project(path: PathBuf) -> Result<()> {
     let (store, project) = ProjectStore::open(&path)
         .with_context(|| format!("could not open project at {}", path.display()))?;
@@ -498,10 +578,24 @@ fn ui(
     if let Some(backup) = unsaved {
         let project = justice_project::unsaved::read(&backup)
             .with_context(|| format!("could not read the backup {}", backup.display()))?;
-        justice_ui::run(project, None, true, Some(backup));
+        justice_ui::run(project, None, true, Some(backup), None);
         return Ok(());
     }
+    let mut broken = None;
     let (project, store) = match project {
+        // A project that cannot be opened: an empty one, asking about repairing it.
+        Some(path) if recover.is_none() && ProjectStore::open(&path).is_err() => {
+            let error = ProjectStore::open(&path).err().map(|e| e.to_string());
+            broken = error.map(|error| (path, error));
+            (
+                Project::new(
+                    "Untitled",
+                    SampleRate::new(48_000).expect("valid sample rate"),
+                    Tempo::new(120.0).expect("valid tempo"),
+                ),
+                None,
+            )
+        }
         Some(path) => {
             let (store, mut project) = ProjectStore::open(&path)
                 .with_context(|| format!("could not open project at {}", path.display()))?;
@@ -530,6 +624,6 @@ fn ui(
         ),
     };
 
-    justice_ui::run(project, store, recover.is_some(), None);
+    justice_ui::run(project, store, recover.is_some(), None, broken);
     Ok(())
 }

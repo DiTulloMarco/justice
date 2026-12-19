@@ -34,7 +34,7 @@ impl ProjectStore {
 
         let root = root.into();
         if root.exists()
-            && let Some(existing) = find_document(&root)?
+            && let Some(existing) = find_document_in(&root)?
         {
             return Err(ProjectError::AlreadyExists(existing));
         }
@@ -98,7 +98,7 @@ impl ProjectStore {
     pub fn open(path: impl AsRef<Path>) -> Result<(Self, Project), ProjectError> {
         let path = path.as_ref();
         let (root, document) = if path.is_dir() {
-            let document = find_document(path)?
+            let document = find_document_in(path)?
                 .ok_or_else(|| ProjectError::DocumentNotFound(path.to_path_buf()))?;
             (path.to_path_buf(), document)
         } else {
@@ -302,7 +302,7 @@ fn is_autosave(path: &Path) -> bool {
         .is_some_and(|name| name.starts_with(AUTOSAVE_PREFIX))
 }
 
-fn find_document(root: &Path) -> Result<Option<PathBuf>, ProjectError> {
+pub(crate) fn find_document_in(root: &Path) -> Result<Option<PathBuf>, ProjectError> {
     if !root.is_dir() {
         return Ok(None);
     }

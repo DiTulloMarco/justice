@@ -4,6 +4,7 @@ pub mod compress;
 pub mod error;
 pub mod file;
 pub mod library;
+pub mod repair;
 pub mod store;
 pub mod unsaved;
 

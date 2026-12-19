@@ -84,6 +84,14 @@ pub(crate) fn project_name(document: &Path) -> String {
         .to_owned()
 }
 
+/// `text` starting with a capital letter.
+fn sentence(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
 /// Where a recent project is, short: the folder holding its folder, `~` for home.
 pub(crate) fn project_place(document: &Path) -> String {
     let place = document
@@ -149,6 +157,8 @@ pub(crate) enum Opening {
     Quit,
     /// Save as into this existing project folder.
     Replace(PathBuf),
+    /// A project that cannot be opened (the reason): saved repaired beside it, then opened.
+    Repair(PathBuf, String),
 }
 
 /// An answer to the question.
@@ -211,7 +221,9 @@ impl Workspace {
     fn request_open(&mut self, path: PathBuf, cx: &mut Context<'_, Self>) {
         // Check it opens before anything else, so a wrong file costs nothing.
         if let Err(error) = ProjectStore::open(&path) {
-            self.notify_user(format!("Cannot open {}: {error}", path.display()), cx);
+            // Ask about repairing it (nothing is left, so nothing to save first).
+            self.pending_open = Some(Opening::Repair(path, error.to_string()));
+            cx.notify();
             return;
         }
         self.request_opening(Opening::Project(path), cx);
@@ -254,7 +266,9 @@ impl Workspace {
             }
             Answer::GoOn => {
                 // A project never saved keeps its changes as an unsaved session.
-                if self.store.is_none() && !matches!(opening, Opening::Replace(_)) {
+                if self.store.is_none()
+                    && !matches!(opening, Opening::Replace(_) | Opening::Repair(..))
+                {
                     self.backup_unsaved_now(cx);
                 }
                 self.go_on(opening, cx);
@@ -289,6 +303,26 @@ impl Workspace {
             }
             Opening::Quit => cx.quit(),
             Opening::Replace(root) => self.save_into(root, true, cx),
+            Opening::Repair(path, _) => self.repair_project(&path, cx),
+        }
+    }
+
+    /// Asks about repairing the project at `path`, which could not be opened.
+    pub(crate) fn ask_to_repair(&mut self, path: PathBuf, error: String) {
+        self.pending_open = Some(Opening::Repair(path, error));
+    }
+
+    /// Reads what it can of the broken project at `path`, saves it as "<name> (repaired)"
+    /// beside it (the original is not changed), and opens that.
+    fn repair_project(&mut self, path: &std::path::Path, cx: &mut Context<'_, Self>) {
+        use justice_project::repair;
+        let repaired = repair::rescue(path)
+            .and_then(|rescued| repair::write_repaired(&rescued.root, &rescued.project));
+        match repaired {
+            Ok(target) => self.request_opening(Opening::Project(target), cx),
+            Err(error) => {
+                self.notify_user(format!("It could not be repaired: {error}"), cx);
+            }
         }
     }
 
@@ -329,6 +363,19 @@ impl Workspace {
                 .on_click(cx.listener(move |this, _, _, cx| this.answer_open(answer, cx)))
         };
         let (title, detail, buttons) = match opening {
+            Opening::Repair(path, error) => (
+                format!("\u{201c}{}\u{201d} cannot be opened.", project_name(path)),
+                format!(
+                    "{}. Justice can read what it still can and save it as \u{201c}{} (repaired)\u{201d} \
+                     beside it. The original is not changed.",
+                    sentence(error),
+                    project_name(path)
+                ),
+                vec![
+                    button("open-cancel", "Cancel".into(), false, Answer::Cancel),
+                    button("open-discard", "Repair".into(), true, Answer::GoOn),
+                ],
+            ),
             Opening::Replace(root) => {
                 let name = root
                     .file_name()
@@ -367,7 +414,7 @@ impl Workspace {
                         "Restore without saving".to_owned(),
                         "restoring the backup".to_owned(),
                     ),
-                    Opening::Project(path) | Opening::Replace(path) => (
+                    Opening::Project(path) | Opening::Replace(path) | Opening::Repair(path, _) => (
                         "Open without saving".to_owned(),
                         format!("opening {}", project_name(path)),
                     ),
@@ -495,7 +542,9 @@ impl Workspace {
                 };
                 command.arg(store.root()).arg("--recover").arg(backup);
             }
-            Opening::Quit | Opening::Replace(_) | Opening::Restore(_) => return,
+            Opening::Quit | Opening::Replace(_) | Opening::Restore(_) | Opening::Repair(..) => {
+                return;
+            }
         }
         match command.spawn() {
             Ok(_) => cx.quit(),
