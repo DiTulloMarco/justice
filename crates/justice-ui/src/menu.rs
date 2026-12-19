@@ -49,6 +49,8 @@ pub(crate) struct OpenMenu {
     pub recent_open: bool,
     /// Whether the submenu fits right of the menu; else it opens on the left.
     pub room_right: bool,
+    /// A menu taller than the window fills its height and scrolls.
+    pub max_height: Option<Pixels>,
 }
 
 /// What choosing an item does.
@@ -160,10 +162,13 @@ impl Workspace {
                 px(items.len() as f32 * ITEM_HEIGHT + separators as f32 * SEPARATOR + 10.0);
             let viewport = window.viewport_size();
             let below = at.y + px(12.0);
-            let y = if below + height <= viewport.height {
-                below
+            let room = viewport.height - px(8.0);
+            let (y, max_height) = if height > room {
+                (px(4.0), Some(room))
+            } else if below + height <= viewport.height {
+                (below, None)
             } else {
-                (at.y - px(12.0) - height).max(px(4.0))
+                ((at.y - px(12.0) - height).max(px(4.0)), None)
             };
             let x = (at.x - px(12.0)).min(viewport.width - px(WIDTH + 4.0));
             self.menu = Some(OpenMenu {
@@ -171,6 +176,7 @@ impl Workspace {
                 anchor: point(x, y),
                 recent_open: false,
                 room_right: x + px(WIDTH + RECENT_WIDTH) <= viewport.width,
+                max_height,
             });
         }
         cx.notify();
@@ -759,6 +765,9 @@ impl Workspace {
                 blur_radius: px(18.0),
                 spread_radius: px(0.0),
             }])
+            .when_some(menu.max_height, |card, height| {
+                card.max_h(height).overflow_y_scroll()
+            })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .children(items.into_iter().enumerate().map(|(index, item)| {
                 let action = item.action;
