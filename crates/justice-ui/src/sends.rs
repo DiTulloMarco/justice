@@ -89,11 +89,13 @@ fn send_control(
         crate::format::decibels(level).into()
     };
     let (from, bus) = (track.id, to.id);
+    // On a strip one short line: the letter and the level in whole dB (amber when
+    // before the fader, like the arc).
     let label: SharedString = match (name, pre) {
         (true, true) => format!("{letter} {} · pre", to.name).into(),
         (true, false) => format!("{letter} {}", to.name).into(),
-        (false, true) => format!("{letter} pre").into(),
-        (false, false) => letter.into(),
+        (false, _) if level <= SEND_OFF_DB => format!("{letter} off").into(),
+        (false, _) => format!("{letter} {:.0}", level).into(),
     };
     let hover = t.control;
     div()
@@ -108,17 +110,19 @@ fn send_control(
             Param::Send(track.id, to.id),
             pre,
         ))
-        .child(
-            div()
-                .text_size(px(9.0))
-                .font_family(theme::mono_font())
-                .text_color(if level <= SEND_OFF_DB {
-                    t.text_disabled
-                } else {
-                    t.text
-                })
-                .child(value),
-        )
+        .when(name, |control| {
+            control.child(
+                div()
+                    .text_size(px(9.0))
+                    .font_family(theme::mono_font())
+                    .text_color(if level <= SEND_OFF_DB {
+                        t.text_disabled
+                    } else {
+                        t.text
+                    })
+                    .child(value),
+            )
+        })
         .child(
             div()
                 .id(SharedString::from(format!(

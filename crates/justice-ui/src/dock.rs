@@ -1788,7 +1788,8 @@ fn strip_fader(
         .flex()
         .flex_col()
         .flex_1()
-        .min_h(px(0.0))
+        // Never less than a usable travel: the sends and effects above give way first.
+        .min_h(px(96.0))
         .items_center()
         .gap(px(4.0))
         .child(
@@ -1853,16 +1854,27 @@ fn channel_strip(
                     |v| format::pan(v as f32),
                 ))),
         ))
-        .children(crate::sends::strip_sends(t, ws, project, track))
-        .when(!track.effects.is_empty(), |strip| {
-            // With send knobs on the strip, fewer effect rows, so the fader keeps its room.
-            let rows = if crate::sends::returns(project).next().is_some() {
-                STRIP_EFFECTS - 1
-            } else {
-                STRIP_EFFECTS
-            };
-            strip.child(strip_effects(t, ws, track, rows))
-        })
+        // Sends and effects give way first when the mixer is short: clipped, so the
+        // fader keeps its travel and the M/S buttons stay on the strip.
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_shrink()
+                .min_h(px(0.0))
+                .overflow_hidden()
+                .gap(px(6.0))
+                .w_full()
+                .children(crate::sends::strip_sends(t, ws, project, track))
+                .when(!track.effects.is_empty(), |extras| {
+                    let rows = if crate::sends::returns(project).next().is_some() {
+                        STRIP_EFFECTS - 1
+                    } else {
+                        STRIP_EFFECTS
+                    };
+                    extras.child(strip_effects(t, ws, track, rows))
+                }),
+        )
         .child(strip_fader(
             t,
             ws,
