@@ -87,12 +87,19 @@ impl Workspace {
                 self.release_midi_source(&name);
                 self.notify_user(format!("MIDI: {name} disconnected."), cx);
             }
-            MidiMessage::Event { source, kind } => self.on_midi_event(source, kind, cx),
+            MidiMessage::Event { source, kind, at } => self.on_midi_event(source, kind, at, cx),
         }
         cx.notify();
     }
 
-    fn on_midi_event(&mut self, source: String, kind: MidiEventKind, cx: &mut Context<'_, Self>) {
+    /// Handles a message the input thread received at `at`; notes play a fixed time after it.
+    fn on_midi_event(
+        &mut self,
+        source: String,
+        kind: MidiEventKind,
+        at: Instant,
+        cx: &mut Context<'_, Self>,
+    ) {
         match kind {
             MidiEventKind::NoteOn {
                 channel,
@@ -116,9 +123,9 @@ impl Workspace {
                 };
                 // A key pressed again while the pedal holds it starts the note again.
                 if let Some(old) = self.midi.held.remove(&(source.clone(), channel, note)) {
-                    self.live_note(old.track, old.pitch, 0);
+                    self.live_note_at(old.track, old.pitch, 0, at);
                 }
-                self.live_note(track, note, velocity);
+                self.live_note_at(track, note, velocity, at);
                 self.midi.held.insert(
                     (source, channel, note),
                     Held {
@@ -135,7 +142,7 @@ impl Workspace {
                         held.pedalled = true;
                     }
                 } else if let Some(held) = self.midi.held.remove(&key) {
-                    self.live_note(held.track, held.pitch, 0);
+                    self.live_note_at(held.track, held.pitch, 0, at);
                 }
             }
             MidiEventKind::ControlChange {
@@ -155,7 +162,7 @@ impl Workspace {
                         .collect();
                     for key in lifted {
                         if let Some(held) = self.midi.held.remove(&key) {
-                            self.live_note(held.track, held.pitch, 0);
+                            self.live_note_at(held.track, held.pitch, 0, at);
                         }
                     }
                 }

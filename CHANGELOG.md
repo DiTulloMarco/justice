@@ -63,7 +63,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
-- Notes played on the computer keyboard keep their timing: each starts a fixed time after the key (one audio buffer and 1.3 ms) instead of anywhere up to a buffer late.
+- Notes played on the computer keyboard or a MIDI keyboard keep their timing: each starts a fixed time after the key (one audio buffer and 1.3 ms) instead of anywhere up to a buffer late.
 
 - Dropping a long audio file (a song) into the arrangement no longer freezes the window for a second: it is decoded in the background, with a "Reading…" notice.
 

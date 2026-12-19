@@ -8,6 +8,7 @@
 
 use crate::{MidiDeviceInfo, MidiEventKind, MidiInputError};
 use async_channel::{Receiver, Sender};
+use std::time::Instant;
 
 /// What the input thread reports.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,6 +19,9 @@ pub enum MidiMessage {
         source: String,
         /// The message.
         kind: MidiEventKind,
+        /// When the input thread received it: live notes keep this timing, however long the
+        /// UI takes to pass them on.
+        at: Instant,
     },
     /// A source was connected (at start, or plugged in).
     Connected(String),
@@ -236,7 +240,11 @@ mod imp {
                         continue;
                     };
                     let source = connected.get(&source).cloned().unwrap_or_default();
-                    MidiMessage::Event { source, kind }
+                    MidiMessage::Event {
+                        source,
+                        kind,
+                        at: std::time::Instant::now(),
+                    }
                 }
             };
             if sender.send_blocking(message).is_err() {
