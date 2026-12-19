@@ -27,7 +27,7 @@ use clack_plugin::stream::{InputStream, OutputStream};
 use std::ffi::CStr;
 use std::fmt::Write as _;
 use std::io::{Read, Write as _};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 /// The plugin's id.
 pub const PLUGIN_ID: &str = "org.justice.test-synth";
@@ -35,6 +35,11 @@ pub const PLUGIN_ID: &str = "org.justice.test-synth";
 pub const LEVEL: u32 = 1;
 /// The key that makes the plugin abort its process.
 pub const CRASH_KEY: u16 = 0;
+
+/// The song as the last block heard it: tempo (f64 bits), and position in beats (f64 bits),
+/// 0 when no transport came.
+pub static HEARD_TEMPO: AtomicU64 = AtomicU64::new(0);
+pub static HEARD_BEATS: AtomicU64 = AtomicU64::new(0);
 
 /// A test synth: a sine per held key at `0.2 × velocity × level`, in stereo.
 pub struct TestSynth;
@@ -128,10 +133,15 @@ impl<'a> PluginAudioProcessor<'a, Shared, MainThread<'a>> for Processor<'a> {
 
     fn process(
         &mut self,
-        _process: Process<'_>,
+        process: Process<'_>,
         mut audio: Audio<'_>,
         events: Events<'_>,
     ) -> Result<ProcessStatus, PluginError> {
+        let (tempo, beats) = process.transport.map_or((0.0, 0.0), |transport| {
+            (transport.tempo, transport.song_pos_beats.to_float())
+        });
+        HEARD_TEMPO.store(f64::to_bits(tempo), Ordering::Relaxed);
+        HEARD_BEATS.store(f64::to_bits(beats), Ordering::Relaxed);
         let mut port = audio
             .output_port(0)
             .ok_or(PluginError::Message("no output"))?;

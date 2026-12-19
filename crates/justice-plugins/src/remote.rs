@@ -22,7 +22,9 @@ use crate::window::ForwardedKey;
 use crate::{Instance, InstanceTick, Libraries, ParamView, PluginError, PluginInfo};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use justice_engine::{INTERNAL_BLOCK_FRAMES, PluginEvent, PluginProcessor, PluginSlot, Start};
+use justice_engine::{
+    INTERNAL_BLOCK_FRAMES, PluginEvent, PluginProcessor, PluginSlot, Start, Transport,
+};
 use serde::{Deserialize, Serialize};
 use std::io::{BufReader, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
@@ -85,6 +87,8 @@ struct Block {
     latency: AtomicU32,
     frames: u32,
     count: u32,
+    /// Where the song is at the block's first frame.
+    transport: Transport,
     events: [RawEvent; MAX_EVENTS],
     io: [[f32; INTERNAL_BLOCK_FRAMES]; 2],
 }
@@ -175,6 +179,13 @@ impl Shared {
                 &mut (*block).io,
             )
         }
+    }
+
+    /// The block's transport, for the side whose turn it is.
+    #[allow(unsafe_code, clippy::mut_from_ref)]
+    fn transport(&self) -> &mut Transport {
+        // SAFETY: as `fields`; the transport does not overlap them.
+        unsafe { &mut (*self.block).transport }
     }
 }
 
@@ -356,7 +367,8 @@ impl RemoteProcessor {
 
     /// Writes the events and asks the helper for a block of `frames` frames, whose input is
     /// already in the shared buffers.
-    fn send(&mut self, events: &[PluginEvent], frames: usize) {
+    fn send(&mut self, transport: &Transport, events: &[PluginEvent], frames: usize) {
+        *self.shared.transport() = *transport;
         let block = self.shared.block();
         let (shared_frames, count, slots, _) = self.shared.fields();
         *shared_frames = frames as u32;
@@ -448,7 +460,7 @@ impl RemoteProcessor {
 }
 
 impl PluginProcessor for RemoteProcessor {
-    fn process(&mut self, events: &[PluginEvent], io: [&mut [f32]; 2]) {
+    fn process(&mut self, transport: &Transport, events: &[PluginEvent], io: [&mut [f32]; 2]) {
         let [left, right] = io;
         let frames = left.len().min(right.len()).min(INTERNAL_BLOCK_FRAMES);
         // Gone, or still on a late block: silence, without waiting.
@@ -462,11 +474,11 @@ impl PluginProcessor for RemoteProcessor {
             shared_io[0][..frames].copy_from_slice(&left[..frames]);
             shared_io[1][..frames].copy_from_slice(&right[..frames]);
         }
-        self.send(events, frames);
+        self.send(transport, events, frames);
         self.collect(&mut left[..frames], &mut right[..frames]);
     }
 
-    fn start(&mut self, events: &[PluginEvent], frames: usize) -> Start {
+    fn start(&mut self, transport: &Transport, events: &[PluginEvent], frames: usize) -> Start {
         let frames = frames.min(INTERNAL_BLOCK_FRAMES);
         if self.shared.block().dead.load(Ordering::Acquire) != 0 {
             // Gone: silent from now on (`process`), its notes with it.
@@ -481,7 +493,7 @@ impl PluginProcessor for RemoteProcessor {
             shared_io[0][..frames].fill(0.0);
             shared_io[1][..frames].fill(0.0);
         }
-        self.send(events, frames);
+        self.send(transport, events, frames);
         Start::Started
     }
 
@@ -1027,11 +1039,14 @@ impl Helper {
                             _ => PluginEvent::AllNotesOff,
                         });
                     }
+                    let transport = *shared.transport();
                     let [left, right] = io;
                     match slot.try_lock() {
-                        Ok(slot) => {
-                            slot.process(&events, [&mut left[..frames], &mut right[..frames]])
-                        }
+                        Ok(slot) => slot.process(
+                            &transport,
+                            &events,
+                            [&mut left[..frames], &mut right[..frames]],
+                        ),
                         Err(_) => {
                             left.fill(0.0);
                             right.fill(0.0);

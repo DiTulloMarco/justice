@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Plug-ins follow the song: they are told the tempo, time signature, whether it is playing, the song position and the loop (CLAP transport event, VST3 process context, VST2 `audioMasterGetTime`), so tempo-synced LFOs, delays and arpeggiators lock to the project, in live playback and exports alike.
+
 - Plug-in parameters can be automated and undone: turning one on its device card or in the plug-in's own window is one undo step (or writes its lane while one is shown), the automation menu lists each plug-in's parameters by device, and a right-click on a card parameter opens its lane. Playback is sample-accurate in CLAP and VST3 (VST2 at block starts); live playback and export match.
 
 - Return tracks and sends: Add return (beside Add track) makes a return track for shared effects; every mixer strip gets a send knob per return (A, B, C…), and the device panel a Sends card. Sends are post-fader by default; a click on the letter makes one pre-fader. Send levels can be automated; live playback and export match.

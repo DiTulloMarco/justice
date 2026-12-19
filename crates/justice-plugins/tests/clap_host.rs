@@ -3,9 +3,9 @@
 
 use clack_plugin::prelude::SinglePluginEntry;
 use justice_core::{Instrument, PluginDevice, Project, SampleRate, Tempo, Track, TrackId};
-use justice_engine::{PluginEvent, PluginSlots};
+use justice_engine::{PluginEvent, PluginSlots, Transport};
 use justice_plugins::{PluginHost, PluginInfo, PluginKind};
-use justice_test_plugin::{LEVEL, PLUGIN_ID, TestSynth};
+use justice_test_plugin::{HEARD_BEATS, HEARD_TEMPO, LEVEL, PLUGIN_ID, TestSynth};
 use std::path::PathBuf;
 
 fn bundle() -> PathBuf {
@@ -55,9 +55,9 @@ fn peak(slots: &PluginSlots, events: &[PluginEvent]) -> f32 {
     let slot = slots.get(&KEY).expect("slot");
     let mut peak = 0.0_f32;
     let (mut left, mut right) = (vec![0.0; 64], vec![0.0; 64]);
-    slot.process(events, [&mut left, &mut right]);
+    slot.process(&Transport::default(), events, [&mut left, &mut right]);
     for _ in 0..20 {
-        slot.process(&[], [&mut left, &mut right]);
+        slot.process(&Transport::default(), &[], [&mut left, &mut right]);
         peak = left.iter().chain(&right).fold(peak, |m, s| m.max(s.abs()));
     }
     peak
@@ -90,6 +90,27 @@ fn a_clap_instrument_plays_notes_and_takes_parameter_changes() {
     let mut silent = peak(&slots, &[PluginEvent::AllNotesOff]);
     silent = silent.min(peak(&slots, &[]));
     assert_eq!(silent, 0.0);
+}
+
+#[test]
+fn a_clap_plugin_hears_where_the_song_is() {
+    use std::sync::atomic::Ordering;
+    let mut host = host();
+    host.sync(&project(None));
+    let slots = host.slots();
+    let slot = slots.get(&KEY).expect("slot");
+    let (mut left, mut right) = (vec![0.0; 64], vec![0.0; 64]);
+    // 97 BPM, three quarters in.
+    let transport = Transport {
+        frame: 48_000 * 60 * 3 / 97,
+        playing: 1,
+        ..Transport::stopped(48_000.0, 97.0, 4, 4)
+    };
+    slot.process(&transport, &[], [&mut left, &mut right]);
+    let tempo = f64::from_bits(HEARD_TEMPO.load(Ordering::Relaxed));
+    let beats = f64::from_bits(HEARD_BEATS.load(Ordering::Relaxed));
+    assert_eq!(tempo, 97.0);
+    assert!((beats - 3.0).abs() < 0.001, "{beats}");
 }
 
 #[test]

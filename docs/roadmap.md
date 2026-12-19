@@ -136,7 +136,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 
 **Goal:** third-party sound.
 
-- [~] CLAP host: scanning, instruments and effects, parameters, state, exports, latency compensation (CLAP, VST3 and VST2). Parameter undo and automation done (a turn on the card or in the plug-in's editor is one undo step; lanes for plug-in parameters, sample-accurate in CLAP and VST3, at block starts in VST2). Missing: the transport event.
+- [~] CLAP host: scanning, instruments and effects, parameters, state, exports, latency compensation (CLAP, VST3 and VST2). Parameter undo and automation done (a turn on the card or in the plug-in's editor is one undo step; lanes for plug-in parameters, sample-accurate in CLAP and VST3, at block starts in VST2). The transport too: tempo, time signature, play state, song position and loop, as CLAP's transport event, VST3's process context and VST2's `audioMasterGetTime`, so tempo-synced LFOs, delays and arpeggiators follow the song, live as in an export. Missing: VST2 shell plug-ins.
 - [~] Plugin editor windows: embedded X11 (through XWayland), else floating. Tried with Surge XT and LSP.
 - [x] Crash isolation and rescanning: scanning runs in a child process and can be repeated from the browser; each running plug-in has its own helper process (`justice plugin-host`), so one that crashes or hangs silences its device (with Reload) instead of taking Justice down.
 - [x] **Plug-ins in separate processes:** one `justice plugin-host` per plug-in, shared-memory audio, a crashed plug-in silences its device and offers a reload while Justice keeps running ([audio-quality.md](audio-quality.md) item 10). `JUSTICE_PLUGINS_IN_PROCESS=1` runs them inside Justice instead.

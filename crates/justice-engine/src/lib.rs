@@ -32,6 +32,7 @@ pub use offline::{
 };
 pub use plugin::{
     DeviceKey, PluginEvent, PluginInstrument, PluginProcessor, PluginSlot, PluginSlots, Start,
+    Transport,
 };
 pub use render::{INTERNAL_BLOCK_FRAMES, RenderStats, RenderedAudio, Renderer};
 pub use sample::{

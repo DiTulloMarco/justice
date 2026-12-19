@@ -41,6 +41,8 @@ struct Unit {
 #[derive(Clone, Debug, Default)]
 pub struct EffectChain {
     units: Vec<Unit>,
+    /// Where the song is at the next frame processed, for plugin effects.
+    transport: crate::plugin::Transport,
 }
 
 /// What must match for a running chain to take new settings in place: each effect's id and
@@ -108,7 +110,10 @@ impl EffectChain {
                 }
             })
             .collect();
-        let mut chain = Self { units };
+        let mut chain = Self {
+            units,
+            transport: crate::plugin::Transport::default(),
+        };
         chain.set_settings(effects);
         for unit in &mut chain.units {
             match &mut unit.dsp {
@@ -181,6 +186,8 @@ impl EffectChain {
 
     /// Processes a stereo buffer in place.
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let transport = self.transport;
+        self.transport = transport.later(left.len().min(right.len()) as i64);
         for unit in self.units.iter_mut().filter(|unit| unit.enabled) {
             match &mut unit.dsp {
                 Dsp::Eq(eq) => {
@@ -219,11 +226,17 @@ impl EffectChain {
                     }
                 }
                 Dsp::Plugin(slot, params) => {
-                    slot.process(params, [&mut *left, &mut *right]);
+                    slot.process(&transport, params, [&mut *left, &mut *right]);
                     params.clear();
                 }
             }
         }
+    }
+
+    /// At the start of each engine block: where the song is (spans within the block follow
+    /// on from it).
+    pub fn set_transport(&mut self, transport: crate::plugin::Transport) {
+        self.transport = transport;
     }
 
     /// Sets a parameter (normalized) of plugin effect `effect`, from the next span on.

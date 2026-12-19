@@ -253,6 +253,8 @@ struct State {
     /// The metronome waits for the plugins' latency like the tracks.
     click_delay: crate::latency::Delay,
     nyquist: f64,
+    /// The project's tempo and metre at the engine's rate, for plugins.
+    transport: crate::plugin::Transport,
 }
 
 /// Which tracks [`LivePlayer::chase`] restarts notes on.
@@ -477,6 +479,7 @@ impl EngineHandle {
             inputs: Vec::new(),
             click_delay: crate::latency::Delay::default(),
             nyquist: sample_rate.nyquist(),
+            transport: crate::plugin::Transport::default(),
         });
         let player = LivePlayer {
             commands: command_rx,
@@ -846,6 +849,12 @@ impl EngineHandle {
                 latency + justice_dsp::limiter::latency_at(rate.as_f64() as f32) as u32,
             ),
             nyquist: rate.nyquist(),
+            transport: crate::plugin::Transport::stopped(
+                rate.as_f64(),
+                project.tempo.bpm(),
+                u32::from(project.time_signature.numerator()),
+                u32::from(project.time_signature.denominator()),
+            ),
         })));
     }
 
@@ -1322,6 +1331,21 @@ impl LivePlayer {
 
     fn render_block(&mut self) {
         self.automate();
+        // Where the song is, for plugins: playing or not, and the loop.
+        let mut transport = self.state.transport;
+        transport.frame = self.position as i64;
+        transport.playing = u32::from(self.playing);
+        if let Some((start, end)) = self.loop_range {
+            transport.looping = 1;
+            transport.loop_start = start as i64;
+            transport.loop_end = end as i64;
+        }
+        for synth in self.state.synths.iter_mut().flatten() {
+            synth.set_transport(transport);
+        }
+        for chain in self.state.chains.iter_mut().flatten() {
+            chain.set_transport(transport);
+        }
         // Plugin instruments start on this block at once, and work while the rest renders.
         for synth in self.state.synths.iter_mut().flatten() {
             synth.prepare();
@@ -2276,7 +2300,12 @@ mod tests {
     }
 
     impl crate::plugin::PluginProcessor for LatePlugin {
-        fn process(&mut self, _events: &[crate::plugin::PluginEvent], io: [&mut [f32]; 2]) {
+        fn process(
+            &mut self,
+            _transport: &crate::plugin::Transport,
+            _events: &[crate::plugin::PluginEvent],
+            io: [&mut [f32]; 2],
+        ) {
             let [left, right] = io;
             for (l, r) in left.iter_mut().zip(right.iter_mut()) {
                 self.line.push_back([*l, *r]);
@@ -2356,7 +2385,12 @@ mod tests {
     }
 
     impl crate::plugin::PluginProcessor for GainPlugin {
-        fn process(&mut self, events: &[crate::plugin::PluginEvent], io: [&mut [f32]; 2]) {
+        fn process(
+            &mut self,
+            _transport: &crate::plugin::Transport,
+            events: &[crate::plugin::PluginEvent],
+            io: [&mut [f32]; 2],
+        ) {
             let [left, right] = io;
             for (index, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
                 for event in events {
@@ -2416,6 +2450,81 @@ mod tests {
         for buffer in [37, 64, 128, 1_000] {
             let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
             handle.set_plugins(slots());
+            handle.set_project(&project);
+            let out = play_from(&mut handle, &mut player, frames, buffer);
+            assert_eq!(out, offline, "buffer {buffer}");
+        }
+    }
+
+    /// A plugin effect following the song: a tremolo synced to the beat, silent unless the
+    /// transport plays at the project's tempo and metre.
+    struct BeatPlugin {
+        tempo: f64,
+    }
+
+    impl crate::plugin::PluginProcessor for BeatPlugin {
+        fn process(
+            &mut self,
+            transport: &crate::plugin::Transport,
+            _events: &[crate::plugin::PluginEvent],
+            io: [&mut [f32]; 2],
+        ) {
+            let [left, right] = io;
+            let follows = transport.is_playing()
+                && transport.tempo == self.tempo
+                && (transport.numerator, transport.denominator) == (3, 4);
+            for (index, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
+                let beat = transport.beats_at(transport.frame + index as i64);
+                let gain = if follows { beat.fract() as f32 } else { 0.0 };
+                *l *= gain;
+                *r *= gain;
+            }
+        }
+    }
+
+    #[test]
+    fn plugins_follow_the_song_live_as_in_an_export() {
+        use crate::plugin::{PluginSlot, PluginSlots};
+        use justice_core::{Effect, EffectId, EffectKind, PluginDevice, Tempo, TimeSignature};
+        let mut project = demo();
+        project.master.limiter_enabled = false;
+        project.tempo = Tempo::new(97.0).expect("tempo");
+        project.time_signature = TimeSignature::new(3, 4).expect("metre");
+        let effect = EffectId::new(project.alloc_id());
+        let bass = project.tracks[1].id;
+        Arc::make_mut(&mut project.tracks[1])
+            .effects
+            .push(Effect::new(
+                effect,
+                EffectKind::Plugin(PluginDevice::new("test.beat", "Beat")),
+            ));
+        project.validate().expect("valid");
+        let slots = |tempo: f64| {
+            let mut slots = PluginSlots::new();
+            slots.insert(
+                (bass, Some(effect)),
+                PluginSlot::new(Box::new(BeatPlugin { tempo })),
+            );
+            slots
+        };
+        let frames = 48_000 * 2;
+        let export = |slots: &PluginSlots| {
+            Renderer::with_plugins(&project, frames as u64, None, slots)
+                .expect("renderer")
+                .render()
+                .expect("render")
+                .samples
+        };
+        let offline = export(&slots(97.0));
+        // The plugin heard 97 BPM in 3/4 while playing: a different tempo silences it.
+        assert_ne!(
+            offline,
+            export(&slots(120.0)),
+            "the plugin follows the song"
+        );
+        for buffer in [37, 64, 128, 1_000] {
+            let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+            handle.set_plugins(slots(97.0));
             handle.set_project(&project);
             let out = play_from(&mut handle, &mut player, frames, buffer);
             assert_eq!(out, offline, "buffer {buffer}");

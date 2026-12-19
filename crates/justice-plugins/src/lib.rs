@@ -32,7 +32,7 @@ pub use scan::{
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use justice_core::{EffectKind, Instrument, PluginDevice, Project, TrackId};
-use justice_engine::{DeviceKey, PluginSlot, PluginSlots};
+use justice_engine::{DeviceKey, PluginSlot, PluginSlots, Transport};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -633,7 +633,7 @@ impl PluginHost {
         for loaded in self.loaded.values_mut() {
             let slot = loaded.instance.slot();
             let (mut left, mut right) = ([0.0_f32; 64], [0.0_f32; 64]);
-            slot.process(&[], [&mut left, &mut right]);
+            slot.process(&Transport::default(), &[], [&mut left, &mut right]);
             loaded.instance.refresh_latency();
             slot.set_latency(loaded.instance.latency());
         }

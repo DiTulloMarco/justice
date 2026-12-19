@@ -18,7 +18,7 @@ use host::{
     read_string128,
 };
 use justice_core::PluginFormat;
-use justice_engine::{INTERNAL_BLOCK_FRAMES, PluginEvent, PluginProcessor, PluginSlot};
+use justice_engine::{INTERNAL_BLOCK_FRAMES, PluginEvent, PluginProcessor, PluginSlot, Transport};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -985,8 +985,39 @@ fn bus_pointers(
     }
 }
 
+/// The VST3 process context for `transport`.
+fn process_context(transport: &Transport) -> vst3::Steinberg::Vst::ProcessContext {
+    use vst3::Steinberg::Vst::ProcessContext_::StatesAndFlags_::{
+        kBarPositionValid, kCycleActive, kCycleValid, kPlaying, kProjectTimeMusicValid,
+        kTempoValid, kTimeSigValid,
+    };
+    // SAFETY: a plain C struct; all zeros is a valid (empty) context.
+    #[allow(unsafe_code)]
+    let mut context: vst3::Steinberg::Vst::ProcessContext = unsafe { std::mem::zeroed() };
+    let mut state =
+        kTempoValid | kTimeSigValid | kProjectTimeMusicValid | kBarPositionValid | kCycleValid;
+    if transport.is_playing() {
+        state |= kPlaying;
+    }
+    if transport.is_looping() {
+        state |= kCycleActive;
+    }
+    context.state = state;
+    context.sampleRate = transport.sample_rate;
+    context.projectTimeSamples = transport.frame;
+    context.continousTimeSamples = transport.frame;
+    context.projectTimeMusic = transport.beats();
+    context.barPositionMusic = transport.bar_start();
+    context.cycleStartMusic = transport.beats_at(transport.loop_start);
+    context.cycleEndMusic = transport.beats_at(transport.loop_end);
+    context.tempo = transport.tempo;
+    context.timeSigNumerator = transport.numerator as i32;
+    context.timeSigDenominator = transport.denominator as i32;
+    context
+}
+
 impl PluginProcessor for Vst3Processor {
-    fn process(&mut self, events: &[PluginEvent], io: [&mut [f32]; 2]) {
+    fn process(&mut self, transport: &Transport, events: &[PluginEvent], io: [&mut [f32]; 2]) {
         let _no_denormals = crate::denormals::NoDenormals::new();
         let [left, right] = io;
         let frames = left.len().min(right.len()).min(INTERNAL_BLOCK_FRAMES);
@@ -1056,6 +1087,7 @@ impl PluginProcessor for Vst3Processor {
             &mut self.output_pointers,
             &mut self.output_buses,
         );
+        let mut context = process_context(transport);
         let mut data = ProcessData {
             processMode: kRealtime as i32,
             symbolicSampleSize: kSample32 as i32,
@@ -1077,7 +1109,7 @@ impl PluginProcessor for Vst3Processor {
                 .as_com_ref::<IEventList>()
                 .map_or(std::ptr::null_mut(), |e| e.as_ptr()),
             outputEvents: std::ptr::null_mut(),
-            processContext: std::ptr::null_mut(),
+            processContext: &mut context,
         };
         let processed = match &self.processor {
             // SAFETY: every pointer in `data` points into `self`, alive for the call.

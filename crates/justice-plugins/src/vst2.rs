@@ -15,12 +15,12 @@
 use crate::window::{EditorEvent, X11Window};
 use crate::{Instance, InstanceTick, ParamView, PluginError, PluginInfo, PluginKind};
 use justice_core::PluginFormat;
-use justice_engine::{INTERNAL_BLOCK_FRAMES, PluginEvent, PluginProcessor, PluginSlot};
+use justice_engine::{INTERNAL_BLOCK_FRAMES, PluginEvent, PluginProcessor, PluginSlot, Transport};
 use std::ffi::{CStr, c_char, c_void};
 use std::path::Path;
 use std::ptr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::time::Instant;
 use vst::api::{AEffect, consts::VST_MAGIC};
 use vst::buffer::SendEventBuffer;
@@ -83,6 +83,157 @@ mod master {
     pub const UPDATE_DISPLAY: i32 = 42;
     pub const BEGIN_EDIT: i32 = 43;
     pub const END_EDIT: i32 = 44;
+    pub const GET_TIME: i32 = 7;
+}
+
+/// `VstTimeInfo`: what `audioMasterGetTime` answers.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct TimeInfo {
+    sample_pos: f64,
+    sample_rate: f64,
+    nano_seconds: f64,
+    ppq_pos: f64,
+    tempo: f64,
+    bar_start_pos: f64,
+    cycle_start_pos: f64,
+    cycle_end_pos: f64,
+    time_sig_numerator: i32,
+    time_sig_denominator: i32,
+    smpte_offset: i32,
+    smpte_frame_rate: i32,
+    samples_to_next_clock: i32,
+    flags: i32,
+}
+
+/// `VstTimeInfoFlags`.
+mod time_flags {
+    pub const TRANSPORT_CHANGED: i32 = 1;
+    pub const PLAYING: i32 = 2;
+    pub const CYCLE_ACTIVE: i32 = 4;
+    pub const PPQ_POS_VALID: i32 = 512;
+    pub const TEMPO_VALID: i32 = 1024;
+    pub const BARS_VALID: i32 = 2048;
+    pub const CYCLE_POS_VALID: i32 = 4096;
+    pub const TIME_SIG_VALID: i32 = 8192;
+}
+
+thread_local! {
+    /// The answer to the last `audioMasterGetTime` on this thread: the plugin reads it
+    /// through the pointer it gets, during the call it asked from.
+    static TIME_INFO: std::cell::UnsafeCell<TimeInfo> =
+        const { std::cell::UnsafeCell::new(TimeInfo {
+            sample_pos: 0.0,
+            sample_rate: 0.0,
+            nano_seconds: 0.0,
+            ppq_pos: 0.0,
+            tempo: 0.0,
+            bar_start_pos: 0.0,
+            cycle_start_pos: 0.0,
+            cycle_end_pos: 0.0,
+            time_sig_numerator: 0,
+            time_sig_denominator: 0,
+            smpte_offset: 0,
+            smpte_frame_rate: 0,
+            samples_to_next_clock: 0,
+            flags: 0,
+        }) };
+}
+
+/// Where the song is, as an instance's processor last set it: atomics, so a plugin asking
+/// from any thread reads it without a lock.
+#[derive(Default)]
+struct SharedTransport {
+    frame: AtomicI64,
+    sample_rate: AtomicU64,
+    tempo: AtomicU64,
+    /// `numerator << 32 | denominator`.
+    signature: AtomicU64,
+    /// Bit 0 playing, bit 1 looping, bit 2 changed since the last block.
+    state: AtomicU32,
+    loop_start: AtomicI64,
+    loop_end: AtomicI64,
+}
+
+impl SharedTransport {
+    fn store(&self, transport: &Transport) {
+        let was = self.state.load(Ordering::Relaxed);
+        let mut state = transport.playing.min(1) | transport.looping.min(1) << 1;
+        if (was ^ state) & 1 != 0 {
+            state |= 4;
+        }
+        self.frame.store(transport.frame, Ordering::Relaxed);
+        self.sample_rate
+            .store(transport.sample_rate.to_bits(), Ordering::Relaxed);
+        self.tempo
+            .store(transport.tempo.to_bits(), Ordering::Relaxed);
+        self.signature.store(
+            u64::from(transport.numerator) << 32 | u64::from(transport.denominator),
+            Ordering::Relaxed,
+        );
+        self.loop_start
+            .store(transport.loop_start, Ordering::Relaxed);
+        self.loop_end.store(transport.loop_end, Ordering::Relaxed);
+        self.state.store(state, Ordering::Relaxed);
+    }
+
+    fn load(&self) -> (Transport, bool) {
+        let signature = self.signature.load(Ordering::Relaxed);
+        let state = self.state.load(Ordering::Relaxed);
+        let sample_rate = f64::from_bits(self.sample_rate.load(Ordering::Relaxed));
+        let tempo = f64::from_bits(self.tempo.load(Ordering::Relaxed));
+        let defaults = Transport::default();
+        (
+            Transport {
+                frame: self.frame.load(Ordering::Relaxed),
+                sample_rate: if sample_rate > 0.0 {
+                    sample_rate
+                } else {
+                    defaults.sample_rate
+                },
+                tempo: if tempo > 0.0 { tempo } else { defaults.tempo },
+                numerator: ((signature >> 32) as u32).max(1),
+                denominator: (signature as u32).max(1),
+                playing: state & 1,
+                looping: state >> 1 & 1,
+                loop_start: self.loop_start.load(Ordering::Relaxed),
+                loop_end: self.loop_end.load(Ordering::Relaxed),
+            },
+            state & 4 != 0,
+        )
+    }
+
+    /// The `VstTimeInfo` for it.
+    fn time_info(&self) -> TimeInfo {
+        let (transport, changed) = self.load();
+        let mut flags = time_flags::PPQ_POS_VALID
+            | time_flags::TEMPO_VALID
+            | time_flags::BARS_VALID
+            | time_flags::TIME_SIG_VALID
+            | time_flags::CYCLE_POS_VALID;
+        if transport.is_playing() {
+            flags |= time_flags::PLAYING;
+        }
+        if transport.is_looping() {
+            flags |= time_flags::CYCLE_ACTIVE;
+        }
+        if changed {
+            flags |= time_flags::TRANSPORT_CHANGED;
+        }
+        TimeInfo {
+            sample_pos: transport.frame as f64,
+            sample_rate: transport.sample_rate,
+            ppq_pos: transport.beats(),
+            tempo: transport.tempo,
+            bar_start_pos: transport.bar_start(),
+            cycle_start_pos: transport.beats_at(transport.loop_start),
+            cycle_end_pos: transport.beats_at(transport.loop_end),
+            time_sig_numerator: transport.numerator as i32,
+            time_sig_denominator: transport.denominator as i32,
+            flags,
+            ..TimeInfo::default()
+        }
+    }
 }
 
 /// `VstPlugCategory`.
@@ -113,6 +264,7 @@ struct Shared {
     /// The editor size the plugin asked for, as `width << 32 | height`; 0 when none.
     resize: AtomicU64,
     sample_rate: AtomicU64,
+    transport: SharedTransport,
 }
 
 /// The host callback every instance gets.
@@ -158,6 +310,21 @@ extern "C" fn host_callback(
             f64::from_bits(shared.sample_rate.load(Ordering::Relaxed)) as isize
         }),
         master::GET_BLOCK_SIZE => INTERNAL_BLOCK_FRAMES as isize,
+        master::GET_TIME => {
+            let Some(shared) = shared else {
+                return 0;
+            };
+            let info = shared.transport.time_info();
+            TIME_INFO.with(|cell| {
+                // SAFETY: this thread's own cell; the plugin reads it only until its next
+                // call on this thread, as VST2 hosts promise.
+                #[allow(unsafe_code)]
+                unsafe {
+                    *cell.get() = info;
+                }
+                cell.get() as isize
+            })
+        }
         // Realtime (2): the only level Justice processes at.
         master::GET_CURRENT_PROCESS_LEVEL => 2,
         master::GET_VENDOR_STRING | master::GET_PRODUCT_STRING => {
@@ -662,10 +829,13 @@ impl Vst2Processor {
 }
 
 impl PluginProcessor for Vst2Processor {
-    fn process(&mut self, events: &[PluginEvent], io: [&mut [f32]; 2]) {
+    fn process(&mut self, transport: &Transport, events: &[PluginEvent], io: [&mut [f32]; 2]) {
         let _no_denormals = crate::denormals::NoDenormals::new();
         let [left, right] = io;
         let frames = left.len().min(right.len()).min(INTERNAL_BLOCK_FRAMES);
+        if let Some(effect) = &self.effect {
+            effect.shared.transport.store(transport);
+        }
         if self.effect.is_none() || frames == 0 {
             left.fill(0.0);
             right.fill(0.0);
@@ -792,6 +962,35 @@ fn vst2_version(raw: isize) -> String {
             digits.join(".")
         }
         _ => format!("{}.{}.{}", raw >> 16, (raw >> 8) & 0xFF, raw & 0xFF),
+    }
+}
+
+#[cfg(test)]
+mod time_tests {
+    use super::*;
+
+    #[test]
+    fn get_time_answers_a_vst_time_info_of_the_song() {
+        // VstTimeInfo: eight doubles and six 32-bit ints.
+        assert_eq!(size_of::<TimeInfo>(), 88);
+        let shared = SharedTransport::default();
+        let playing = Transport {
+            frame: 48_000,
+            playing: 1,
+            ..Transport::stopped(48_000.0, 120.0, 3, 4)
+        };
+        shared.store(&playing);
+        let info = shared.time_info();
+        assert!((info.ppq_pos - 2.0).abs() < 1e-9);
+        assert!((info.bar_start_pos - 0.0).abs() < 1e-9);
+        assert_eq!((info.time_sig_numerator, info.time_sig_denominator), (3, 4));
+        assert!(info.flags & time_flags::PLAYING != 0);
+        assert!(
+            info.flags & time_flags::TRANSPORT_CHANGED != 0,
+            "it started"
+        );
+        shared.store(&playing.later(64));
+        assert!(shared.time_info().flags & time_flags::TRANSPORT_CHANGED == 0);
     }
 }
 

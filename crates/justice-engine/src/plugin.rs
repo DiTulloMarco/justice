@@ -45,6 +45,119 @@ pub enum PluginEvent {
     },
 }
 
+/// Where the song is, for plug-ins that follow it (tempo-synced LFOs and delays,
+/// arpeggiators): as of a block's first frame. Plain data, so it also crosses into the
+/// plug-in helper's shared block.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Transport {
+    /// Song position in frames (negative before the start).
+    pub frame: i64,
+    pub sample_rate: f64,
+    /// Quarter notes per minute.
+    pub tempo: f64,
+    pub numerator: u32,
+    pub denominator: u32,
+    /// 1 while playing (an export always plays).
+    pub playing: u32,
+    /// 1 while a loop is on.
+    pub looping: u32,
+    /// The loop, in frames.
+    pub loop_start: i64,
+    pub loop_end: i64,
+}
+
+impl Default for Transport {
+    fn default() -> Self {
+        Self {
+            frame: 0,
+            sample_rate: 48_000.0,
+            tempo: 120.0,
+            numerator: 4,
+            denominator: 4,
+            playing: 0,
+            looping: 0,
+            loop_start: 0,
+            loop_end: 0,
+        }
+    }
+}
+
+impl Transport {
+    /// Stopped at the song's start, with a project's tempo and metre.
+    #[must_use]
+    pub fn stopped(sample_rate: f64, tempo: f64, numerator: u32, denominator: u32) -> Self {
+        Self {
+            sample_rate,
+            tempo,
+            numerator: numerator.max(1),
+            denominator: denominator.max(1),
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn is_playing(&self) -> bool {
+        self.playing != 0
+    }
+
+    #[must_use]
+    pub fn is_looping(&self) -> bool {
+        self.looping != 0
+    }
+
+    /// Seconds at `frame`.
+    #[must_use]
+    pub fn seconds_at(&self, frame: i64) -> f64 {
+        frame as f64 / self.sample_rate.max(1.0)
+    }
+
+    /// Quarter notes at `frame`.
+    #[must_use]
+    pub fn beats_at(&self, frame: i64) -> f64 {
+        self.seconds_at(frame) * self.tempo / 60.0
+    }
+
+    /// The position in seconds.
+    #[must_use]
+    pub fn seconds(&self) -> f64 {
+        self.seconds_at(self.frame)
+    }
+
+    /// The position in quarter notes.
+    #[must_use]
+    pub fn beats(&self) -> f64 {
+        self.beats_at(self.frame)
+    }
+
+    /// Quarter notes in a bar.
+    #[must_use]
+    pub fn bar_beats(&self) -> f64 {
+        f64::from(self.numerator.max(1)) * 4.0 / f64::from(self.denominator.max(1))
+    }
+
+    /// The bar the position is in, from 0.
+    #[must_use]
+    pub fn bar(&self) -> i64 {
+        (self.beats() / self.bar_beats()).floor() as i64
+    }
+
+    /// Where the current bar starts, in quarter notes.
+    #[must_use]
+    pub fn bar_start(&self) -> f64 {
+        self.bar() as f64 * self.bar_beats()
+    }
+
+    /// The same transport `frames` later.
+    #[must_use]
+    pub fn later(self, frames: i64) -> Self {
+        Self {
+            frame: self.frame + frames,
+            ..self
+        }
+    }
+}
+
 /// What [`PluginProcessor::start`] did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Start {
@@ -62,12 +175,12 @@ pub trait PluginProcessor: Send {
     /// Processes a block in place: `io` holds the input on entry (silence for an
     /// instrument) and the output on return. Blocks are at most
     /// [`crate::INTERNAL_BLOCK_FRAMES`] frames.
-    fn process(&mut self, events: &[PluginEvent], io: [&mut [f32]; 2]);
+    fn process(&mut self, transport: &Transport, events: &[PluginEvent], io: [&mut [f32]; 2]);
 
     /// Starts an instrument's block of `frames` frames without waiting for it, so several
     /// plugins work at once; [`PluginProcessor::finish`] collects it after
     /// [`Start::Started`].
-    fn start(&mut self, _events: &[PluginEvent], _frames: usize) -> Start {
+    fn start(&mut self, _transport: &Transport, _events: &[PluginEvent], _frames: usize) -> Start {
         Start::Unsupported
     }
 
@@ -131,9 +244,9 @@ impl PluginSlot {
     }
 
     /// Runs the plugin over a block; silence if it is busy or has panicked.
-    pub fn process(&self, events: &[PluginEvent], io: [&mut [f32]; 2]) {
+    pub fn process(&self, transport: &Transport, events: &[PluginEvent], io: [&mut [f32]; 2]) {
         match self.0.try_lock() {
-            Ok(mut processor) => processor.process(events, io),
+            Ok(mut processor) => processor.process(transport, events, io),
             Err(_) => {
                 for channel in io {
                     channel.fill(0.0);
@@ -144,9 +257,9 @@ impl PluginSlot {
 
     /// Starts an instrument's block (see [`PluginProcessor::start`]). Busy too when the
     /// host holds the plugin.
-    pub fn start(&self, events: &[PluginEvent], frames: usize) -> Start {
+    pub fn start(&self, transport: &Transport, events: &[PluginEvent], frames: usize) -> Start {
         match self.0.try_lock() {
-            Ok(mut processor) => processor.start(events, frames),
+            Ok(mut processor) => processor.start(transport, events, frames),
             Err(_) => Start::Busy,
         }
     }
@@ -184,7 +297,7 @@ pub type PluginSlots = HashMap<DeviceKey, PluginSlot>;
 struct Silent;
 
 impl PluginProcessor for Silent {
-    fn process(&mut self, _events: &[PluginEvent], io: [&mut [f32]; 2]) {
+    fn process(&mut self, _transport: &Transport, _events: &[PluginEvent], io: [&mut [f32]; 2]) {
         for channel in io {
             channel.fill(0.0);
         }
@@ -221,6 +334,8 @@ pub struct PluginInstrument {
     out: Box<[[f32; INTERNAL_BLOCK_FRAMES]; 2]>,
     /// What starting the current block did.
     started: Start,
+    /// Where the song is for the block being sent: the block its notes were queued in.
+    transport: Transport,
 }
 
 /// How late a plugin instrument plays, on top of the plugin's own latency.
@@ -239,7 +354,15 @@ impl PluginInstrument {
             cursor: 0,
             out: Box::new([[0.0; INTERNAL_BLOCK_FRAMES]; 2]),
             started: Start::Unsupported,
+            transport: Transport::default(),
         }
+    }
+
+    /// At the start of each engine block, before [`PluginInstrument::prepare`]: where the
+    /// song is. The plug-in hears this block's notes a block late, so it is told the song
+    /// as of the block they were queued in.
+    pub fn set_transport(&mut self, transport: Transport) {
+        self.transport = transport.later(-i64::from(INSTRUMENT_LATENCY));
     }
 
     /// The slot played.
@@ -332,7 +455,9 @@ impl PluginInstrument {
             self.prepared = true;
             std::mem::swap(&mut self.events, &mut self.sending);
             self.events.clear();
-            self.started = self.slot.start(&self.sending, INTERNAL_BLOCK_FRAMES);
+            self.started = self
+                .slot
+                .start(&self.transport, &self.sending, INTERNAL_BLOCK_FRAMES);
             if self.started == Start::Busy {
                 // Nothing was sent: these notes go with the next block instead of being
                 // lost (a lost note-on is a note never heard, a lost note-off one that
@@ -383,8 +508,11 @@ impl PluginInstrument {
                     Start::Unsupported => {
                         out_l.fill(0.0);
                         out_r.fill(0.0);
-                        self.slot
-                            .process(&self.sending, [&mut out_l[..], &mut out_r[..]]);
+                        self.slot.process(
+                            &self.transport,
+                            &self.sending,
+                            [&mut out_l[..], &mut out_r[..]],
+                        );
                     }
                 }
                 self.sending.clear();
@@ -413,6 +541,22 @@ impl PluginInstrument {
 pub(crate) mod tests {
     use super::*;
 
+    #[test]
+    fn the_transport_counts_beats_and_bars_in_its_metre() {
+        // 90 BPM, 6/8 at 48 kHz: a quarter is 32 000 frames, a bar three quarters.
+        let transport = Transport {
+            frame: 32_000 * 7,
+            playing: 1,
+            ..Transport::stopped(48_000.0, 90.0, 6, 8)
+        };
+        assert!((transport.beats() - 7.0).abs() < 1e-9);
+        assert!((transport.bar_beats() - 3.0).abs() < 1e-9);
+        assert_eq!(transport.bar(), 2);
+        assert!((transport.bar_start() - 6.0).abs() < 1e-9);
+        assert!((transport.later(-32_000).beats() - 6.0).abs() < 1e-9);
+        assert!((transport.seconds() - 32_000.0 * 7.0 / 48_000.0).abs() < 1e-9);
+    }
+
     /// A test plugin: a sine per held key, amplitude `velocity / 127 * 0.2`, plus the input
     /// scaled by `through` (0 for an instrument).
     pub(crate) struct SinePlugin {
@@ -432,7 +576,7 @@ pub(crate) mod tests {
     }
 
     impl PluginProcessor for SinePlugin {
-        fn process(&mut self, events: &[PluginEvent], io: [&mut [f32]; 2]) {
+        fn process(&mut self, _transport: &Transport, events: &[PluginEvent], io: [&mut [f32]; 2]) {
             for event in events {
                 match *event {
                     PluginEvent::NoteOn {
@@ -473,7 +617,7 @@ pub(crate) mod tests {
 
         let guard = slot.0.lock().expect("lock");
         let (mut l, mut r) = (vec![1.0; 64], vec![1.0; 64]);
-        slot.process(&[], [&mut l, &mut r]);
+        slot.process(&Transport::default(), &[], [&mut l, &mut r]);
         assert!(l.iter().chain(&r).all(|s| *s == 0.0));
         drop(guard);
     }

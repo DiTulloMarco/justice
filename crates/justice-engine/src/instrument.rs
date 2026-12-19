@@ -196,6 +196,13 @@ impl InstrumentPlayer {
         }
     }
 
+    /// At the start of each engine block: where the song is, for a plugin instrument.
+    pub fn set_transport(&mut self, transport: crate::plugin::Transport) {
+        if let Self::Plugin(plugin) = self {
+            plugin.set_transport(transport);
+        }
+    }
+
     /// At the start of each engine block, before its notes: a plugin starts working on
     /// its block (see [`PluginInstrument`]).
     pub fn prepare(&mut self) {

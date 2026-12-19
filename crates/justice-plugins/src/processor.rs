@@ -1,10 +1,12 @@
 //! A CLAP plugin's audio side, as the engine's [`PluginProcessor`].
 
 use crate::handlers::JusticeHost;
-use clack_host::events::event_types::{MidiEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent};
+use clack_host::events::event_types::{
+    MidiEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent, TransportEvent, TransportFlags,
+};
 use clack_host::events::{Match, io::EventBuffer};
 use clack_host::prelude::*;
-use justice_engine::{INTERNAL_BLOCK_FRAMES, PluginEvent, PluginProcessor};
+use justice_engine::{INTERNAL_BLOCK_FRAMES, PluginEvent, PluginProcessor, Transport};
 
 /// Channel counts of a plugin's audio ports, and which is the main one.
 #[derive(Clone, Debug, Default)]
@@ -173,8 +175,41 @@ impl ClapProcessor {
     }
 }
 
+/// The CLAP transport event for `transport`.
+fn clap_transport(transport: &Transport) -> TransportEvent {
+    use clack_host::utils::{BeatTime, SecondsTime};
+    let mut flags = TransportFlags::HAS_TEMPO
+        | TransportFlags::HAS_BEATS_TIMELINE
+        | TransportFlags::HAS_SECONDS_TIMELINE
+        | TransportFlags::HAS_TIME_SIGNATURE;
+    if transport.is_playing() {
+        flags |= TransportFlags::IS_PLAYING;
+    }
+    if transport.is_looping() {
+        flags |= TransportFlags::IS_LOOP_ACTIVE;
+    }
+    TransportEvent {
+        header: EventHeader::new_core(0, clack_host::events::EventFlags::empty()),
+        flags,
+        song_pos_beats: BeatTime::from_float(transport.beats()),
+        song_pos_seconds: SecondsTime::from_float(transport.seconds()),
+        tempo: transport.tempo,
+        tempo_inc: 0.0,
+        loop_start_beats: BeatTime::from_float(transport.beats_at(transport.loop_start)),
+        loop_end_beats: BeatTime::from_float(transport.beats_at(transport.loop_end)),
+        loop_start_seconds: SecondsTime::from_float(transport.seconds_at(transport.loop_start)),
+        loop_end_seconds: SecondsTime::from_float(transport.seconds_at(transport.loop_end)),
+        bar_start: BeatTime::from_float(transport.bar_start()),
+        bar_number: transport
+            .bar()
+            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+        time_signature_numerator: transport.numerator.min(u32::from(u16::MAX)) as u16,
+        time_signature_denominator: transport.denominator.min(u32::from(u16::MAX)) as u16,
+    }
+}
+
 impl PluginProcessor for ClapProcessor {
-    fn process(&mut self, events: &[PluginEvent], io: [&mut [f32]; 2]) {
+    fn process(&mut self, transport: &Transport, events: &[PluginEvent], io: [&mut [f32]; 2]) {
         let _no_denormals = crate::denormals::NoDenormals::new();
         let [left, right] = io;
         let frames = left.len().min(right.len()).min(INTERNAL_BLOCK_FRAMES);
@@ -252,6 +287,7 @@ impl PluginProcessor for ClapProcessor {
                 }
             }));
         events_out.clear();
+        let transport = clap_transport(transport);
         let processed = match processor.ensure_processing_started() {
             Ok(started) => started
                 .process(
@@ -260,7 +296,7 @@ impl PluginProcessor for ClapProcessor {
                     &InputEvents::from_buffer(events_in),
                     &mut OutputEvents::from_buffer(events_out),
                     Some(*steady_time),
-                    None,
+                    Some(&transport),
                 )
                 .is_ok(),
             Err(_) => false,

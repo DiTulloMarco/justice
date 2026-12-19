@@ -95,6 +95,8 @@ pub struct Renderer {
     /// The mix's plugin latency: rendered on past the end and trimmed off the start.
     latency: u64,
     frames_per_tick: f64,
+    /// The project's tempo and metre, for plugins.
+    transport: crate::plugin::Transport,
     nyquist: f64,
     glide: f32,
 }
@@ -227,6 +229,16 @@ impl Renderer {
             frames_per_tick: project.sample_rate.as_f64() * 60.0
                 / (project.tempo.bpm() * justice_core::TICKS_PER_QUARTER as f64),
             nyquist: project.sample_rate.nyquist(),
+            transport: crate::plugin::Transport {
+                // An export plays from start to end.
+                playing: 1,
+                ..crate::plugin::Transport::stopped(
+                    project.sample_rate.as_f64(),
+                    project.tempo.bpm(),
+                    u32::from(project.time_signature.numerator()),
+                    u32::from(project.time_signature.denominator()),
+                )
+            },
             glide: justice_dsp::smooth::coefficient(project.sample_rate.as_f64() as f32),
         })
     }
@@ -307,8 +319,11 @@ impl Renderer {
             let mut right = [0.0_f32; INTERNAL_BLOCK_FRAMES];
             let mut cursor = block_start;
             self.automate(block_start);
+            let transport = self.transport.later(block_start as i64);
             for track in self.tracks.iter_mut().flatten() {
+                track.effects.set_transport(transport);
                 if let Some(synth) = track.synth.as_mut() {
+                    synth.set_transport(transport);
                     synth.prepare();
                 }
             }
