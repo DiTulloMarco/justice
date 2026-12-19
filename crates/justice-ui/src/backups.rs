@@ -123,7 +123,7 @@ fn read_rows(store: &ProjectStore) -> Vec<BackupRow> {
             })
         })
         .collect();
-    rows.sort_by(|a, b| b.written.cmp(&a.written));
+    rows.sort_by_key(|row| std::cmp::Reverse(row.written));
     rows
 }
 
