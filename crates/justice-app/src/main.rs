@@ -6,7 +6,7 @@ use justice_audio::AudioSettings;
 use justice_core::{Project, SampleRate, Tempo, demo_project};
 use justice_engine::{ExportFormat, render_with_plugins, write_audio};
 use justice_project::ProjectStore;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A Linux-first, GPU-accelerated DAW.
 #[derive(Debug, Parser)]
@@ -197,7 +197,32 @@ fn write_kit(folder: Option<PathBuf>) -> Result<()> {
             .context("no home folder")?
             .join("Justice Kit"),
     };
-    std::fs::create_dir_all(&folder)
+    render_kit(&folder)?;
+    println!(
+        "Wrote {} sounds to {}",
+        justice_core::DrumSound::ALL.len(),
+        folder.display()
+    );
+    Ok(())
+}
+
+/// On the first start (no sample library yet), creates the library with the starter kit,
+/// as `make install` does; a packaged install (AUR) has no per-user step to do it.
+fn first_run_library() {
+    let Some(library) = justice_project::sample_library() else {
+        return;
+    };
+    if library.exists() {
+        return;
+    }
+    if let Err(error) = render_kit(&library.join("Justice Kit")) {
+        eprintln!("Could not create the sample library: {error:#}");
+    }
+}
+
+/// Renders the built-in drum sounds as WAV files into `folder` (created if needed).
+fn render_kit(folder: &Path) -> Result<()> {
+    std::fs::create_dir_all(folder)
         .with_context(|| format!("could not create {}", folder.display()))?;
     for sound in justice_core::DrumSound::ALL {
         let path = folder.join(format!("{}.wav", sound.name()));
@@ -205,11 +230,6 @@ fn write_kit(folder: Option<PathBuf>) -> Result<()> {
         justice_engine::write_mono_wav(&path, 48_000, &audio)
             .with_context(|| format!("could not write {}", path.display()))?;
     }
-    println!(
-        "Wrote {} sounds to {}",
-        justice_core::DrumSound::ALL.len(),
-        folder.display()
-    );
     Ok(())
 }
 
@@ -634,6 +654,7 @@ fn ui(
     unsaved: Option<PathBuf>,
     safe: bool,
 ) -> Result<()> {
+    first_run_library();
     if let Some(backup) = unsaved {
         let project = justice_project::unsaved::read(&backup)
             .with_context(|| format!("could not read the backup {}", backup.display()))?;
