@@ -231,7 +231,8 @@ impl Workspace {
 
     pub(crate) fn request_opening(&mut self, opening: Opening, cx: &mut Context<'_, Self>) {
         if !self.history.is_dirty() {
-            self.reopen_on(&opening, cx);
+            // Nothing to ask: straight on (Restore writes before reopening).
+            self.go_on(opening, cx);
             return;
         }
         self.pending_open = Some(opening);

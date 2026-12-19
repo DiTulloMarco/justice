@@ -668,7 +668,7 @@ impl Workspace {
                             div()
                                 .text_size(px(11.0))
                                 .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(t.record)
+                                .text_color(t.meter_warn)
                                 .child(
                                     "A project of this name is there: saving asks to replace it.",
                                 ),
