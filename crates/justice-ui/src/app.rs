@@ -127,6 +127,8 @@ actions!(
         QuantizeLengths,
         /// Stretch each note to the next one.
         Legato,
+        /// Split the selected notes into repeats (opens the Roll panel).
+        RollNotes,
         /// Raise the velocity of the selected notes.
         VelocityUp,
         /// Lower the velocity of the selected notes.
@@ -214,6 +216,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-u", Quantize, Some(CONTEXT)),
         KeyBinding::new("ctrl-shift-u", QuantizeLengths, Some(CONTEXT)),
         KeyBinding::new("ctrl-shift-l", Legato, Some(CONTEXT)),
+        KeyBinding::new("alt-r", RollNotes, Some(CONTEXT)),
         KeyBinding::new("alt-up", VelocityUp, Some(CONTEXT)),
         KeyBinding::new("alt-down", VelocityDown, Some(CONTEXT)),
         KeyBinding::new("ctrl-4", ToggleSnap, Some(CONTEXT)),
@@ -620,6 +623,12 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Ctrl+Shift+L",
         "Legato: each selected note (or all) lasts until the next",
         Some(Command::Legato),
+    ),
+    shortcut(
+        "Piano Roll",
+        "Alt+R",
+        "Roll: split the selected notes into repeats",
+        Some(Command::RollNotes),
     ),
     shortcut(
         "Piano Roll",
@@ -2912,6 +2921,7 @@ impl Workspace {
             Command::Quantize
             | Command::QuantizeLengths
             | Command::Legato
+            | Command::RollNotes
             | Command::SelectAllNotes => self.notes_have_keys(),
             _ => true,
         }
@@ -3135,6 +3145,7 @@ impl Render for Workspace {
             .on_action(cx.listener(on_command!(Quantize, Command::Quantize)))
             .on_action(cx.listener(on_command!(QuantizeLengths, Command::QuantizeLengths)))
             .on_action(cx.listener(on_command!(Legato, Command::Legato)))
+            .on_action(cx.listener(on_command!(RollNotes, Command::RollNotes)))
             .on_action(cx.listener(|this, _: &VelocityUp, _, cx| {
                 if this.notes_have_keys() {
                     this.edit_notes(crate::piano_roll::NoteEdit::Velocity(10), cx);
