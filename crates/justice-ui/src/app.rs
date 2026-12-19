@@ -1281,6 +1281,8 @@ pub struct Workspace {
     pub(crate) previewing: Option<std::path::PathBuf>,
     /// Tap tempo: its panel and the taps so far.
     pub(crate) tap: crate::tap::TapTempo,
+    /// The Backups sheet, while open.
+    pub(crate) backups: Option<crate::backups::BackupsSheet>,
     /// The save panel, while open.
     pub(crate) save_panel: Option<crate::save_panel::SavePanel>,
     /// The Roll panel, while open.
@@ -1486,6 +1488,7 @@ impl Workspace {
             tap: crate::tap::TapTempo::default(),
             roll: None,
             save_panel: None,
+            backups: None,
             autosave: crate::recovery::Autosave::default(),
             recovery: None,
             timeline: Timeline::new(32.0, TICKS_PER_QUARTER),
@@ -2081,6 +2084,7 @@ impl Workspace {
             Command::Export => self.open_export(window, cx),
             Command::OpenProject => self.prompt_open_project(cx),
             Command::NewProject => self.request_new_project(cx),
+            Command::Backups => self.open_backups(cx),
             // Delete acts in the focused pane: the piano roll's selected notes; the
             // arrangement's selected clips, else its selected track.
             Command::DeleteNotes => match self.pane {
@@ -2133,6 +2137,8 @@ impl Workspace {
                     self.close_tap_panel(cx);
                 } else if self.save_panel.is_some() {
                     self.close_save_panel(cx);
+                } else if self.backups.is_some() {
+                    self.close_backups(cx);
                 } else if self.roll.is_some() {
                     self.close_roll_panel(cx);
                 } else if self.previewing.is_some() {
@@ -3212,6 +3218,7 @@ impl Render for Workspace {
             .children(self.audio_sheet_view(t, cx))
             .children(self.preferences_view(t, cx))
             .children(self.export_view(t, cx))
+            .children(self.backups_view(t, cx))
             .children(self.save_panel_view(t, cx))
             .children(self.open_question_view(t, cx))
             .children(self.menu_view(t, cx))

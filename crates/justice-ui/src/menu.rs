@@ -471,6 +471,7 @@ impl Workspace {
                     item("Save", "Ctrl+S", true, Command::Save),
                     item("Save as…", "Ctrl+Shift+S", false, Command::SaveAs),
                     item("Export…", "Ctrl+Shift+R", false, Command::Export),
+                    item("Backups…", "", false, Command::Backups),
                 ];
                 items.extend([
                     item("Preferences…", "", true, Command::Preferences),

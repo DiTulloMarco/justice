@@ -156,9 +156,9 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 
 **Goal:** no work is lost, and a project that will not open can be rescued.
 
-- [~] Backups: every save keeps the previous document in the project's `backups/` folder (the newest 5), and `ProjectStore::restore_backup` can bring one back. Missing: a way to do it from the app.
+- [~] Backups: every save keeps the previous document in the project's `backups/` folder (the newest 5), and `ProjectStore::restore_backup` can bring one back, also from the app (Backups…).
 - [~] **Auto-backup:** saves a backup copy of the open project in the background, at an interval the user chooses in settings (off, every 1, 2, 5, 10 or 30 minutes; 5 by default), only when something changed since the last one, never over the user's own save. Backups are kept per project with a limit the user sets (by count), oldest removed first. The audio thread never waits for it. Done: the interval (gear menu), only when changed, never over the user's save, written in the background; the newest 3 are kept. Missing: the user setting how many.
-- [ ] **Restore a backup in the app:** a list of a project's backups with their time and what changed (tracks, length), opened as a copy or restored over the project (which backs up the current state first).
+- [x] **Restore a backup in the app:** a list of a project's backups with their time and what changed (tracks, length), opened as a copy or restored over the project (which backs up the current state first). Done: gear menu → Backups…, with Open (as unsaved changes) and Restore.
 - [ ] **Project repair helper** (`justice repair <project>` and, in the app, offered when a project fails to open or crashed Justice while open):
   - open in safe mode: no plug-ins loaded, each kept on its track as a placeholder with its saved state;
   - list what is wrong and fix it one item at a time: remove or replace a plug-in (with a built-in), relink missing samples (search a folder) or drop them, drop clips, effects or tracks the file cannot describe;
