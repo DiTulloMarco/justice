@@ -159,7 +159,9 @@ impl Workspace {
                 if saving {
                     self.close_save_panel(cx);
                 } else {
-                    self.finish_text(false, cx);
+                    // A template is kept when leaving it; other fields go back.
+                    let keep = edit.target == TextTarget::NameTemplate;
+                    self.finish_text(keep, cx);
                 }
                 return true;
             }

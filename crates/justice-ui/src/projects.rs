@@ -511,6 +511,8 @@ impl Workspace {
     }
 
     fn close_preferences(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        // A template being typed is kept.
+        self.finish_text(true, cx);
         self.preferences_open = false;
         window.focus(&self.focus);
         cx.notify();
@@ -631,7 +633,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .w(px(560.0))
-            .max_h(px(520.0))
+            .max_h(px(680.0))
             .mt(px(56.0))
             .rounded(theme::RADIUS_LARGE)
             .overflow_hidden()
