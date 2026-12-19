@@ -107,6 +107,10 @@ actions!(
         ShiftNotesLeft,
         /// … a grid step later.
         ShiftNotesRight,
+        /// Move the selected tracks left in the mixer (Ctrl+Shift+Left).
+        MoveTracksLeft,
+        /// … right (Ctrl+Shift+Right).
+        MoveTracksRight,
         /// Enter in the browser: load the plug-in, add the sample, open or close the folder.
         ActivateBrowserEntry,
         /// Move the selected notes an octave up.
@@ -203,6 +207,8 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-down", ShiftNotesDown, Some(CONTEXT)),
         KeyBinding::new("shift-left", ShiftNotesLeft, Some(CONTEXT)),
         KeyBinding::new("shift-right", ShiftNotesRight, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-left", MoveTracksLeft, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-right", MoveTracksRight, Some(CONTEXT)),
         KeyBinding::new("left", NudgeLeft, Some(CONTEXT)),
         KeyBinding::new("right", NudgeRight, Some(CONTEXT)),
         KeyBinding::new("ctrl-u", Quantize, Some(CONTEXT)),
@@ -437,6 +443,25 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     shortcut("Arrangement", "Middle-drag", "Pan", None),
     shortcut("Arrangement", "Up", "Select the track above", None),
     shortcut("Arrangement", "Down", "Select the track below", None),
+    shortcut(
+        "Arrangement",
+        "Shift+Up/Down",
+        "Move the selected tracks",
+        None,
+    ),
+    shortcut("Mixer", "Shift+Click", "Add a strip to the selection", None),
+    shortcut(
+        "Mixer",
+        "Shift+Left/Right",
+        "Grow or shrink the selection",
+        None,
+    ),
+    shortcut(
+        "Mixer",
+        "Ctrl+Shift+Left/Right",
+        "Move the selected tracks",
+        None,
+    ),
     shortcut(
         "Arrangement",
         "Double-click track",
@@ -2626,6 +2651,7 @@ impl Workspace {
         let mixer = MixerProps {
             project: self.controls_project(self.revisions.mixer),
             selected,
+            also_selected: self.also_selected.clone(),
             meters: self.meter_slots.clone(),
             scroll: self.mixer_scroll.clone(),
         };
@@ -3019,13 +3045,23 @@ impl Render for Workspace {
                 if this.notes_have_keys() {
                     this.move_notes_or_all(-1, 0, cx);
                 } else if this.pane == Pane::Panel(PanelId::Mixer) {
-                    this.move_selected_tracks(true, cx);
+                    this.extend_track_selection(false, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &ShiftNotesRight, _, cx| {
                 if this.notes_have_keys() {
                     this.move_notes_or_all(1, 0, cx);
                 } else if this.pane == Pane::Panel(PanelId::Mixer) {
+                    this.extend_track_selection(true, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &MoveTracksLeft, _, cx| {
+                if this.pane == Pane::Panel(PanelId::Mixer) {
+                    this.move_selected_tracks(true, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &MoveTracksRight, _, cx| {
+                if this.pane == Pane::Panel(PanelId::Mixer) {
                     this.move_selected_tracks(false, cx);
                 }
             }))

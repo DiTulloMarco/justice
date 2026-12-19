@@ -376,6 +376,12 @@ impl Workspace {
         if after == before {
             return false;
         }
+        // A fader of one of several selected tracks moves all of them together.
+        if let Param::TrackVolume(track) = param
+            && let Some(tracks) = self.group_volume(track, after - before)
+        {
+            return self.set_tracks(tracks, "Set Track Volumes", coalesce, cx);
+        }
         self.commit(
             Edit::SetParam {
                 param,
