@@ -1854,8 +1854,10 @@ fn channel_strip(
                     |v| format::pan(v as f32),
                 ))),
         ))
-        // Sends and effects give way first when the mixer is short: clipped, so the
-        // fader keeps its travel and the M/S buttons stay on the strip.
+        // Sends are a mixer job: their one-line row stays. The effect list gives way
+        // first when the mixer is short (clipped), so the fader keeps its travel and the
+        // M/S buttons stay on the strip.
+        .children(crate::sends::strip_sends(t, ws, project, track))
         .child(
             div()
                 .flex()
@@ -1865,7 +1867,6 @@ fn channel_strip(
                 .overflow_hidden()
                 .gap(px(6.0))
                 .w_full()
-                .children(crate::sends::strip_sends(t, ws, project, track))
                 .when(!track.effects.is_empty(), |extras| {
                     let rows = if crate::sends::returns(project).next().is_some() {
                         STRIP_EFFECTS - 1
