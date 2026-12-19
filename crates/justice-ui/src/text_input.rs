@@ -16,6 +16,10 @@ pub(crate) enum TextTarget {
     TrackName(TrackId),
     /// Tempo or a time-signature digit, typed instead of dragged.
     Field(crate::app::Field),
+    /// A field of the save panel (by its place).
+    SaveInput(usize),
+    /// Preferences → Project name.
+    NameTemplate,
 }
 
 /// A field being edited.
@@ -100,6 +104,19 @@ impl Workspace {
                     self.type_field(field, edit.text.trim(), cx);
                 }
             }
+            TextTarget::SaveInput(index) => {
+                if keep
+                    && let Some(panel) = &mut self.save_panel
+                    && let Some(input) = panel.inputs.get_mut(index)
+                {
+                    input.1 = edit.text;
+                }
+            }
+            TextTarget::NameTemplate => {
+                if keep {
+                    self.set_name_template(&edit.text, cx);
+                }
+            }
             TextTarget::TrackName(id) => {
                 let name = edit.text.trim();
                 if keep && !name.is_empty() {
@@ -128,13 +145,35 @@ impl Workspace {
             cx.notify();
             return true;
         }
+        let saving = matches!(edit.target, TextTarget::SaveInput(_));
         match keystroke.key.as_str() {
             "enter" => {
-                self.finish_text(true, cx);
+                if saving {
+                    self.confirm_save_panel(cx);
+                } else {
+                    self.finish_text(true, cx);
+                }
                 return true;
             }
             "escape" => {
-                self.finish_text(false, cx);
+                if saving {
+                    self.close_save_panel(cx);
+                } else {
+                    self.finish_text(false, cx);
+                }
+                return true;
+            }
+            "tab" if saving => {
+                // The next field of the save panel.
+                if let TextTarget::SaveInput(index) = edit.target {
+                    let count = self
+                        .save_panel
+                        .as_ref()
+                        .map_or(0, |panel| panel.inputs.len());
+                    if count > 0 {
+                        self.edit_save_input((index + 1) % count, cx);
+                    }
+                }
                 return true;
             }
             "backspace" if modifiers.control => {

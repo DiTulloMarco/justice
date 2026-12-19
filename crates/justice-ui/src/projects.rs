@@ -107,7 +107,7 @@ const PLACE_CHARS: usize = 30;
 
 /// `path` with its middle folders replaced by "…" until it fits `max` characters, keeping
 /// the first and the last: the last folders are the ones that tell projects apart.
-fn shorten_middle(path: &str, max: usize) -> String {
+pub(crate) fn shorten_middle(path: &str, max: usize) -> String {
     if path.chars().count() <= max {
         return path.to_owned();
     }
@@ -241,7 +241,12 @@ impl Workspace {
         };
         cx.notify();
         match answer {
-            Answer::Cancel => {}
+            Answer::Cancel => {
+                // A cancelled replace drops what waited on that save too.
+                if matches!(opening, Opening::Replace(_)) {
+                    self.after_save = None;
+                }
+            }
             Answer::GoOn => {
                 // A project never saved keeps its changes as an unsaved session.
                 if self.store.is_none() && !matches!(opening, Opening::Replace(_)) {
@@ -489,6 +494,7 @@ impl Workspace {
             return None;
         }
         let current = self.browser_settings.row_size;
+        let save_preferences = self.save_preferences(t, cx);
         let sizes = crate::places::RowSize::ALL.into_iter().map(|size| {
             let selected = size == current;
             choice(
@@ -576,6 +582,7 @@ impl Workspace {
                  a new track at the playhead, or a new track whose sampler plays it."
                     .to_owned(),
             ))
+            .children(save_preferences)
             .child(palette::group_heading(t, "Auto-backup"))
             .child(choice_row().children(intervals))
             .child(note(

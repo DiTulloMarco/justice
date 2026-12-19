@@ -34,6 +34,7 @@ mod region;
 mod roll;
 mod sample_files;
 mod samples;
+mod save_panel;
 mod step_grid;
 mod tap;
 mod text_input;
