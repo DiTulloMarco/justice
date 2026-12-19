@@ -530,12 +530,15 @@ fn entry_row(
     let keys = entry.shortcut.map(|shortcut| {
         div()
             .flex()
-            .flex_none()
+            .flex_wrap()
             .gap(px(3.0))
-            .children(split_keys(shortcut).map(|key| keycap(t, key)))
+            .children(split_keys(shortcut).map(|key| keycap(t, key).max_w(px(KEYS_WIDTH))))
     });
+    // Commands keep to one line; a shortcut's description wraps, so it is read whole.
     let label = div()
         .flex_1()
+        .min_w(px(0.0))
+        .when(mode == Mode::Commands, |label| label.truncate())
         .text_size(px(13.0))
         .text_color(if entry.enabled {
             t.text
@@ -545,6 +548,7 @@ fn entry_row(
         .child(entry.label.clone());
     let group = filtering.then(|| {
         div()
+            .flex_none()
             .text_size(px(11.0))
             .text_color(t.text_disabled)
             .child(entry.group)
@@ -559,7 +563,8 @@ fn entry_row(
         .flex_none()
         .items_center()
         .gap(px(10.0))
-        .h(px(30.0))
+        .min_h(px(30.0))
+        .py(px(4.0))
         .mx(px(6.0))
         .px(px(10.0))
         .rounded(theme::RADIUS_SMALL)
@@ -573,9 +578,12 @@ fn entry_row(
 
     match mode {
         // Commands read label first; shortcuts read keys first, in a fixed column.
-        Mode::Commands => row.child(label).children(group).children(keys),
+        Mode::Commands => row
+            .child(label)
+            .children(group)
+            .children(keys.map(|keys| keys.flex_none())),
         Mode::Shortcuts => row
-            .child(div().flex().w(px(150.0)).flex_none().children(keys))
+            .child(div().w(px(KEYS_WIDTH)).flex_none().children(keys))
             .child(label)
             .children(group),
     }
@@ -624,14 +632,21 @@ pub(crate) fn close_button(t: &Theme, id: &'static str) -> gpui::Stateful<Div> {
         ))
 }
 
+/// The shortcuts sheet's key column: keys that do not fit on one line wrap to the next.
+const KEYS_WIDTH: f32 = 170.0;
+
+/// A key as a keycap. Given a `max_w`, a long one ends in "…".
 pub(crate) fn keycap(t: &Theme, key: &str) -> Div {
     div()
-        .flex()
-        .items_center()
-        .justify_center()
+        .flex_none()
         .min_w(px(20.0))
         .h(px(18.0))
         .px(px(5.0))
+        .overflow_hidden()
+        .text_ellipsis()
+        .whitespace_nowrap()
+        .text_center()
+        .line_height(px(15.0))
         .rounded(theme::RADIUS_SMALL)
         .bg(t.control)
         .border_1()
