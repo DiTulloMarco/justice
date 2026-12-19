@@ -143,10 +143,57 @@ impl Workspace {
     }
 
     /// Audio clips of `samples` starting at `start`: on track `lane` when it is an audio track,
-    /// otherwise each on a new audio track. One undo step.
+    /// otherwise each on a new audio track. One undo step. The files are decoded in the
+    /// background (a song takes about a second), then placed.
     fn place_samples(
         &mut self,
         samples: &[SampleFile],
+        lane: Option<usize>,
+        start: u64,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let rate = self.project.sample_rate.get();
+        let jobs: Vec<(SampleFile, String, std::path::PathBuf)> = samples
+            .iter()
+            .map(|sample| {
+                let source = self.import_sample(sample, cx);
+                let path = self.resolve_sample(&source);
+                (sample.clone(), source, path)
+            })
+            .collect();
+        if jobs.is_empty() {
+            return;
+        }
+        if jobs.len() > 1 || jobs.iter().any(|(sample, ..)| is_long(&sample.path)) {
+            self.notify_user(format!("Reading {}…", reading_label(&jobs)), cx);
+        }
+        let task = cx.background_executor().spawn(async move {
+            jobs.into_iter()
+                .map(|(sample, source, path)| {
+                    let decoded = justice_engine::load_sample(&path, rate).ok().map(|buffer| {
+                        let peaks = Peaks::from_buffer(&buffer, rate);
+                        (Arc::new(buffer), Arc::new(peaks))
+                    });
+                    (sample, source, decoded)
+                })
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let decoded = task.await;
+            this.update(cx, |this, cx| this.place_decoded(decoded, lane, start, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// The second half of [`Self::place_samples`], with the files decoded.
+    fn place_decoded(
+        &mut self,
+        decoded: Vec<(
+            SampleFile,
+            String,
+            Option<(Arc<justice_engine::SampleBuffer>, Arc<Peaks>)>,
+        )>,
         lane: Option<usize>,
         start: u64,
         cx: &mut Context<'_, Self>,
@@ -161,28 +208,25 @@ impl Workspace {
         let mut tracks = self.project.tracks.clone();
         let mut placed: Vec<(ClipId, usize)> = Vec::new();
         let mut waveforms: HashMap<_, _> = self.waveforms.0.as_ref().clone();
-        for sample in samples {
-            let source = self.import_sample(sample, cx);
-            // Read once here: its length sizes the clip, it is the clip's waveform, and the
+        for (sample, source, read) in &decoded {
+            // Read once: its length sizes the clip, it is the clip's waveform, and the
             // engine plays it without reading it again.
-            let Ok(buffer) = justice_engine::load_sample(&self.resolve_sample(&source), rate)
-            else {
+            let Some((buffer, peaks)) = read else {
                 self.notify_user(format!("{} could not be read.", sample.name), cx);
                 continue;
             };
-            let peaks = Peaks::from_buffer(&buffer, rate);
             if let Some(audio) = self.transport.audio_mut() {
-                audio.engine.share_sample(&source, Arc::new(buffer), rate);
+                audio.engine.share_sample(source, Arc::clone(buffer), rate);
             }
             let length = (peaks.seconds() * self.ticks_per_second()).ceil().max(1.0) as u64;
-            waveforms.insert(source.clone(), Some(Arc::new(peaks)));
+            waveforms.insert(source.to_string(), Some(Arc::clone(peaks)));
             let clip_id = ClipId::new(self.alloc_id());
             let clip = Clip::Audio(AudioClip {
                 id: clip_id,
                 name: sample.name.clone(),
                 start_tick: start,
                 length_ticks: length,
-                source,
+                source: source.to_string(),
                 offset_frames: 0,
                 gain_db: 0.0,
                 fade_in_ms: 0.0,
@@ -276,5 +320,20 @@ impl Workspace {
         };
         sampler.sample = source;
         self.set_tracks(after, "Load Sample", Coalesce::No, cx);
+    }
+}
+
+/// Files over this size get a "Reading…" notice while they decode.
+const LONG_FILE_BYTES: u64 = 8 * 1024 * 1024;
+
+fn is_long(path: &std::path::Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| meta.len() > LONG_FILE_BYTES)
+}
+
+/// "Song.wav" or "3 files", for the "Reading…" notice.
+fn reading_label(jobs: &[(SampleFile, String, std::path::PathBuf)]) -> String {
+    match jobs {
+        [(sample, ..)] => sample.name.clone(),
+        _ => format!("{} files", jobs.len()),
     }
 }
