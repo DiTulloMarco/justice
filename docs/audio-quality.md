@@ -166,6 +166,9 @@ fails without the fix.
     files are cut at 10 minutes (`MAX_SAMPLE_SECONDS`). Dropping a 4-minute song freezes the
     window for about 1 s while it decodes.
   - *Fix:* decode off the UI thread; stream long files from disk instead of holding them.
+  - *Now (2026-12-19):* files dropped or double-clicked into the arrangement are decoded in
+    the background (with a "Reading…" notice for big files), so the window no longer
+    freezes. Streaming long files from disk, and the 10-minute cut, remain.
 
 ## Already sound
 

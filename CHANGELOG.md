@@ -63,6 +63,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Dropping a long audio file (a song) into the arrangement no longer freezes the window for a second: it is decoded in the background, with a "Reading…" notice.
+
 - The shortcuts sheet (Ctrl+K) no longer overlaps long key lists with their descriptions or runs text off its right edge: descriptions wrap, keys wrap within their column, and a key too long for it ends in "…".
 
 - Turning (or automating) the EQ's bands, the compressor's threshold and ratio, delay feedback, reverb size and damping, or an instrument's level no longer steps or zippers: they glide over about 5 ms like volume and pan.
