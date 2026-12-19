@@ -87,7 +87,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [x] Synth parameter UI and presets
 - [x] Drum machine step sequencer (eight built-in sounds or samples per pad, a step grid, drag and drop from the browser)
 - [x] Built-in piano (modelled strings: stretched partials, detuned unison, hammer, dampers)
-- [ ] Sampler mapping and slicing
+- [x] Sampler mapping and slicing
 
 **Exit criterion:** a user can create a two-bar melody and a drum pattern entirely in the UI and hear it immediately.
 

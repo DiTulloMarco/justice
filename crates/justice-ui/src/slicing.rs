@@ -1,0 +1,226 @@
+//! The Sampler's slice mode: cutting its sample at transients or into equal parts, and
+//! moving, adding and removing the markers on the device's waveform. Slice `i` plays on
+//! key C3 + `i` (`justice_engine::sampler`).
+
+use crate::app::Workspace;
+use gpui::Context;
+use justice_core::{
+    Coalesce, FIRST_SLICE_KEY, Instrument, MAX_SLICES, Param, SamplerParam, SamplerSettings,
+    SliceBy,
+};
+use std::sync::Arc;
+
+/// The closest two markers may be, as a fraction of the sample.
+const MIN_SLICE: f32 = 0.002;
+
+/// How near a marker a press must be to grab or remove it, in pixels.
+pub(crate) const GRAB_PX: f32 = 5.0;
+
+/// The key a slice plays on, as a name ("C3").
+pub(crate) fn slice_key(slice: usize) -> String {
+    crate::computer_keys::pitch_name(FIRST_SLICE_KEY.saturating_add(slice as u8))
+}
+
+/// The marker within `grab` (a fraction of the sample) of `at`, if any: the nearest.
+pub(crate) fn marker_near(slices: &[f32], at: f32, grab: f32) -> Option<usize> {
+    slices
+        .iter()
+        .enumerate()
+        .map(|(index, marker)| (index, (marker - at).abs()))
+        .filter(|(_, distance)| *distance <= grab)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(index, _)| index)
+}
+
+impl Workspace {
+    fn sampler_at(&self, index: usize) -> Option<&SamplerSettings> {
+        match self.project.tracks.get(index)?.instrument.as_ref()? {
+            Instrument::Sampler(sampler) => Some(sampler),
+            _ => None,
+        }
+    }
+
+    /// Changes track `index`'s sampler settings as one edit; false if nothing changed.
+    fn edit_sampler(
+        &mut self,
+        index: usize,
+        label: &'static str,
+        coalesce: Coalesce,
+        cx: &mut Context<'_, Self>,
+        change: impl FnOnce(&mut SamplerSettings),
+    ) -> bool {
+        let mut after = self.project.tracks.clone();
+        let Some(track) = after.get_mut(index) else {
+            return false;
+        };
+        let Some(Instrument::Sampler(sampler)) = Arc::make_mut(track).instrument.as_mut() else {
+            return false;
+        };
+        change(sampler);
+        self.set_tracks(after, label, coalesce, cx)
+    }
+
+    /// The slices `sampler` would get from its settings: at transients (from the waveform,
+    /// once it is read) or in equal parts.
+    fn make_slices(&self, sampler: &SamplerSettings) -> Vec<f32> {
+        let (start, end) = (sampler.start, sampler.end);
+        match sampler.slice_by {
+            SliceBy::Equal => justice_dsp::transients::equal_slices(
+                start,
+                end,
+                usize::from(sampler.slice_count),
+                MAX_SLICES,
+            ),
+            SliceBy::Transients => {
+                let Some(peaks) = self.waveforms.get(&sampler.sample) else {
+                    return vec![start];
+                };
+                let (envelope, hop) = peaks.envelope();
+                let onsets = justice_dsp::transients::onsets(
+                    &envelope,
+                    hop,
+                    peaks.rate as f32,
+                    sampler.slice_sensitivity,
+                );
+                justice_dsp::transients::slices_at(
+                    &onsets,
+                    peaks.frames,
+                    start,
+                    end,
+                    peaks.rate as f32,
+                    MAX_SLICES,
+                )
+            }
+        }
+    }
+
+    /// Cuts track `index`'s sample again from its slice settings.
+    pub(crate) fn reslice(&mut self, index: usize, coalesce: Coalesce, cx: &mut Context<'_, Self>) {
+        let Some(sampler) = self.sampler_at(index) else {
+            return;
+        };
+        let slices = self.make_slices(sampler);
+        self.edit_sampler(index, "Slice Sample", coalesce, cx, |sampler| {
+            sampler.slices = slices;
+        });
+    }
+
+    /// After a slice knob turned (sensitivity, count), the slices follow in the same step.
+    pub(crate) fn after_sampler_param(&mut self, param: Param, cx: &mut Context<'_, Self>) {
+        let Param::Sampler(track, SamplerParam::Sensitivity | SamplerParam::Slices) = param else {
+            return;
+        };
+        if let Some(index) = self.project.tracks.iter().position(|t| t.id == track) {
+            self.reslice(index, Coalesce::WithPrevious, cx);
+        }
+    }
+
+    /// Turns slice mode on or off; the first time on, the sample is cut.
+    pub(crate) fn toggle_slicing(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        let Some(sampler) = self.sampler_at(index) else {
+            return;
+        };
+        let on = !sampler.slice;
+        let slices = (on && sampler.slices.is_empty()).then(|| self.make_slices(sampler));
+        let label = if on { "Slice Sample" } else { "Stop Slicing" };
+        self.edit_sampler(index, label, Coalesce::No, cx, |sampler| {
+            sampler.slice = on;
+            if let Some(slices) = slices {
+                sampler.slices = slices;
+            }
+        });
+        if on && let Some(sampler) = self.sampler_at(index) {
+            let count = sampler.slices.len();
+            let last = slice_key(count.saturating_sub(1));
+            self.notify_device(
+                format!("Sliced into {count}: C3 to {last} each play one slice. Drag a marker to move it; double-click to add or remove one."),
+                cx,
+            );
+        }
+    }
+
+    /// Cuts at transients or into equal parts, and cuts again that way.
+    pub(crate) fn set_slice_by(&mut self, index: usize, by: SliceBy, cx: &mut Context<'_, Self>) {
+        if self.edit_sampler(index, "Slice Sample", Coalesce::No, cx, |sampler| {
+            sampler.slice_by = by;
+        }) {
+            self.reslice(index, Coalesce::WithPrevious, cx);
+        }
+    }
+
+    /// Moves marker `marker` to `at` (a fraction of the sample), between its neighbours.
+    pub(crate) fn move_slice_marker(
+        &mut self,
+        index: usize,
+        marker: usize,
+        at: f32,
+        coalesce: Coalesce,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        self.edit_sampler(index, "Move Slice", coalesce, cx, |sampler| {
+            let slices = &mut sampler.slices;
+            if marker >= slices.len() {
+                return;
+            }
+            let low = marker
+                .checked_sub(1)
+                .map_or(0.0, |previous| slices[previous] + MIN_SLICE);
+            let high = slices.get(marker + 1).map_or(sampler.end, |next| *next) - MIN_SLICE;
+            slices[marker] = at.clamp(low, high.max(low)).clamp(0.0, 0.999);
+        })
+    }
+
+    /// A double-click on the waveform: removes the marker within `grab` of `at`, or adds
+    /// one there. The last marker stays.
+    pub(crate) fn toggle_slice_marker(
+        &mut self,
+        index: usize,
+        at: f32,
+        grab: f32,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(sampler) = self.sampler_at(index) else {
+            return;
+        };
+        let near = marker_near(&sampler.slices, at, grab);
+        if near.is_none() && sampler.slices.len() >= MAX_SLICES {
+            self.notify_device(format!("A sampler holds at most {MAX_SLICES} slices."), cx);
+            return;
+        }
+        let at = at.clamp(0.0, 0.999);
+        match near {
+            Some(_) if sampler.slices.len() <= 1 => {}
+            Some(marker) => {
+                self.edit_sampler(index, "Remove Slice", Coalesce::No, cx, |sampler| {
+                    sampler.slices.remove(marker);
+                });
+            }
+            None => {
+                self.edit_sampler(index, "Add Slice", Coalesce::No, cx, |sampler| {
+                    let place = sampler.slices.partition_point(|marker| *marker < at);
+                    let clear =
+                        |other: Option<&f32>| other.is_none_or(|m| (m - at).abs() >= MIN_SLICE);
+                    if clear(sampler.slices.get(place))
+                        && clear(place.checked_sub(1).and_then(|p| sampler.slices.get(p)))
+                    {
+                        sampler.slices.insert(place, at);
+                    }
+                });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_nearest_marker_within_reach_is_grabbed() {
+        let slices = [0.0, 0.3, 0.32, 0.8];
+        assert_eq!(marker_near(&slices, 0.315, 0.02), Some(2));
+        assert_eq!(marker_near(&slices, 0.5, 0.02), None);
+        assert_eq!(slice_key(0), "C3");
+        assert_eq!(slice_key(13), "C#4");
+    }
+}

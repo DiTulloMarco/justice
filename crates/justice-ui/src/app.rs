@@ -713,6 +713,20 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     shortcut("Values", "Click M / S", "Mute / solo a track", None),
 ];
 
+/// `shortcuts` with each group's rows together, groups in the order they first appear and
+/// rows in their order within a group.
+fn grouped(shortcuts: &[Shortcut]) -> Vec<&Shortcut> {
+    let mut groups: Vec<&str> = Vec::new();
+    for shortcut in shortcuts {
+        if !groups.contains(&shortcut.group) {
+            groups.push(shortcut.group);
+        }
+    }
+    let mut rows: Vec<&Shortcut> = shortcuts.iter().collect();
+    rows.sort_by_key(|shortcut| groups.iter().position(|group| *group == shortcut.group));
+    rows
+}
+
 /// The first key shortcut for a command, for keycaps in the palette.
 fn shortcut_for(command: Command) -> Option<&'static str> {
     SHORTCUTS
@@ -830,6 +844,17 @@ pub enum Drag {
     SampleEdge {
         /// `Sampler(_, Start)` or `Sampler(_, End)`.
         param: Param,
+        /// The waveform's left edge and width, in window pixels.
+        left: Pixels,
+        width: Pixels,
+        /// Whether an edit has been committed during this drag.
+        committed: bool,
+    },
+    /// A slice marker on the sampler's waveform (`slicing.rs`).
+    SliceMarker {
+        /// The sampler's track, and which marker.
+        index: usize,
+        marker: usize,
         /// The waveform's left edge and width, in window pixels.
         left: Pixels,
         width: Pixels,
@@ -2393,9 +2418,10 @@ impl Workspace {
     }
 
     /// Every shortcut, as the shortcuts guide lists them.
+    /// Each group's rows together, in the order the groups first appear (one heading each).
     pub(crate) fn shortcut_entries(&self) -> Vec<Entry> {
-        SHORTCUTS
-            .iter()
+        grouped(SHORTCUTS)
+            .into_iter()
             .map(|shortcut| Entry {
                 command: shortcut.command,
                 group: shortcut.group,
@@ -2474,6 +2500,28 @@ impl Workspace {
                 let changed = self.set_param(param, value, coalesce, cx);
                 self.drag = Some(Drag::SampleEdge {
                     param,
+                    left,
+                    width,
+                    committed: committed || changed,
+                });
+            }
+            Drag::SliceMarker {
+                index,
+                marker,
+                left,
+                width,
+                committed,
+            } => {
+                let at = f32::from(event.position.x - left) / f32::from(width).max(1.0);
+                let coalesce = if committed {
+                    Coalesce::WithPrevious
+                } else {
+                    Coalesce::No
+                };
+                let changed = self.move_slice_marker(index, marker, at, coalesce, cx);
+                self.drag = Some(Drag::SliceMarker {
+                    index,
+                    marker,
                     left,
                     width,
                     committed: committed || changed,
@@ -3347,4 +3395,22 @@ pub fn run(
             });
             cx.activate(true);
         });
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::*;
+
+    #[test]
+    fn each_shortcut_group_is_listed_once() {
+        let rows = grouped(SHORTCUTS);
+        assert_eq!(rows.len(), SHORTCUTS.len());
+        let mut seen: Vec<&str> = Vec::new();
+        for pair in rows.windows(2) {
+            if pair[0].group != pair[1].group {
+                assert!(!seen.contains(&pair[1].group), "{} twice", pair[1].group);
+                seen.push(pair[0].group);
+            }
+        }
+    }
 }

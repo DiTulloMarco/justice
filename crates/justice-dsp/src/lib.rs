@@ -13,3 +13,4 @@ pub mod math;
 pub mod oscillator;
 pub mod reverb;
 pub mod smooth;
+pub mod transients;

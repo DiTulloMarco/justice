@@ -148,6 +148,35 @@ Migration functions live in `justice-project/src/migrate.rs`. Each migration is 
 
 Waveforms: `sine`, `saw`, `square`, `triangle`. Filter kinds: `low_pass`, `band_pass`, `high_pass`.
 
+### Instrument: sampler
+
+```json
+{
+  "type": "sampler",
+  "sample": "samples/break.wav",
+  "root": 60,
+  "tune": 0.0,
+  "gain_db": 0.0,
+  "attack_ms": 0.0,
+  "release_ms": 80.0,
+  "start": 0.0,
+  "end": 1.0,
+  "low_key": 36,
+  "high_key": 84,
+  "slice": true,
+  "slices": [0.0, 0.125, 0.31, 0.5],
+  "slice_by": "transients",
+  "slice_sensitivity": 0.5,
+  "slice_count": 8
+}
+```
+
+- `sample` is absolute, or relative to the project folder. `start` and `end` are fractions of its length (`end` after `start`).
+- `low_key`..`high_key` (0–127, low ≤ high) are the notes that play the sample; outside them notes are silent. Not used in slice mode.
+- `slice`: slice mode. Slice `i` starts at `slices[i]` (fractions, rising, each below 1, at most 64) and ends at the next one (the last at `end`). It plays on key 48 (C3) + `i` at its own pitch, plus `tune`.
+- `slice_by` (`transients` or `equal`), `slice_sensitivity` (0–1) and `slice_count` (2–64) say how the slices were last made. `slices` holds the markers as they are, moved by hand or not.
+- Every field after `end` is optional, and left out when at its default: `low_key` 0, `high_key` 127, `slice` false, `slices` empty, `slice_by` `transients`, `slice_sensitivity` 0.5, `slice_count` 8. So projects from before slicing load as they are, and a sampler that doesn't use slicing saves as before.
+
 ### Audio clip (reserved)
 
 Audio clips are part of the schema but not implemented in the first vertical slice:

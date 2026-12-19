@@ -3,14 +3,21 @@
 //! The note set as root plays the sample as recorded; each semitone above or below plays it
 //! faster or slower. A note sounds until the sample ends or the note is released, with the
 //! attack and release fades the settings give. Voices are allocated up front.
+//!
+//! Only notes in the key range play. In slice mode the keys from C3 up each play one slice
+//! instead, at its own pitch (with the fine tuning), from its marker to the next: it fades
+//! out over 2 ms just before the next marker, so it never plays into the next slice.
 
 use crate::sample::SampleBuffer;
-use justice_core::{NoteId, SamplerSettings};
+use justice_core::{FIRST_SLICE_KEY, MAX_SLICES, NoteId, SamplerSettings};
 use justice_dsp::math::db_to_linear;
 use std::sync::Arc;
 
 /// Notes the sampler plays at once.
 const VOICES: usize = 16;
+
+/// The fade at the end of a slice, in seconds.
+const SLICE_FADE: f32 = 0.002;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Voice {
@@ -25,6 +32,8 @@ struct Voice {
     /// Fade level, 0..=1.
     level: f32,
     age: u64,
+    /// A slice's end, in frames of the sample: the voice fades out just before it.
+    stop: Option<f64>,
 }
 
 /// A sampler with a fixed voice pool.
@@ -42,6 +51,13 @@ pub struct Sampler {
     /// Where notes start and stop, as fractions of the sample's length.
     start: f32,
     end: f32,
+    /// The notes that play the sample (not in slice mode).
+    keys: (u8, u8),
+    /// Slice mode, and the slices' starts (the first `slice_count`).
+    slice: bool,
+    /// Boxed (built in `new`, off the audio thread), so the instrument stays small.
+    slices: Box<[f32; MAX_SLICES]>,
+    slice_count: usize,
 }
 
 impl Sampler {
@@ -70,6 +86,10 @@ impl Sampler {
             next_age: 1,
             start: 0.0,
             end: 1.0,
+            keys: (0, 127),
+            slice: false,
+            slices: Box::new([0.0; MAX_SLICES]),
+            slice_count: 0,
         };
         sampler.set_settings(settings, sample);
         sampler
@@ -90,6 +110,10 @@ impl Sampler {
         self.tune = settings.tune;
         self.start = settings.start.clamp(0.0, 1.0);
         self.end = settings.end.clamp(self.start, 1.0);
+        self.keys = (settings.low_key, settings.high_key.max(settings.low_key));
+        self.slice = settings.slice;
+        self.slice_count = settings.slices.len().min(MAX_SLICES);
+        self.slices[..self.slice_count].copy_from_slice(&settings.slices[..self.slice_count]);
         self.gain.set(db_to_linear(settings.gain_db));
         let step = |ms: f32| {
             let frames = ms / 1_000.0 * self.sample_rate;
@@ -102,6 +126,32 @@ impl Sampler {
 
     /// Starts a note.
     pub fn note_on(&mut self, note_id: NoteId, pitch: u8, velocity: u8) {
+        let length = self.sample.as_deref().map_or(0, SampleBuffer::len);
+        // Where the note plays from, its pitch in semitones from the sample's, and where a
+        // slice ends.
+        let (from, semitones, stop) = if self.slice {
+            let Some(slice) = pitch
+                .checked_sub(FIRST_SLICE_KEY)
+                .map(usize::from)
+                .filter(|&slice| slice < self.slice_count)
+            else {
+                return;
+            };
+            let next = self
+                .slices
+                .get(slice + 1)
+                .filter(|_| slice + 1 < self.slice_count)
+                .copied()
+                .unwrap_or(self.end);
+            let stop = f64::from(next.max(self.slices[slice])) * length as f64;
+            (self.slices[slice], self.tune, Some(stop))
+        } else {
+            if pitch < self.keys.0 || pitch > self.keys.1 {
+                return;
+            }
+            let semitones = f32::from(pitch) - f32::from(self.root) + self.tune;
+            (self.start, semitones, None)
+        };
         let index = self
             .voices
             .iter()
@@ -113,9 +163,7 @@ impl Sampler {
                     .min_by_key(|(_, voice)| voice.age)
                     .map_or(0, |(index, _)| index)
             });
-        let semitones = f32::from(pitch) - f32::from(self.root) + self.tune;
-        let length = self.sample.as_deref().map_or(0, SampleBuffer::len);
-        let start = (f64::from(self.start) * length as f64).floor();
+        let start = (f64::from(from) * length as f64).floor();
         self.voices[index] = Voice {
             note_id: Some(note_id),
             pitch,
@@ -126,6 +174,7 @@ impl Sampler {
             gain: (f32::from(velocity.min(127)) / 127.0).powf(1.5),
             level: if self.attack_step >= 1.0 { 1.0 } else { 0.0 },
             age: self.next_age,
+            stop,
         };
         self.next_age += 1;
     }
@@ -200,6 +249,7 @@ impl Sampler {
         let last = sample.len().saturating_sub(1);
         // The end point: there a voice is released, so it fades out instead of clicking.
         let end = (f64::from(self.end) * sample.len() as f64) as usize;
+        let fade = f64::from(SLICE_FADE * self.sample_rate);
         for voice in &mut self.voices {
             if !voice.active {
                 continue;
@@ -210,9 +260,21 @@ impl Sampler {
                     voice.active = false;
                     break;
                 }
-                if base >= end {
-                    voice.released = true;
-                }
+                // A slice fades out just before the next one; a whole sample is released at
+                // its end point.
+                let cut = if let Some(stop) = voice.stop {
+                    let left = (stop - voice.position) / (fade * voice.rate).max(1.0);
+                    if left <= 0.0 {
+                        voice.active = false;
+                        break;
+                    }
+                    left.min(1.0) as f32
+                } else {
+                    if base >= end {
+                        voice.released = true;
+                    }
+                    1.0
+                };
                 if voice.released {
                     voice.level -= self.release_step;
                     if voice.level <= 0.0 {
@@ -230,7 +292,7 @@ impl Sampler {
                     voice.position,
                     voice.rate,
                 );
-                let gain = voice.gain * voice.level * (from + ramp * (index + 1) as f32);
+                let gain = voice.gain * voice.level * cut * (from + ramp * (index + 1) as f32);
                 emit(index, left * gain, right * gain);
                 voice.position += voice.rate;
             }
@@ -322,5 +384,61 @@ mod tests {
         assert_eq!(sampler.active_voice_count(), 0);
         assert!(out[250 + 100..].iter().all(|s| *s == 0.0));
         assert!(out[249] > 0.4, "plays up to the end point");
+    }
+
+    #[test]
+    fn slices_play_on_keys_from_c3_at_their_own_pitch_and_stop_at_the_next_marker() {
+        let settings = SamplerSettings {
+            slice: true,
+            slices: vec![0.0, 0.25, 0.5],
+            end: 0.9,
+            root: 72,
+            ..SamplerSettings::new("x.wav")
+        };
+        let mut sampler = Sampler::new(48_000.0, &settings, Some(ramp()));
+        // D3 is the second slice: from 0.25, as recorded (the root does not matter).
+        sampler.note_on(NoteId::new(1), FIRST_SLICE_KEY + 1, 127);
+        let mut out = vec![0.0; 1_000];
+        sampler.render_add(&mut out);
+        assert!((out[0] - 0.25).abs() < 1e-4, "starts at {}", out[0]);
+        assert!(
+            (out[100] - 0.35).abs() < 1e-3,
+            "at its own pitch: {}",
+            out[100]
+        );
+        // It fades over the last 96 frames and never reads the next slice.
+        assert!(out[150] > 0.3, "plays on: {}", out[150]);
+        assert!(out[240] < out[150] * 0.2, "fading: {}", out[240]);
+        assert!(out[250..].iter().all(|s| *s == 0.0), "stops at the marker");
+        assert_eq!(sampler.active_voice_count(), 0);
+        // The last slice ends at the end point; keys below C3 or past the slices are silent.
+        sampler.note_on(NoteId::new(2), FIRST_SLICE_KEY + 2, 127);
+        sampler.note_on(NoteId::new(3), FIRST_SLICE_KEY - 1, 127);
+        sampler.note_on(NoteId::new(4), FIRST_SLICE_KEY + 3, 127);
+        assert_eq!(sampler.active_voice_count(), 1);
+        let mut out = vec![0.0; 1_000];
+        sampler.render_add(&mut out);
+        assert!(
+            out[300] > 0.79,
+            "plays on to the end point's fade: {}",
+            out[300]
+        );
+        assert!(out[400..].iter().all(|s| *s == 0.0));
+    }
+
+    #[test]
+    fn only_keys_in_the_range_play() {
+        let settings = SamplerSettings {
+            low_key: 60,
+            high_key: 72,
+            ..SamplerSettings::new("x.wav")
+        };
+        let mut sampler = Sampler::new(48_000.0, &settings, Some(ramp()));
+        sampler.note_on(NoteId::new(1), 59, 127);
+        sampler.note_on(NoteId::new(2), 73, 127);
+        assert_eq!(sampler.active_voice_count(), 0);
+        sampler.note_on(NoteId::new(3), 60, 127);
+        sampler.note_on(NoteId::new(4), 72, 127);
+        assert_eq!(sampler.active_voice_count(), 2);
     }
 }

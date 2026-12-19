@@ -313,10 +313,85 @@ pub struct SamplerSettings {
     /// Where each note stops in the sample, as a fraction of its length; after `start`.
     #[serde(default = "full_length")]
     pub end: f32,
+    /// The lowest note that plays the sample (not in slice mode).
+    #[serde(default, skip_serializing_if = "is_lowest_key")]
+    pub low_key: u8,
+    /// The highest note that plays the sample (not in slice mode); at least `low_key`.
+    #[serde(default = "highest_key", skip_serializing_if = "is_highest_key")]
+    pub high_key: u8,
+    /// Slice mode: the sample is cut at `slices`, and C3 and the keys up from it each play
+    /// one slice, at its own pitch, to the next marker.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub slice: bool,
+    /// Where the slices start, as fractions of the sample's length: rising, at most
+    /// [`MAX_SLICES`]. The last slice ends at `end`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slices: Vec<f32>,
+    /// How the slices were made: at transients or in equal parts.
+    #[serde(default, skip_serializing_if = "SliceBy::is_transients")]
+    pub slice_by: SliceBy,
+    /// How readily a rise in level counts as a transient, 0..=1.
+    #[serde(default = "half", skip_serializing_if = "is_half")]
+    pub slice_sensitivity: f32,
+    /// How many equal slices, 2..=[`MAX_SLICES`].
+    #[serde(default = "eight", skip_serializing_if = "is_eight")]
+    pub slice_count: u8,
+}
+
+/// The most slices a sampler holds (C3 up to D#8).
+pub const MAX_SLICES: usize = 64;
+
+/// The key slice 0 plays on: C3.
+pub const FIRST_SLICE_KEY: u8 = 48;
+
+/// How a sampler's slices are made.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SliceBy {
+    /// Where the level jumps (hits, notes).
+    #[default]
+    Transients,
+    /// In equal parts.
+    Equal,
+}
+
+impl SliceBy {
+    fn is_transients(&self) -> bool {
+        *self == Self::Transients
+    }
 }
 
 fn full_length() -> f32 {
     1.0
+}
+
+fn is_lowest_key(value: &u8) -> bool {
+    *value == 0
+}
+
+fn highest_key() -> u8 {
+    127
+}
+
+fn is_highest_key(value: &u8) -> bool {
+    *value == 127
+}
+
+fn half() -> f32 {
+    0.5
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_half(value: &f32) -> bool {
+    (*value - 0.5).abs() < f32::EPSILON
+}
+
+fn eight() -> u8 {
+    8
+}
+
+fn is_eight(value: &u8) -> bool {
+    *value == 8
 }
 
 impl SamplerSettings {
@@ -332,7 +407,23 @@ impl SamplerSettings {
             release_ms: 80.0,
             start: 0.0,
             end: 1.0,
+            low_key: 0,
+            high_key: 127,
+            slice: false,
+            slices: Vec::new(),
+            slice_by: SliceBy::Transients,
+            slice_sensitivity: 0.5,
+            slice_count: 8,
         }
+    }
+
+    /// Slice `index`'s span, as fractions of the sample: from its marker to the next (the
+    /// last to `end`). `None` past the last slice.
+    #[must_use]
+    pub fn slice_span(&self, index: usize) -> Option<(f32, f32)> {
+        let start = *self.slices.get(index)?;
+        let end = self.slices.get(index + 1).copied().unwrap_or(self.end);
+        Some((start, end.max(start)))
     }
 }
 
@@ -1329,6 +1420,31 @@ pub struct DeviceSlot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_old_sampler_loads_whole_and_an_untouched_one_saves_as_before() {
+        let old = r#"{"sample":"kick.wav","root":60,"tune":0.0,"gain_db":0.0,
+            "attack_ms":0.0,"release_ms":80.0,"start":0.0,"end":1.0}"#;
+        let loaded: SamplerSettings = serde_json::from_str(old).expect("loads");
+        assert_eq!(loaded, SamplerSettings::new("kick.wav"));
+        assert_eq!(
+            (loaded.low_key, loaded.high_key, loaded.slice),
+            (0, 127, false)
+        );
+        let saved = serde_json::to_value(&loaded).expect("saves");
+        let keys: Vec<_> = saved.as_object().expect("object").keys().cloned().collect();
+        assert_eq!(keys.len(), 8, "no new fields: {keys:?}");
+        let sliced = SamplerSettings {
+            slice: true,
+            slices: vec![0.0, 0.5],
+            ..loaded
+        };
+        let back: SamplerSettings =
+            serde_json::from_value(serde_json::to_value(&sliced).expect("saves")).expect("loads");
+        assert_eq!(back, sliced);
+        assert_eq!(back.slice_span(1), Some((0.5, 1.0)));
+        assert_eq!(back.slice_span(2), None);
+    }
 
     #[test]
     fn snapshots_share_tracks_and_edits_copy_only_what_they_change() {
