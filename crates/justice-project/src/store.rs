@@ -165,6 +165,16 @@ impl ProjectStore {
     /// Writes an automatic backup of `project` (with its unsaved changes) into `backups/`,
     /// keeping the newest [`MAX_AUTOSAVES`]. The document itself is not touched.
     pub fn autosave(&self, project: &Project) -> Result<PathBuf, ProjectError> {
+        self.autosave_keeping(project, MAX_AUTOSAVES)
+    }
+
+    /// [`Self::autosave`], keeping the newest `keep` automatic backups (at least one).
+    pub fn autosave_keeping(
+        &self,
+        project: &Project,
+        keep: usize,
+    ) -> Result<PathBuf, ProjectError> {
+        let keep = keep.max(1);
         let directory = self.root.join("backups");
         fs::create_dir_all(&directory).map_err(|source| io(&directory, source))?;
         let millis = SystemTime::now()
@@ -178,7 +188,7 @@ impl ProjectStore {
         let json = ProjectFile::new(project.clone()).to_json_pretty()?;
         crate::compress::write(&path, &json)?;
         let mut autosaves = self.autosaves()?;
-        while autosaves.len() > MAX_AUTOSAVES {
+        while autosaves.len() > keep {
             let oldest = autosaves.remove(0);
             fs::remove_file(&oldest).map_err(|source| io(&oldest, source))?;
         }
@@ -495,6 +505,24 @@ mod tests {
         );
         // Saving as again over a folder holding a project is refused.
         assert!(ProjectStore::save_as(new.root(), &renamed).is_err());
+    }
+
+    #[test]
+    fn autosaves_keep_as_many_as_asked() {
+        let directory = tempdir().expect("tempdir");
+        let project = demo("Keep");
+        let store = ProjectStore::create(directory.path().join("Keep"), &project).expect("create");
+        for _ in 0..12 {
+            store.autosave_keeping(&project, 10).expect("autosave");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(store.autosaves().expect("list").len(), 10);
+        store.autosave_keeping(&project, 0).expect("autosave");
+        assert_eq!(
+            store.autosaves().expect("list").len(),
+            1,
+            "at least one stays"
+        );
     }
 
     #[test]

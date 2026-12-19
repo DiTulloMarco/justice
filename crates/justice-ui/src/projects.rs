@@ -650,6 +650,24 @@ impl Workspace {
                 })
                 .into_any_element()
             });
+        let keep = self.app_settings.autosave_keep;
+        let keeps = crate::recovery::KEEP_CHOICES.into_iter().map(|count| {
+            let selected = count == keep;
+            choice(
+                t,
+                ("prefs-autosave-keep", count).into(),
+                count.to_string(),
+                if count == 1 { "backup" } else { "backups" }.to_owned(),
+                selected,
+                true,
+            )
+            .when(!selected, |chip| {
+                chip.on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_autosave_keep(count, cx);
+                }))
+            })
+            .into_any_element()
+        });
 
         let body = div()
             .id("preferences-body")
@@ -681,6 +699,14 @@ impl Workspace {
                 t,
                 "How often a saved project with changes is backed up, beside it; after a crash \
                  Justice offers the newest backup. Your own saves are never overwritten."
+                    .to_owned(),
+            ))
+            .child(palette::group_heading(t, "Automatic backups kept"))
+            .child(choice_row().children(keeps))
+            .child(note(
+                t,
+                "How many automatic backups each project keeps; the oldest goes first. They are \
+                 compressed, a few kilobytes each without plug-ins."
                     .to_owned(),
             ));
 
