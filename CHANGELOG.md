@@ -27,7 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Mixer: select several strips with Shift-click, or Shift+Left/Right to grow or shrink the selection. M, S and the volume fader of one of them then act on all of them, as one undo step (each volume moves by the same number of dB). Moving tracks in the mixer is now Ctrl+Shift+Left/Right.
 
-- Piano roll: notes on top of each other (same pitch, overlapping) show a small count at their right end, or a corner mark on a narrow note.
+- Piano roll: notes partly on top of each other (same pitch, overlapping) show their outlines faintly through each other, and a note placed exactly on another (same pitch, start and length) replaces it.
 - Piano roll: hold Ctrl while moving or resizing a note (or while dragging one you just drew) to snap it to half the grid step, e.g. 1/32 at a 1/16 grid.
 
 - Justice's own save panel for Save as… and a project's first save: it asks for a name (or every `{input.…}` of your template), shows the folder with Change…, and previews the saved name, warning when it already exists.

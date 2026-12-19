@@ -303,6 +303,33 @@ pub fn fit(notes: Vec<Note>, length: u64) -> (Vec<Note>, bool) {
     (kept, true)
 }
 
+/// `notes` without exact copies: of notes with the same pitch, start and length one is
+/// kept (the first `prefer` accepts, else the first). The rest of the order is kept.
+#[must_use]
+pub fn without_copies(notes: Vec<Note>, prefer: impl Fn(NoteId) -> bool) -> Vec<Note> {
+    let place = |note: &Note| (note.pitch, note.start_tick, note.duration_ticks);
+    let mut keep: std::collections::HashMap<(u8, u64, u64), usize> =
+        std::collections::HashMap::new();
+    for (index, note) in notes.iter().enumerate() {
+        keep.entry(place(note))
+            .and_modify(|kept| {
+                if !prefer(notes[*kept].id) && prefer(note.id) {
+                    *kept = index;
+                }
+            })
+            .or_insert(index);
+    }
+    if keep.len() == notes.len() {
+        return notes;
+    }
+    notes
+        .into_iter()
+        .enumerate()
+        .filter(|(index, note)| keep.get(&place(note)) == Some(index))
+        .map(|(_, note)| note)
+        .collect()
+}
+
 /// For each note (in order), how many notes are stacked where it is: notes of its pitch
 /// whose spans overlap its own, itself included. 1 for a note alone.
 #[must_use]
@@ -367,6 +394,25 @@ mod tests {
         let (crossing, cut) = fit(vec![Note::new(NoteId::new(1), 60, 90, 7_000, 960)], 7_680);
         assert!(cut);
         assert_eq!(crossing[0].duration_ticks, 680);
+    }
+
+    #[test]
+    fn exact_copies_go_and_the_preferred_one_stays() {
+        let notes = vec![
+            Note::new(NoteId::new(1), 60, 90, 0, 480),
+            Note::new(NoteId::new(2), 64, 90, 0, 480),
+            Note::new(NoteId::new(3), 60, 70, 0, 480),
+            // Partly over note 1: both stay.
+            Note::new(NoteId::new(4), 60, 90, 240, 480),
+        ];
+        let ids = |notes: Vec<Note>| notes.iter().map(|n| n.id.get()).collect::<Vec<_>>();
+        assert_eq!(ids(without_copies(notes.clone(), |_| false)), [1, 2, 4]);
+        assert_eq!(
+            ids(without_copies(notes.clone(), |id| id.get() == 3)),
+            [2, 3, 4]
+        );
+        let alone = vec![notes[0], notes[1]];
+        assert_eq!(without_copies(alone.clone(), |_| false), alone);
     }
 
     #[test]

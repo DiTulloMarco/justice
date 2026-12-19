@@ -2824,7 +2824,7 @@ impl Workspace {
             if event.button == MouseButton::Left
                 && let Some(drag) = this.drag.take()
             {
-                this.finish_piano_drag(&drag);
+                this.finish_piano_drag(&drag, cx);
                 this.finish_clip_drag(&drag);
                 if let Drag::DrawClip {
                     lane,
