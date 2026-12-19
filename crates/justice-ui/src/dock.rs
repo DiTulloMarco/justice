@@ -1927,17 +1927,25 @@ fn strip_effects(t: &Theme, ws: &WorkspaceHandle, track: &Track, shown: usize) -
             }))
     });
     let more = track.effects.len().saturating_sub(shown);
+    // A column that wraps: a row the strip has no room for moves to a second column,
+    // outside the clipped box, rather than showing a sliver of itself.
     div()
         .flex()
         .flex_col()
-        .flex_none()
+        .flex_wrap()
+        .content_start()
+        .flex_1()
+        .min_h(px(0.0))
+        .overflow_hidden()
         .gap(px(2.0))
         .w_full()
         .px(px(6.0))
-        .children(rows)
+        .children(rows.map(|row| row.flex_none().w_full()))
         .when(more > 0, |list| {
             list.child(
                 div()
+                    .flex_none()
+                    .w_full()
                     .text_size(px(9.0))
                     .text_color(t.text_muted)
                     .text_center()
