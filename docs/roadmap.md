@@ -111,7 +111,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 **Goal:** finish a track inside Justice.
 
 - [~] Mixer with channel strips, sends and master (volume, pan, mute, solo, master volume and limiter editable; sends to do)
-- [x] Built-in effects: EQ, compressor, delay, reverb, filter, limiter, saturation, chorus (all on tracks, the limiter on the master; saturation runs at twice the rate with antiderivative anti-aliasing, about −74 dB of fold-back on a hard-driven 5 kHz tone)
+- [x] Built-in effects: EQ, compressor, delay, reverb, filter, limiter, saturation, chorus (all on tracks, the limiter on the master; saturation runs at four times the rate with antiderivative anti-aliasing: below −100 dB of fold-back on a C7 at full drive)
 - [x] Effect chain editing and bypass (add, move, remove, power, fold; power from the mixer strip too)
 - [~] Automation lanes for any parameter: built-in instruments', effects' and the mixer's, drawn in the arrangement, written by turning a knob, played live and in exports alike. Missing: plug-in parameters, the master's, curves between points
 - [ ] Sidechain routing
