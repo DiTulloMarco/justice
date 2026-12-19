@@ -107,7 +107,14 @@ fails without the fix.
   - *Fix:* a short windowed-sinc or cubic (Hermite) interpolator, band-limited when pitching
     up.
 
-- [ ] **7. Live notes are timed to the audio buffer.**
+- [x] **7. Live notes are timed to the audio buffer.**
+  - *Fixed (2026-12-19):* live notes carry the time they arrived (`EngineHandle::note_on_at`).
+    The audio thread places those that arrived since the last callback at the same distance
+    into this one, one 64-frame block later (that block is never rendered yet), and splits
+    the block there. Every note is late by the same buffer and block. A preallocated queue
+    holds up to 128 waiting notes; a program swap plays the waiting ones at once. Test
+    `live_notes_keep_their_timing_inside_a_buffer`, 256-frame buffers: 16 notes vary by 1
+    frame (237 without the stamps).
   - *Heard:* notes from the computer keyboard or a MIDI keyboard start up to one buffer late
     (2.7 ms at 128 frames, 10.7 ms at 512), and the delay varies. Playback of written notes is
     sample-exact.
