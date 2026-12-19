@@ -411,7 +411,7 @@ mod tests {
             ids(without_copies(notes.clone(), |id| id.get() == 3)),
             [2, 3, 4]
         );
-        let alone = vec![notes[0], notes[1]];
+        let alone = notes[..2].to_vec();
         assert_eq!(without_copies(alone.clone(), |_| false), alone);
     }
 
