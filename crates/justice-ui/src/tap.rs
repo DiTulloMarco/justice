@@ -100,6 +100,10 @@ impl Workspace {
         tap.count += 1;
         let count = tap.count;
         tap.lit = Some(count);
+        // Heard as the metronome's click: the higher one starts a series.
+        let first = tap.taps.len() == 1;
+        self.transport.click(first);
+        let tap = &mut self.tap;
         // The second tap of a series starts the undo step; later ones join it.
         let coalesce = if tap.taps.len() == 2 {
             Coalesce::No

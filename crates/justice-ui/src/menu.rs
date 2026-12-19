@@ -280,10 +280,10 @@ impl Workspace {
                         NoteCommand::Transpose(-12),
                     ),
                     item(
-                        "Duplicate".into(),
+                        format!("Duplicate ({scope})"),
                         "Ctrl+D",
                         false,
-                        selected,
+                        true,
                         NoteCommand::Duplicate,
                     ),
                     item("Roll…".into(), "", false, selected, NoteCommand::Roll),

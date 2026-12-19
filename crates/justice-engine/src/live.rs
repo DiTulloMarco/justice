@@ -321,6 +321,9 @@ enum Command {
     },
     /// The metronome on or off.
     Metronome(bool),
+    /// One metronome click now, whether playing or not (tap tempo); `true` for the
+    /// downbeat's higher click.
+    Click(bool),
     /// Plays a sample from its start on the output, over everything else, or stops the one
     /// playing (`None`).
     Preview(Option<Arc<SampleBuffer>>),
@@ -460,6 +463,7 @@ impl EngineHandle {
             loop_range: None,
             metronome: false,
             click: Click::default(),
+            tap_click: Click::default(),
             preview: None,
             preview_limiter: Limiter::new(sample_rate.as_f64() as f32, DEFAULT_CEILING_DB),
             limiter: Limiter::new(sample_rate.as_f64() as f32, DEFAULT_CEILING_DB),
@@ -584,6 +588,12 @@ impl EngineHandle {
     /// first beat of a bar. Only live playback clicks; renders never do.
     pub fn set_metronome(&mut self, on: bool) {
         self.send(Command::Metronome(on));
+    }
+
+    /// Sounds one metronome click right away, playing or not (tap tempo): the downbeat's
+    /// higher click when `downbeat`. It does not wait for the plugins' latency.
+    pub fn click(&mut self, downbeat: bool) {
+        self.send(Command::Click(downbeat));
     }
 
     /// Hands the engine a sample the UI already decoded (for a waveform), so it is not
@@ -828,6 +838,8 @@ pub struct LivePlayer {
     /// The metronome is on, and its click now sounding.
     metronome: bool,
     click: Click,
+    /// A click asked for directly (tap tempo), heard at once.
+    tap_click: Click,
     /// Always in the path, so its look-ahead delay never changes; limits when enabled.
     limiter: Limiter,
     loudness: Loudness,
@@ -916,6 +928,9 @@ impl LivePlayer {
                 Command::Swap(next) => self.swap(next),
                 Command::Loop(range) => self.loop_range = range,
                 Command::Metronome(on) => self.metronome = on,
+                Command::Click(downbeat) => {
+                    self.tap_click.start(downbeat, self.sample_rate as f32);
+                }
                 Command::Preview(sample) => {
                     if let Some((old, _)) = self.preview.take() {
                         self.discard(Garbage::Preview(old));
@@ -1262,6 +1277,14 @@ impl LivePlayer {
             &mut self.left,
             &mut self.right,
         );
+        // A tap tempo click, at once.
+        if self.tap_click.is_sounding() {
+            for (left, right) in self.left.iter_mut().zip(self.right.iter_mut()) {
+                let sample = self.tap_click.next();
+                *left += sample;
+                *right += sample;
+            }
+        }
 
         // A previewed sample, after the master: as loud as on a centred track at 0 dB, so at
         // the master's volume, but not mixed into the master (its limiter and meters).
@@ -2406,6 +2429,27 @@ mod tests {
         let peak = out.iter().fold(0.0_f32, |peak, s| peak.max(s.abs()));
         assert!(peak <= 1.0, "peak {peak}");
         assert!(peak > 0.8, "still loud: {peak}");
+    }
+
+    #[test]
+    fn a_click_sounds_at_once_while_stopped_then_ends() {
+        let project = Project::new(
+            "Empty",
+            SampleRate::new(48_000).expect("rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        let mut out = vec![0.0; 2 * 4_096];
+        player.process(&mut out, 2);
+        assert!(out.iter().all(|sample| *sample == 0.0));
+        handle.click(true);
+        player.process(&mut out, 2);
+        let peak = out.iter().fold(0.0_f32, |peak, s| peak.max(s.abs()));
+        assert!(peak > 0.2 && peak <= 0.36, "peak {peak}");
+        // About 40 ms later it has faded away.
+        player.process(&mut out, 2);
+        assert!(out.iter().all(|sample| sample.abs() < 1.0e-3));
     }
 
     #[test]
