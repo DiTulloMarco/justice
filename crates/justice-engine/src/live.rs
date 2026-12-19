@@ -24,6 +24,7 @@ use justice_dsp::limiter::{DEFAULT_CEILING_DB, Limiter};
 use justice_dsp::loudness::Loudness;
 use justice_dsp::math::{db_to_linear, equal_power_pan};
 use rtrb::{Consumer, Producer, RingBuffer};
+use std::collections::VecDeque;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -301,6 +302,29 @@ fn note_spans(events: &[ScheduledEvent]) -> Vec<NoteSpan> {
     spans
 }
 
+/// How many live notes can wait for their frame at once; more are played at once.
+const LIVE_QUEUE: usize = 128;
+
+/// A live note on its way to the audio thread.
+#[derive(Clone, Copy, Debug)]
+struct LiveNote {
+    track: usize,
+    pitch: u8,
+    velocity: u8,
+    /// When the key went down or up.
+    at: Instant,
+}
+
+/// A live note waiting for its frame in the output.
+#[derive(Clone, Copy, Debug)]
+struct PendingNote {
+    track: usize,
+    pitch: u8,
+    velocity: u8,
+    /// The device frame (frames written since the player started) it plays at.
+    frame: u64,
+}
+
 enum Command {
     Play {
         from: u64,
@@ -312,13 +336,9 @@ enum Command {
     /// Loop between two frames, or stop looping.
     Loop(Option<(u64, u64)>),
     Swap(Box<State>),
-    /// A note played live (computer keyboard, piano roll keys): on with a velocity, off
-    /// with velocity 0.
-    Live {
-        track: usize,
-        pitch: u8,
-        velocity: u8,
-    },
+    /// A note played live (computer keyboard, piano roll keys, MIDI): on with a velocity,
+    /// off with velocity 0, stamped with when it arrived.
+    Live(LiveNote),
     /// The metronome on or off.
     Metronome(bool),
     /// One metronome click now, whether playing or not (tap tempo); `true` for the
@@ -480,6 +500,9 @@ impl EngineHandle {
                 as u32,
             delay_buf: [[0.0; INTERNAL_BLOCK_FRAMES]; 2],
             programs: 0,
+            live: VecDeque::with_capacity(LIVE_QUEUE),
+            last_callback: None,
+            rendered: 0,
         };
         let handle = Self {
             commands,
@@ -568,20 +591,34 @@ impl EngineHandle {
 
     /// Starts a note on a track's instrument now, playing or not, as a keyboard would.
     pub fn note_on(&mut self, track: usize, pitch: u8, velocity: u8) {
-        self.send(Command::Live {
+        self.note_on_at(track, pitch, velocity, Instant::now());
+    }
+
+    /// Like [`EngineHandle::note_on`], for a key that went down at `at`. Live notes play a
+    /// fixed time after they arrive (one device buffer and one block), not at the start of
+    /// whichever buffer comes next, so their timing is kept.
+    pub fn note_on_at(&mut self, track: usize, pitch: u8, velocity: u8, at: Instant) {
+        self.send(Command::Live(LiveNote {
             track,
             pitch: pitch.min(127),
             velocity: velocity.clamp(1, 127),
-        });
+            at,
+        }));
     }
 
     /// Releases a note started with [`EngineHandle::note_on`].
     pub fn note_off(&mut self, track: usize, pitch: u8) {
-        self.send(Command::Live {
+        self.note_off_at(track, pitch, Instant::now());
+    }
+
+    /// Like [`EngineHandle::note_off`], for a key that came up at `at`.
+    pub fn note_off_at(&mut self, track: usize, pitch: u8, at: Instant) {
+        self.send(Command::Live(LiveNote {
             track,
             pitch: pitch.min(127),
             velocity: 0,
-        });
+            at,
+        }));
     }
 
     /// Turns the metronome on or off: a click on every beat while playing, higher on the
@@ -861,15 +898,25 @@ pub struct LivePlayer {
     delay_buf: [[f32; INTERNAL_BLOCK_FRAMES]; 2],
     /// Programs swapped in so far.
     programs: u32,
+    /// Live notes waiting for their frame, in order (never grows past [`LIVE_QUEUE`]).
+    live: VecDeque<PendingNote>,
+    /// When the last callback started: notes that arrived since play in this one.
+    last_callback: Option<Instant>,
+    /// Device frames rendered so far (the next block starts there).
+    rendered: u64,
 }
 
 impl LivePlayer {
     /// Fills an interleaved device buffer. Real-time safe: no allocation, locks or I/O.
     pub fn process(&mut self, out: &mut [f32], channels: usize) {
-        let started = Instant::now();
-        self.handle_commands();
+        self.process_at(out, channels, Instant::now());
+    }
+
+    /// [`LivePlayer::process`] for a callback that started at `started`.
+    fn process_at(&mut self, out: &mut [f32], channels: usize, started: Instant) {
         let channels = channels.max(1);
         let frames = out.len() / channels;
+        self.handle_commands(started, frames);
         let mut peak = [0.0_f32; 2];
         for frame in out.chunks_exact_mut(channels) {
             if self.read == INTERNAL_BLOCK_FRAMES {
@@ -900,7 +947,16 @@ impl LivePlayer {
         }
     }
 
-    fn handle_commands(&mut self) {
+    /// Applies the commands sent since the last callback; this one started at `now` and
+    /// writes `frames` frames.
+    fn handle_commands(&mut self, now: Instant, frames: usize) {
+        // Live notes that arrived since the last callback play at the same distance into
+        // this one, one block later: that block is never rendered yet, so the delay is the
+        // same for every note (a buffer and a block) instead of up to a buffer of jitter.
+        let window = self.last_callback.unwrap_or(now);
+        self.last_callback = Some(now);
+        let written = self.rendered - (INTERNAL_BLOCK_FRAMES - self.read) as u64;
+        let last = frames.saturating_sub(1) as u64;
         for _ in 0..COMMANDS_PER_CALLBACK {
             let Ok(command) = self.commands.pop() else {
                 break;
@@ -925,7 +981,11 @@ impl LivePlayer {
                     self.playing = false;
                     self.telemetry.applied.store(seq, Ordering::Release);
                 }
-                Command::Swap(next) => self.swap(next),
+                Command::Swap(next) => {
+                    // Track numbers change with the program: waiting notes play now.
+                    self.flush_live();
+                    self.swap(next);
+                }
                 Command::Loop(range) => self.loop_range = range,
                 Command::Metronome(on) => self.metronome = on,
                 Command::Click(downbeat) => {
@@ -938,17 +998,19 @@ impl LivePlayer {
                     self.preview_limiter.reset();
                     self.preview = sample.map(|sample| (sample, 0));
                 }
-                Command::Live {
-                    track,
-                    pitch,
-                    velocity,
-                } => {
-                    if let Some(Some(synth)) = self.state.synths.get_mut(track) {
-                        if velocity == 0 {
-                            synth.note_off(live_note_id(pitch));
-                        } else {
-                            synth.note_on(live_note_id(pitch), pitch, velocity);
-                        }
+                Command::Live(note) => {
+                    let since = note.at.saturating_duration_since(window).as_secs_f64();
+                    let offset = ((since * self.sample_rate) as u64).min(last);
+                    let pending = PendingNote {
+                        track: note.track,
+                        pitch: note.pitch,
+                        velocity: note.velocity,
+                        frame: written + offset + INTERNAL_BLOCK_FRAMES as u64,
+                    };
+                    if self.live.len() < LIVE_QUEUE {
+                        self.live.push_back(pending);
+                    } else {
+                        self.play_live(pending);
                     }
                 }
             }
@@ -956,6 +1018,36 @@ impl LivePlayer {
         self.telemetry
             .playing
             .store(self.playing, Ordering::Release);
+    }
+
+    fn play_live(&mut self, note: PendingNote) {
+        if let Some(Some(synth)) = self.state.synths.get_mut(note.track) {
+            if note.velocity == 0 {
+                synth.note_off(live_note_id(note.pitch));
+            } else {
+                synth.note_on(live_note_id(note.pitch), note.pitch, note.velocity);
+            }
+        }
+    }
+
+    /// Plays every waiting live note now.
+    fn flush_live(&mut self) {
+        while let Some(note) = self.live.pop_front() {
+            self.play_live(note);
+        }
+    }
+
+    /// Plays the live notes due by device frame `frame`; returns the frame the next one
+    /// waits for.
+    fn play_live_until(&mut self, frame: u64) -> Option<u64> {
+        while let Some(note) = self.live.front().copied() {
+            if note.frame > frame {
+                return Some(note.frame);
+            }
+            self.live.pop_front();
+            self.play_live(note);
+        }
+        None
     }
 
     fn swap(&mut self, mut next: Box<State>) {
@@ -1193,8 +1285,16 @@ impl LivePlayer {
         // Beats starting in this block, as (offset in the block, first beat of a bar).
         let mut beats = [(0_usize, false); 4];
         let mut beat_count = 0;
+        let block_start = self.rendered;
         while done < INTERNAL_BLOCK_FRAMES {
             let mut frames = INTERNAL_BLOCK_FRAMES - done;
+            // Live notes start at their own frame: the span ends where the next one waits.
+            if let Some(next) = self.play_live_until(block_start + done as u64) {
+                let until = (next - block_start) as usize;
+                if until < INTERNAL_BLOCK_FRAMES {
+                    frames = frames.min(until - done);
+                }
+            }
             let loop_end = self
                 .loop_range
                 .filter(|(_, end)| self.playing && self.position < *end);
@@ -1236,6 +1336,7 @@ impl LivePlayer {
             }
         }
 
+        self.rendered += INTERNAL_BLOCK_FRAMES as u64;
         let target = self.state.master_gain;
         for index in 0..INTERNAL_BLOCK_FRAMES {
             let gain = justice_dsp::smooth::step(&mut self.master_current, target, self.glide);
@@ -2313,6 +2414,71 @@ mod tests {
         player.process(&mut out, 2);
         let [left, right] = handle.meters().take(0);
         assert!(left.max(right) < 1.0e-4, "released: {left} {right}");
+    }
+
+    /// Plays 16 notes arriving at spread-out moments between 256-frame callbacks and returns
+    /// how late each starts, in frames, after it arrived. `stamped`: with the time it
+    /// arrived; otherwise stamped as if it arrived when the next callback started (what
+    /// applying it at the callback gives).
+    fn live_note_delays(stamped: bool) -> Vec<i64> {
+        use std::time::Duration;
+        let project = demo();
+        let rate = project.sample_rate.as_f64();
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        const BUFFER: usize = 256;
+        let start = Instant::now();
+        let at = |frame: u64| start + Duration::from_secs_f64(frame as f64 / rate);
+        let mut out = vec![0.0_f32; BUFFER * 2];
+        let mut left = Vec::new();
+        let mut callback = 0_u64;
+        let mut run = |player: &mut LivePlayer, buffers: usize, left: &mut Vec<f32>| {
+            for _ in 0..buffers {
+                player.process_at(&mut out, 2, at(callback * BUFFER as u64));
+                left.extend(out.chunks_exact(2).map(|frame| frame[0]));
+                callback += 1;
+            }
+        };
+        run(&mut player, 8, &mut left);
+        let mut delays = Vec::new();
+        for k in 0..16_u64 {
+            // Into the window before the next callback, at a different point each time.
+            let next = left.len() as u64;
+            let arrival = next - BUFFER as u64 + (k * 97) % BUFFER as u64;
+            let stamp = if stamped { at(arrival) } else { at(next) };
+            handle.note_on_at(0, 60, 100, stamp);
+            run(&mut player, 8, &mut left);
+            handle.note_off_at(0, 60, at(left.len() as u64));
+            run(&mut player, 90, &mut left);
+            let onset = left[next as usize..]
+                .iter()
+                .position(|sample| sample.abs() > 1.0e-3)
+                .expect("the note sounds") as u64
+                + next;
+            delays.push(onset as i64 - arrival as i64);
+        }
+        delays
+    }
+
+    #[test]
+    fn live_notes_keep_their_timing_inside_a_buffer() {
+        let spread = |delays: &[i64]| delays.iter().max().unwrap() - delays.iter().min().unwrap();
+        let stamped = live_note_delays(true);
+        let untimed = live_note_delays(false);
+        println!(
+            "jitter: stamped {} frames, untimed {} frames",
+            spread(&stamped),
+            spread(&untimed)
+        );
+        // Applied when the callback starts, a note is late by however long before it the key
+        // went down: up to a whole buffer.
+        assert!(spread(&untimed) > 200, "untimed {untimed:?}");
+        // Stamped, every note is late by the same buffer and block.
+        assert!(spread(&stamped) <= 2, "stamped {stamped:?}");
+        // A buffer and a block, then the master limiter's look-ahead and the attack (both
+        // the same for written notes).
+        let latency = stamped[0];
+        assert!((256 + 64..2 * 256).contains(&latency), "latency {latency}");
     }
 
     #[test]
