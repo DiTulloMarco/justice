@@ -13,7 +13,7 @@ pub struct Delay {
     /// Current and wanted delay, in frames: time changes glide, so they do not click.
     frames: f32,
     target: f32,
-    feedback: f32,
+    feedback: crate::smooth::Smoothed,
     mix: crate::smooth::Smoothed,
     ping_pong: bool,
     /// Low-pass state in the feedback path, per channel: echoes darken as they repeat.
@@ -32,7 +32,7 @@ impl Delay {
             write: 0,
             frames: 1.0,
             target: 1.0,
-            feedback: 0.0,
+            feedback: crate::smooth::Smoothed::new(sample_rate),
             mix: crate::smooth::Smoothed::new(sample_rate),
             ping_pong: false,
             tone: [0.0; 2],
@@ -46,7 +46,7 @@ impl Delay {
         if self.ping_pong != ping_pong {
             self.ping_pong = ping_pong;
         }
-        self.feedback = feedback.clamp(0.0, 0.98);
+        self.feedback.set(feedback.clamp(0.0, 0.98));
         self.mix.set(mix.clamp(0.0, 1.0));
     }
 
@@ -74,7 +74,8 @@ impl Delay {
         // A gentle low-pass on what feeds back.
         self.tone[0] += (echo_l - self.tone[0]) * 0.6;
         self.tone[1] += (echo_r - self.tone[1]) * 0.6;
-        let (back_l, back_r) = (self.tone[0] * self.feedback, self.tone[1] * self.feedback);
+        let feedback = self.feedback.tick();
+        let (back_l, back_r) = (self.tone[0] * feedback, self.tone[1] * feedback);
         let (in_l, in_r) = if self.ping_pong {
             // Input enters on the left; each repeat crosses to the other side.
             ((left + right) * 0.5 + back_r, back_l)
@@ -99,6 +100,20 @@ impl Delay {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn feedback_glides() {
+        let mut d = Delay::new(48_000.0);
+        d.set(100.0, 0.0, 0.5, false);
+        d.process(0.0, 0.0);
+        d.set(100.0, 0.9, 0.5, false);
+        d.process(0.0, 0.0);
+        assert!(d.feedback.value() < 0.05, "{}", d.feedback.value());
+        for _ in 0..4_800 {
+            d.process(0.0, 0.0);
+        }
+        assert!((d.feedback.value() - 0.9).abs() < 1e-3);
+    }
 
     #[test]
     fn an_impulse_echoes_after_the_delay_time() {

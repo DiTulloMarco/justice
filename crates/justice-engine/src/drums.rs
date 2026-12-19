@@ -24,7 +24,8 @@ const SILENCE: f32 = 1.0e-3;
 struct PadVoice {
     pitch: u8,
     sound: DrumSound,
-    gain: f32,
+    /// The pad's level, gliding when turned.
+    gain: justice_dsp::smooth::Smoothed,
     ratio: f32,
     decay: f32,
     sample: Option<Arc<SampleBuffer>>,
@@ -48,7 +49,11 @@ impl PadVoice {
         Self {
             pitch: 0,
             sound: DrumSound::Kick,
-            gain: 1.0,
+            gain: {
+                let mut gain = justice_dsp::smooth::Smoothed::new(sample_rate);
+                gain.set(1.0);
+                gain
+            },
             ratio: 1.0,
             decay: 1.0,
             sample: None,
@@ -71,7 +76,8 @@ impl PadVoice {
             self.sound = pad.sound;
             self.active = false;
         }
-        self.gain = db_to_linear(pad.level_db);
+        // Glides while the pad rings; a new hit starts at the new level (see `trigger`).
+        self.gain.set(db_to_linear(pad.level_db));
         self.ratio = 2.0_f32.powf(pad.tune / 12.0);
         self.decay = pad.decay.clamp(0.1, 4.0);
         let same = match (&self.sample, &sample) {
@@ -87,6 +93,7 @@ impl PadVoice {
 
     fn trigger(&mut self, velocity: u8) {
         self.active = true;
+        self.gain.snap(self.gain.target());
         self.time = 0.0;
         self.phase = 0.0;
         self.partials = [0.0; 6];
@@ -123,8 +130,9 @@ impl PadVoice {
             return;
         }
         let dt = 1.0 / sample_rate;
-        let gain = self.gain * self.velocity_gain;
+        let velocity_gain = self.velocity_gain;
         for out in output.iter_mut() {
+            let gain = self.gain.tick() * velocity_gain;
             let (value, envelope) = if let Some(sample) = self.sample.as_deref() {
                 sample_frame(
                     sample,

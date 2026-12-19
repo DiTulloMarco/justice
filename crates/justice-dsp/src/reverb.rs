@@ -68,8 +68,9 @@ pub struct Reverb {
     predelay_write: usize,
     predelay_frames: usize,
     sample_rate: f32,
-    feedback: f32,
-    damp: f32,
+    /// Size and damping, gliding.
+    feedback: crate::smooth::Smoothed,
+    damp: crate::smooth::Smoothed,
     mix: crate::smooth::Smoothed,
 }
 
@@ -97,16 +98,16 @@ impl Reverb {
             predelay_write: 0,
             predelay_frames: 0,
             sample_rate,
-            feedback: 0.8,
-            damp: 0.5,
+            feedback: crate::smooth::Smoothed::new(sample_rate),
+            damp: crate::smooth::Smoothed::new(sample_rate),
             mix: crate::smooth::Smoothed::new(sample_rate),
         }
     }
 
     /// Sets size and damping (0..1), pre-delay (ms) and wet mix (0..1).
     pub fn set(&mut self, size: f32, damping: f32, predelay_ms: f32, mix: f32) {
-        self.feedback = 0.7 + size.clamp(0.0, 1.0) * 0.28;
-        self.damp = damping.clamp(0.0, 1.0) * 0.4;
+        self.feedback.set(0.7 + size.clamp(0.0, 1.0) * 0.28);
+        self.damp.set(damping.clamp(0.0, 1.0) * 0.4);
         self.predelay_frames =
             ((predelay_ms.clamp(0.0, MAX_PREDELAY_MS) * 0.001 * self.sample_rate) as usize)
                 .min(self.predelay.len() - 1);
@@ -122,11 +123,12 @@ impl Reverb {
         let input = self.predelay[read] * 0.03;
         self.predelay_write = (self.predelay_write + 1) % len;
 
+        let (feedback, damp) = (self.feedback.tick(), self.damp.tick());
         let mut wet = [0.0_f32; 2];
         for (channel, out) in wet.iter_mut().enumerate() {
             let mut sum = 0.0;
             for comb in &mut self.combs[channel] {
-                sum += comb.process(input, self.feedback, self.damp);
+                sum += comb.process(input, feedback, damp);
             }
             for allpass in &mut self.allpasses[channel] {
                 sum = allpass.process(sum);
@@ -155,6 +157,21 @@ impl Reverb {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn size_and_damping_glide() {
+        let mut reverb = Reverb::new(48_000.0);
+        reverb.set(0.0, 0.0, 0.0, 0.5);
+        reverb.process(0.0, 0.0);
+        reverb.set(1.0, 1.0, 0.0, 0.5);
+        reverb.process(0.0, 0.0);
+        assert!(reverb.feedback.value() < 0.71 && reverb.damp.value() < 0.01);
+        for _ in 0..4_800 {
+            reverb.process(0.0, 0.0);
+        }
+        assert!((reverb.feedback.value() - 0.98).abs() < 1e-3);
+        assert!((reverb.damp.value() - 0.4).abs() < 1e-3);
+    }
 
     #[test]
     fn an_impulse_leaves_a_decaying_tail_in_both_channels() {

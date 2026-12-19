@@ -4,8 +4,9 @@
 /// How long a glide takes to cover about 63% of the way (a one-pole time constant).
 pub const SMOOTH_SECONDS: f32 = 0.005;
 
-/// How close a glide gets before it lands on its target (a step of -80 dB at most; any
-/// smaller and single-precision rounding would leave it short forever).
+/// How close a glide gets before it lands on its target, relative to the target's size (at
+/// least 1): a step of -80 dB at most for gains, and for larger values (dB, log2 Hz) still far
+/// above single-precision rounding, which would otherwise leave it short forever.
 const SNAP: f32 = 1e-4;
 
 /// A setting that glides to its target, sample by sample. The first [`Smoothed::set`] jumps
@@ -52,7 +53,7 @@ impl Smoothed {
     pub fn tick(&mut self) -> f32 {
         if self.current != self.target {
             self.current += (self.target - self.current) * self.coefficient;
-            if (self.target - self.current).abs() < SNAP {
+            if (self.target - self.current).abs() < SNAP * self.target.abs().max(1.0) {
                 self.current = self.target;
             }
         }
