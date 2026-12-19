@@ -136,11 +136,22 @@ pub(crate) fn pitch_name(pitch: u8) -> String {
 impl Workspace {
     /// Starts a live note on a track, through the engine.
     pub(crate) fn live_note(&mut self, track: usize, pitch: u8, velocity: u8) {
+        self.live_note_at(track, pitch, velocity, std::time::Instant::now());
+    }
+
+    /// [`Workspace::live_note`] for a key that moved at `at` (a MIDI message's arrival).
+    pub(crate) fn live_note_at(
+        &mut self,
+        track: usize,
+        pitch: u8,
+        velocity: u8,
+        at: std::time::Instant,
+    ) {
         if let Some(audio) = self.transport.audio_mut() {
             if velocity == 0 {
-                audio.engine.note_off(track, pitch);
+                audio.engine.note_off_at(track, pitch, at);
             } else {
-                audio.engine.note_on(track, pitch, velocity);
+                audio.engine.note_on_at(track, pitch, velocity, at);
             }
         }
     }
