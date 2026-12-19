@@ -104,6 +104,8 @@ pub enum Command {
     OpenProject,
     /// Start a new, empty project.
     NewProject,
+    /// The project's backups (open or restore one).
+    Backups,
     /// Delete the notes selected in the piano roll.
     DeleteNotes,
     /// Select every note in the piano roll.

@@ -142,6 +142,10 @@ pub(crate) enum Opening {
     New,
     /// The automatic backup of an unsaved session, opened as unsaved changes.
     Unsaved(PathBuf),
+    /// A backup of the open project, opened as unsaved changes.
+    Recover(PathBuf),
+    /// A backup of the open project restored as its document.
+    Restore(PathBuf),
     Quit,
     /// Save as into this existing project folder.
     Replace(PathBuf),
@@ -225,7 +229,7 @@ impl Workspace {
         self.request_opening(Opening::New, cx);
     }
 
-    fn request_opening(&mut self, opening: Opening, cx: &mut Context<'_, Self>) {
+    pub(crate) fn request_opening(&mut self, opening: Opening, cx: &mut Context<'_, Self>) {
         if !self.history.is_dirty() {
             self.reopen_on(&opening, cx);
             return;
@@ -270,8 +274,17 @@ impl Workspace {
     /// Does what was asked once unsaved changes are dealt with.
     pub(crate) fn go_on(&mut self, opening: Opening, cx: &mut Context<'_, Self>) {
         match opening {
-            Opening::Project(_) | Opening::New | Opening::Unsaved(_) => {
+            Opening::Project(_) | Opening::New | Opening::Unsaved(_) | Opening::Recover(_) => {
                 self.reopen_on(&opening, cx);
+            }
+            Opening::Restore(backup) => {
+                let Some(store) = self.store.clone() else {
+                    return;
+                };
+                match store.restore_backup(&backup) {
+                    Ok(_) => self.reopen_on(&Opening::Project(store.root().to_path_buf()), cx),
+                    Err(error) => self.notify_user(format!("Restore failed: {error}"), cx),
+                }
             }
             Opening::Quit => cx.quit(),
             Opening::Replace(root) => self.save_into(root, true, cx),
@@ -345,6 +358,14 @@ impl Workspace {
                         "Open without saving".to_owned(),
                         "opening the unsaved session".to_owned(),
                     ),
+                    Opening::Recover(_) => (
+                        "Open without saving".to_owned(),
+                        "opening the backup".to_owned(),
+                    ),
+                    Opening::Restore(_) => (
+                        "Restore without saving".to_owned(),
+                        "restoring the backup".to_owned(),
+                    ),
                     Opening::Project(path) | Opening::Replace(path) => (
                         "Open without saving".to_owned(),
                         format!("opening {}", project_name(path)),
@@ -352,6 +373,7 @@ impl Workspace {
                 };
                 let save_label = match opening {
                     Opening::Quit => "Save and quit",
+                    Opening::Restore(_) => "Save and restore",
                     _ => "Save and open",
                 };
                 let mut buttons = vec![
@@ -466,7 +488,13 @@ impl Workspace {
             Opening::Unsaved(backup) => {
                 command.arg("--unsaved").arg(backup);
             }
-            Opening::Quit | Opening::Replace(_) => return,
+            Opening::Recover(backup) => {
+                let Some(store) = &self.store else {
+                    return;
+                };
+                command.arg(store.root()).arg("--recover").arg(backup);
+            }
+            Opening::Quit | Opening::Replace(_) | Opening::Restore(_) => return,
         }
         match command.spawn() {
             Ok(_) => cx.quit(),
