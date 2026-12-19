@@ -1789,7 +1789,7 @@ fn strip_fader(
         .flex_col()
         .flex_1()
         // Never less than a usable travel: the sends and effects above give way first.
-        .min_h(px(96.0))
+        .min_h(px(64.0))
         .items_center()
         .gap(px(4.0))
         .child(

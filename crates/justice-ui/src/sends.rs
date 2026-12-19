@@ -98,11 +98,12 @@ fn send_control(
         (false, _) => format!("{letter} {:.0}", level).into(),
     };
     let hover = t.control;
+    // On a strip the label sits beside the knob: one short row, so the fader keeps its room.
     div()
         .flex()
-        .flex_col()
+        .when(name, |control| control.flex_col())
         .items_center()
-        .gap(px(1.0))
+        .gap(px(if name { 1.0 } else { 3.0 }))
         .child(crate::controls::send_knob(
             t,
             ws,
