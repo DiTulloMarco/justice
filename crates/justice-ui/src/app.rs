@@ -1023,6 +1023,13 @@ impl Transport {
         }
     }
 
+    /// One metronome click now (tap tempo).
+    pub(crate) fn click(&mut self, downbeat: bool) {
+        if let Some(audio) = &mut self.audio {
+            audio.engine.click(downbeat);
+        }
+    }
+
     /// The range playback wraps in: the loop if one is set, else the whole song.
     fn wrap_range(&self) -> Option<(f64, f64)> {
         self.loop_range.or(self.song)

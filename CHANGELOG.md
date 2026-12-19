@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Piano roll: Ctrl+D (or Duplicate in the Notes menu) with no note selected duplicates every note of the clip, after the last one.
+- Tap tempo: each tap sounds the metronome's click (the higher one starts a series), playing or stopped.
+
 - Automatic backups of projects never saved: each session keeps one backup (rewritten as you work, at the Auto-backup interval, and once more when you leave without saving), and the newest 3 sessions keep theirs. They are under Recent projects → Unsaved sessions, and after a crash the next start offers to open them.
 
 - Piano roll: Roll… in the Notes menu (or "Roll Selected Notes…" in the palette) splits the selected notes into fast repeats. A small panel with a Repeats knob (×1 to ×32, drag or scroll) re-splits as you turn it, shows what each repeat is ("1/32 each"); Reset puts the notes back, Done or Esc closes it, and the whole roll is one undo step.

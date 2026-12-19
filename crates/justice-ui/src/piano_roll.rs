@@ -1390,17 +1390,23 @@ impl Workspace {
     }
 
     /// Duplicates the selected notes right after themselves (Ctrl+D); false when none is selected.
+    /// With no note selected, every note of the clip is duplicated (after the last one).
     pub(crate) fn duplicate_selected_notes(&mut self, cx: &mut Context<'_, Self>) -> bool {
-        if !self.has_selected_notes() {
-            return false;
-        }
         let Some((_, clip)) = self.piano_clip() else {
             return false;
         };
         let notes = Arc::clone(&clip.notes);
+        let chosen = if self.piano.selection.is_empty() {
+            notes.iter().map(|note| note.id).collect()
+        } else {
+            (*self.piano.selection).clone()
+        };
+        if chosen.is_empty() {
+            return false;
+        }
         let step = self.piano_step();
         let mut next = self.project.next_id;
-        let (after, copies) = notes::duplicate_after(&notes, &self.piano.selection, step, || {
+        let (after, copies) = notes::duplicate_after(&notes, &chosen, step, || {
             next += 1;
             next - 1
         });
