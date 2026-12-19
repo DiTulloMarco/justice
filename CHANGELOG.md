@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- VST2 shell libraries (one file holding several plug-ins, as some vendors ship them): each plug-in inside is listed in the browser and loads on its own.
+
 - Plug-ins follow the song: they are told the tempo, time signature, whether it is playing, the song position and the loop (CLAP transport event, VST3 process context, VST2 `audioMasterGetTime`), so tempo-synced LFOs, delays and arpeggiators lock to the project, in live playback and exports alike.
 
 - Plug-in parameters can be automated and undone: turning one on its device card or in the plug-in's own window is one undo step (or writes its lane while one is shown), the automation menu lists each plug-in's parameters by device, and a right-click on a card parameter opens its lane. Playback is sample-accurate in CLAP and VST3 (VST2 at block starts); live playback and export match.

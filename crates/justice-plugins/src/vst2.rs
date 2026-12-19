@@ -61,6 +61,7 @@ mod op {
     pub const GET_VENDOR_STRING: i32 = 47;
     pub const GET_PRODUCT_STRING: i32 = 48;
     pub const GET_VENDOR_VERSION: i32 = 49;
+    pub const SHELL_GET_NEXT_PLUGIN: i32 = 70;
     pub const START_PROCESS: i32 = 71;
     pub const STOP_PROCESS: i32 = 72;
 }
@@ -119,6 +120,10 @@ mod time_flags {
 }
 
 thread_local! {
+    /// The plugin a shell library should start, while its entry point runs on this thread:
+    /// what `audioMasterCurrentId` answers (0: the library's own, or its shell).
+    static LOADING_ID: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
+
     /// The answer to the last `audioMasterGetTime` on this thread: the plugin reads it
     /// through the pointer it gets, during the call it asked from.
     static TIME_INFO: std::cell::UnsafeCell<TimeInfo> =
@@ -284,7 +289,9 @@ extern "C" fn host_callback(
         .map(|shared| unsafe { &*shared });
     match opcode {
         master::VERSION => HOST_VERSION,
-        master::CURRENT_ID | master::IDLE => 0,
+        // While a shell's entry point runs: which of its plugins to start.
+        master::CURRENT_ID => LOADING_ID.with(std::cell::Cell::get) as isize,
+        master::IDLE => 0,
         master::AUTOMATE | master::END_EDIT => {
             if let Some(shared) = shared {
                 shared.params_changed.store(true, Ordering::Relaxed);
@@ -341,7 +348,8 @@ extern "C" fn host_callback(
             // SAFETY: canDo strings are NUL-terminated.
             let what = unsafe { CStr::from_ptr(ptr as *const c_char) };
             match what.to_bytes() {
-                b"sendVstEvents" | b"sendVstMidiEvent" | b"sizeWindow" | b"supplyIdle" => 1,
+                b"sendVstEvents" | b"sendVstMidiEvent" | b"sizeWindow" | b"supplyIdle"
+                | b"shellCategory" => 1,
                 _ => 0,
             }
         }
@@ -397,10 +405,14 @@ impl Library {
         }))
     }
 
-    /// A new instance of the plugin (opened, not yet started).
-    fn instantiate(&self, name: &str) -> Result<Effect, PluginError> {
+    /// A new instance of the plugin (opened, not yet started): of the library's own, or
+    /// with `id` (its unique id) of one a shell library holds.
+    fn instantiate(&self, name: &str, id: i32) -> Result<Effect, PluginError> {
+        // A shell asks the host which plugin to start while its entry point runs.
+        LOADING_ID.with(|loading| loading.set(id));
         // SAFETY: the entry point, given the host callback.
         let effect = unsafe { (self.main)(host_callback) };
+        LOADING_ID.with(|loading| loading.set(0));
         // SAFETY: non-null `effect` points to the plugin's AEffect.
         if effect.is_null() || unsafe { (*effect).magic } != VST_MAGIC {
             return Err(PluginError::Start(format!("{name} did not start")));
@@ -508,20 +520,68 @@ fn category_tag(category: isize, kind: PluginKind) -> Option<&'static str> {
     }
 }
 
-/// The plugin in a VST2 library (loads it and starts it once, to ask).
+/// Most plugins read from one shell library.
+const MAX_SHELL_PLUGINS: usize = 1_024;
+
+/// The plugins in a VST2 library (loads it and starts each once, to ask): its own, or for
+/// a shell library (one file holding several, as some vendors ship them) each it holds.
 pub(crate) fn scan(path: &Path) -> Result<Vec<PluginInfo>, PluginError> {
     // A library that is no plugin (plugins ship helpers next to them): not an error.
     let Some(library) = Library::open(path)? else {
         return Ok(Vec::new());
     };
     let file = crate::file_name(path);
-    let effect = library.instantiate(&file)?;
+    let effect = library.instantiate(&file, 0)?;
     let category = effect.dispatch(op::GET_PLUG_CATEGORY, 0, 0, ptr::null_mut(), 0.0);
+    if category != CATEGORY_SHELL {
+        return Ok(describe(&effect, category, path, &file)
+            .into_iter()
+            .collect());
+    }
+    // A shell: it lists its plugins by unique id and name, until an id of 0.
+    let mut held = Vec::new();
+    while held.len() < MAX_SHELL_PLUGINS {
+        let mut name = [0_u8; 256];
+        let id = effect.dispatch(
+            op::SHELL_GET_NEXT_PLUGIN,
+            0,
+            0,
+            name.as_mut_ptr().cast(),
+            0.0,
+        ) as i32;
+        if id == 0 {
+            break;
+        }
+        let end = name.iter().position(|&byte| byte == 0).unwrap_or(0);
+        held.push((id, String::from_utf8_lossy(&name[..end]).trim().to_owned()));
+    }
+    drop(effect);
+    let mut found = Vec::new();
+    for (id, listed) in held {
+        // One that does not start is left out; the others are still listed.
+        let Ok(inner) = library.instantiate(&listed, id) else {
+            continue;
+        };
+        let category = inner.dispatch(op::GET_PLUG_CATEGORY, 0, 0, ptr::null_mut(), 0.0);
+        if inner.get().uniqueId != id || category == CATEGORY_SHELL {
+            continue;
+        }
+        if let Some(mut info) = describe(&inner, category, path, &file) {
+            if !listed.is_empty() {
+                info.name = listed;
+            }
+            found.push(info);
+        }
+    }
+    Ok(found)
+}
+
+/// What a started plugin says of itself; `None` for an offline one.
+fn describe(effect: &Effect, category: isize, path: &Path, file: &str) -> Option<PluginInfo> {
     let plugin = effect.get();
     let kind = match category {
         CATEGORY_SYNTH | CATEGORY_GENERATOR => PluginKind::Instrument,
-        // Shells hold other plugins, which need their own loading: not yet.
-        CATEGORY_SHELL | CATEGORY_OFFLINE => return Ok(Vec::new()),
+        CATEGORY_SHELL | CATEGORY_OFFLINE => return None,
         _ if plugin.flags & flags::IS_SYNTH != 0 => PluginKind::Instrument,
         _ if plugin.numInputs == 0 && plugin.numOutputs > 0 => PluginKind::Instrument,
         _ => PluginKind::Effect,
@@ -534,7 +594,7 @@ pub(crate) fn scan(path: &Path) -> Result<Vec<PluginInfo>, PluginError> {
         name = file.trim_end_matches(".so").to_owned();
     }
     let version = effect.dispatch(op::GET_VENDOR_VERSION, 0, 0, ptr::null_mut(), 0.0);
-    Ok(vec![PluginInfo {
+    Some(PluginInfo {
         id: plugin_id(plugin.uniqueId, path),
         name,
         vendor: effect.string(op::GET_VENDOR_STRING, 0),
@@ -550,7 +610,16 @@ pub(crate) fn scan(path: &Path) -> Result<Vec<PluginInfo>, PluginError> {
         .chain(category_tag(category, kind))
         .map(str::to_owned)
         .collect(),
-    }])
+    })
+}
+
+/// The unique id in a VST2 plugin's catalog id (`vst2:` and eight hex digits); 0 for one
+/// known by its file name.
+fn unique_id(id: &str) -> i32 {
+    id.strip_prefix("vst2:")
+        .filter(|hex| hex.len() == 8)
+        .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+        .map_or(0, |id| id as i32)
 }
 
 const PARAMS_MAGIC: &[u8; 4] = b"JV2P";
@@ -574,7 +643,8 @@ impl Vst2Instance {
         sample_rate: f64,
         state: Option<&[u8]>,
     ) -> Result<Self, PluginError> {
-        let effect = Arc::new(library.instantiate(&info.name)?);
+        // A plugin from a shell library is started by its unique id.
+        let effect = Arc::new(library.instantiate(&info.name, unique_id(&info.id))?);
         effect
             .shared
             .sample_rate
@@ -991,6 +1061,29 @@ mod time_tests {
         );
         shared.store(&playing.later(64));
         assert!(shared.time_info().flags & time_flags::TRANSPORT_CHANGED == 0);
+    }
+
+    #[test]
+    fn a_shell_is_told_which_plugin_to_start() {
+        // Catalog ids carry the unique id a shell starts its plugin by.
+        assert_eq!(unique_id("vst2:4A757374"), 0x4A75_7374);
+        assert_eq!(unique_id("vst2:FFFFFFFE"), -2);
+        assert_eq!(unique_id("vst2:Synth.so"), 0);
+        // While the entry point runs, `audioMasterCurrentId` answers it; after, 0 again.
+        let ask = || {
+            host_callback(
+                ptr::null_mut(),
+                master::CURRENT_ID,
+                0,
+                0,
+                ptr::null_mut(),
+                0.0,
+            )
+        };
+        LOADING_ID.with(|loading| loading.set(0x4A75_7374));
+        assert_eq!(ask(), 0x4A75_7374);
+        LOADING_ID.with(|loading| loading.set(0));
+        assert_eq!(ask(), 0);
     }
 }
 
