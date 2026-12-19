@@ -784,14 +784,16 @@ mod tests {
         let mut dry = single_note_project(0.0);
         dry.master.limiter_enabled = false;
         let dry = render(&dry);
-        // Direct: s * pan(0) = 0.707 s. Through the return: 0.707 s again, times the
-        // return's own centre pan: 0.5 s. Together 1.207 s, 1.707 times the dry level.
+        // Direct: s * pan(0) = 0.707 s. Through the return: s (a post-fader send balances
+        // rather than pans), times the return's own centre pan: 0.707 s. Twice the dry level,
+        // the same before and after the fader.
         let wet = render(&with_return(0.0, false));
         assert!(
-            (ratio(&wet, &dry) - 1.707).abs() < 0.01,
+            (ratio(&wet, &dry) - 2.0).abs() < 0.01,
             "{}",
             ratio(&wet, &dry)
         );
+        assert_eq!(render(&with_return(0.0, true)), wet, "pre and post match");
         // Off: as dry.
         assert_eq!(render(&with_return(justice_core::SEND_OFF_DB, false)), dry);
     }
@@ -834,7 +836,7 @@ mod tests {
         assert!(!silent(&samples));
         let mut dry = single_note_project(0.0);
         dry.master.limiter_enabled = false;
-        // Only the return's 0.5 s: 0.707 of the dry level.
-        assert!((ratio(&samples, &render(&dry)) - 0.707).abs() < 0.01);
+        // Only the return's part: as loud as the dry track.
+        assert!((ratio(&samples, &render(&dry)) - 1.0).abs() < 0.01);
     }
 }

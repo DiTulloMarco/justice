@@ -1017,7 +1017,7 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
                     12.0,
                     t.text_muted,
                 ))
-                .child("Add return")
+                .child("Return")
                 .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     this.add_return_track(cx);

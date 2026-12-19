@@ -113,10 +113,14 @@ pub(crate) fn send_knob(
             )),
         ws,
         param,
-        || KNOB_TRAVEL,
+        // Most of a send's range is quiet: a shorter travel brings it in sooner.
+        || SEND_TRAVEL,
         marker(t, project, param),
     )
 }
+
+/// Pointer travel that sweeps a send knob across its range.
+const SEND_TRAVEL: f32 = 120.0;
 
 /// A selector for a stepped `param`: shows `names[value]`; a click steps to the next one.
 pub(crate) fn selector(

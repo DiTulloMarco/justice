@@ -82,6 +82,12 @@ fn send_control(
     name: bool,
 ) -> Div {
     let pre = track.send_to(to.id).is_some_and(|send| send.pre_fader);
+    let level = track.send_level(to.id);
+    let value: SharedString = if level <= SEND_OFF_DB {
+        "off".into()
+    } else {
+        crate::format::decibels(level).into()
+    };
     let (from, bus) = (track.id, to.id);
     let label: SharedString = match (name, pre) {
         (true, true) => format!("{letter} {} · pre", to.name).into(),
@@ -102,6 +108,17 @@ fn send_control(
             Param::Send(track.id, to.id),
             pre,
         ))
+        .child(
+            div()
+                .text_size(px(9.0))
+                .font_family(theme::mono_font())
+                .text_color(if level <= SEND_OFF_DB {
+                    t.text_disabled
+                } else {
+                    t.text
+                })
+                .child(value),
+        )
         .child(
             div()
                 .id(SharedString::from(format!(

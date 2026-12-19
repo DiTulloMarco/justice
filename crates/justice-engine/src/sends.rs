@@ -30,7 +30,10 @@ pub(crate) struct SendTap {
 }
 
 impl SendTap {
-    /// The gain per side for a track at `volume_db` and `pan`.
+    /// The gain per side for a track at `volume_db` and `pan`. After the fader, the pan
+    /// is a balance (the centre is unity, a side only turns the other down): the return
+    /// pans the signal again, so the pan law is not applied twice, and pre and post match
+    /// at 0 dB in the centre.
     pub fn target(&self, volume_db: f32, pan: f32) -> [f32; 2] {
         if !self.flows {
             return [0.0; 2];
@@ -41,7 +44,8 @@ impl SendTap {
         } else {
             let gain = level * db_to_linear(volume_db);
             let (left, right) = equal_power_pan(pan);
-            [gain * left, gain * right]
+            let loudest = left.max(right).max(f32::EPSILON);
+            [gain * left / loudest, gain * right / loudest]
         }
     }
 }

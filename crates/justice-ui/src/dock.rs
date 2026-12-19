@@ -1718,6 +1718,8 @@ fn empty_slot(t: &Theme, title: &'static str, detail: &'static str) -> Div {
         .gap(px(4.0))
         .w(px(200.0))
         .h(px(160.0))
+        .px(px(12.0))
+        .text_center()
         .rounded(theme::RADIUS)
         .border_1()
         .border_color(t.border)
@@ -1853,7 +1855,13 @@ fn channel_strip(
         ))
         .children(crate::sends::strip_sends(t, ws, project, track))
         .when(!track.effects.is_empty(), |strip| {
-            strip.child(strip_effects(t, ws, track))
+            // With send knobs on the strip, fewer effect rows, so the fader keeps its room.
+            let rows = if crate::sends::returns(project).next().is_some() {
+                STRIP_EFFECTS - 1
+            } else {
+                STRIP_EFFECTS
+            };
+            strip.child(strip_effects(t, ws, track, rows))
         })
         .child(strip_fader(
             t,
@@ -1869,9 +1877,9 @@ fn channel_strip(
 const STRIP_EFFECTS: usize = 3;
 
 /// A strip's effects, in order: a click on one switches it on or off.
-fn strip_effects(t: &Theme, ws: &WorkspaceHandle, track: &Track) -> Div {
+fn strip_effects(t: &Theme, ws: &WorkspaceHandle, track: &Track, shown: usize) -> Div {
     let hover = t.control;
-    let rows = track.effects.iter().take(STRIP_EFFECTS).map(|effect| {
+    let rows = track.effects.iter().take(shown).map(|effect| {
         let param = Param::Effect(track.id, effect.id, justice_core::EffectParam::Enabled);
         let on = effect.enabled;
         div()
@@ -1905,7 +1913,7 @@ fn strip_effects(t: &Theme, ws: &WorkspaceHandle, track: &Track) -> Div {
                 this.set_param(param, if on { 0.0 } else { 1.0 }, Coalesce::No, cx);
             }))
     });
-    let more = track.effects.len().saturating_sub(STRIP_EFFECTS);
+    let more = track.effects.len().saturating_sub(shown);
     div()
         .flex()
         .flex_col()
