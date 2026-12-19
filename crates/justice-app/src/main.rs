@@ -58,6 +58,11 @@ enum Command {
     /// Rescue a project that will not open or crashes Justice. With no options it only
     /// reports; fixes are saved as a new "<name> (repaired)" folder beside the original,
     /// which is never changed.
+    #[command(
+        after_help = "Put the project first, as options may take several values:\n  \
+        justice repair MySong --remove-plugins Vital\n  \
+        justice repair MySong --relink ~/Samples --drop-missing-samples"
+    )]
     Repair {
         /// Project folder or `.jstc` document.
         project: PathBuf,
@@ -548,13 +553,13 @@ fn repair_project(
                 println!("No plug-in named {name}.");
             }
         }
-        for removed in repair::remove_plugins(&mut rescued.project, &names) {
+        for removed in counted(repair::remove_plugins(&mut rescued.project, &names)) {
             println!("Removed {removed}.");
             changed = true;
         }
     }
     if drop_missing_samples {
-        for dropped in repair::drop_samples(&mut rescued.project, &missing) {
+        for dropped in counted(repair::drop_samples(&mut rescued.project, &missing)) {
             println!("Dropped {dropped}.");
             changed = true;
         }
@@ -566,6 +571,27 @@ fn repair_project(
         println!("The original was not changed.");
     }
     Ok(())
+}
+
+/// Lines in their first order, each once, with "(×3)" when it came several times.
+fn counted(lines: Vec<String>) -> Vec<String> {
+    let mut unique: Vec<(String, usize)> = Vec::new();
+    for line in lines {
+        match unique.iter_mut().find(|(kept, _)| *kept == line) {
+            Some((_, count)) => *count += 1,
+            None => unique.push((line, 1)),
+        }
+    }
+    unique
+        .into_iter()
+        .map(|(line, count)| {
+            if count == 1 {
+                line
+            } else {
+                format!("{line} (×{count})")
+            }
+        })
+        .collect()
 }
 
 fn info_project(path: PathBuf) -> Result<()> {
