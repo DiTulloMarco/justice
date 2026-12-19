@@ -12,7 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Three built-in effects: Filter (low-, band- or high-pass with resonance), Saturation (warm, anti-aliased drive) and Chorus (stereo width). All can be automated.
 - Alt+R opens Roll for the selected notes in the piano roll.
-- Ctrl+Shift+, opens Preferences, next to Ctrl+, for Audio settings.
+- Ctrl+. opens Preferences, next to Ctrl+, for Audio settings.
+- Esc in the Roll panel cancels the roll (Done or a click outside keeps it).
 - Preferences → "Automatic backups kept": how many automatic backups each project keeps (1, 3, 5, 10 or 20; 3 by default).
 
 - `justice repair --relink FOLDER…` looks for missing samples by file name in those folders.
