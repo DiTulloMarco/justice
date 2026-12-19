@@ -3288,10 +3288,8 @@ pub fn run(
                     |_, cx| {
                         cx.new(|cx| {
                             let mut workspace = Workspace::new(project, store, cx);
-                            if let Some(session) = unsaved
-                                .as_deref()
-                                .and_then(|path| path.file_stem())
-                                .and_then(|stem| stem.to_str())
+                            if let Some(session) =
+                                unsaved.as_deref().and_then(justice_project::compress::stem)
                             {
                                 workspace.autosave.session = session.to_owned();
                                 // The marker names the backup this session writes.

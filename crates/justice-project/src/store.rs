@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const MAX_BACKUPS: usize = 5;
 /// Automatic backups kept per project (separately from the backups saving makes).
 pub const MAX_AUTOSAVES: usize = 3;
-/// How automatic backups are named in `backups/`: `autosave-<milliseconds>.jstc`.
+/// How automatic backups are named in `backups/`: `autosave-<milliseconds>.jstc.gz`.
 const AUTOSAVE_PREFIX: &str = "autosave-";
 
 const ASSET_DIRS: [&str; 4] = ["samples", "renders", "backups", "cache"];
@@ -171,16 +171,12 @@ impl ProjectStore {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis();
-        let path = directory.join(format!("{AUTOSAVE_PREFIX}{millis:013}.jstc"));
+        let path = directory.join(format!(
+            "{AUTOSAVE_PREFIX}{millis:013}{}",
+            crate::compress::COMPRESSED
+        ));
         let json = ProjectFile::new(project.clone()).to_json_pretty()?;
-        let temp = path.with_extension("jstc.tmp");
-        let mut handle = File::create(&temp).map_err(|source| io(&temp, source))?;
-        handle
-            .write_all(json.as_bytes())
-            .map_err(|source| io(&temp, source))?;
-        handle.sync_all().map_err(|source| io(&temp, source))?;
-        drop(handle);
-        fs::rename(&temp, &path).map_err(|source| io(&path, source))?;
+        crate::compress::write(&path, &json)?;
         let mut autosaves = self.autosaves()?;
         while autosaves.len() > MAX_AUTOSAVES {
             let oldest = autosaves.remove(0);
@@ -209,7 +205,7 @@ impl ProjectStore {
         if !backup.exists() {
             return Err(ProjectError::BackupNotFound(backup.to_path_buf()));
         }
-        let json = fs::read_to_string(backup).map_err(|source| io(backup, source))?;
+        let json = crate::compress::read(backup)?;
         Ok(ProjectFile::from_json(&json)?.project)
     }
 
@@ -224,9 +220,7 @@ impl ProjectStore {
         for entry in fs::read_dir(&directory).map_err(|source| io(&directory, source))? {
             let entry = entry.map_err(|source| io(&directory, source))?;
             let path = entry.path();
-            if path.is_file()
-                && path.extension().and_then(|extension| extension.to_str()) == Some("jstc")
-            {
+            if path.is_file() && crate::compress::is_backup(&path) {
                 paths.push(path);
             }
         }
@@ -241,7 +235,7 @@ impl ProjectStore {
             return Err(ProjectError::BackupNotFound(backup.to_path_buf()));
         }
 
-        let json = fs::read_to_string(backup).map_err(|source| io(backup, source))?;
+        let json = crate::compress::read(backup)?;
         let file = ProjectFile::from_json(&json)?;
         self.write_document(&file.project, true)?;
         Ok(file.project)
@@ -280,9 +274,13 @@ impl ProjectStore {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis();
-        let backup = directory.join(format!("{stem}-{millis:013}.jstc"));
-
-        fs::copy(&self.document, &backup).map_err(|source| io(&backup, source))?;
+        let backup = directory.join(format!(
+            "{stem}-{millis:013}{}",
+            crate::compress::COMPRESSED
+        ));
+        let json =
+            fs::read_to_string(&self.document).map_err(|source| io(&self.document, source))?;
+        crate::compress::write(&backup, &json)?;
         self.prune_backups()?;
         Ok(())
     }
