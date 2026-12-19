@@ -1,5 +1,6 @@
 //! Project persistence: the `.jstc` document, project folders, backups and migrations.
 
+pub mod compress;
 pub mod error;
 pub mod file;
 pub mod library;

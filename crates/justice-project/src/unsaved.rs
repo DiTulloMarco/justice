@@ -2,13 +2,12 @@
 //!
 //! A project without a folder has nowhere to put its backups, so they go to one shared
 //! folder (Justice's `unsaved/` in the settings folder). Each session has one file there,
-//! `<session>.jstc`, rewritten at every backup; only the newest [`MAX_UNSAVED_SESSIONS`]
+//! `<session>.jstc.gz` (compressed, see `compress`), rewritten at every backup; only the newest [`MAX_UNSAVED_SESSIONS`]
 //! sessions' files are kept.
 
 use crate::{ProjectError, ProjectFile};
 use justice_core::Project;
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -47,7 +46,8 @@ impl UnsavedBackups {
     /// Where `session`'s backup goes.
     #[must_use]
     pub fn path(&self, session: &str) -> PathBuf {
-        self.dir.join(format!("{session}.jstc"))
+        self.dir
+            .join(format!("{session}{}", crate::compress::COMPRESSED))
     }
 
     /// Writes `session`'s backup (replacing its previous one), then removes the backups of
@@ -56,14 +56,7 @@ impl UnsavedBackups {
         fs::create_dir_all(&self.dir).map_err(|source| io(&self.dir, source))?;
         let path = self.path(session);
         let json = ProjectFile::new(project.clone()).to_json_pretty()?;
-        let temp = path.with_extension("jstc.tmp");
-        let mut handle = File::create(&temp).map_err(|source| io(&temp, source))?;
-        handle
-            .write_all(json.as_bytes())
-            .map_err(|source| io(&temp, source))?;
-        handle.sync_all().map_err(|source| io(&temp, source))?;
-        drop(handle);
-        fs::rename(&temp, &path).map_err(|source| io(&path, source))?;
+        crate::compress::write(&path, &json)?;
         for (old, _) in self.list().into_iter().skip(MAX_UNSAVED_SESSIONS) {
             if old != path {
                 fs::remove_file(&old).ok();
@@ -81,7 +74,7 @@ impl UnsavedBackups {
         let mut backups: Vec<_> = entries
             .flatten()
             .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|ext| ext == "jstc"))
+            .filter(|path| crate::compress::is_backup(path))
             .filter_map(|path| {
                 let written = fs::metadata(&path).and_then(|meta| meta.modified()).ok()?;
                 Some((path, written))
@@ -103,7 +96,7 @@ pub fn read(path: impl AsRef<Path>) -> Result<Project, ProjectError> {
     if !path.exists() {
         return Err(ProjectError::BackupNotFound(path.to_path_buf()));
     }
-    let json = fs::read_to_string(path).map_err(|source| io(path, source))?;
+    let json = crate::compress::read(path)?;
     Ok(ProjectFile::from_json(&json)?.project)
 }
 
@@ -136,7 +129,7 @@ mod tests {
         let left: Vec<_> = backups
             .list()
             .into_iter()
-            .map(|(path, _)| path.file_stem().unwrap().to_string_lossy().into_owned())
+            .map(|(path, _)| crate::compress::stem(&path).unwrap().to_owned())
             .collect();
         assert_eq!(left, ["d", "c", "b"]);
         backups.remove("d");
