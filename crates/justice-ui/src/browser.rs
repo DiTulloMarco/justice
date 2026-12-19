@@ -381,6 +381,8 @@ struct Row {
 pub(crate) struct BrowserProps {
     /// The track a plug-in loads onto, if one is selected.
     pub target: Option<SharedString>,
+    /// The target takes an instrument (not a return or audio track).
+    pub target_plays: bool,
     pub filter: BrowserFilter,
     pub query: SharedString,
     /// The search field is being typed in.
@@ -622,6 +624,9 @@ impl BrowserProps {
             }
         }
         let hint = match (section, &self.target) {
+            (Section::Instruments, Some(track)) if !self.target_plays => {
+                format!("{track} takes effects, not instruments.  Click: on a new track.")
+            }
             (Section::Instruments, Some(track)) => {
                 format!("Click: load on {track}.  +: on a new track.  Or drag onto a track.")
             }

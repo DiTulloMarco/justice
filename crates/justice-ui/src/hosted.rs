@@ -542,6 +542,13 @@ impl Workspace {
                         .is_some_and(|track| track.kind == TrackKind::Instrument)
                 });
                 let Some(index) = instrument_track else {
+                    if index.is_some() {
+                        self.notify_user(
+                            "Return and audio tracks don't take instruments: it's on a new \
+                             track.",
+                            cx,
+                        );
+                    }
                     self.add_track_with(&info.name, Instrument::Plugin(device), cx);
                     self.panels.show(crate::panels::PanelId::Devices);
                     return;

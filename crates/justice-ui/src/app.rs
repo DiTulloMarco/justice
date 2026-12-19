@@ -2702,6 +2702,9 @@ impl Workspace {
             target: selected
                 .and_then(|index| self.project.tracks.get(index))
                 .map(|track| SharedString::from(track.name.clone())),
+            target_plays: selected
+                .and_then(|index| self.project.tracks.get(index))
+                .is_some_and(|track| track.kind == justice_core::TrackKind::Instrument),
             filter: self.browser_filter,
             query: SharedString::from(self.browser_query.clone()),
             searching: self

@@ -215,6 +215,20 @@ impl Workspace {
             self.add_effect(index, effect, cx);
             return;
         }
+        // Return and audio tracks take no instrument: it gets a track of its own.
+        if self
+            .project
+            .tracks
+            .get(index)
+            .is_some_and(|track| track.kind != TrackKind::Instrument)
+        {
+            self.add_plugin_track_last(kind, cx);
+            self.notify_user(
+                "Return and audio tracks don't take instruments: it's on a new track.",
+                cx,
+            );
+            return;
+        }
         if kind == PluginKind::Subtractive {
             self.select_track(index, cx);
             self.load_preset(0, false, cx);
