@@ -1286,6 +1286,8 @@ pub struct Workspace {
     pub(crate) plugin_manager_open: bool,
     /// Hosted plug-ins' parameters as the window knows them (`plugin_params.rs`).
     pub(crate) plugin_params: crate::plugin_params::PluginParams,
+    /// Room the mixer strips had for effect rows (`dock.rs`).
+    pub(crate) strip_room: crate::dock::StripRoom,
     /// The Export sheet is open.
     pub(crate) export_open: bool,
     /// An export is running.
@@ -1526,6 +1528,7 @@ impl Workspace {
             preferences_open: false,
             plugin_manager_open: false,
             plugin_params: crate::plugin_params::PluginParams::default(),
+            strip_room: crate::dock::StripRoom::default(),
             export_open: false,
             export_busy: false,
             pending_open: None,
@@ -2761,6 +2764,7 @@ impl Workspace {
             also_selected: self.also_selected.clone(),
             meters: self.meter_slots.clone(),
             scroll: self.mixer_scroll.clone(),
+            room: self.strip_room.clone(),
         };
         let piano = self.piano_props(self.project_ref(self.revisions.piano));
         let sequencer = crate::step_grid::SequencerProps {

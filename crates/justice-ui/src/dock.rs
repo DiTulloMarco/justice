@@ -506,6 +506,58 @@ pub(crate) struct MixerProps {
     pub meters: MeterSlots,
     /// Scroll position of the track strips. Scrolling re-renders the region by itself.
     pub scroll: ScrollHandle,
+    /// Room each strip had for its effect rows at the last layout.
+    pub room: StripRoom,
+}
+
+/// By track, the height a strip's effect list had and how far its fader was over its
+/// least height, at the last layout: together, the room effect rows can take. Shared with
+/// the layout, the same cell for the life of the workspace.
+#[derive(Clone, Default)]
+pub(crate) struct StripRoom(
+    pub std::rc::Rc<std::cell::RefCell<std::collections::HashMap<TrackId, (f32, f32)>>>,
+);
+
+impl StripRoom {
+    fn room(&self, track: TrackId) -> Option<f32> {
+        self.0
+            .borrow()
+            .get(&track)
+            .map(|(list, fader)| list + fader.max(0.0))
+    }
+}
+
+/// Height of a strip's effect row, and the gap after it.
+const EFFECT_ROW: f32 = 16.0;
+const EFFECT_GAP: f32 = 2.0;
+/// Height of the "+N more" line, with its gap.
+const MORE_LINE: f32 = 14.0;
+/// The fader's least height on a strip: the effect rows give way before it.
+const FADER_LEAST: f32 = 64.0;
+
+/// How many of `count` effects fit whole in `room` px (at most `cap`); `None` (not
+/// measured yet) shows `cap`.
+fn effect_rows(room: Option<f32>, count: usize, cap: usize) -> usize {
+    let most = cap.min(count);
+    let Some(room) = room else {
+        return most;
+    };
+    (0..=most)
+        .rev()
+        .find(|&rows| {
+            let list = if rows == 0 {
+                0.0
+            } else {
+                rows as f32 * (EFFECT_ROW + EFFECT_GAP) - EFFECT_GAP
+            };
+            let more = if rows > 0 && rows < count {
+                MORE_LINE
+            } else {
+                0.0
+            };
+            list + more <= room + 0.5
+        })
+        .unwrap_or(0)
 }
 
 impl PartialEq for MixerProps {
@@ -515,6 +567,13 @@ impl PartialEq for MixerProps {
             && self.selected == other.selected
             && self.also_selected == other.also_selected
             && self.meters == other.meters
+            && self.room == other.room
+    }
+}
+
+impl PartialEq for StripRoom {
+    fn eq(&self, other: &Self) -> bool {
+        std::rc::Rc::ptr_eq(&self.0, &other.0)
     }
 }
 
@@ -600,6 +659,7 @@ impl Props for MixerProps {
                                     track,
                                     selected,
                                     &self.meters,
+                                    &self.room,
                                 )
                                 .on_click(ws.listener(
                                     move |this, event: &ClickEvent, _, cx| {
@@ -1789,7 +1849,7 @@ fn strip_fader(
         .flex_col()
         .flex_1()
         // Never less than a usable travel: the sends and effects above give way first.
-        .min_h(px(64.0))
+        .min_h(px(FADER_LEAST))
         .items_center()
         .gap(px(4.0))
         .child(
@@ -1809,6 +1869,7 @@ fn strip_fader(
         )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn channel_strip(
     t: &Theme,
     ws: &WorkspaceHandle,
@@ -1817,7 +1878,41 @@ fn channel_strip(
     track: &Track,
     selected: bool,
     meters: &MeterSlots,
+    room: &StripRoom,
 ) -> gpui::Stateful<Div> {
+    let cap = if crate::sends::returns(project).next().is_some() {
+        STRIP_EFFECTS - 1
+    } else {
+        STRIP_EFFECTS
+    };
+    let count = track.effects.len();
+    let rows = effect_rows(room.room(track.id), count, cap);
+    // Measures, after layout, the room the effect rows had; renders again when that
+    // fits another number of rows.
+    let measure = |part: usize| {
+        let room = room.clone();
+        let id = track.id;
+        canvas(
+            move |bounds, window, _| {
+                let height = f32::from(bounds.size.height);
+                let mut cells = room.0.borrow_mut();
+                let entry = cells.entry(id).or_insert((0.0, 0.0));
+                if part == 0 {
+                    entry.0 = height;
+                } else {
+                    entry.1 = height - FADER_LEAST;
+                }
+                let now = entry.0 + entry.1.max(0.0);
+                drop(cells);
+                if effect_rows(Some(now), count, cap) != rows {
+                    window.request_animation_frame();
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .inset_0()
+    };
     strip_frame(t, selected)
         .id(("strip", index))
         .cursor_pointer()
@@ -1858,31 +1953,32 @@ fn channel_strip(
         // first when the mixer is short (clipped), so the fader keeps its travel and the
         // M/S buttons stay on the strip.
         .children(crate::sends::strip_sends(t, ws, project, track))
+        // Only whole rows: as many as the measured room fits (none on a short strip).
         .child(
             div()
+                .relative()
                 .flex()
                 .flex_col()
                 .flex_shrink()
                 .min_h(px(0.0))
                 .overflow_hidden()
-                .gap(px(6.0))
                 .w_full()
-                .when(!track.effects.is_empty(), |extras| {
-                    let rows = if crate::sends::returns(project).next().is_some() {
-                        STRIP_EFFECTS - 1
-                    } else {
-                        STRIP_EFFECTS
-                    };
+                .when(count > 0, |extras| extras.child(measure(0)))
+                .when(rows > 0, |extras| {
                     extras.child(strip_effects(t, ws, track, rows))
                 }),
         )
-        .child(strip_fader(
-            t,
-            ws,
-            project,
-            Param::TrackVolume(track.id),
-            meters::slot(meters, index),
-        ))
+        .child(
+            strip_fader(
+                t,
+                ws,
+                project,
+                Param::TrackVolume(track.id),
+                meters::slot(meters, index),
+            )
+            .relative()
+            .when(count > 0, |fader| fader.child(measure(1))),
+        )
         .child(mute_solo(index, track, t, ws))
 }
 
@@ -1927,25 +2023,17 @@ fn strip_effects(t: &Theme, ws: &WorkspaceHandle, track: &Track, shown: usize) -
             }))
     });
     let more = track.effects.len().saturating_sub(shown);
-    // A column that wraps: a row the strip has no room for moves to a second column,
-    // outside the clipped box, rather than showing a sliver of itself.
     div()
         .flex()
         .flex_col()
-        .flex_wrap()
-        .content_start()
-        .flex_1()
-        .min_h(px(0.0))
-        .overflow_hidden()
+        .flex_none()
         .gap(px(2.0))
         .w_full()
         .px(px(6.0))
-        .children(rows.map(|row| row.flex_none().w_full()))
+        .children(rows)
         .when(more > 0, |list| {
             list.child(
                 div()
-                    .flex_none()
-                    .w_full()
                     .text_size(px(9.0))
                     .text_color(t.text_muted)
                     .text_center()
@@ -2151,4 +2239,24 @@ fn notes_button(
                 this.toggle_menu(crate::menu::MenuKind::Notes, event, window, cx);
             }),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::effect_rows;
+
+    #[test]
+    fn a_strip_shows_only_effect_rows_that_fit_whole() {
+        // Not measured yet: as many as allowed.
+        assert_eq!(effect_rows(None, 3, 2), 2);
+        // A few pixels: none, not a sliver of one.
+        assert_eq!(effect_rows(Some(4.0), 3, 2), 0);
+        // One row and its "+2 more" line need 16 + 14.
+        assert_eq!(effect_rows(Some(29.0), 3, 2), 0);
+        assert_eq!(effect_rows(Some(30.0), 3, 2), 1);
+        // Every effect shown needs no "+N more" line.
+        assert_eq!(effect_rows(Some(34.0), 2, 3), 2);
+        assert_eq!(effect_rows(Some(500.0), 5, 3), 3);
+        assert_eq!(effect_rows(Some(500.0), 0, 3), 0);
+    }
 }
