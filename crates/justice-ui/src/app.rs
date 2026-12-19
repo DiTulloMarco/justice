@@ -1256,6 +1256,8 @@ pub struct Workspace {
     pub(crate) previewing: Option<std::path::PathBuf>,
     /// Tap tempo: its panel and the taps so far.
     pub(crate) tap: crate::tap::TapTempo,
+    /// The save panel, while open.
+    pub(crate) save_panel: Option<crate::save_panel::SavePanel>,
     /// The Roll panel, while open.
     pub(crate) roll: Option<crate::roll::RollPanel>,
     pub(crate) preview_generation: u64,
@@ -1458,6 +1460,7 @@ impl Workspace {
             after_save: None,
             tap: crate::tap::TapTempo::default(),
             roll: None,
+            save_panel: None,
             autosave: crate::recovery::Autosave::default(),
             recovery: None,
             timeline: Timeline::new(32.0, TICKS_PER_QUARTER),
@@ -1802,31 +1805,9 @@ impl Workspace {
 
     /// Asks where to save the project: the name typed becomes the project's folder and its
     /// document (`Name/Name.jstc`), with its samples, backups and renders folders.
+    /// Save as, or the first save: Justice's own save panel (name template, folder).
     pub(crate) fn run_save_as(&mut self, cx: &mut Context<'_, Self>) {
-        let directory = match &self.store {
-            Some(store) => store
-                .root()
-                .parent()
-                .map_or_else(|| store.root().to_path_buf(), std::path::Path::to_path_buf),
-            None => justice_project::projects_folder()
-                .or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from))
-                .unwrap_or_else(|| std::path::PathBuf::from(".")),
-        };
-        std::fs::create_dir_all(&directory).ok();
-        let picked = cx.prompt_for_new_path(&directory, Some(self.project.name.trim()));
-        cx.spawn(async move |this, cx| {
-            let result = picked.await;
-            this.update(cx, |this, cx| match result {
-                Ok(Ok(Some(path))) => this.save_into(path, false, cx),
-                Ok(Ok(None)) | Err(_) => this.after_save = None,
-                Ok(Err(error)) => {
-                    this.after_save = None;
-                    this.notify_user(format!("The save dialog did not open ({error})."), cx);
-                }
-            })
-            .ok();
-        })
-        .detach();
+        self.open_save_panel(cx);
     }
 
     /// Saves the project as a new folder at `path`, named after its last part. A project
@@ -2125,6 +2106,8 @@ impl Workspace {
                     cx.notify();
                 } else if self.tap.is_open() {
                     self.close_tap_panel(cx);
+                } else if self.save_panel.is_some() {
+                    self.close_save_panel(cx);
                 } else if self.roll.is_some() {
                     self.close_roll_panel(cx);
                 } else if self.previewing.is_some() {
@@ -2589,8 +2572,7 @@ impl Workspace {
                 crate::text_input::TextTarget::TrackName(id) => {
                     Some((id, SharedString::from(edit.text.clone()), edit.selected))
                 }
-                crate::text_input::TextTarget::BrowserSearch
-                | crate::text_input::TextTarget::Field(_) => None,
+                _ => None,
             }),
             field_bounds: self.text_bounds.clone(),
             bounds: self.timeline_bounds.clone(),
@@ -3194,6 +3176,7 @@ impl Render for Workspace {
             .children(self.audio_sheet_view(t, cx))
             .children(self.preferences_view(t, cx))
             .children(self.export_view(t, cx))
+            .children(self.save_panel_view(t, cx))
             .children(self.open_question_view(t, cx))
             .children(self.menu_view(t, cx))
             .children(self.tap_panel_view(t, cx))

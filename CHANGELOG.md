@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Justice's own save panel for Save as… and a project's first save: it asks for a name (or every `{input.…}` of your template), shows the folder with Change…, and previews the saved name, warning when it already exists.
+- Preferences → Save folder: where new projects are saved by default (Change… or Reset to the projects folder).
+- Preferences → Project name: a template for the suggested name, e.g. "{input.name} - {project.scale} - {project.bpm}BPM" gives "keep it - Bm - 108BPM"; also {project.date} and {project.name}, with a live example.
+
 - Piano roll: Ctrl+D (or Duplicate in the Notes menu) with no note selected duplicates every note of the clip, after the last one.
 - Tap tempo: each tap sounds the metronome's click (the higher one starts a series), playing or stopped.
 

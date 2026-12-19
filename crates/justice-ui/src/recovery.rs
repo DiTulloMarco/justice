@@ -40,6 +40,10 @@ pub(crate) struct AppSettings {
     pub export: crate::export::ExportSettings,
     /// What a double-click (or Enter) on a sample in the browser does.
     pub sample_double_click: SampleDoubleClick,
+    /// Where Save as puts new projects; `None` is the projects folder.
+    pub save_folder: Option<PathBuf>,
+    /// The name Save as suggests (`save_panel`).
+    pub name_template: String,
 }
 
 /// Where a sample double-clicked in the browser goes.
@@ -77,6 +81,8 @@ impl Default for AppSettings {
             autosave_minutes: 5,
             export: crate::export::ExportSettings::default(),
             sample_double_click: SampleDoubleClick::default(),
+            save_folder: None,
+            name_template: crate::save_panel::DEFAULT_TEMPLATE.to_owned(),
         }
     }
 }
