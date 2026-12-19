@@ -381,7 +381,7 @@ impl Workspace {
                     "{}. Justice can read what it still can and save it as \u{201c}{}\u{201d} \
                      beside it. The original is not changed.",
                     sentence(error),
-                    project_name(path)
+                    repaired_name(path)
                 ),
                 vec![
                     button("open-cancel", "Cancel".into(), false, Answer::Cancel),
