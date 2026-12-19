@@ -536,7 +536,7 @@ impl Workspace {
                 if param.track().is_some() {
                     items.push(MenuItem {
                         label: "Show automation".into(),
-                        hint: Some("Alt+A: automation view".into()),
+                        hint: Some("Alt+A".into()),
                         checked: false,
                         separated: true,
                         enabled: true,
