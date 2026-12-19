@@ -443,12 +443,6 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     shortcut("Arrangement", "Middle-drag", "Pan", None),
     shortcut("Arrangement", "Up", "Select the track above", None),
     shortcut("Arrangement", "Down", "Select the track below", None),
-    shortcut(
-        "Arrangement",
-        "Shift+Up/Down",
-        "Move the selected tracks",
-        None,
-    ),
     shortcut("Mixer", "Shift+Click", "Add a strip to the selection", None),
     shortcut(
         "Mixer",
@@ -587,8 +581,8 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     ),
     shortcut(
         "Arrangement",
-        "Shift+Up / Down, Shift+scroll on names",
-        "Move the selected tracks up or down (Shift+Left / Right in the mixer)",
+        "Shift+Up / Down",
+        "Move the selected tracks up or down (also Shift+scroll on track names)",
         None,
     ),
     shortcut(

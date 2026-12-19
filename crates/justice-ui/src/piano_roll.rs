@@ -1130,14 +1130,19 @@ impl Workspace {
         // A clip holds its notes: where the next clip leaves no room, notes past the end are
         // left out and notes across it end there.
         let (after, cut) = notes::fit(after, length);
-        if *clip.notes == after {
-            return false;
-        }
-        if cut && self.piano.base.is_none() {
+        if cut {
+            if self.piano.base.is_some() {
+                // A drag: the notes stop at the clip's end, where they last fitted, instead
+                // of vanishing past it.
+                return false;
+            }
             self.notify_user(
                 "Notes past the end of the clip were left out: the next clip starts there.",
                 cx,
             );
+        }
+        if *clip.notes == after {
+            return false;
         }
         self.commit(
             Edit::SetNotes {
