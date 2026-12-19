@@ -1542,7 +1542,8 @@ impl Workspace {
             .store
             .as_ref()
             .map(|store| store.root().to_path_buf());
-        let crashed = crate::recovery::begin_session(root.as_deref());
+        let unsaved = root.is_none().then(|| workspace.unsaved_backup_path());
+        let crashed = crate::recovery::begin_session(root.as_deref(), unsaved.as_deref());
         workspace.recovery = crate::recovery::find_offer(&crashed);
         cx.on_app_quit(|_, _| async { crate::recovery::end_session() })
             .detach();
@@ -1897,7 +1898,9 @@ impl Workspace {
                     let current = Arc::make_mut(&mut this.project);
                     current.name = project.name;
                     current.tracks = project.tracks;
-                    crate::recovery::begin_session(Some(store.root()));
+                    crate::recovery::begin_session(Some(store.root()), None);
+                    // Saved as a project now: its unsaved-session backup is not needed.
+                    crate::recovery::unsaved_backups().remove(&this.autosave.session);
                     this.store = Some(Arc::new(store));
                     // Samples were copied in under new names: their waveforms and the
                     // engine's buffers are looked up by those names.
@@ -3227,7 +3230,14 @@ impl Render for Workspace {
 /// Opens the Justice window for a project, optionally backed by a project folder for saving.
 /// Opens Justice's window on `project`. `recovered`: the project comes from a backup, so it
 /// starts with unsaved changes.
-pub fn run(project: Project, store: Option<ProjectStore>, recovered: bool) {
+/// `unsaved` is the automatic backup this session was opened from, when it was an unsaved
+/// session's: its backups go on replacing that file.
+pub fn run(
+    project: Project,
+    store: Option<ProjectStore>,
+    recovered: bool,
+    unsaved: Option<std::path::PathBuf>,
+) {
     Application::new()
         .with_assets(crate::icons::Assets)
         .run(move |cx: &mut App| {
@@ -3251,6 +3261,18 @@ pub fn run(project: Project, store: Option<ProjectStore>, recovered: bool) {
                     |_, cx| {
                         cx.new(|cx| {
                             let mut workspace = Workspace::new(project, store, cx);
+                            if let Some(session) = unsaved
+                                .as_deref()
+                                .and_then(|path| path.file_stem())
+                                .and_then(|stem| stem.to_str())
+                            {
+                                workspace.autosave.session = session.to_owned();
+                                // The marker names the backup this session writes.
+                                crate::recovery::begin_session(
+                                    None,
+                                    Some(&workspace.unsaved_backup_path()),
+                                );
+                            }
                             if recovered {
                                 workspace.history.mark_unsaved();
                                 workspace.notify_user(

@@ -4,6 +4,7 @@ pub mod error;
 pub mod file;
 pub mod library;
 pub mod store;
+pub mod unsaved;
 
 pub use error::ProjectError;
 pub use file::{FORMAT, ProjectFile, SCHEMA_VERSION};

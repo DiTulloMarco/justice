@@ -3,11 +3,15 @@
 //! - **Auto-backup**: while the project has unsaved changes, it is written to
 //!   `backups/autosave-<time>.jstc` in its folder every few minutes (the user's choice in the
 //!   settings menu: off, 1, 2, 5, 10 or 30; 5 by default). The document is never touched;
-//!   the newest 10 are kept.
+//!   the newest 3 are kept. A project never saved has no folder: its backups go to
+//!   `unsaved/<session>.jstc` in the settings folder, one file per session (each backup
+//!   replaces the last), and only the newest 3 sessions keep theirs. The settings menu's
+//!   Recent projects lists them under "Unsaved sessions".
 //! - **Crash recovery**: each running Justice leaves a marker, `sessions/<pid>.json` in the
 //!   settings folder, naming its project, and removes it when it quits. A marker whose
 //!   process is gone means Justice closed unexpectedly: if that project has an automatic
-//!   backup newer than its last save, the next start offers to open it. Opening it starts
+//!   backup newer than its last save (or, never saved, a backup of its session), the next
+//!   start offers to open it. Opening it starts
 //!   Justice again on the project with the backup's contents as unsaved changes; the saved
 //!   document stays as it was until the user saves.
 
@@ -15,6 +19,7 @@ use crate::app::Workspace;
 use crate::theme::{self, Theme};
 use gpui::{ClickEvent, Context, Div, SharedString, div, prelude::*, px};
 use justice_project::ProjectStore;
+use justice_project::unsaved::{UnsavedBackups, new_session_name};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -106,6 +111,24 @@ impl AppSettings {
 struct Marker {
     /// The project folder, if the session had one (not the built-in demo).
     project: Option<PathBuf>,
+    /// Without a folder: the session's automatic backup.
+    #[serde(default)]
+    unsaved: Option<PathBuf>,
+}
+
+/// A session that did not end: its project folder, or its unsaved-session backup.
+#[derive(Clone, Debug)]
+pub(crate) enum Crashed {
+    Project(PathBuf),
+    Unsaved(PathBuf),
+}
+
+/// Where unsaved sessions' backups go.
+pub(crate) fn unsaved_backups() -> UnsavedBackups {
+    let dir = justice_audio::config_dir()
+        .unwrap_or_else(|| std::env::temp_dir().join("justice"))
+        .join("unsaved");
+    UnsavedBackups::new(dir)
 }
 
 fn sessions_dir() -> Option<PathBuf> {
@@ -116,9 +139,9 @@ fn alive(pid: u32) -> bool {
     Path::new(&format!("/proc/{pid}")).exists()
 }
 
-/// Leaves this session's marker, and returns the project folders of earlier sessions that
-/// did not end (their markers are removed: each is offered once).
-pub(crate) fn begin_session(project: Option<&Path>) -> Vec<PathBuf> {
+/// Leaves this session's marker, and returns the earlier sessions that did not end (their
+/// markers are removed: each is offered once).
+pub(crate) fn begin_session(project: Option<&Path>, unsaved: Option<&Path>) -> Vec<Crashed> {
     let Some(dir) = sessions_dir() else {
         return Vec::new();
     };
@@ -140,14 +163,23 @@ pub(crate) fn begin_session(project: Option<&Path>) -> Vec<PathBuf> {
                 .ok()
                 .and_then(|text| serde_json::from_str::<Marker>(&text).ok());
             std::fs::remove_file(&path).ok();
-            if let Some(project) = marker.and_then(|marker| marker.project) {
-                crashed.push(project);
+            match marker {
+                Some(Marker {
+                    project: Some(project),
+                    ..
+                }) => crashed.push(Crashed::Project(project)),
+                Some(Marker {
+                    unsaved: Some(backup),
+                    ..
+                }) => crashed.push(Crashed::Unsaved(backup)),
+                _ => {}
             }
         }
     }
     std::fs::create_dir_all(&dir).ok();
     let marker = Marker {
         project: project.map(Path::to_path_buf),
+        unsaved: unsaved.map(Path::to_path_buf),
     };
     if let Ok(text) = serde_json::to_string(&marker) {
         std::fs::write(dir.join(format!("{}.json", std::process::id())), text).ok();
@@ -165,28 +197,43 @@ pub(crate) fn end_session() {
 /// A backup offered after a crash.
 #[derive(Clone, Debug)]
 pub(crate) struct Offer {
-    pub project: PathBuf,
+    /// The project folder; `None` for an unsaved session.
+    pub project: Option<PathBuf>,
     pub name: String,
     pub backup: PathBuf,
     pub written: SystemTime,
 }
 
-/// The first crashed project that has changes newer than its last save.
-pub(crate) fn find_offer(crashed: &[PathBuf]) -> Option<Offer> {
-    crashed.iter().find_map(|root| {
-        let (store, project) = ProjectStore::open(root).ok()?;
-        let (backup, written) = store.unsaved_autosave()?;
-        Some(Offer {
-            project: store.root().to_path_buf(),
-            name: project.name,
-            backup,
-            written,
-        })
+/// The first crashed session with changes newer than its last save: a project's, or an
+/// unsaved session's backup.
+pub(crate) fn find_offer(crashed: &[Crashed]) -> Option<Offer> {
+    crashed.iter().find_map(|session| match session {
+        Crashed::Project(root) => {
+            let (store, project) = ProjectStore::open(root).ok()?;
+            let (backup, written) = store.unsaved_autosave()?;
+            Some(Offer {
+                project: Some(store.root().to_path_buf()),
+                name: project.name,
+                backup,
+                written,
+            })
+        }
+        Crashed::Unsaved(backup) => {
+            let written = std::fs::metadata(backup)
+                .and_then(|meta| meta.modified())
+                .ok()?;
+            Some(Offer {
+                project: None,
+                name: "An unsaved project".to_owned(),
+                backup: backup.clone(),
+                written,
+            })
+        }
     })
 }
 
 /// How long ago, in words: "2 minutes ago".
-fn ago(time: SystemTime) -> String {
+pub(crate) fn ago(time: SystemTime) -> String {
     let minutes = SystemTime::now()
         .duration_since(time)
         .unwrap_or_default()
@@ -202,8 +249,9 @@ fn ago(time: SystemTime) -> String {
 }
 
 /// Automatic backup state of a workspace.
-#[derive(Default)]
 pub(crate) struct Autosave {
+    /// This session's name, for its backup while the project has never been saved.
+    pub(crate) session: String,
     /// The project as last backed up, to skip a backup when nothing changed since.
     last: Option<Arc<justice_core::Project>>,
     /// A plugin changed its state since the last backup (that is not in the project yet).
@@ -212,7 +260,47 @@ pub(crate) struct Autosave {
     pub(crate) running: bool,
 }
 
+impl Default for Autosave {
+    fn default() -> Self {
+        Self {
+            session: new_session_name(),
+            last: None,
+            plugins_changed: false,
+            last_at: None,
+            running: false,
+        }
+    }
+}
+
 impl Workspace {
+    /// Where this session's backup goes while the project has never been saved.
+    pub(crate) fn unsaved_backup_path(&self) -> PathBuf {
+        unsaved_backups().path(&self.autosave.session)
+    }
+
+    /// Writes this unsaved session's backup now, on this thread (before quitting or
+    /// opening another project without saving).
+    pub(crate) fn backup_unsaved_now(&mut self, cx: &mut Context<'_, Self>) {
+        if self.store.is_some() || !self.history.is_dirty() {
+            return;
+        }
+        let mut project = (*self.project).clone();
+        self.hosted.host.store_states(&mut project);
+        if let Err(error) = unsaved_backups().write(&self.autosave.session, &project) {
+            self.notify_user(format!("The automatic backup failed: {error}"), cx);
+        }
+    }
+
+    /// Other unsaved sessions' backups, newest first (Recent projects).
+    pub(crate) fn unsaved_sessions(&self) -> Vec<(PathBuf, SystemTime)> {
+        let own = self.unsaved_backup_path();
+        unsaved_backups()
+            .list()
+            .into_iter()
+            .filter(|(path, _)| *path != own)
+            .collect()
+    }
+
     /// Starts the timer that writes automatic backups.
     pub(crate) fn start_autosave(&mut self, cx: &mut Context<'_, Self>) {
         cx.spawn(async move |this, cx| {
@@ -232,9 +320,7 @@ impl Workspace {
     /// Writes a backup when the interval has passed and there are unsaved changes.
     fn autosave_if_due(&mut self, cx: &mut Context<'_, Self>) {
         let minutes = self.app_settings.autosave_minutes;
-        let Some(store) = self.store.clone() else {
-            return;
-        };
+        let store = self.store.clone();
         if minutes == 0 || self.autosave.running || !self.history.is_dirty() {
             return;
         }
@@ -259,9 +345,14 @@ impl Workspace {
         self.autosave.plugins_changed = false;
         self.autosave.last_at = Some(Instant::now());
         self.autosave.running = true;
-        let task = cx
-            .background_executor()
-            .spawn(async move { store.autosave(&project) });
+        let session = self.autosave.session.clone();
+        let task = cx.background_executor().spawn(async move {
+            match store {
+                Some(store) => store.autosave(&project),
+                // Never saved: the session's one backup in the shared folder.
+                None => unsaved_backups().write(&session, &project),
+            }
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
@@ -308,12 +399,13 @@ impl Workspace {
         }
         // By its own path, so the new process is named `justice` like this one.
         let program = std::env::current_exe().unwrap_or_else(|_| "/proc/self/exe".into());
-        let started = std::process::Command::new(program)
-            .arg("ui")
-            .arg(&offer.project)
-            .arg("--recover")
-            .arg(&offer.backup)
-            .spawn();
+        let mut command = std::process::Command::new(program);
+        command.arg("ui");
+        match &offer.project {
+            Some(project) => command.arg(project).arg("--recover").arg(&offer.backup),
+            None => command.arg("--unsaved").arg(&offer.backup),
+        };
+        let started = command.spawn();
         match started {
             Ok(_) => cx.quit(),
             Err(error) => self.notify_user(format!("Could not open the backup: {error}"), cx),
@@ -329,9 +421,13 @@ impl Workspace {
     pub(crate) fn recovery_view(&self, t: &Theme, cx: &mut Context<'_, Self>) -> Option<Div> {
         let offer = self.recovery.as_ref()?;
         let text = SharedString::from(format!(
-            "Justice closed unexpectedly. “{}” has an automatic backup from {} with changes \
+            "Justice closed unexpectedly. {} has an automatic backup from {} with changes \
              that were not saved.",
-            offer.name,
+            if offer.project.is_some() {
+                format!("“{}”", offer.name)
+            } else {
+                offer.name.clone()
+            },
             ago(offer.written)
         ));
         let button = |id: &'static str, label: &'static str, primary: bool| {

@@ -140,6 +140,8 @@ fn shorten_middle(path: &str, max: usize) -> String {
 pub(crate) enum Opening {
     Project(PathBuf),
     New,
+    /// The automatic backup of an unsaved session, opened as unsaved changes.
+    Unsaved(PathBuf),
     Quit,
     /// Save as into this existing project folder.
     Replace(PathBuf),
@@ -211,6 +213,13 @@ impl Workspace {
         self.request_opening(Opening::Project(path), cx);
     }
 
+    /// Recent projects → an unsaved session's backup, after asking about unsaved changes.
+    pub(crate) fn open_unsaved(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        if let Some((backup, _)) = self.unsaved_sessions().into_iter().nth(index) {
+            self.request_opening(Opening::Unsaved(backup), cx);
+        }
+    }
+
     /// Ctrl+N: a new, empty project, after asking about unsaved changes.
     pub(crate) fn request_new_project(&mut self, cx: &mut Context<'_, Self>) {
         self.request_opening(Opening::New, cx);
@@ -233,7 +242,13 @@ impl Workspace {
         cx.notify();
         match answer {
             Answer::Cancel => {}
-            Answer::GoOn => self.go_on(opening, cx),
+            Answer::GoOn => {
+                // A project never saved keeps its changes as an unsaved session.
+                if self.store.is_none() && !matches!(opening, Opening::Replace(_)) {
+                    self.backup_unsaved_now(cx);
+                }
+                self.go_on(opening, cx);
+            }
             Answer::SaveThen => {
                 if self.save_now(cx) {
                     self.go_on(opening, cx);
@@ -250,7 +265,9 @@ impl Workspace {
     /// Does what was asked once unsaved changes are dealt with.
     pub(crate) fn go_on(&mut self, opening: Opening, cx: &mut Context<'_, Self>) {
         match opening {
-            Opening::Project(_) | Opening::New => self.reopen_on(&opening, cx),
+            Opening::Project(_) | Opening::New | Opening::Unsaved(_) => {
+                self.reopen_on(&opening, cx);
+            }
             Opening::Quit => cx.quit(),
             Opening::Replace(root) => self.save_into(root, true, cx),
         }
@@ -319,6 +336,10 @@ impl Workspace {
                         "Open without saving".to_owned(),
                         "starting a new project".to_owned(),
                     ),
+                    Opening::Unsaved(_) => (
+                        "Open without saving".to_owned(),
+                        "opening the unsaved session".to_owned(),
+                    ),
                     Opening::Project(path) | Opening::Replace(path) => (
                         "Open without saving".to_owned(),
                         format!("opening {}", project_name(path)),
@@ -341,8 +362,9 @@ impl Workspace {
                     format!("Save them before {verb}?")
                 } else {
                     format!(
-                        "It has never been saved: {verb} without saving loses them. Save as… \
-                         asks for a name and a folder, then goes on."
+                        "It has never been saved. Save as… asks for a name and a folder, then \
+                         goes on; {verb} without saving keeps it for a while under Recent \
+                         projects → Unsaved sessions."
                     )
                 };
                 (
@@ -435,6 +457,9 @@ impl Workspace {
             }
             Opening::New => {
                 command.arg("--new");
+            }
+            Opening::Unsaved(backup) => {
+                command.arg("--unsaved").arg(backup);
             }
             Opening::Quit | Opening::Replace(_) => return,
         }
