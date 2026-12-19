@@ -501,6 +501,8 @@ pub(crate) fn mute_solo(index: usize, track: &Track, t: &Theme, ws: &WorkspaceHa
 pub(crate) struct MixerProps {
     pub project: ProjectRef,
     pub selected: Option<usize>,
+    /// Tracks Shift-selected along with `selected`.
+    pub also_selected: std::sync::Arc<std::collections::BTreeSet<justice_core::TrackId>>,
     pub meters: MeterSlots,
     /// Scroll position of the track strips. Scrolling re-renders the region by itself.
     pub scroll: ScrollHandle,
@@ -511,6 +513,7 @@ impl PartialEq for MixerProps {
         // The scroll handle is the workspace's, always the same one.
         self.project == other.project
             && self.selected == other.selected
+            && self.also_selected == other.also_selected
             && self.meters == other.meters
     }
 }
@@ -587,7 +590,8 @@ impl Props for MixerProps {
                             .skip(visible.start)
                             .take(visible.len())
                             .map(|(index, track)| {
-                                let selected = self.selected == Some(index);
+                                let selected = self.selected == Some(index)
+                                    || self.also_selected.contains(&track.id);
                                 channel_strip(
                                     t,
                                     ws,
@@ -601,6 +605,8 @@ impl Props for MixerProps {
                                     move |this, event: &ClickEvent, _, cx| {
                                         if event.click_count() >= 2 {
                                             this.open_track_devices(index, cx);
+                                        } else if event.modifiers().shift {
+                                            this.toggle_track_selection(index, cx);
                                         } else {
                                             this.select_track(index, cx);
                                         }

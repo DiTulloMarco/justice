@@ -1040,6 +1040,78 @@ impl Workspace {
         }
     }
 
+    /// The selected tracks when several are (the main one and the Shift-selected ones);
+    /// `None` for one or none.
+    pub(crate) fn multi_selection(&self) -> Option<BTreeSet<TrackId>> {
+        if self.also_selected.is_empty() {
+            return None;
+        }
+        let mut ids = (*self.also_selected).clone();
+        if let Some(track) = self
+            .selected_track
+            .and_then(|index| self.project.tracks.get(index))
+        {
+            ids.insert(track.id);
+        }
+        Some(ids)
+    }
+
+    /// Shift+Left/Right in the mixer: grows the selection by the next strip that way, or
+    /// shrinks it when that strip is already selected (as a text selection does).
+    pub(crate) fn extend_track_selection(&mut self, right: bool, cx: &mut Context<'_, Self>) {
+        let Some(current) = self.selected_track else {
+            if !self.project.tracks.is_empty() {
+                self.select_track(0, cx);
+            }
+            return;
+        };
+        let next = if right {
+            current + 1
+        } else {
+            let Some(next) = current.checked_sub(1) else {
+                return;
+            };
+            next
+        };
+        let (Some(here), Some(there)) = (
+            self.project.tracks.get(current).map(|track| track.id),
+            self.project.tracks.get(next).map(|track| track.id),
+        ) else {
+            return;
+        };
+        let mut also = (*self.also_selected).clone();
+        if also.remove(&there) {
+            // Shrinking back: the strip being left drops out.
+        } else {
+            also.insert(here);
+        }
+        self.also_selected = Arc::new(also);
+        self.selected_track = Some(next);
+        self.reveal_track(next);
+        self.hosted.invalidate();
+        cx.notify();
+    }
+
+    /// A fader moved on one of several selected tracks: every selected track's volume moves
+    /// by the same `delta_db` (each within its range). The tracks to commit, or `None` when
+    /// `track` is not part of a selection of several.
+    pub(crate) fn group_volume(&self, track: TrackId, delta_db: f64) -> Option<Vec<Arc<Track>>> {
+        let chosen = self.multi_selection()?;
+        if !chosen.contains(&track) {
+            return None;
+        }
+        let spec = justice_core::Param::TrackVolume(track).spec();
+        let mut after = self.project.tracks.clone();
+        for entry in &mut after {
+            if chosen.contains(&entry.id) {
+                let entry = Arc::make_mut(entry);
+                let value = (f64::from(entry.volume_db) + delta_db).clamp(spec.min, spec.max);
+                entry.volume_db = spec.quantize(value) as f32;
+            }
+        }
+        Some(after)
+    }
+
     /// M or S on one of several selected tracks: sets mute (or solo, `solo`) to `on` on all
     /// of them, as one undo step. False (nothing done) when `track` is not part of a
     /// selection of several.

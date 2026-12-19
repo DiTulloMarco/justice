@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Mixer: select several strips with Shift-click, or Shift+Left/Right to grow or shrink the selection. M, S and the volume fader of one of them then act on all of them, as one undo step (each volume moves by the same number of dB). Moving tracks in the mixer is now Ctrl+Shift+Left/Right.
+
 - Piano roll: notes on top of each other (same pitch, overlapping) show a small count at their right end, or a corner mark on a narrow note.
 - Piano roll: hold Ctrl while moving or resizing a note (or while dragging one you just drew) to snap it to half the grid step, e.g. 1/32 at a 1/16 grid.
 
@@ -33,7 +35,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Audio clips have a Pitch and a Stretch knob in the clip editor, and Gain is a knob too. Pitch moves the clip in semitones without changing its timing; Stretch plays the same part of the file slower or faster at the same pitch. Ctrl+drag a clip's end in the arrangement to stretch it (MIDI clips' notes spread out with it).
 - With several tracks selected, M or S on one of them mutes or solos them all (one undo step).
-- Move tracks up and down: Shift+Up/Down in the arrangement (Shift+Left/Right in the mixer), or Shift+scroll over the track names; the Shift-selected tracks move together, and quick moves undo as one step.
+- Move tracks up and down: Shift+Up/Down in the arrangement (Ctrl+Shift+Left/Right in the mixer), or Shift+scroll over the track names; the Shift-selected tracks move together, and quick moves undo as one step.
 - Piano roll: Ctrl+D places the copies right after the selected notes (rounded up to the grid), not in the next bar.
 - Piano roll: Shift-click a note adds it to the selection (again: takes it out), and a Shift-drag box on empty grid adds its notes; Shift-dragging a note still duplicates the selection.
 - Duplicate track (Ctrl+D after clicking a track's name, Ctrl+Shift+D from anywhere, or the track header's right-click menu): copies the selected tracks, each just below itself, with clips, devices (plug-ins with their current sound), automation and mixer settings, named "Bass 2" and so on; one undo step.
