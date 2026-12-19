@@ -11,7 +11,7 @@
     </linearGradient>
   </defs>
   <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#surface)"/>
-  <rect x="8.5" y="8.5" width="239" height="239" rx="51.5" fill="none" stroke="#323642"/>
+  <rect x="9.5" y="9.5" width="237" height="237" rx="50.5" fill="none" stroke="#5A6070" stroke-width="3"/>
   <!-- The beam. -->
   <rect x="40" y="158" width="176" height="6" rx="3" fill="#EBEBFA" fill-opacity="0.6"/>
   <!-- Bars, symmetric about the centre, standing on the beam. -->

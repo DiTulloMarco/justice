@@ -19,19 +19,10 @@ fi
 install -Dm755 "$root/target/release/justice" "$prefix/bin/justice"
 echo "Installed $prefix/bin/justice"
 
+# The desktop entry (packaging/justice.desktop), pointing at this binary.
 install -d "$data/applications"
-cat > "$data/applications/justice.desktop" <<DESKTOP
-[Desktop Entry]
-Type=Application
-Name=Justice
-Comment=Digital audio workstation
-Exec=$prefix/bin/justice ui %f
-Terminal=false
-Categories=AudioVideo;Audio;Music;
-MimeType=application/x-justice-project;
-StartupWMClass=justice
-Icon=justice
-DESKTOP
+sed "s|^Exec=justice |Exec=$prefix/bin/justice |" "$root/packaging/justice.desktop" \
+  > "$data/applications/justice.desktop"
 echo "Installed $data/applications/justice.desktop"
 
 # The app icon, for launchers and the window.
@@ -42,17 +33,7 @@ fi
 echo "Installed $data/icons/hicolor/scalable/apps/justice.svg"
 
 # Project documents (.jstc) get their own file type, opened with Justice by default.
-install -d "$data/mime/packages"
-cat > "$data/mime/packages/justice.xml" <<'MIME'
-<?xml version="1.0" encoding="UTF-8"?>
-<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
-  <mime-type type="application/x-justice-project">
-    <comment>Justice project</comment>
-    <sub-class-of type="application/json"/>
-    <glob pattern="*.jstc" weight="80"/>
-  </mime-type>
-</mime-info>
-MIME
+install -Dm644 "$root/packaging/justice.xml" "$data/mime/packages/justice.xml"
 if command -v update-mime-database >/dev/null; then
   update-mime-database "$data/mime" >/dev/null
 fi

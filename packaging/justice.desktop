@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Justice
+GenericName=Digital audio workstation
+Comment=Make music: arrange, record and mix
+Exec=justice ui %f
+Icon=justice
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+MimeType=application/x-justice-project;
+StartupWMClass=justice
+Keywords=DAW;music;audio;MIDI;synth;
