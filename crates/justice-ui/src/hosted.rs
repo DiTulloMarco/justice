@@ -286,9 +286,7 @@ impl Workspace {
                     Err(_) => crashed.push((format, bundle)),
                 }
             }
-            report
-                .plugins
-                .sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+            report.plugins.sort_by_key(|info| info.name.to_lowercase());
             if let Err(error) = justice_plugins::save_cache(&report.plugins) {
                 eprintln!("justice: plug-in list not saved: {error}");
             }
