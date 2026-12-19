@@ -90,6 +90,13 @@ pub fn frame(left: &[f32], right: Option<&[f32]>, position: f64, ratio: f64) -> 
     if len == 0 {
         return (0.0, 0.0);
     }
+    // Played as recorded, on whole frames: the samples themselves (the kernel's cutoff would
+    // dull the top of the band for nothing).
+    if (ratio - 1.0).abs() < f64::EPSILON && fraction.abs() < f32::EPSILON {
+        let index = base.clamp(0, len - 1) as usize;
+        let l = left[index];
+        return (l, right.map_or(l, |right| right[index]));
+    }
     let (mut sum, mut acc_left, mut acc_right) = (0.0_f32, 0.0_f32, 0.0_f32);
     let first = base - span + 1;
     let last = base + span;
@@ -118,6 +125,20 @@ pub fn frame(left: &[f32], right: Option<&[f32]>, position: f64, ratio: f64) -> 
 mod tests {
     use super::*;
     use std::f64::consts::TAU;
+
+    #[test]
+    fn played_as_recorded_the_samples_come_back_exactly() {
+        let mut seed = 1_u32;
+        let noise: Vec<f32> = (0..4_096)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (seed >> 8) as f32 / (1 << 24) as f32 * 2.0 - 1.0
+            })
+            .collect();
+        for (index, sample) in noise.iter().enumerate() {
+            assert_eq!(frame(&noise, None, index as f64, 1.0), (*sample, *sample));
+        }
+    }
 
     /// Linear interpolation, as the sampler read before.
     fn linear(channel: &[f32], position: f64) -> f32 {

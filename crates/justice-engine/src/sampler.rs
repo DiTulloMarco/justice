@@ -441,4 +441,21 @@ mod tests {
         sampler.note_on(NoteId::new(4), 72, 127);
         assert_eq!(sampler.active_voice_count(), 2);
     }
+
+    #[test]
+    fn the_root_note_plays_the_sample_exactly() {
+        let mut seed = 7_u32;
+        let noise: Vec<f32> = (0..2_000)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (seed >> 8) as f32 / (1 << 24) as f32 - 0.5
+            })
+            .collect();
+        let sample = Arc::new(SampleBuffer::mono(noise.clone()));
+        let mut sampler = Sampler::new(48_000.0, &SamplerSettings::new("x.wav"), Some(sample));
+        sampler.note_on(NoteId::new(1), 60, 127);
+        let mut out = vec![0.0; 1_000];
+        sampler.render_add(&mut out);
+        assert_eq!(out, noise[..1_000], "not filtered or shifted");
+    }
 }

@@ -76,6 +76,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The Sampler plays a sample exactly as recorded at its root note (the band-limited reader no longer dulls the top of the band when nothing is pitched), and in Equal slice mode moving Start or End cuts the slices again.
+
 - The shortcuts sheet lists each group once (the Arrangement heading appeared three times).
 
 - Notes played on the computer keyboard or a MIDI keyboard keep their timing: each starts a fixed time after the key (one audio buffer and 1.3 ms) instead of anywhere up to a buffer late.
