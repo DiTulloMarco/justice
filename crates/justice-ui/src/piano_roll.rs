@@ -550,7 +550,7 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
             // Notes: the track colour, fainter for softer notes; selected notes lit up near the
             // text colour, so a selection reads at a glance.
             let stacked = notes::stacked(&scene.clip.notes);
-            for (index, note) in scene.clip.notes.iter().enumerate() {
+            for note in scene.clip.notes.iter() {
                 if note.pitch < first_pitch || note.pitch > last_pitch {
                     continue;
                 }
@@ -585,51 +585,7 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                     },
                     gpui::BorderStyle::default(),
                 ));
-                // Notes on top of each other (same pitch, overlapping): a small count at the
-                // right end, or a corner mark when there is no room for it.
-                let stack = stacked[index];
-                let mut label_room = x1 - x0;
-                if stack > 1 {
-                    let y = g.y_of(note.pitch) + 1.0;
-                    let ink = if selected { t.canvas } else { t.text };
-                    if x1 - x0 >= 22.0 && g.row >= 11.0 {
-                        let size = (g.row - 4.0).min(12.0);
-                        let width = size + 2.0;
-                        let left = x1 - 3.0 - width;
-                        window.paint_quad(quad(
-                            rect(o, left, y + (g.row - 2.0 - size) / 2.0, width, size),
-                            px(size / 2.0),
-                            widgets::mix_over(t.canvas, ink, 0.12),
-                            px(1.0),
-                            widgets::mix_over(t.canvas, ink, 0.55),
-                            gpui::BorderStyle::default(),
-                        ));
-                        paint_text(
-                            window,
-                            cx,
-                            &stack.min(9).to_string(),
-                            &mono,
-                            px((size - 3.0).max(7.0)),
-                            ink,
-                            point(
-                                o.x + px(left + width / 2.0),
-                                o.y + px(y + (g.row - 2.0 - size) / 2.0 + 1.0),
-                            ),
-                            Align::Center,
-                        );
-                        label_room -= width + 4.0;
-                    } else {
-                        let corner = (g.row / 2.5).clamp(3.0, 5.0);
-                        window.paint_quad(quad(
-                            rect(o, x1 - 1.0 - corner, y, corner, corner),
-                            px(1.0),
-                            ink,
-                            px(0.0),
-                            ink,
-                            gpui::BorderStyle::default(),
-                        ));
-                    }
-                }
+                let label_room = x1 - x0;
                 // Its pitch, where the note is wide enough to hold it.
                 if label_room >= 30.0 && g.row >= 12.0 {
                     paint_text(
@@ -646,6 +602,34 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                         Align::Left,
                     );
                 }
+            }
+
+            // Notes partly on top of each other (same pitch): every one's outline again, faint,
+            // over all of them, so where each starts and ends shows through the others.
+            let outline = gpui::Rgba { a: 0.45, ..t.text };
+            for (index, note) in scene.clip.notes.iter().enumerate() {
+                if stacked[index] < 2 || note.pitch < first_pitch || note.pitch > last_pitch {
+                    continue;
+                }
+                let x0 = g.x_of(note.start_tick as f64);
+                let x1 = g.x_of((note.start_tick + note.duration_ticks) as f64);
+                if x1 < KEYS_WIDTH || x0 > g.width {
+                    continue;
+                }
+                window.paint_quad(quad(
+                    rect(
+                        o,
+                        x0,
+                        g.y_of(note.pitch) + 1.0,
+                        (x1 - x0 - 1.0).max(2.0),
+                        g.row - 2.0,
+                    ),
+                    px(2.5),
+                    gpui::transparent_black(),
+                    px(1.0),
+                    outline,
+                    gpui::BorderStyle::default(),
+                ));
             }
 
             if let Some(marquee) = scene.marquee {
@@ -1095,6 +1079,14 @@ impl Workspace {
     ) -> bool {
         let Some(clip) = self.project.midi_clip(target.track, target.clip).cloned() else {
             return false;
+        };
+        // Notes exactly on top of each other are one: the copy goes (a selected one stays).
+        // Not while a drag goes on: passing over a note must not delete it.
+        let after = if self.piano.base.is_none() {
+            let selection = Arc::clone(&self.piano.selection);
+            notes::without_copies(after, |id| selection.contains(&id))
+        } else {
+            after
         };
         if *clip.notes == after {
             return false;
@@ -1574,7 +1566,7 @@ impl Workspace {
     }
 
     /// Ends a piano roll gesture on mouse up.
-    pub(crate) fn finish_piano_drag(&mut self, drag: &Drag) {
+    pub(crate) fn finish_piano_drag(&mut self, drag: &Drag, cx: &mut Context<'_, Self>) {
         let deselect = self.piano.deselect_on_release.take();
         if let (
             Some(id),
@@ -1615,6 +1607,20 @@ impl Workspace {
         self.piano.marquee = None;
         self.piano.copies.clear();
         self.audition(None);
+        // Notes dropped exactly on others: the copies go, in the drag's undo step.
+        if let (
+            Drag::Notes {
+                label,
+                committed: true,
+                ..
+            },
+            Some(target),
+        ) = (drag, self.piano.target)
+            && let Some(clip) = self.project.midi_clip(target.track, target.clip)
+        {
+            let notes = clip.notes.to_vec();
+            self.set_clip_notes(target, notes, label, Coalesce::WithPrevious, None, cx);
+        }
     }
 
     /// `duplicate`: Shift is down. Once it is, the move leaves the selection in place and
