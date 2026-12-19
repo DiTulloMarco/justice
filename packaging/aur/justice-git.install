@@ -1,0 +1,9 @@
+post_install() {
+  cat <<'NOTE'
+Justice creates its sample library (~/Music/Justice/Samples, with a starter kit)
+the first time it starts.
+Hyprland: to keep the pointer usable while playing notes on the computer keyboard,
+set cursor:hide_on_key_press and input:touchpad:disable_while_typing to false
+(make install from the source tree does this for Omarchy's Lua config).
+NOTE
+}

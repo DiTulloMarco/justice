@@ -19,6 +19,7 @@ optdepends=('vulkan-driver: GPU rendering (the driver for your graphics card)')
 provides=("$_pkgname")
 conflicts=("$_pkgname")
 options=('!lto')
+install="$pkgname.install"
 source=("$_pkgname::git+$url.git")
 sha256sums=('SKIP')
 
