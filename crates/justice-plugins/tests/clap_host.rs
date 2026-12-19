@@ -51,7 +51,12 @@ fn project(state: Option<String>) -> Project {
 const KEY: (TrackId, Option<justice_core::EffectId>) = (TrackId::new(1), None);
 
 /// Peak of a block from the plugin, with a note held from its start.
+/// The test plug-in notes what it hears in statics shared by every test: blocks run one
+/// at a time, so a test reads what its own block heard.
+static PROCESSING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn peak(slots: &PluginSlots, events: &[PluginEvent]) -> f32 {
+    let _serial = PROCESSING.lock().unwrap_or_else(|e| e.into_inner());
     let slot = slots.get(&KEY).expect("slot");
     let mut peak = 0.0_f32;
     let (mut left, mut right) = (vec![0.0; 64], vec![0.0; 64]);
@@ -106,6 +111,7 @@ fn a_clap_plugin_hears_where_the_song_is() {
         playing: 1,
         ..Transport::stopped(48_000.0, 97.0, 4, 4)
     };
+    let _serial = PROCESSING.lock().unwrap_or_else(|e| e.into_inner());
     slot.process(&transport, &[], [&mut left, &mut right]);
     let tempo = f64::from_bits(HEARD_TEMPO.load(Ordering::Relaxed));
     let beats = f64::from_bits(HEARD_BEATS.load(Ordering::Relaxed));
