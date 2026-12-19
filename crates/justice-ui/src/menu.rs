@@ -286,7 +286,7 @@ impl Workspace {
                         true,
                         NoteCommand::Duplicate,
                     ),
-                    item("Roll…".into(), "", false, selected, NoteCommand::Roll),
+                    item("Roll…".into(), "Alt+R", false, selected, NoteCommand::Roll),
                     item("Delete".into(), "Del", false, selected, NoteCommand::Delete),
                 ]
             }
