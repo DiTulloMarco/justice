@@ -6,6 +6,7 @@ use crate::store::find_document_in;
 use crate::{FORMAT, ProjectError, ProjectFile, ProjectStore};
 use justice_core::{Clip, EffectKind, Instrument, PluginDevice, Project, SampleRate, Tempo, Track};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -125,14 +126,14 @@ fn rescue_track(mut value: Value, index: usize, left_out: &mut Vec<String>) -> O
     }
     let mut track: Track = match serde_json::from_value(value.clone()) {
         Ok(track) => track,
-        Err(_) => {
+        Err(first) => {
             // The instrument is the usual culprit (a plug-in's fields): try without it.
             if let Some(object) = value.as_object_mut() {
                 object.insert("instrument".to_owned(), Value::Null);
             }
             match serde_json::from_value(value) {
                 Ok(track) => {
-                    left_out.push(format!("the instrument of \"{name}\""));
+                    left_out.push(format!("the instrument of \"{name}\" ({first})"));
                     track
                 }
                 Err(error) => {
@@ -272,8 +273,9 @@ pub fn drop_samples(project: &mut Project, samples: &[String]) -> Vec<String> {
         });
         match &mut track.instrument {
             Some(Instrument::Sampler(sampler)) if gone(&sampler.sample) => {
-                dropped.push(format!("the sample of \"{name}\"'s sampler"));
-                sampler.sample = String::new();
+                // A sampler needs its sample: the track is left empty (its notes stay).
+                dropped.push(format!("the sampler of \"{name}\" (its sample is missing)"));
+                track.instrument = None;
             }
             Some(Instrument::Drums(drums)) => {
                 for (pad, settings) in drums.pads.iter_mut().enumerate() {
@@ -289,19 +291,155 @@ pub fn drop_samples(project: &mut Project, samples: &[String]) -> Vec<String> {
     dropped
 }
 
-/// Saves `project` as a new folder beside `root`, "<name> (repaired)" (numbered when that
-/// exists), with the samples the original folder holds. The original is not touched.
-pub fn write_repaired(root: &Path, project: &Project) -> Result<PathBuf, ProjectError> {
+/// Every file under `roots` by file name (lower case), at most `cap` files.
+pub fn index_files(roots: &[PathBuf], cap: usize) -> HashMap<String, Vec<PathBuf>> {
+    let mut index: HashMap<String, Vec<PathBuf>> = HashMap::new();
+    let mut pending: Vec<(PathBuf, usize)> = roots.iter().map(|root| (root.clone(), 0)).collect();
+    let mut seen = 0;
+    while let Some((folder, depth)) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                if depth < 12 {
+                    pending.push((path, depth + 1));
+                }
+            } else if kind.is_file() {
+                seen += 1;
+                if seen > cap {
+                    return index;
+                }
+                if let Some(name) = path.file_name() {
+                    index
+                        .entry(name.to_string_lossy().to_lowercase())
+                        .or_default()
+                        .push(path);
+                }
+            }
+        }
+    }
+    index
+}
+
+/// The best stand-in for `missing` among files of the same name: the one sharing the most
+/// trailing folder names with it (ties: none, unless only one exists).
+pub fn best_match(missing: &Path, candidates: &[PathBuf]) -> Option<PathBuf> {
+    let parents = |path: &Path| -> Vec<String> {
+        path.parent()
+            .map(|parent| {
+                parent
+                    .components()
+                    .rev()
+                    .map(|part| part.as_os_str().to_string_lossy().to_lowercase())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let wanted = parents(missing);
+    let score = |candidate: &PathBuf| {
+        parents(candidate)
+            .iter()
+            .zip(&wanted)
+            .take_while(|(a, b)| a == b)
+            .count()
+    };
+    let best = candidates.iter().map(score).max()?;
+    let mut top = candidates
+        .iter()
+        .filter(|candidate| score(candidate) == best);
+    let first = top.next()?;
+    // Two equally good copies elsewhere: no guess, unless they are the same file.
+    match top.next() {
+        Some(other)
+            if std::fs::metadata(other).map(|m| m.len()).ok()
+                != std::fs::metadata(first).map(|m| m.len()).ok() =>
+        {
+            None
+        }
+        _ => Some(first.clone()),
+    }
+}
+
+/// Looks for `missing` samples (the project's source, and where it should be) by file name
+/// under `roots`; where a folder name matches too, that copy wins. Returns the new path of
+/// each one found (by source) and the file names of those still missing.
+#[must_use]
+pub fn find_samples(
+    missing: &[(String, PathBuf)],
+    roots: &[PathBuf],
+) -> (HashMap<String, String>, Vec<String>) {
+    let index = index_files(roots, 400_000);
+    let mut found = HashMap::new();
+    let mut still_missing = Vec::new();
+    for (source, path) in missing {
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        match index
+            .get(&name)
+            .and_then(|candidates| best_match(path, candidates))
+        {
+            Some(stand_in) => {
+                found.insert(source.clone(), stand_in.display().to_string());
+            }
+            None => still_missing.push(
+                path.file_name()
+                    .map_or_else(|| source.clone(), |n| n.to_string_lossy().into_owned()),
+            ),
+        }
+    }
+    (found, still_missing)
+}
+
+/// Where each of the project's samples should be, for those that are not there.
+#[must_use]
+pub fn missing_sample_paths(project: &Project, root: &Path) -> Vec<(String, PathBuf)> {
+    project
+        .sample_sources()
+        .into_iter()
+        .map(|source| {
+            let path = Path::new(&source);
+            let path = if path.is_relative() {
+                root.join(path)
+            } else {
+                path.to_path_buf()
+            };
+            (source, path)
+        })
+        .filter(|(_, path)| !path.is_file())
+        .collect()
+}
+
+/// Where [`write_repaired`] saves the project at `root`: "<name> (repaired)" beside it,
+/// numbered when that exists.
+#[must_use]
+pub fn repaired_target(root: &Path) -> PathBuf {
     let name = root.file_name().map_or_else(
         || "Project".to_owned(),
         |name| name.to_string_lossy().into_owned(),
     );
     let parent = root.parent().unwrap_or_else(|| Path::new("."));
-    let target = std::iter::once(format!("{name} (repaired)"))
+    std::iter::once(format!("{name} (repaired)"))
         .chain((2..).map(|n| format!("{name} (repaired {n})")))
         .map(|candidate| parent.join(candidate))
         .find(|candidate| !candidate.exists())
-        .expect("an unused name");
+        .expect("an unused name")
+}
+
+/// Saves `project` as [`repaired_target`], with the samples the original folder holds. The
+/// original is not touched.
+pub fn write_repaired(root: &Path, project: &Project) -> Result<PathBuf, ProjectError> {
+    let name = root.file_name().map_or_else(
+        || "Project".to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    let target = repaired_target(root);
     let mut repaired = project.clone();
     repaired.name = target
         .file_name()
@@ -345,6 +483,33 @@ mod tests {
         remove_plugins(&mut song, &[]);
         assert!(plugins(&song).is_empty());
         assert_eq!(song.validate(), Ok(()));
+    }
+
+    #[test]
+    fn missing_samples_are_found_by_name_in_other_folders() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let kit = dir.path().join("Kits/808");
+        std::fs::create_dir_all(&kit).expect("kit");
+        std::fs::write(kit.join("Kick.wav"), b"RIFF").expect("kick");
+        let mut song = project();
+        let mut drums = Track::new(TrackId::new(9), "Drums", TrackKind::Audio);
+        drums.clips.push(Clip::Audio(justice_core::AudioClip::new(
+            justice_core::ClipId::new(10),
+            "Kick",
+            0,
+            480,
+            "/gone/808/Kick.wav",
+        )));
+        song.tracks.push(Arc::new(drums));
+        let root = dir.path().join("Song");
+        let wanted = missing_sample_paths(&song, &root);
+        assert_eq!(wanted.len(), 1);
+        let (found, still) = find_samples(&wanted, &[dir.path().join("Kits")]);
+        assert!(still.is_empty());
+        assert_eq!(
+            found["/gone/808/Kick.wav"],
+            kit.join("Kick.wav").display().to_string()
+        );
     }
 
     #[test]

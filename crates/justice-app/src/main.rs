@@ -64,6 +64,9 @@ enum Command {
         /// Remove plug-ins: the ones named (case ignored), or all of them with no names.
         #[arg(long, num_args = 0.., value_name = "NAME")]
         remove_plugins: Option<Vec<String>>,
+        /// Look for missing samples by file name in these folders (and their subfolders).
+        #[arg(long, num_args = 1.., value_name = "FOLDER")]
+        relink: Vec<PathBuf>,
         /// Drop what plays samples that are not found (audio clips, sampler and pad samples).
         #[arg(long)]
         drop_missing_samples: bool,
@@ -151,8 +154,9 @@ fn main() -> Result<()> {
         Command::Repair {
             project,
             remove_plugins,
+            relink,
             drop_missing_samples,
-        } => repair_project(&project, remove_plugins, drop_missing_samples),
+        } => repair_project(&project, remove_plugins, &relink, drop_missing_samples),
         Command::Devices => devices(),
         Command::Midi => midi_sources(),
         Command::Plugins { json } => list_plugins(json),
@@ -482,6 +486,7 @@ fn devices() -> Result<()> {
 fn repair_project(
     path: &std::path::Path,
     remove_plugins: Option<Vec<String>>,
+    relink: &[PathBuf],
     drop_missing_samples: bool,
 ) -> Result<()> {
     use justice_project::repair;
@@ -511,7 +516,21 @@ fn repair_project(
             );
         }
     }
-    let missing = repair::missing_samples(&rescued.project, &rescued.root);
+    let mut missing = repair::missing_samples(&rescued.project, &rescued.root);
+    if !missing.is_empty() && !relink.is_empty() {
+        let wanted = repair::missing_sample_paths(&rescued.project, &rescued.root);
+        let (found, _) = repair::find_samples(&wanted, relink);
+        for (source, path) in &found {
+            println!("Found {source} at {path}.");
+        }
+        if !found.is_empty() {
+            rescued
+                .project
+                .rename_samples(|source| found.get(source).cloned());
+            changed = true;
+            missing = repair::missing_samples(&rescued.project, &rescued.root);
+        }
+    }
     if missing.is_empty() {
         println!("All samples are found.");
     } else {
@@ -521,6 +540,14 @@ fn repair_project(
         }
     }
     if let Some(names) = remove_plugins {
+        for name in &names {
+            if !plugins
+                .iter()
+                .any(|plugin| plugin.name.eq_ignore_ascii_case(name))
+            {
+                println!("No plug-in named {name}.");
+            }
+        }
         for removed in repair::remove_plugins(&mut rescued.project, &names) {
             println!("Removed {removed}.");
             changed = true;
