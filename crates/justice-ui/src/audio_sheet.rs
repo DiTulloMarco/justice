@@ -120,8 +120,8 @@ impl Workspace {
             audio.input_error = Some(AudioError::DeviceNotFound(input.device.id.clone()));
             audio.input_error_shown = true;
             let notice = format!(
-                "Input {} was disconnected; the input is off until you choose it again. \
-                 Playback carries on.",
+                "Input {} was disconnected; the input is off until it is back. Playback \
+                 carries on.",
                 input.device.name
             );
             self.notify_device(notice, cx);
@@ -136,6 +136,10 @@ impl Workspace {
             self.notify_device(notice, cx);
             return;
         }
+        if audio.input_unplugged() {
+            self.watch_chosen_input(cx);
+            return;
+        }
         let peaks = audio
             .input
             .as_ref()
@@ -147,6 +151,63 @@ impl Workspace {
                 cx.notify();
             }
         }
+    }
+
+    /// While the chosen input is unplugged, asks every couple of seconds, on a background
+    /// thread, whether it is back, and opens it again as soon as it is.
+    fn watch_chosen_input(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(id) = self.audio_settings.input.device.clone() else {
+            return;
+        };
+        let Some(audio) = self.transport.audio_mut() else {
+            return;
+        };
+        let watch = &mut audio.input_watch;
+        if watch.listing
+            || watch
+                .last
+                .is_some_and(|last| last.elapsed() < DEVICE_WATCH_INTERVAL)
+        {
+            return;
+        }
+        watch.listing = true;
+        let looked_for = id.clone();
+        let asking = cx
+            .background_executor()
+            .spawn(async move { crate::audio::has_input(&looked_for).unwrap_or(false) });
+        cx.spawn(async move |this, cx| {
+            let back = asking.await;
+            this.update(cx, |this, cx| {
+                let settings = this.audio_settings.input.clone();
+                let Some(audio) = this.transport.audio_mut() else {
+                    return;
+                };
+                audio.input_watch.listing = false;
+                audio.input_watch.last = Some(Instant::now());
+                // Still the one wanted, and still away (not chosen again meanwhile).
+                if !back
+                    || settings.device.as_deref() != Some(id.as_str())
+                    || !audio.input_unplugged()
+                {
+                    return;
+                }
+                let notice = match audio.open_input(&settings) {
+                    Ok(()) => format!(
+                        "Input {} is back; recording from it.",
+                        this.audio_settings.name_of(&id)
+                    ),
+                    Err(error) => {
+                        audio.input_error_shown = true;
+                        input_trouble(this.audio_settings.name_of(&id), &error)
+                    }
+                };
+                this.notify_device(notice, cx);
+                this.refresh_audio_devices(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Lists the input devices for the open sheet on a background thread.
@@ -630,7 +691,7 @@ impl Workspace {
                     t,
                     "audio-input-missing".into(),
                     self.audio_settings.name_of(chosen).to_owned().into(),
-                    "Not connected · choose it again when it is plugged in".into(),
+                    "Not connected · Justice opens it again when it is plugged in".into(),
                     true,
                 )
                 .into_any_element(),

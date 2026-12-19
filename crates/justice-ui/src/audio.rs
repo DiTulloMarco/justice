@@ -26,6 +26,8 @@ pub struct LiveAudio {
     pub input_error: Option<AudioError>,
     /// Whether `input_error` was shown to the user already.
     pub input_error_shown: bool,
+    /// Looking for the chosen input while it is unplugged.
+    pub(crate) input_watch: crate::audio_sheet::DeviceWatch,
 }
 
 /// A started engine, and whether it is not on the device the settings asked for.
@@ -144,10 +146,18 @@ impl LiveAudio {
             input: None,
             input_error: None,
             input_error_shown: false,
+            input_watch: crate::audio_sheet::DeviceWatch::default(),
         };
         // An input that will not open is reported later; the output plays regardless.
         let _ = audio.open_input(&settings.input);
         Ok(audio)
+    }
+
+    /// Whether the chosen input is off only because it is not connected: worth looking for
+    /// it again, unlike an input refused for its rate or channels.
+    #[must_use]
+    pub fn input_unplugged(&self) -> bool {
+        self.input.is_none() && matches!(self.input_error, Some(AudioError::DeviceNotFound(_)))
     }
 
     /// Whether the device went away; the stream no longer plays.
@@ -182,4 +192,13 @@ pub fn devices() -> Result<Vec<AudioDeviceInfo>, AudioError> {
 /// Returns an error if the audio system cannot be reached.
 pub fn input_devices() -> Result<Vec<InputDeviceInfo>, AudioError> {
     CpalBackend::new().input_devices()
+}
+
+/// Whether input device `id` is connected; asks only for ids, so it opens nothing.
+///
+/// # Errors
+///
+/// Returns an error if the audio system cannot be reached.
+pub fn has_input(id: &str) -> Result<bool, AudioError> {
+    CpalBackend::new().has_input(id)
 }

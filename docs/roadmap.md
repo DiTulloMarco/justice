@@ -95,7 +95,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 
 **Goal:** record and edit audio.
 
-- [~] Input device selection, mono/stereo: the Audio settings sheet chooses an input device (none by default, so Justice opens no microphone on its own) and its channels, one (mono) or a pair (stereo), with a level meter; the input opens at the output's rate (no resampling: a device that cannot is refused with a notice) and its samples wait in a lock-free ring for recording. Input trouble never stops playback. Missing: reopening an input plugged back in on its own.
+- [x] Input device selection, mono/stereo: the Audio settings sheet chooses an input device (none by default, so Justice opens no microphone on its own) and its channels, one (mono) or a pair (stereo), with a level meter; the input opens at the output's rate (no resampling: a device that cannot is refused with a notice) and its samples wait in a lock-free ring for recording. Input trouble never stops playback, and an input unplugged is opened again on its own when it is back.
 - [ ] Monitoring and latency compensation
 - [ ] Punch-in/out and multiple takes
 - [x] Waveform display with peak cache

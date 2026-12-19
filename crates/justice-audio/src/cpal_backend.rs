@@ -190,6 +190,20 @@ impl CpalBackend {
         Ok(devices)
     }
 
+    /// Whether input device `id` is there, asking only for the devices' ids (not what each
+    /// supports, which opens them): cheap enough to ask every couple of seconds.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the audio system cannot be reached.
+    pub fn has_input(&self, id: &str) -> Result<bool, AudioError> {
+        Ok(self
+            .host
+            .input_devices()
+            .map_err(|e| AudioError::Unavailable(e.to_string()))?
+            .any(|device| device.id().is_ok_and(|d| d.to_string() == id)))
+    }
+
     /// Opens input device `id` at `rate` (the output's), taking `channels` of it into a
     /// ring. `on_lost` runs, possibly on the device's thread, when it goes away.
     ///
