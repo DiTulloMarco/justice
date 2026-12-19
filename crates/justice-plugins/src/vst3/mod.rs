@@ -552,6 +552,31 @@ fn connect(component: &ComPtr<IComponent>, controller: &ComPtr<IEditController>,
     }
 }
 
+impl Vst3Instance {
+    /// Sends the editor's queued edits to the audio side, and the audio side's queued
+    /// values to the controller, in the order they came.
+    fn flush_edits(&mut self, tick: &mut InstanceTick) {
+        let values = self
+            .edits
+            .values
+            .lock()
+            .map(|mut values| std::mem::take(&mut *values))
+            .unwrap_or_default();
+        for (id, value) in values {
+            let _ = self.params_in.push((id, value));
+            tick.params_changed = true;
+        }
+        while let Ok((id, value)) = self.params_out.pop() {
+            if let Some(controller) = &self.controller {
+                // SAFETY: on the UI thread.
+                unsafe { controller.setParamNormalized(id, value) };
+            }
+            tick.params_changed = true;
+            tick.dirty = true;
+        }
+    }
+}
+
 impl Instance for Vst3Instance {
     fn slot(&self) -> PluginSlot {
         self.slot.clone()
@@ -622,6 +647,14 @@ impl Instance for Vst3Instance {
     }
 
     fn set_param(&mut self, id: u32, value: f64) {
+        // Edits from the editor and values from the audio side still queued are older than
+        // this one: apply them first, so they cannot undo it on the next tick (an undo
+        // would then show in the card but not in the plug-in's window).
+        let mut tick = InstanceTick::default();
+        self.flush_edits(&mut tick);
+        if tick.dirty {
+            self.edits.dirty.store(true, Ordering::Relaxed);
+        }
         if let Some(controller) = &self.controller {
             // SAFETY: on the UI thread.
             unsafe { controller.setParamNormalized(id, value) };
@@ -693,25 +726,7 @@ impl Instance for Vst3Instance {
         {
             editor.plugin_resized(width, height);
         }
-        // Edits from the plugin's editor go to its audio side too.
-        let values = self
-            .edits
-            .values
-            .lock()
-            .map(|mut values| std::mem::take(&mut *values))
-            .unwrap_or_default();
-        for (id, value) in values {
-            let _ = self.params_in.push((id, value));
-            tick.params_changed = true;
-        }
-        while let Ok((id, value)) = self.params_out.pop() {
-            if let Some(controller) = &self.controller {
-                // SAFETY: on the UI thread.
-                unsafe { controller.setParamNormalized(id, value) };
-            }
-            tick.params_changed = true;
-            tick.dirty = true;
-        }
+        self.flush_edits(&mut tick);
         tick.dirty |= self.edits.dirty.swap(false, Ordering::Relaxed);
         let restart = self.edits.restart.swap(0, Ordering::Relaxed);
         if restart & (kParamValuesChanged | kParamTitlesChanged) != 0 {
