@@ -3265,7 +3265,9 @@ pub fn run(
     recovered: bool,
     unsaved: Option<std::path::PathBuf>,
     broken: Option<(std::path::PathBuf, String)>,
+    safe: bool,
 ) {
+    crate::hosted::START_SAFE.store(safe, std::sync::atomic::Ordering::Relaxed);
     Application::new()
         .with_assets(crate::icons::Assets)
         .run(move |cx: &mut App| {
@@ -3297,6 +3299,13 @@ pub fn run(
                                 crate::recovery::begin_session(
                                     None,
                                     Some(&workspace.unsaved_backup_path()),
+                                );
+                            }
+                            if safe && workspace.has_plugins() {
+                                workspace.notify_user(
+                                    "Safe mode: plug-ins are not loaded. \u{201c}Load \
+                                     plug-ins\u{201d} on any of their devices starts them.",
+                                    cx,
                                 );
                             }
                             if let Some((path, error)) = broken {

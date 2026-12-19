@@ -116,6 +116,10 @@ enum Command {
         /// Open this automatic backup of an unsaved session, as unsaved changes.
         #[arg(long, conflicts_with_all = ["project", "new"])]
         unsaved: Option<PathBuf>,
+        /// Safe mode: open without loading plug-ins (they stay in the project, with their
+        /// settings), for a project whose plug-in crashes Justice.
+        #[arg(long)]
+        safe: bool,
     },
 }
 
@@ -172,7 +176,8 @@ fn main() -> Result<()> {
             recover,
             new,
             unsaved,
-        } => ui(project, recover, new, unsaved),
+            safe,
+        } => ui(project, recover, new, unsaved, safe),
     }
 }
 
@@ -574,11 +579,12 @@ fn ui(
     recover: Option<PathBuf>,
     new: bool,
     unsaved: Option<PathBuf>,
+    safe: bool,
 ) -> Result<()> {
     if let Some(backup) = unsaved {
         let project = justice_project::unsaved::read(&backup)
             .with_context(|| format!("could not read the backup {}", backup.display()))?;
-        justice_ui::run(project, None, true, Some(backup), None);
+        justice_ui::run(project, None, true, Some(backup), None, safe);
         return Ok(());
     }
     let mut broken = None;
@@ -624,6 +630,6 @@ fn ui(
         ),
     };
 
-    justice_ui::run(project, store, recover.is_some(), None, broken);
+    justice_ui::run(project, store, recover.is_some(), None, broken, safe);
     Ok(())
 }
