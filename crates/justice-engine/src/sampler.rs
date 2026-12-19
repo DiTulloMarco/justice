@@ -34,7 +34,7 @@ pub struct Sampler {
     sample: Option<Arc<SampleBuffer>>,
     root: u8,
     tune: f32,
-    gain: f32,
+    gain: justice_dsp::smooth::Smoothed,
     attack_step: f32,
     release_step: f32,
     sample_rate: f32,
@@ -59,7 +59,11 @@ impl Sampler {
             sample: None,
             root: 60,
             tune: 0.0,
-            gain: 1.0,
+            gain: {
+                let mut gain = justice_dsp::smooth::Smoothed::new(sample_rate);
+                gain.set(1.0);
+                gain
+            },
             attack_step: 1.0,
             release_step: 1.0,
             sample_rate,
@@ -86,7 +90,7 @@ impl Sampler {
         self.tune = settings.tune;
         self.start = settings.start.clamp(0.0, 1.0);
         self.end = settings.end.clamp(self.start, 1.0);
-        self.gain = db_to_linear(settings.gain_db);
+        self.gain.set(db_to_linear(settings.gain_db));
         let step = |ms: f32| {
             let frames = ms / 1_000.0 * self.sample_rate;
             if frames < 1.0 { 1.0 } else { 1.0 / frames }
@@ -184,6 +188,12 @@ impl Sampler {
 
     /// Runs the voices for `frames` frames, handing each voice's frame to `emit`.
     fn render_with(&mut self, frames: usize, mut emit: impl FnMut(usize, f32, f32)) {
+        // The level glides across the block when turned (one ramp, shared by the voices).
+        let from = self.gain.value();
+        for _ in 0..frames {
+            self.gain.tick();
+        }
+        let ramp = (self.gain.value() - from) / frames.max(1) as f32;
         let Some(sample) = self.sample.as_deref() else {
             return;
         };
@@ -220,7 +230,7 @@ impl Sampler {
                     voice.position,
                     voice.rate,
                 );
-                let gain = voice.gain * voice.level * self.gain;
+                let gain = voice.gain * voice.level * (from + ramp * (index + 1) as f32);
                 emit(index, left * gain, right * gain);
                 voice.position += voice.rate;
             }

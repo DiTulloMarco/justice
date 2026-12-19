@@ -194,7 +194,8 @@ const BLOCK: usize = 64;
 #[derive(Clone, Debug)]
 pub struct Synth {
     voices: Vec<Voice>,
-    gain: f32,
+    /// Output level, gliding when turned.
+    gain: justice_dsp::smooth::Smoothed,
     next_age: u64,
 }
 
@@ -207,9 +208,11 @@ impl Synth {
             .map(|_| Voice::new(sample_rate, settings))
             .collect();
 
+        let mut gain = justice_dsp::smooth::Smoothed::new(sample_rate);
+        gain.set(db_to_linear(settings.gain_db));
         Self {
             voices,
-            gain: db_to_linear(settings.gain_db),
+            gain,
             next_age: 1,
         }
     }
@@ -217,7 +220,7 @@ impl Synth {
     /// Takes new settings without allocating; sounding notes follow them. A change of
     /// polyphony is ignored: it needs a new synth (built off the audio thread).
     pub fn set_settings(&mut self, settings: &SubtractiveSettings) {
-        self.gain = db_to_linear(settings.gain_db);
+        self.gain.set(db_to_linear(settings.gain_db));
         for voice in &mut self.voices {
             voice.apply(settings);
         }
@@ -306,7 +309,7 @@ impl Synth {
             voice.render_add(output);
         }
         for sample in output {
-            *sample *= self.gain;
+            *sample *= self.gain.tick();
         }
     }
 

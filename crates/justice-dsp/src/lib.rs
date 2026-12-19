@@ -4,6 +4,7 @@ pub mod biquad;
 pub mod compressor;
 pub mod delay;
 pub mod envelope;
+pub mod eq;
 pub mod filter;
 pub mod interpolate;
 pub mod limiter;

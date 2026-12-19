@@ -45,7 +45,15 @@ fails without the fix.
   - *Fix:* start the attack from the envelope's current level, keep the filter state, and
     fade out a stolen voice over a few milliseconds before reusing it.
 
-- [ ] **1b. The other knobs still jump.**
+- [x] **1b. The other knobs still jump.**
+  - *Fixed (2026-12-19):* EQ band frequencies (on a log scale), gains and width, compressor
+    threshold and ratio, delay feedback, reverb size and damping, and the synth's, Sampler's,
+    piano's and drum pads' levels glide over about 5 ms like item 1. The EQ (now
+    `justice_dsp::eq`) recomputes its filters every 16 frames while a setting moves. A drum
+    hit starts at its pad's current level. The glide's landing threshold is now relative to
+    the value, so large values (dB, log2 Hz) land instead of stopping 1e-4 short. Tests: an
+    18 dB EQ boost under a tone, and a 40 dB threshold jump with instant attack, add no step
+    larger than the signal's own.
   - EQ band gains and frequencies, compressor threshold and ratio, delay feedback, reverb
     size and damping, synth and instrument gain. Usually inaudible when turned by hand; it
     matters for automation (M6). Same fix as item 1.

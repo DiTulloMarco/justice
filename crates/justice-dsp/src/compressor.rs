@@ -6,8 +6,9 @@ use crate::math::{db_to_linear, linear_to_db};
 #[derive(Clone, Copy, Debug)]
 pub struct Compressor {
     sample_rate: f32,
-    threshold_db: f32,
-    ratio: f32,
+    /// Threshold (dB) and slope (1/ratio - 1), gliding: turning them does not jump.
+    threshold_db: crate::smooth::Smoothed,
+    slope: crate::smooth::Smoothed,
     attack: f32,
     release: f32,
     makeup: crate::smooth::Smoothed,
@@ -24,8 +25,8 @@ impl Compressor {
     pub fn new(sample_rate: f32) -> Self {
         let mut compressor = Self {
             sample_rate,
-            threshold_db: 0.0,
-            ratio: 1.0,
+            threshold_db: crate::smooth::Smoothed::new(sample_rate),
+            slope: crate::smooth::Smoothed::new(sample_rate),
             attack: 0.0,
             release: 0.0,
             makeup: crate::smooth::Smoothed::new(sample_rate),
@@ -45,8 +46,8 @@ impl Compressor {
         makeup_db: f32,
     ) {
         let coefficient = |ms: f32| (-1.0 / (ms.max(0.01) * 0.001 * self.sample_rate)).exp();
-        self.threshold_db = threshold_db;
-        self.ratio = ratio.max(1.0);
+        self.threshold_db.set(threshold_db);
+        self.slope.set(1.0 / ratio.max(1.0) - 1.0);
         self.attack = coefficient(attack_ms);
         self.release = coefficient(release_ms);
         self.makeup.set(db_to_linear(makeup_db));
@@ -58,10 +59,10 @@ impl Compressor {
         self.reduction_db
     }
 
-    /// The static curve: how many dB a level `db` is turned down.
-    fn target(&self, db: f32) -> f32 {
-        let over = db - self.threshold_db;
-        let slope = 1.0 / self.ratio - 1.0;
+    /// The static curve: how many dB a level `db` is turned down, at `threshold_db` and
+    /// `slope`.
+    fn target(db: f32, threshold_db: f32, slope: f32) -> f32 {
+        let over = db - threshold_db;
         if over <= -KNEE_DB / 2.0 {
             0.0
         } else if over >= KNEE_DB / 2.0 {
@@ -76,7 +77,8 @@ impl Compressor {
     #[inline]
     pub fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
         let level = left.abs().max(right.abs());
-        let target = self.target(linear_to_db(level.max(1.0e-6)));
+        let (threshold, slope) = (self.threshold_db.tick(), self.slope.tick());
+        let target = Self::target(linear_to_db(level.max(1.0e-6)), threshold, slope);
         // Turning down follows the attack; letting go follows the release.
         let coefficient = if target < self.reduction_db {
             self.attack
@@ -97,6 +99,25 @@ impl Compressor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_threshold_jump_glides() {
+        // Instant attack and release: without a glide, the gain would jump 30 dB at once.
+        let mut c = Compressor::new(48_000.0);
+        c.set(0.0, 10.0, 0.01, 0.01, 0.0);
+        let mut last = c.process(0.5, 0.5).0;
+        let mut largest: f32 = 0.0;
+        for n in 0..4_800 {
+            if n == 100 {
+                c.set(-40.0, 10.0, 0.01, 0.01, 0.0);
+            }
+            let out = c.process(0.5, 0.5).0;
+            largest = largest.max((out - last).abs());
+            last = out;
+        }
+        assert!(largest < 0.02, "largest step {largest}");
+        assert!(last < 0.1, "it gets there: {last}");
+    }
 
     #[test]
     fn a_loud_signal_is_turned_down_by_the_ratio() {

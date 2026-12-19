@@ -63,6 +63,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Turning (or automating) the EQ's bands, the compressor's threshold and ratio, delay feedback, reverb size and damping, or an instrument's level no longer steps or zippers: they glide over about 5 ms like volume and pan.
+
 - The Sampler and drum pads sound clean far from a sample's own pitch: a band-limited (windowed-sinc) reader replaces linear interpolation. A pitched tone's spurious energy drops from -35 dB to -100 dB, and pitching up no longer aliases (-3 dB of alias before, -92 dB now).
 
 - Piano roll: Ctrl+D (or a move, Roll, octave shift…) at the end of a clip followed right away by another clip put notes past the clip's end, and the project could no longer be saved ("note extends beyond clip"). Notes past the end are now left out, notes across it end there, and a notice says so.

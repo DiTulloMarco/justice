@@ -91,7 +91,7 @@ pub struct Piano {
     tone: f32,
     decay: f32,
     release_factor: f32,
-    gain: f32,
+    gain: justice_dsp::smooth::Smoothed,
     next_age: u64,
 }
 
@@ -110,7 +110,11 @@ impl Piano {
             tone: 0.0,
             decay: 1.0,
             release_factor: 1.0,
-            gain: 1.0,
+            gain: {
+                let mut gain = justice_dsp::smooth::Smoothed::new(sample_rate);
+                gain.set(1.0);
+                gain
+            },
             next_age: 1,
         };
         piano.set_settings(settings);
@@ -122,7 +126,7 @@ impl Piano {
         self.tone = settings.tone.clamp(-1.0, 1.0);
         self.decay = settings.decay.clamp(0.05, 10.0);
         self.release_factor = decay_factor(settings.release_ms * 0.001, self.sample_rate);
-        self.gain = db_to_linear(settings.gain_db);
+        self.gain.set(db_to_linear(settings.gain_db));
     }
 
     /// Starts a note.
@@ -208,10 +212,16 @@ impl Piano {
 
     /// Adds the output to `output`.
     pub fn render_add(&mut self, output: &mut [f32]) {
-        let gain = self.gain;
+        // The level glides across the block when turned (one ramp, shared by the voices).
+        let from = self.gain.value();
+        for _ in 0..output.len() {
+            self.gain.tick();
+        }
+        let ramp = (self.gain.value() - from) / output.len().max(1) as f32;
         for voice in self.voices.iter_mut().filter(|voice| voice.active) {
             let count = voice.count;
-            for sample in output.iter_mut() {
+            for (index, sample) in output.iter_mut().enumerate() {
+                let gain = from + ramp * (index + 1) as f32;
                 let mut sum = 0.0;
                 for p in &mut voice.phasors[..count] {
                     let re = p.re * p.cr - p.im * p.ci;
