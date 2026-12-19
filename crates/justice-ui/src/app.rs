@@ -1593,7 +1593,6 @@ impl Workspace {
         workspace.transport.sample_folder = sample_folder;
         workspace.refresh_waveforms();
         workspace.start_midi(cx);
-        workspace.start_plugins(cx);
         // A session marker, and a backup to offer if an earlier session crashed.
         let root = workspace
             .store
@@ -1602,6 +1601,12 @@ impl Workspace {
         let unsaved = root.is_none().then(|| workspace.unsaved_backup_path());
         let crashed = crate::recovery::begin_session(root.as_deref(), unsaved.as_deref());
         workspace.recovery = crate::recovery::find_offer(&crashed);
+        // After a crash, plug-ins wait for the banner's answer: one that crashed Justice
+        // while loading must not stop "Without plug-ins" being chosen.
+        if workspace.recovery.is_some() && workspace.has_plugins() {
+            workspace.hosted.host.set_safe(true);
+        }
+        workspace.start_plugins(cx);
         cx.on_app_quit(|_, _| async { crate::recovery::end_session() })
             .detach();
         workspace.start_autosave(cx);
