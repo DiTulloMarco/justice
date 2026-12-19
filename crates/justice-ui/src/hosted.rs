@@ -806,40 +806,50 @@ pub(crate) fn plugin_body(
             ),
         );
     }
-    let knobs = view.params.iter().enumerate().map(|(index, param)| {
-        let span = (param.max - param.min).max(f64::EPSILON);
-        let normalized = ((param.value - param.min) / span) as f32;
-        let label: String = param.name.chars().take(10).collect();
-        let text: String = param.text.chars().take(8).collect();
-        let start = param.clone();
-        let default = param.default;
-        let id = param.id;
-        div()
-            .id((
-                "plugin-param",
-                crate::dock::device_number(key) * 64 + index as u64,
-            ))
-            .child(widgets::knob(t, label, text, normalized, false))
-            .on_mouse_down(
-                MouseButton::Left,
-                ws.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    if event.click_count >= 2 {
-                        this.set_plugin_param(key, id, default, false, cx);
-                    } else {
-                        this.start_plugin_param_drag(key, &start, event.position.y);
-                    }
-                }),
-            )
-            // Right-click: its automation lane in the arrangement.
-            .on_mouse_down(
-                MouseButton::Right,
-                ws.listener(move |this, _: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    this.show_automation(justice_core::Param::Plugin(key.0, key.1, id), cx);
-                }),
-            )
-    });
+    let labels = knob_labels(&view.params);
+    let knobs = view
+        .params
+        .iter()
+        .zip(labels)
+        .enumerate()
+        .map(|(index, (param, label))| {
+            let span = (param.max - param.min).max(f64::EPSILON);
+            let normalized = ((param.value - param.min) / span) as f32;
+            let text = compact_value(&param.text);
+            let start = param.clone();
+            let default = param.default;
+            let id = param.id;
+            div()
+                .id((
+                    "plugin-param",
+                    crate::dock::device_number(key) * 64 + index as u64,
+                ))
+                // Wider than the knob, so a value or name a little longer than it still
+                // reads whole; four still fit a row.
+                .w(px(PARAM_WIDTH))
+                .flex()
+                .justify_center()
+                .child(widgets::knob(t, label, text, normalized, false))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    ws.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        if event.click_count >= 2 {
+                            this.set_plugin_param(key, id, default, false, cx);
+                        } else {
+                            this.start_plugin_param_drag(key, &start, event.position.y);
+                        }
+                    }),
+                )
+                // Right-click: its automation lane in the arrangement.
+                .on_mouse_down(
+                    MouseButton::Right,
+                    ws.listener(move |this, _: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.show_automation(justice_core::Param::Plugin(key.0, key.1, id), cx);
+                    }),
+                )
+        });
     body = body.child(
         div()
             .flex()
@@ -865,6 +875,157 @@ pub(crate) fn plugin_body(
     body
 }
 
+/// Width of a plug-in parameter's knob cell on the card: four to a row.
+const PARAM_WIDTH: f32 = 62.0;
+/// The most characters of a value that fit a knob cell (10 px monospace).
+const VALUE_CHARS: usize = 10;
+/// The most characters of a name that fit a knob cell (9 px text).
+const LABEL_CHARS: usize = 12;
+
+/// Cuts `text` to at most `max` characters, ending in "…" when cut.
+fn elide(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let mut cut: String = text.chars().take(max.saturating_sub(1)).collect();
+    cut.truncate(cut.trim_end().len());
+    cut.push('…');
+    cut
+}
+
+/// A plug-in's value text ("250.00 ms", "0.00 % (off)") made to fit a knob: spaces
+/// collapsed, then while too long, an aside in brackets dropped, trailing zeros of
+/// decimals dropped ("250 ms"), the space before the unit dropped ("250ms"), and as a
+/// last resort an ellipsis. Never cut mid-text without one.
+fn compact_value(text: &str) -> String {
+    let mut text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let fits = |text: &str| text.chars().count() <= VALUE_CHARS;
+    if !fits(&text)
+        && let Some(open) = text.find(" (").or_else(|| text.find(" ["))
+        && open > 0
+    {
+        text.truncate(open);
+    }
+    if !fits(&text) {
+        text = text
+            .split(' ')
+            .map(trim_decimal_zeros)
+            .collect::<Vec<_>>()
+            .join(" ");
+    }
+    if !fits(&text) {
+        // "250 ms" → "250ms": only a number's gap before a unit ("ms", "%", "kHz"), so
+        // words keep theirs ("1/16 dotted").
+        let is_unit = |word: &str| {
+            word.chars().count() <= 3 && !word.starts_with(|c: char| c.is_ascii_digit())
+        };
+        let mut joined = String::with_capacity(text.len());
+        let mut words = text.split(' ').peekable();
+        while let Some(word) = words.next() {
+            joined.push_str(word);
+            let unit_follows = words.peek().is_some_and(|next| is_unit(next));
+            if words.peek().is_some()
+                && !(unit_follows && word.ends_with(|c: char| c.is_ascii_digit() || c == '.'))
+            {
+                joined.push(' ');
+            }
+        }
+        text = joined;
+    }
+    elide(&text, VALUE_CHARS)
+}
+
+/// "250.00" → "250", "0.50" → "0.5", "-3.10dB" → "-3.1dB"; other words unchanged.
+fn trim_decimal_zeros(word: &str) -> String {
+    let digits_end = word
+        .char_indices()
+        .find(|&(i, c)| !(c.is_ascii_digit() || c == '.' || (i == 0 && (c == '-' || c == '+'))))
+        .map_or(word.len(), |(i, _)| i);
+    let (number, unit) = word.split_at(digits_end);
+    if number.matches('.').count() != 1 || !number.chars().any(|c| c.is_ascii_digit()) {
+        return word.to_owned();
+    }
+    let number = number.trim_end_matches('0').trim_end_matches('.');
+    let number = if number.is_empty() || number == "-" || number == "+" {
+        "0"
+    } else {
+        number
+    };
+    format!("{number}{unit}")
+}
+
+/// The knobs' names, one per parameter, each fitting a knob cell and none shown twice:
+/// a name two parameters share ("Delay Time", for left and right) is told apart by the
+/// start of their groups' names when those differ ("Delay Time L", "Delay Time R"), else
+/// numbered in the plug-in's order ("Delay Time 1", "Delay Time 2").
+fn knob_labels(params: &[ParamView]) -> Vec<String> {
+    let plain: Vec<String> = params
+        .iter()
+        .map(|param| param.name.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    let mut labels: Vec<String> = plain.iter().map(|name| elide(name, LABEL_CHARS)).collect();
+    // Shared names are found on what is shown, so names alike only once cut count too.
+    let mut seen: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, label) in labels.iter().enumerate() {
+        seen.entry(label.clone()).or_default().push(index);
+    }
+    for indices in seen.into_values().filter(|indices| indices.len() > 1) {
+        let groups: Vec<&str> = indices.iter().map(|&i| params[i].module.trim()).collect();
+        let distinct_groups = groups.iter().all(|group| !group.is_empty())
+            && groups
+                .iter()
+                .enumerate()
+                .all(|(a, group)| groups[a + 1..].iter().all(|other| other != group));
+        let mut tags: Vec<String> = if distinct_groups {
+            groups
+                .iter()
+                .map(|group| short_group(group, &groups))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let unique = !tags.is_empty()
+            && tags
+                .iter()
+                .enumerate()
+                .all(|(a, tag)| tags[a + 1..].iter().all(|other| other != tag));
+        if !unique {
+            tags = (1..=indices.len()).map(|n| n.to_string()).collect();
+        }
+        for (&index, tag) in indices.iter().zip(tags) {
+            let room = LABEL_CHARS.saturating_sub(tag.chars().count() + 1);
+            labels[index] = format!("{} {tag}", elide(&plain[index], room));
+        }
+    }
+    labels
+}
+
+/// The shortest start of `group`'s last word that no other group in `all` shares
+/// ("Left" → "L" beside "Right"), or its whole last word, at most four characters.
+fn short_group(group: &str, all: &[&str]) -> String {
+    let last = |group: &str| -> String {
+        group
+            .rsplit(|c: char| c.is_whitespace() || c == '/' || c == ':')
+            .find(|word| !word.is_empty())
+            .unwrap_or(group)
+            .to_owned()
+    };
+    let word = last(group);
+    let others: Vec<String> = all
+        .iter()
+        .filter(|other| **other != group)
+        .map(|other| last(other))
+        .collect();
+    let chars: Vec<char> = word.chars().collect();
+    for len in 1..=chars.len().min(4) {
+        let start: String = chars[..len].iter().collect();
+        if others.iter().all(|other| !other.starts_with(&start)) {
+            return start;
+        }
+    }
+    chars.iter().take(4).collect()
+}
+
 fn button(t: &Theme, id: (&'static str, u64), label: &'static str) -> gpui::Stateful<Div> {
     let hover = t.elevated;
     div()
@@ -882,4 +1043,73 @@ fn button(t: &Theme, id: (&'static str, u64), label: &'static str) -> gpui::Stat
         .font_weight(FontWeight::MEDIUM)
         .text_color(t.text)
         .child(SharedString::from(label))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn param(name: &str, module: &str) -> ParamView {
+        ParamView {
+            id: 0,
+            name: name.to_owned(),
+            module: module.to_owned(),
+            min: 0.0,
+            max: 1.0,
+            default: 0.0,
+            value: 0.0,
+            text: String::new(),
+            stepped: false,
+        }
+    }
+
+    #[test]
+    fn values_fit_a_knob_whole_or_with_an_ellipsis() {
+        assert_eq!(compact_value("250.00 ms"), "250.00 ms");
+        assert_eq!(compact_value("1250.00 ms"), "1250.00 ms");
+        assert_eq!(compact_value("12500.00 ms"), "12500 ms");
+        assert_eq!(compact_value("0.00 % (off)"), "0.00 %");
+        assert_eq!(compact_value("-12.50  dB"), "-12.50 dB");
+        assert_eq!(compact_value("12345.60 Hz"), "12345.6 Hz");
+        assert_eq!(compact_value("123456.70 Hz"), "123456.7Hz");
+        assert_eq!(compact_value("Sawtooth wave"), "Sawtooth…");
+        assert_eq!(compact_value("1/16 dotted"), "1/16 dott…");
+        for text in [
+            "250.00 ms",
+            "0.00 % (",
+            "a very long value text",
+            "1.000000000 s",
+        ] {
+            assert!(compact_value(text).chars().count() <= VALUE_CHARS, "{text}");
+        }
+    }
+
+    #[test]
+    fn shared_names_are_told_apart() {
+        let labels = knob_labels(&[
+            param("Delay Time", ""),
+            param("Feedback", ""),
+            param("Delay Time", ""),
+        ]);
+        assert_eq!(labels, ["Delay Time 1", "Feedback", "Delay Time 2"]);
+        let labels = knob_labels(&[
+            param("Delay Time", "FX/Left"),
+            param("Delay Time", "FX/Right"),
+        ]);
+        assert_eq!(labels, ["Delay Time L", "Delay Time R"]);
+        // Groups that differ only before their last word are numbered.
+        let labels = knob_labels(&[param("Level", "Osc 1/Mix"), param("Level", "Osc 2/Mix")]);
+        assert_eq!(labels, ["Level 1", "Level 2"]);
+        // Names alike only once cut are told apart too, and all fit.
+        let labels = knob_labels(&[
+            param("Oscillator Pitch A", ""),
+            param("Oscillator Pitch B", ""),
+        ]);
+        assert_eq!(labels, ["Oscillato… 1", "Oscillato… 2"]);
+        assert!(
+            labels
+                .iter()
+                .all(|label| label.chars().count() <= LABEL_CHARS)
+        );
+    }
 }
