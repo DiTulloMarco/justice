@@ -96,6 +96,8 @@ pub(crate) struct PianoRoll {
     /// A plain click on a note of a larger selection: if it is not dragged, the selection
     /// becomes that note alone when the button is let go.
     pub select_only_on_release: Option<NoteId>,
+    /// Ctrl is held while a note moves or resizes: it snaps to half the grid step.
+    pub fine: bool,
     /// The clip's length when the current gesture started: it grows to fit the notes and
     /// shrinks back, within the gesture, to no less than this.
     pub base_length: Option<u64>,
@@ -151,6 +153,7 @@ impl Default for PianoRoll {
             copies: Vec::new(),
             deselect_on_release: None,
             select_only_on_release: None,
+            fine: false,
             base_length: None,
             velocity_nudge: None,
         }
@@ -546,7 +549,8 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
 
             // Notes: the track colour, fainter for softer notes; selected notes lit up near the
             // text colour, so a selection reads at a glance.
-            for note in scene.clip.notes.iter() {
+            let stacked = notes::stacked(&scene.clip.notes);
+            for (index, note) in scene.clip.notes.iter().enumerate() {
                 if note.pitch < first_pitch || note.pitch > last_pitch {
                     continue;
                 }
@@ -581,8 +585,53 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                     },
                     gpui::BorderStyle::default(),
                 ));
+                // Notes on top of each other (same pitch, overlapping): a small count at the
+                // right end, or a corner mark when there is no room for it.
+                let stack = stacked[index];
+                let mut label_room = x1 - x0;
+                if stack > 1 {
+                    let y = g.y_of(note.pitch) + 1.0;
+                    let ink = if selected { t.canvas } else { t.text };
+                    if x1 - x0 >= 22.0 && g.row >= 11.0 {
+                        let size = (g.row - 4.0).min(12.0);
+                        let width = size + 2.0;
+                        let left = x1 - 3.0 - width;
+                        window.paint_quad(quad(
+                            rect(o, left, y + (g.row - 2.0 - size) / 2.0, width, size),
+                            px(size / 2.0),
+                            widgets::mix_over(t.canvas, ink, 0.12),
+                            px(1.0),
+                            widgets::mix_over(t.canvas, ink, 0.55),
+                            gpui::BorderStyle::default(),
+                        ));
+                        paint_text(
+                            window,
+                            cx,
+                            &stack.min(9).to_string(),
+                            &mono,
+                            px((size - 3.0).max(7.0)),
+                            ink,
+                            point(
+                                o.x + px(left + width / 2.0),
+                                o.y + px(y + (g.row - 2.0 - size) / 2.0 + 1.0),
+                            ),
+                            Align::Center,
+                        );
+                        label_room -= width + 4.0;
+                    } else {
+                        let corner = (g.row / 2.5).clamp(3.0, 5.0);
+                        window.paint_quad(quad(
+                            rect(o, x1 - 1.0 - corner, y, corner, corner),
+                            px(1.0),
+                            ink,
+                            px(0.0),
+                            ink,
+                            gpui::BorderStyle::default(),
+                        ));
+                    }
+                }
                 // Its pitch, where the note is wide enough to hold it.
-                if x1 - x0 >= 30.0 && g.row >= 12.0 {
+                if label_room >= 30.0 && g.row >= 12.0 {
                     paint_text(
                         window,
                         cx,
@@ -981,13 +1030,24 @@ impl Workspace {
         }
     }
 
-    /// Snaps a clip tick to the piano roll's grid, unless `free`.
+    /// Snaps a clip tick to the piano roll's grid (half of it while Ctrl is held during a
+    /// note drag), unless `free`.
     fn piano_snap(&self, tick: f64, free: bool) -> f64 {
         if free == self.snap {
             return tick.max(0.0);
         }
-        let step = self.piano_step() as f64;
+        let step = self.piano_drag_step() as f64;
         ((tick / step).round() * step).max(0.0)
+    }
+
+    /// The step a dragged note snaps to: the grid's, or half of it with Ctrl held.
+    fn piano_drag_step(&self) -> u64 {
+        let step = self.piano_step();
+        if self.piano.fine {
+            (step / 2).max(1)
+        } else {
+            step
+        }
     }
 
     fn piano_step(&self) -> u64 {
@@ -1033,7 +1093,7 @@ impl Workspace {
         start_length: Option<u64>,
         cx: &mut Context<'_, Self>,
     ) -> bool {
-        let Some(clip) = self.project.midi_clip(target.track, target.clip) else {
+        let Some(clip) = self.project.midi_clip(target.track, target.clip).cloned() else {
             return false;
         };
         if *clip.notes == after {
@@ -1067,6 +1127,18 @@ impl Workspace {
         let length = start_length
             .max(last_end.div_ceil(bar) * bar)
             .min(room.max(start_length));
+        // A clip holds its notes: where the next clip leaves no room, notes past the end are
+        // left out and notes across it end there.
+        let (after, cut) = notes::fit(after, length);
+        if *clip.notes == after {
+            return false;
+        }
+        if cut && self.piano.base.is_none() {
+            self.notify_user(
+                "Notes past the end of the clip were left out: the next clip starts there.",
+                cx,
+            );
+        }
         self.commit(
             Edit::SetNotes {
                 track: target.track,
@@ -1099,6 +1171,7 @@ impl Workspace {
         let free = event.modifiers.alt;
         let notes = Arc::clone(&clip.notes);
         let clip_start = clip.start_tick;
+        self.piano.fine = false;
         match g.area(x, y) {
             Area::Grid => {
                 let tick = g.tick_at(x);
@@ -1485,6 +1558,8 @@ impl Workspace {
     }
 
     pub(crate) fn drag_piano(&mut self, event: &MouseMoveEvent, cx: &mut Context<'_, Self>) {
+        // Ctrl during a move or resize: half the grid step (at the press it boxes instead).
+        self.piano.fine = event.modifiers.control;
         self.drag_piano_to(
             event.position,
             event.modifiers.alt,
@@ -1657,7 +1732,7 @@ impl Workspace {
             NoteDrag::Resize => {
                 let target = self.piano_snap(grab_end as f64 + g.tick_at(x) - anchor_tick, free);
                 let ticks = target as i64 - grab_end as i64;
-                let min = if free { 1 } else { self.piano_step() };
+                let min = if free { 1 } else { self.piano_drag_step() };
                 let after = notes::resize(&base, &selection, ticks, min, NO_END);
                 if let Some(grabbed) = after
                     .iter()

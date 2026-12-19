@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Piano roll: notes on top of each other (same pitch, overlapping) show a small count at their right end, or a corner mark on a narrow note.
+- Piano roll: hold Ctrl while moving or resizing a note (or while dragging one you just drew) to snap it to half the grid step, e.g. 1/32 at a 1/16 grid.
+
 - Justice's own save panel for Save as… and a project's first save: it asks for a name (or every `{input.…}` of your template), shows the folder with Change…, and previews the saved name, warning when it already exists.
 - Preferences → Save folder: where new projects are saved by default (Change… or Reset to the projects folder).
 - Preferences → Project name: a template for the suggested name, e.g. "{input.name} - {project.scale} - {project.bpm}BPM" gives "keep it - Bm - 108BPM"; also {project.date} and {project.name}, with a live example.
@@ -53,6 +56,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The volume line is no longer drawn or edited on the arrangement's clips; it lives in the audio clip editor.
 
 ### Fixed
+
+- Piano roll: Ctrl+D (or a move, Roll, octave shift…) at the end of a clip followed right away by another clip put notes past the clip's end, and the project could no longer be saved ("note extends beyond clip"). Notes past the end are now left out, notes across it end there, and a notice says so.
 
 - A project with an empty track (from Add track) could not be saved ("instrument track has no instrument"), so the save failed and the work stayed unsaved.
 - Save as onto an existing project's name failed instead of saving.

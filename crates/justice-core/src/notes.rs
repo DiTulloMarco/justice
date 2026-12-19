@@ -282,9 +282,106 @@ pub fn roll(
     (sorted(all), repeats)
 }
 
+/// Keeps notes inside a clip `length` ticks long: notes starting at or past the end are
+/// dropped, notes crossing it end there. Returns the notes and whether any changed.
+#[must_use]
+pub fn fit(notes: Vec<Note>, length: u64) -> (Vec<Note>, bool) {
+    if notes
+        .iter()
+        .all(|note| note.start_tick + note.duration_ticks <= length)
+    {
+        return (notes, false);
+    }
+    let kept = notes
+        .into_iter()
+        .filter(|note| note.start_tick < length)
+        .map(|note| Note {
+            duration_ticks: note.duration_ticks.min(length - note.start_tick),
+            ..note
+        })
+        .collect();
+    (kept, true)
+}
+
+/// For each note (in order), how many notes are stacked where it is: notes of its pitch
+/// whose spans overlap its own, itself included. 1 for a note alone.
+#[must_use]
+pub fn stacked(notes: &[Note]) -> Vec<usize> {
+    let mut counts = vec![1; notes.len()];
+    let mut order: Vec<usize> = (0..notes.len()).collect();
+    order.sort_by_key(|&index| (notes[index].pitch, notes[index].start_tick));
+    for (position, &a) in order.iter().enumerate() {
+        let end = notes[a].start_tick + notes[a].duration_ticks.max(1);
+        for &b in &order[position + 1..] {
+            if notes[b].pitch != notes[a].pitch || notes[b].start_tick >= end {
+                break;
+            }
+            counts[a] += 1;
+            counts[b] += 1;
+        }
+    }
+    counts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duplicating_at_a_clip_end_then_fitting_keeps_the_project_valid() {
+        use crate::{Clip, ClipId, Instrument, MidiClip, Project, SampleRate, Tempo, Track};
+        use crate::{TrackId, TrackKind};
+        let mut project = Project::new(
+            "Fit",
+            SampleRate::new(48_000).expect("rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        let mut clip = MidiClip::new(ClipId::new(2), "Lead", 0, 7_680);
+        let notes: Vec<_> = (0..16)
+            .map(|n| Note::new(NoteId::new(10 + n), 60, 90, n * 480, 480))
+            .collect();
+        clip.notes = std::sync::Arc::new(notes.clone());
+        let mut track = Track::new(TrackId::new(1), "Lead", TrackKind::Instrument);
+        track.instrument = Some(Instrument::default());
+        track.clips.push(Clip::Midi(clip));
+        project.tracks.push(track.into());
+        project.next_id = 100;
+        let all: BTreeSet<_> = notes.iter().map(|note| note.id).collect();
+        let mut next = 100;
+        let (copied, _) = duplicate_after(&notes, &all, 240, || {
+            next += 1;
+            next
+        });
+        // No room to grow (the next clip starts at the end): fit to the clip.
+        let (fitted, cut) = fit(copied, 7_680);
+        assert!(cut);
+        assert_eq!(fitted, notes);
+        if let Some(Clip::Midi(clip)) = std::sync::Arc::make_mut(&mut project.tracks[0])
+            .clips
+            .first_mut()
+        {
+            clip.notes = std::sync::Arc::new(fitted);
+        }
+        assert_eq!(project.validate(), Ok(()));
+        // A note across the end is shortened to it.
+        let (crossing, cut) = fit(vec![Note::new(NoteId::new(1), 60, 90, 7_000, 960)], 7_680);
+        assert!(cut);
+        assert_eq!(crossing[0].duration_ticks, 680);
+    }
+
+    #[test]
+    fn stacked_counts_overlapping_notes_of_one_pitch() {
+        let notes = vec![
+            Note::new(NoteId::new(1), 60, 90, 0, 480),
+            Note::new(NoteId::new(2), 60, 90, 0, 480),
+            Note::new(NoteId::new(3), 60, 90, 240, 480),
+            // Touching, not overlapping.
+            Note::new(NoteId::new(4), 60, 90, 720, 240),
+            // Same place, other pitch.
+            Note::new(NoteId::new(5), 64, 90, 0, 480),
+        ];
+        assert_eq!(stacked(&notes), [3, 3, 3, 1, 1]);
+    }
 
     #[test]
     fn a_roll_splits_only_the_selected_notes_evenly() {
