@@ -474,7 +474,7 @@ impl Workspace {
                     item("Backups…", "", false, Command::Backups),
                 ];
                 items.extend([
-                    item("Preferences…", "Ctrl+Shift+,", true, Command::Preferences),
+                    item("Preferences…", "Ctrl+.", true, Command::Preferences),
                     item("Audio settings…", "Ctrl+,", false, Command::AudioSettings),
                     item("Plug-ins…", "", false, Command::PluginManager),
                     item(

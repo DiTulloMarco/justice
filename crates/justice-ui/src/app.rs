@@ -181,7 +181,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-p", OpenCommandPalette, None),
         KeyBinding::new("ctrl-k", ShowShortcuts, None),
         KeyBinding::new("ctrl-,", OpenAudioSettings, None),
-        KeyBinding::new("ctrl-shift-,", OpenPreferences, None),
+        KeyBinding::new("ctrl-.", OpenPreferences, None),
         KeyBinding::new("ctrl-o", OpenProject, Some(CONTEXT)),
         KeyBinding::new("ctrl-n", NewProject, Some(CONTEXT)),
         KeyBinding::new("alt-f8", ToggleBrowser, Some(CONTEXT)),
@@ -290,7 +290,7 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     ),
     shortcut(
         "General",
-        "Ctrl+Shift+,",
+        "Ctrl+.",
         "Preferences",
         Some(Command::Preferences),
     ),
@@ -2186,7 +2186,7 @@ impl Workspace {
                 } else if self.plugin_manager_open {
                     self.close_plugin_manager(cx);
                 } else if self.roll.is_some() {
-                    self.close_roll_panel(cx);
+                    self.cancel_roll_panel(cx);
                 } else if self.previewing.is_some() {
                     self.stop_preview(cx);
                 } else {

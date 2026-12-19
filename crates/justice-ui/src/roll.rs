@@ -59,6 +59,19 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Esc: puts the notes back as they were when the panel opened and closes it. Going back
+    /// to ×1 inside the panel's own undo step leaves no step behind.
+    pub(crate) fn cancel_roll_panel(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(panel) = self.roll.clone() else {
+            return;
+        };
+        if panel.repeats != 1 && self.piano.target == Some(panel.target) {
+            self.set_roll_repeats(1, cx);
+            self.piano.selection = Arc::new(panel.chosen);
+        }
+        self.close_roll_panel(cx);
+    }
+
     /// Splits the chosen notes into `repeats` (1 puts them back), from their state when the
     /// panel opened. All the changes of one panel are one undo step.
     pub(crate) fn set_roll_repeats(&mut self, repeats: u32, cx: &mut Context<'_, Self>) {
