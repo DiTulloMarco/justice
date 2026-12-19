@@ -100,8 +100,24 @@ pub fn remove_clips(base: &[Arc<Track>], selected: &BTreeSet<ClipId>) -> Vec<Arc
     tracks
 }
 
+/// Whether moving the selected clips by `lanes` keeps them all off return tracks (which
+/// play no clips). Lanes past the track list count as allowed: the move clamps them.
+#[must_use]
+pub fn lanes_take_clips(base: &[Arc<Track>], selected: &BTreeSet<ClipId>, lanes: i32) -> bool {
+    base.iter()
+        .enumerate()
+        .filter(|(_, track)| track.clips.iter().any(|clip| selected.contains(&clip.id())))
+        .all(|(lane, _)| {
+            let target = lane as i64 + i64::from(lanes);
+            usize::try_from(target)
+                .ok()
+                .and_then(|target| base.get(target))
+                .is_none_or(|track| track.kind != crate::TrackKind::Bus)
+        })
+}
+
 /// Moves clips as a block by `ticks` and `lanes`, clamped so that none starts before zero or
-/// leaves the track list.
+/// leaves the track list. A move that would put a clip on a return keeps them on their lanes.
 #[must_use]
 pub fn move_clips(
     base: &[Arc<Track>],
@@ -126,6 +142,11 @@ pub fn move_clips(
         });
     let last = base.len().saturating_sub(1) as i64;
     let lanes = i64::from(lanes).clamp(-(top as i64), last - bottom as i64);
+    let lanes = if lanes_take_clips(base, selected, lanes as i32) {
+        lanes
+    } else {
+        0
+    };
 
     let mut tracks = remove_clips(base, selected);
     for (lane, clip) in moving {
@@ -674,6 +695,9 @@ mod tests {
     fn removing_a_return_removes_the_sends_to_it() {
         let bus = TrackId::new(2);
         let mut source = Track::new(TrackId::new(1), "Lead", TrackKind::Instrument);
+        source
+            .clips
+            .push(Clip::Midi(MidiClip::new(ClipId::new(9), "c", 0, 960)));
         source.sends.push(crate::TrackSend {
             to: bus,
             level_db: -6.0,
@@ -688,6 +712,12 @@ mod tests {
             Arc::new(source),
             Arc::new(Track::new(bus, "Return", TrackKind::Bus)),
         ];
+        // A clip moved onto the return stays on its lane (and still moves in time).
+        let selected = BTreeSet::from([ClipId::new(9)]);
+        assert!(!lanes_take_clips(&tracks, &selected, 1));
+        let moved = move_clips(&tracks, &selected, 960, 1);
+        assert!(moved[1].clips.is_empty());
+        assert_eq!(moved[0].clips[0].start_tick(), 960);
         let after = remove_track(&tracks, bus);
         assert_eq!(after.len(), 1);
         assert!(after[0].sends.is_empty());

@@ -510,6 +510,9 @@ impl Workspace {
                 } else {
                     "Move Clips"
                 };
+                if !arrange::lanes_take_clips(&base, &self.clips.selection, lanes) {
+                    self.notify_user("Return tracks don't play clips.", cx);
+                }
                 (
                     arrange::move_clips(&base, &self.clips.selection, ticks, lanes),
                     label,
