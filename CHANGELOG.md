@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `justice repair --relink FOLDER…` looks for missing samples by file name in those folders.
+- After a crash, plug-ins wait until the recovery banner is answered ("Open backup", "Without plug-ins" or "Not now"), so a plug-in that crashed Justice while loading cannot stop you choosing to open without it.
+
 - Sampler slicing: the Slice chip cuts the sample at its hits (with a sensitivity knob) or into equal parts, and plays slice after slice on the keys from C3 up. Markers can be dragged on the waveform, and a double-click adds or removes one.
 - Sampler key range: Low and High knobs set the notes that play the sample.
 

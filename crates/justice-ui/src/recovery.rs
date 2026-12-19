@@ -424,7 +424,17 @@ impl Workspace {
 
     pub(crate) fn dismiss_offer(&mut self, cx: &mut Context<'_, Self>) {
         self.recovery = None;
+        // Plug-ins held for the banner start now (unless Justice started in safe mode).
+        if self.plugins_held_for_offer() {
+            self.load_plugins(cx);
+        }
         cx.notify();
+    }
+
+    /// Whether plug-ins wait only for the crash banner's answer.
+    fn plugins_held_for_offer(&self) -> bool {
+        self.hosted.host.is_safe()
+            && !crate::hosted::START_SAFE.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The banner offering a backup after a crash.
@@ -440,6 +450,11 @@ impl Workspace {
             },
             ago(offer.written)
         ));
+        let text = if self.plugins_held_for_offer() {
+            SharedString::from(format!("{text} Plug-ins wait until you choose."))
+        } else {
+            text
+        };
         let button = |id: &'static str, label: &'static str, primary: bool| {
             div()
                 .id(id)
