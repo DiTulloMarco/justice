@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `justice repair <project>`: reads a damaged project as far as it goes and lists what was left out, its plug-ins and its missing samples; `--remove-plugins [NAME…]` and `--drop-missing-samples` fix them. The result is saved as "<name> (repaired)" beside the original, which is never changed.
+- A project that cannot be opened (from Recent or Open, or when Justice starts on it) offers Repair instead of only an error, then opens the repaired copy.
+
 - Backups are compressed (`.jstc.gz`), several times smaller; older `.jstc` backups still open and restore.
 
 - Backups… in the settings menu: a project's backups, newest first, with how they differ from the project now (tracks added or gone, length). Open one as unsaved changes, or Restore it as the project (the current version is backed up first).
