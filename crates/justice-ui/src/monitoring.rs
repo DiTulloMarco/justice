@@ -1,0 +1,156 @@
+//! Monitoring: hearing the audio input through an audio track, and arming tracks for
+//! recording. A track's monitor setting is an edit; its arm is saved with the project but
+//! is not one, so undo never disarms a track mid-take.
+
+use crate::app::{Scope, Workspace};
+use crate::region::WorkspaceHandle;
+use crate::theme::Theme;
+use crate::widgets;
+use gpui::{Context, Div, div, prelude::*, px};
+use justice_core::{Coalesce, Edit, Monitor, Track, TrackId, TrackKind};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// The feedback warning was shown in this run.
+static FEEDBACK_WARNED: AtomicBool = AtomicBool::new(false);
+
+/// Words in a device's id or name that mark it as plugged in, not built into the computer:
+/// with one of those, the microphone does not hear the speakers.
+const EXTERNAL: [&str; 6] = [
+    "usb",
+    "bluez",
+    "bluetooth",
+    "hdmi",
+    "displayport",
+    "headset",
+];
+
+/// Whether a device looks built into the computer (onboard audio, or the system default,
+/// which usually is).
+fn built_in(id: &str, name: &str) -> bool {
+    let text = format!("{id} {name}").to_lowercase();
+    !EXTERNAL.iter().any(|word| text.contains(word))
+}
+
+impl Workspace {
+    /// Arms or disarms a track: saved, not undoable.
+    pub(crate) fn set_track_armed(&mut self, id: TrackId, armed: bool, cx: &mut Context<'_, Self>) {
+        let position = self.transport.position(self.ticks_per_second());
+        let Some(track) = std::sync::Arc::make_mut(&mut self.project).track_mut(id) else {
+            return;
+        };
+        track.armed = armed;
+        let hears = track.monitors();
+        self.history.mark_unsaved();
+        self.after_project_change(position, Scope::ALL);
+        if hears {
+            self.warn_feedback(cx);
+        }
+        cx.notify();
+    }
+
+    /// Steps a track's monitoring on: off, auto, on.
+    pub(crate) fn cycle_monitor(&mut self, track: &Track, cx: &mut Context<'_, Self>) {
+        let after = track.monitor.next();
+        self.commit(
+            Edit::SetTrackMonitor {
+                track: track.id,
+                before: track.monitor,
+                after,
+            },
+            Coalesce::No,
+            cx,
+        );
+        if after.hears(track.armed) {
+            self.warn_feedback(cx);
+        }
+    }
+
+    /// Once a run: when a track starts hearing a built-in microphone through built-in
+    /// speakers, says to use headphones. It does not stop it.
+    fn warn_feedback(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(audio) = self.transport.audio() else {
+            return;
+        };
+        let Some(input) = audio.input.as_ref() else {
+            return;
+        };
+        let output = &audio.stream.device;
+        if built_in(&input.device.id, &input.device.name)
+            && built_in(&output.id, &output.name)
+            && !FEEDBACK_WARNED.swap(true, Ordering::Relaxed)
+        {
+            self.notify_device(
+                format!(
+                    "Use headphones: {} hears {}, and monitoring can howl.",
+                    input.device.name, output.name
+                ),
+                cx,
+            );
+        }
+    }
+}
+
+/// A track header's buttons: mute and solo, and for an audio track below them arm (●) and
+/// monitoring (I: on, A: auto, dim I: off).
+pub(crate) fn header_chips(index: usize, track: &Track, t: &Theme, ws: &WorkspaceHandle) -> Div {
+    let mute_solo = crate::dock::mute_solo(index, track, t, ws);
+    if track.kind != TrackKind::Audio {
+        return mute_solo;
+    }
+    let id = track.id;
+    let armed = track.armed;
+    let monitored = track.clone();
+    let (label, active, color) = match track.monitor {
+        Monitor::Off => ("I", false, t.accent),
+        Monitor::Auto => (
+            "A",
+            true,
+            if armed {
+                t.accent
+            } else {
+                widgets::mix_over(t.control, t.accent, 0.45)
+            },
+        ),
+        Monitor::On => ("I", true, t.accent),
+    };
+    div().flex().flex_col().gap(px(3.0)).child(mute_solo).child(
+        div()
+            .flex()
+            .gap(px(3.0))
+            .child(
+                widgets::chip(("arm", index), t, "●", armed, t.record)
+                    .cursor_pointer()
+                    .on_click(ws.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.set_track_armed(id, !armed, cx);
+                    })),
+            )
+            .child(
+                widgets::chip(("monitor", index), t, label, active, color)
+                    .cursor_pointer()
+                    .on_click(ws.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.cycle_monitor(&monitored, cx);
+                    })),
+            ),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn built_in_devices_are_told_from_plugged_in_ones() {
+        assert!(built_in(
+            "pipewire:alsa_input.pci-0000_00_1f.3.analog-stereo",
+            "Built-in Audio Analog Stereo"
+        ));
+        assert!(built_in("pipewire:input_default", "System input"));
+        assert!(!built_in(
+            "pipewire:alsa_input.usb-Focusrite_Scarlett_2i2-00.analog-stereo",
+            "Scarlett 2i2"
+        ));
+        assert!(!built_in("pipewire:bluez_output.AA_BB", "WH-1000XM4"));
+    }
+}

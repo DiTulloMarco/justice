@@ -75,6 +75,8 @@ pub struct RunningInput {
     pub channels: InputChannels,
     /// Its rate, the output's.
     pub sample_rate: u32,
+    /// Frames it delivers at a time, when the device took a fixed size.
+    pub buffer_frames: Option<u32>,
     /// The recorded samples, interleaved `channels.width()` to a frame, for the engine to
     /// take. Until something reads it, it fills and further frames are dropped (and
     /// counted in [`InputLevel::dropped`]).

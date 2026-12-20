@@ -207,7 +207,7 @@ impl ArrangementProps {
                                             || self.also_selected.contains(&track.id),
                                         silenced(project, track),
                                         name,
-                                        crate::dock::mute_solo(index, track, t, ws),
+                                        crate::monitoring::header_chips(index, track, t, ws),
                                         subtitle,
                                     )
                                     .on_click(ws.listener(

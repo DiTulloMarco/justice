@@ -781,7 +781,7 @@ pub(crate) struct Scope {
 }
 
 impl Scope {
-    const ALL: Self = Self {
+    pub(crate) const ALL: Self = Self {
         arrangement: true,
         mixer: true,
         devices: true,
@@ -800,7 +800,9 @@ impl Scope {
         match edit {
             Edit::SetTempo { .. } | Edit::SetTimeSignature { .. } => Self::ALL,
             // Headers show mute, solo and volume; strips show everything but the synth.
-            Edit::SetTrackMute { .. } | Edit::SetTrackSolo { .. } => only(true, true, false),
+            Edit::SetTrackMute { .. }
+            | Edit::SetTrackSolo { .. }
+            | Edit::SetTrackMonitor { .. } => only(true, true, false),
             Edit::SetParam { param, .. } => match param {
                 Param::TrackVolume(_) => only(true, true, false),
                 Param::TrackPan(_) | Param::MasterVolume | Param::MasterLimiter => {
@@ -1846,7 +1848,7 @@ impl Workspace {
     }
 
     /// Keeps the playhead where it was when the tempo changes under it.
-    fn after_project_change(&mut self, position: f64, scope: Scope) {
+    pub(crate) fn after_project_change(&mut self, position: f64, scope: Scope) {
         self.revisions.bump(scope);
         self.refresh_waveforms();
         self.sync_plugins();

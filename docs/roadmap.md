@@ -96,7 +96,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 **Goal:** record and edit audio.
 
 - [x] Input device selection, mono/stereo: the Audio settings sheet chooses an input device (none by default, so Justice opens no microphone on its own) and its channels, one (mono) or a pair (stereo), with a level meter; the input opens at the output's rate (no resampling: a device that cannot is refused with a notice) and its samples wait in a lock-free ring for recording. Input trouble never stops playback, and an input unplugged is opened again on its own when it is back.
-- [ ] Monitoring and latency compensation
+- [~] Monitoring and latency compensation: each audio track hears the input Off, Auto (while armed; new audio tracks) or On, from the arm (●) and monitor buttons on its header, on top of its clips and through its effects, fader and sends; its lag stays bounded (silence when the input runs short, a pile-up skipped). Arming is saved but never undone. A built-in mic with built-in speakers gets a one-time "use headphones" notice. Missing: latency compensation of recorded takes, with recording.
 - [ ] Punch-in/out and multiple takes
 - [x] Waveform display with peak cache
 - [x] Trim, split, fade, gain, normalize

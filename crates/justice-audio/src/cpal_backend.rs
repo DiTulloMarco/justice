@@ -204,8 +204,8 @@ impl CpalBackend {
             .any(|device| device.id().is_ok_and(|d| d.to_string() == id)))
     }
 
-    /// Opens input device `id` at `rate` (the output's), taking `channels` of it into a
-    /// ring. `on_lost` runs, possibly on the device's thread, when it goes away.
+    /// Opens input device `id` at `rate` (the output's), in blocks of `buffer_frames` (the
+    /// output's) when it takes that size, taking `channels` of it into a ring. `on_lost` runs, possibly on the device's thread, when it goes away.
     ///
     /// # Errors
     ///
@@ -216,6 +216,7 @@ impl CpalBackend {
         &mut self,
         id: &str,
         rate: u32,
+        buffer_frames: u32,
         channels: InputChannels,
     ) -> Result<RunningInput, AudioError> {
         let handle = self
@@ -252,10 +253,18 @@ impl CpalBackend {
                 rate,
             })?;
         let device_channels = range.channels();
+        // The output's buffer keeps monitoring's lag low; a device that will not say what
+        // it takes keeps its own.
+        let buffer = match *range.buffer_size() {
+            SupportedBufferSize::Range { min, max } => {
+                Some(buffer_frames.clamp(min.max(MIN_BUFFER_FRAMES), max.min(MAX_BUFFER_FRAMES)))
+            }
+            SupportedBufferSize::Unknown => None,
+        };
         let config = StreamConfig {
             channels: device_channels,
             sample_rate: rate,
-            buffer_size: BufferSize::Default,
+            buffer_size: buffer.map_or(BufferSize::Default, BufferSize::Fixed),
         };
         let capacity = (rate * INPUT_RING_SECONDS) as usize * channels.width();
         let (mut producer, consumer) = rtrb::RingBuffer::new(capacity);
@@ -294,6 +303,7 @@ impl CpalBackend {
             device: info,
             channels,
             sample_rate: rate,
+            buffer_frames: buffer,
             samples: Some(consumer),
             level,
             lost,

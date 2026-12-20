@@ -5,11 +5,15 @@ use justice_audio::{
     InputDeviceInfo, InputSettings, RunningInput, RunningStream, StreamEvent,
 };
 use justice_core::SampleRate;
-use justice_engine::{EngineHandle, Telemetry};
+use justice_engine::{EngineHandle, InputFeed, Telemetry};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+
+/// Frames an input delivers at a time when its device does not say: PipeWire's usual
+/// quantum. Monitoring lags by about this much.
+const INPUT_BURST_GUESS: u32 = 1_024;
 
 /// The engine and the device stream it plays on. Dropping it stops the audio.
 pub struct LiveAudio {
@@ -83,15 +87,28 @@ impl LiveAudio {
     ///
     /// Returns why the input did not open; it is also kept in `input_error`.
     pub fn open_input(&mut self, settings: &InputSettings) -> Result<(), AudioError> {
-        self.input = None;
+        if self.input.take().is_some() {
+            self.engine.set_input(None);
+        }
         self.input_error = None;
         self.input_error_shown = false;
         let Some(id) = settings.device.as_deref() else {
             return Ok(());
         };
-        let rate = self.stream.config.sample_rate.get();
-        match CpalBackend::new().start_input(id, rate, settings.channels) {
-            Ok(input) => {
+        let config = self.stream.config;
+        let rate = config.sample_rate.get();
+        match CpalBackend::new().start_input(id, rate, config.buffer_frames, settings.channels) {
+            Ok(mut input) => {
+                // Monitored tracks hear it: the engine reads its ring, lagging by one of its
+                // bursts (the output's buffer when it took that size).
+                if let Some(ring) = input.samples.take() {
+                    let burst = input.buffer_frames.unwrap_or(INPUT_BURST_GUESS);
+                    self.engine.set_input(Some(InputFeed::new(
+                        ring,
+                        input.channels.width(),
+                        burst as usize,
+                    )));
+                }
                 self.input = Some(input);
                 Ok(())
             }
@@ -151,6 +168,13 @@ impl LiveAudio {
         // An input that will not open is reported later; the output plays regardless.
         let _ = audio.open_input(&settings.input);
         Ok(audio)
+    }
+
+    /// Closes the input after its device went away, and takes it from monitored tracks.
+    pub fn close_lost_input(&mut self) -> Option<RunningInput> {
+        let input = self.input.take_if(|input| input.is_lost())?;
+        self.engine.set_input(None);
+        Some(input)
     }
 
     /// Whether the chosen input is off only because it is not connected: worth looking for

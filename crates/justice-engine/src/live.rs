@@ -56,6 +56,10 @@ pub struct Telemetry {
     /// The master's loudness, as `f32` bits: momentary, short-term and integrated LUFS, RMS
     /// and true peak (dB), and the limiter's gain reduction (dB).
     loudness: [AtomicU32; 6],
+    /// Blocks the monitored input played as silence because it had not delivered enough.
+    input_short: AtomicU64,
+    /// Input frames skipped because more had piled up than monitoring may lag by.
+    input_skipped: AtomicU64,
 }
 
 /// The master's loudness, as the audio thread last measured it.
@@ -76,6 +80,18 @@ pub struct MasterLoudness {
 }
 
 impl Telemetry {
+    /// Blocks the monitored input played as silence so far, because it ran short.
+    #[must_use]
+    pub fn input_short_blocks(&self) -> u64 {
+        self.input_short.load(Ordering::Relaxed)
+    }
+
+    /// Input frames skipped so far, to keep monitoring's lag bounded.
+    #[must_use]
+    pub fn input_skipped_frames(&self) -> u64 {
+        self.input_skipped.load(Ordering::Relaxed)
+    }
+
     /// Playhead, in frames from the project start.
     #[must_use]
     pub fn position(&self) -> u64 {
@@ -230,6 +246,8 @@ struct TrackProgram {
     /// A return track: it plays what tracks send it, after them.
     bus: bool,
     sends: Vec<crate::sends::SendTap>,
+    /// It plays the audio input through itself, on top of its clips.
+    monitors: bool,
 }
 
 /// Everything the audio thread plays, built on the UI thread.
@@ -354,6 +372,100 @@ enum Command {
     /// Plays a sample from its start on the output, over everything else, or stops the one
     /// playing (`None`).
     Preview(Option<Arc<SampleBuffer>>),
+    /// The audio input for monitored tracks, or none.
+    Input(Option<Box<InputFeed>>),
+}
+
+/// The audio input as monitored tracks hear it: the ring the input device fills, read a
+/// block at a time. Built on the UI thread with everything it needs, so the audio thread
+/// never allocates for it.
+pub struct InputFeed {
+    ring: Consumer<f32>,
+    /// Samples per frame in the ring: 1 (mono) or 2 (stereo).
+    width: usize,
+    /// Frames to gather before playing, and to come back to after skipping: what monitoring
+    /// lags by, at least the input device's burst.
+    target: usize,
+    /// More than this many frames waiting are skipped down to `target`.
+    high_water: usize,
+    /// Whether enough has gathered to play; after running dry it gathers `target` again.
+    primed: bool,
+    /// The current block of input, per side (a mono input fills both).
+    block: [[f32; INTERNAL_BLOCK_FRAMES]; 2],
+    /// Frames of `block` already played.
+    read: usize,
+}
+
+impl InputFeed {
+    /// The input in `ring`, `width` samples (1 or 2) to a frame, lagging by about `target`
+    /// frames: the input device's buffer, so it plays smoothly although it arrives in
+    /// bursts. More than twice that waiting (devices on separate clocks drift) is skipped.
+    #[must_use]
+    pub fn new(ring: Consumer<f32>, width: usize, target: usize) -> Box<Self> {
+        let target = target.max(INTERNAL_BLOCK_FRAMES);
+        Box::new(Self {
+            ring,
+            width: width.clamp(1, 2),
+            target,
+            high_water: 2 * target + INTERNAL_BLOCK_FRAMES,
+            primed: false,
+            block: [[0.0; INTERNAL_BLOCK_FRAMES]; 2],
+            read: 0,
+        })
+    }
+
+    /// Takes the next block from the ring, or silence while too little has arrived; skips
+    /// what piled up past `high_water`. Counts both in `telemetry`. Real-time safe.
+    fn pull(&mut self, telemetry: &Telemetry) {
+        self.read = 0;
+        let width = self.width;
+        let waiting = self.ring.slots() / width;
+        if waiting > self.high_water {
+            let skip = waiting - self.target;
+            if let Ok(chunk) = self.ring.read_chunk(skip * width) {
+                chunk.commit_all();
+                telemetry
+                    .input_skipped
+                    .fetch_add(skip as u64, Ordering::Relaxed);
+            }
+        }
+        let waiting = self.ring.slots() / width;
+        if !self.primed && waiting >= self.target {
+            self.primed = true;
+        }
+        if !self.primed || waiting < INTERNAL_BLOCK_FRAMES {
+            if self.primed {
+                // Ran dry: gather again rather than play in crumbs.
+                self.primed = false;
+                telemetry.input_short.fetch_add(1, Ordering::Relaxed);
+            }
+            for side in &mut self.block {
+                side.fill(0.0);
+            }
+            return;
+        }
+        let Ok(chunk) = self.ring.read_chunk(INTERNAL_BLOCK_FRAMES * width) else {
+            return;
+        };
+        let (first, second) = chunk.as_slices();
+        for (index, &sample) in first.iter().chain(second).enumerate() {
+            self.block[index % width][index / width] = sample;
+        }
+        chunk.commit_all();
+        if width == 1 {
+            let [left, right] = &mut self.block;
+            right.copy_from_slice(left);
+        }
+    }
+
+    /// The next `frames` frames of the current block, per side.
+    fn take(&mut self, frames: usize) -> [&[f32]; 2] {
+        let start = self.read.min(INTERNAL_BLOCK_FRAMES);
+        let end = (start + frames).min(INTERNAL_BLOCK_FRAMES);
+        self.read = end;
+        let [left, right] = &self.block;
+        [&left[start..end], &right[start..end]]
+    }
 }
 
 /// What the audio thread is done with, for the UI thread to free.
@@ -361,6 +473,7 @@ enum Command {
 enum Garbage {
     State(Box<State>),
     Preview(Arc<SampleBuffer>),
+    Input(Box<InputFeed>),
 }
 
 /// Level of a preview: a centred track's (its equal-power pan), so a sample previews as
@@ -510,6 +623,7 @@ impl EngineHandle {
             delay_buf: [[0.0; INTERNAL_BLOCK_FRAMES]; 2],
             send_buf: [[0.0; INTERNAL_BLOCK_FRAMES]; 2],
             programs: 0,
+            input: None,
             live: VecDeque::with_capacity(LIVE_QUEUE),
             last_callback: None,
             rendered: 0,
@@ -679,6 +793,13 @@ impl EngineHandle {
         self.send(Command::Preview(sample));
     }
 
+    /// Hands the audio thread the audio input for monitored tracks, or takes it away
+    /// (`None`). The feed it replaces comes back to be freed here.
+    pub fn set_input(&mut self, feed: Option<Box<InputFeed>>) {
+        self.collect_garbage();
+        self.send(Command::Input(feed));
+    }
+
     /// Stops; sounding notes are released and ring out.
     pub fn stop(&mut self) {
         self.sent += 1;
@@ -819,6 +940,7 @@ impl EngineHandle {
                 audible,
                 bus,
                 sends: crate::sends::taps(project, track, send_delay),
+                monitors: track.monitors(),
             });
             summaries.push(summary);
         }
@@ -932,6 +1054,8 @@ pub struct LivePlayer {
     send_buf: [[f32; INTERNAL_BLOCK_FRAMES]; 2],
     /// Programs swapped in so far.
     programs: u32,
+    /// The audio input monitored tracks hear, if any.
+    input: Option<Box<InputFeed>>,
     /// Live notes waiting for their frame, in order (never grows past [`LIVE_QUEUE`]).
     live: VecDeque<PendingNote>,
     /// When the last callback started: notes that arrived since play in this one.
@@ -1024,6 +1148,11 @@ impl LivePlayer {
                 Command::Metronome(on) => self.metronome = on,
                 Command::Click(downbeat) => {
                     self.tap_click.start(downbeat, self.sample_rate as f32);
+                }
+                Command::Input(feed) => {
+                    if let Some(old) = std::mem::replace(&mut self.input, feed) {
+                        self.discard(Garbage::Input(old));
+                    }
                 }
                 Command::Preview(sample) => {
                     if let Some((old, _)) = self.preview.take() {
@@ -1331,6 +1460,9 @@ impl LivePlayer {
 
     fn render_block(&mut self) {
         self.automate();
+        if let Some(input) = self.input.as_deref_mut() {
+            input.pull(&self.telemetry);
+        }
         // Where the song is, for plugins: playing or not, and the loop.
         let mut transport = self.state.transport;
         transport.frame = self.position as i64;
@@ -1542,6 +1674,8 @@ impl LivePlayer {
             ..
         } = &mut *self.state;
         crate::sends::clear(inputs, frames);
+        // This segment's stretch of the input block, the same for every track hearing it.
+        let input = self.input.as_deref_mut().map(|input| input.take(frames));
         let send_buf = &mut self.send_buf;
         let delay_buf = &mut self.delay_buf;
         let glide = self.glide;
@@ -1556,8 +1690,15 @@ impl LivePlayer {
                 continue;
             }
             let audio = frame.filter(|_| !track.audio.is_empty());
+            // The input this track hears, playing or not.
+            let heard = input.filter(|_| track.monitors);
             // A track with effects runs on while stopped: its echoes and reverb ring out.
-            if synth.is_none() && audio.is_none() && chain.is_none() && track.tail.is_none() {
+            if synth.is_none()
+                && audio.is_none()
+                && chain.is_none()
+                && track.tail.is_none()
+                && heard.is_none()
+            {
                 continue;
             }
             let buffer = &mut self.track_buf[..frames];
@@ -1572,7 +1713,7 @@ impl LivePlayer {
                     synth.render_add(buffer);
                 }
             }
-            if (audio.is_some() || track.tail.is_some()) && !stereo_ready {
+            if (audio.is_some() || track.tail.is_some() || heard.is_some()) && !stereo_ready {
                 // Audio clips are stereo: they join the pair the effects run on.
                 effect_l[..frames].fill(0.0);
                 effect_r[..frames].fill(0.0);
@@ -1608,6 +1749,15 @@ impl LivePlayer {
                         track.head = None;
                         crate::audio_clips::render_add(&track.audio, start, out_l, out_r);
                     }
+                }
+            }
+            if let Some([in_l, in_r]) = heard {
+                // On top of its clips, before its effects, fader and sends.
+                for (out, sample) in effect_l[..frames].iter_mut().zip(in_l) {
+                    *out += sample;
+                }
+                for (out, sample) in effect_r[..frames].iter_mut().zip(in_r) {
+                    *out += sample;
                 }
             }
             if let Some((at, done)) = track.tail {
@@ -2985,6 +3135,128 @@ mod tests {
         // About 40 ms later it has faded away.
         player.process(&mut out, 2);
         assert!(out.iter().all(|sample| sample.abs() < 1.0e-3));
+    }
+
+    /// A project with one audio track hearing the input as `monitor` says, and the master
+    /// limiter off so levels read exactly.
+    fn monitoring_project(monitor: justice_core::Monitor) -> Project {
+        let mut project = Project::new(
+            "Monitoring",
+            SampleRate::new(48_000).expect("rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        project.master.limiter_enabled = false;
+        project.master.volume_db = 0.0;
+        let mut track = justice_core::Track::new(
+            justice_core::TrackId::new(1),
+            "Voice",
+            justice_core::TrackKind::Audio,
+        );
+        track.monitor = monitor;
+        project.tracks.push(Arc::new(track));
+        project
+    }
+
+    /// Runs `blocks` engine blocks, pushing `per_block` frames of `level` into the input
+    /// before each, as an input device on the output's clock would. Returns the last
+    /// block's left channel.
+    fn monitor_blocks(
+        player: &mut LivePlayer,
+        input: &mut rtrb::Producer<f32>,
+        blocks: usize,
+        per_block: usize,
+        level: f32,
+    ) -> Vec<f32> {
+        let mut out = vec![0.0; 2 * INTERNAL_BLOCK_FRAMES];
+        for _ in 0..blocks {
+            for _ in 0..per_block {
+                let _ = input.push(level);
+            }
+            player.process(&mut out, 2);
+        }
+        out.iter().step_by(2).copied().collect()
+    }
+
+    #[test]
+    fn a_monitored_track_plays_the_input_and_lag_stays_bounded() {
+        use justice_core::Monitor;
+        let centre = equal_power_pan(0.0).0;
+        let (mut handle, mut player) = EngineHandle::new(SampleRate::new(48_000).expect("rate"));
+        handle.set_project(&monitoring_project(Monitor::On));
+        let (mut input, ring) = rtrb::RingBuffer::new(48_000);
+        let target = 4 * INTERNAL_BLOCK_FRAMES;
+        handle.set_input(Some(InputFeed::new(ring, 1, target)));
+
+        // A steady input reaches the master through the track, at its pan.
+        let left = monitor_blocks(&mut player, &mut input, 200, INTERNAL_BLOCK_FRAMES, 0.5);
+        for sample in left {
+            assert!((sample - 0.5 * centre).abs() < 1e-4, "{sample}");
+        }
+        let telemetry = handle.telemetry();
+        assert_eq!(
+            telemetry.input_short_blocks(),
+            0,
+            "a steady input never runs dry"
+        );
+        assert_eq!(telemetry.input_skipped_frames(), 0);
+        // Lag: what waits in the ring is the target, give or take a block.
+        assert!(48_000 - input.slots() <= target + INTERNAL_BLOCK_FRAMES);
+
+        // Short: the input stops. Silence, counted once, never stale samples.
+        let left = monitor_blocks(&mut player, &mut input, 50, 0, 0.5);
+        assert!(left.iter().all(|sample| sample.abs() < 1e-6));
+        assert_eq!(telemetry.input_short_blocks(), 1);
+
+        // Long: a pile-up past twice the target is skipped back to it in one block.
+        for _ in 0..10_000 {
+            let _ = input.push(0.25);
+        }
+        monitor_blocks(&mut player, &mut input, 1, 0, 0.0);
+        assert!(telemetry.input_skipped_frames() > 0);
+        assert!(
+            48_000 - input.slots() <= target,
+            "{}",
+            48_000 - input.slots()
+        );
+
+        // Off: the same input is not heard.
+        handle.set_project(&monitoring_project(Monitor::Off));
+        let left = monitor_blocks(&mut player, &mut input, 50, INTERNAL_BLOCK_FRAMES, 0.5);
+        assert!(left.iter().all(|sample| sample.abs() < 1e-6), "{left:?}");
+        // Auto hears it only while armed.
+        let mut armed = monitoring_project(Monitor::Auto);
+        handle.set_project(&armed);
+        let left = monitor_blocks(&mut player, &mut input, 50, INTERNAL_BLOCK_FRAMES, 0.5);
+        assert!(left.iter().all(|sample| sample.abs() < 1e-6));
+        Arc::make_mut(&mut armed.tracks[0]).armed = true;
+        handle.set_project(&armed);
+        let left = monitor_blocks(&mut player, &mut input, 50, INTERNAL_BLOCK_FRAMES, 0.5);
+        assert!((left[0] - 0.5 * centre).abs() < 1e-3, "{}", left[0]);
+
+        // Taking the input away silences it, and the old feed comes back to be freed.
+        handle.set_input(None);
+        let left = monitor_blocks(&mut player, &mut input, 50, INTERNAL_BLOCK_FRAMES, 0.5);
+        assert!(left.iter().all(|sample| sample.abs() < 1e-3));
+        handle.collect_garbage();
+    }
+
+    #[test]
+    fn a_stereo_input_keeps_its_sides() {
+        let (mut handle, mut player) = EngineHandle::new(SampleRate::new(48_000).expect("rate"));
+        handle.set_project(&monitoring_project(justice_core::Monitor::On));
+        let (mut input, ring) = rtrb::RingBuffer::new(48_000);
+        handle.set_input(Some(InputFeed::new(ring, 2, INTERNAL_BLOCK_FRAMES)));
+        let mut out = vec![0.0; 2 * INTERNAL_BLOCK_FRAMES];
+        for _ in 0..100 {
+            for _ in 0..INTERNAL_BLOCK_FRAMES {
+                let _ = input.push(0.4);
+                let _ = input.push(-0.2);
+            }
+            player.process(&mut out, 2);
+        }
+        let centre = equal_power_pan(0.0).0;
+        assert!((out[0] - 0.4 * centre).abs() < 1e-4, "{}", out[0]);
+        assert!((out[1] + 0.2 * centre).abs() < 1e-4, "{}", out[1]);
     }
 
     #[test]

@@ -1265,6 +1265,64 @@ pub struct Track {
     /// gets nothing from this track. Return tracks have none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sends: Vec<TrackSend>,
+    /// Whether the audio input is heard through this track (an audio track's).
+    #[serde(default, skip_serializing_if = "Monitor::is_off")]
+    pub monitor: Monitor,
+    /// Armed for recording. Saved with the project, but not an edit: undo never disarms a
+    /// track mid-take.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub armed: bool,
+}
+
+/// When an audio track plays the audio input through itself, on top of its clips.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Monitor {
+    /// Never: projects from before monitoring load with it.
+    #[default]
+    Off,
+    /// While the track is armed: what new audio tracks get.
+    Auto,
+    /// Always.
+    On,
+}
+
+impl Monitor {
+    /// Whether it is [`Monitor::Off`].
+    #[must_use]
+    pub fn is_off(&self) -> bool {
+        *self == Self::Off
+    }
+
+    /// Whether a track set to it, armed or not, hears the input.
+    #[must_use]
+    pub fn hears(self, armed: bool) -> bool {
+        match self {
+            Self::Off => false,
+            Self::Auto => armed,
+            Self::On => true,
+        }
+    }
+
+    /// The next setting, as a button cycles them: off, auto, on.
+    #[must_use]
+    pub fn next(self) -> Self {
+        match self {
+            Self::Off => Self::Auto,
+            Self::Auto => Self::On,
+            Self::On => Self::Off,
+        }
+    }
+
+    /// Its name for menus and tooltips.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Auto => "Auto",
+            Self::On => "On",
+        }
+    }
 }
 
 /// The lowest send level, dB: at or below it a send is off.
@@ -1301,6 +1359,12 @@ impl Track {
     /// Creates an empty track.
     #[must_use]
     pub fn new(id: TrackId, name: impl Into<String>, kind: TrackKind) -> Self {
+        // An audio track hears its input while armed; others have none to hear.
+        let monitor = if kind == TrackKind::Audio {
+            Monitor::Auto
+        } else {
+            Monitor::Off
+        };
         Self {
             id,
             name: name.into(),
@@ -1314,7 +1378,15 @@ impl Track {
             effects: Vec::new(),
             automation: Vec::new(),
             sends: Vec::new(),
+            monitor,
+            armed: false,
         }
+    }
+
+    /// Whether the audio input is heard through this track now.
+    #[must_use]
+    pub fn monitors(&self) -> bool {
+        self.kind == TrackKind::Audio && self.monitor.hears(self.armed)
     }
 
     /// The send to return `to`, if this track has one.

@@ -5,7 +5,7 @@
 //! the undo and redo stacks, coalesces continuous gestures (a tempo drag is one undo step, not
 //! one per pixel) and tracks whether the project differs from its last save.
 
-use crate::{ClipId, Note, Param, Project, Tempo, TimeSignature, Track, TrackId};
+use crate::{ClipId, Monitor, Note, Param, Project, Tempo, TimeSignature, Track, TrackId};
 use std::sync::Arc;
 
 /// A single, invertible change to a project.
@@ -33,6 +33,15 @@ pub enum Edit {
         before: bool,
         /// State after the edit.
         after: bool,
+    },
+    /// Change when a track hears the audio input.
+    SetTrackMonitor {
+        /// Target track.
+        track: TrackId,
+        /// Setting before the edit.
+        before: Monitor,
+        /// Setting after the edit.
+        after: Monitor,
     },
     /// Solo or unsolo a track.
     SetTrackSolo {
@@ -156,6 +165,16 @@ impl Edit {
                     .ok_or(EditError::MissingTrack(track))?
                     .solo = pick(forward, before, after);
             }
+            Self::SetTrackMonitor {
+                track,
+                before,
+                after,
+            } => {
+                project
+                    .track_mut(track)
+                    .ok_or(EditError::MissingTrack(track))?
+                    .monitor = pick(forward, before, after);
+            }
             Self::SetParam {
                 param,
                 before,
@@ -179,7 +198,25 @@ impl Edit {
                 ref before,
                 ref after,
                 ..
-            } => project.tracks.clone_from(pick(forward, before, after)),
+            } => {
+                // Arming is not an edit: tracks keep the arm they have now, so undo never
+                // disarms one mid-take (or arms one).
+                let armed: Vec<(TrackId, bool)> = project
+                    .tracks
+                    .iter()
+                    .map(|track| (track.id, track.armed))
+                    .collect();
+                project.tracks.clone_from(pick(forward, before, after));
+                for track in &mut project.tracks {
+                    let now = armed
+                        .iter()
+                        .find(|(id, _)| *id == track.id)
+                        .is_some_and(|(_, armed)| *armed);
+                    if track.armed != now {
+                        Arc::make_mut(track).armed = now;
+                    }
+                }
+            }
             Self::SetMidiMap {
                 ref before,
                 ref after,
@@ -200,6 +237,7 @@ impl Edit {
             Self::SetTrackMute { after: false, .. } => "Unmute Track",
             Self::SetTrackSolo { after: true, .. } => "Solo Track",
             Self::SetTrackSolo { after: false, .. } => "Unsolo Track",
+            Self::SetTrackMonitor { .. } => "Set Monitoring",
             Self::SetParam { param, .. } => param.label(),
             Self::SetNotes { label, .. }
             | Self::SetTracks { label, .. }
@@ -274,6 +312,7 @@ impl Edit {
             Self::SetTrackMute { before, after, .. } | Self::SetTrackSolo { before, after, .. } => {
                 before == after
             }
+            Self::SetTrackMonitor { before, after, .. } => before == after,
             Self::SetParam { before, after, .. } => before == after,
             Self::SetNotes {
                 before,
@@ -617,6 +656,36 @@ mod tests {
             .commit(&mut project, edit, Coalesce::No)
             .expect("commit");
         assert_eq!(history.redo_label(), None);
+    }
+
+    #[test]
+    fn undo_keeps_the_arm_a_track_has_now() {
+        let mut project = project();
+        let mut history = History::default();
+        let id = project.tracks[0].id;
+        let before = project.tracks.clone();
+        let mut after = before.clone();
+        Arc::make_mut(&mut after[0]).name = "Renamed".to_owned();
+        history
+            .commit(
+                &mut project,
+                Edit::SetTracks {
+                    label: "Rename Track",
+                    before,
+                    after,
+                },
+                Coalesce::No,
+            )
+            .expect("commit");
+        // Armed after the edit, outside the history.
+        Arc::make_mut(&mut project.tracks[0]).armed = true;
+        history.undo(&mut project).expect("undo");
+        let track = project.track(id).expect("track");
+        assert_ne!(track.name, "Renamed");
+        assert!(track.armed, "undo does not disarm");
+        Arc::make_mut(&mut project.tracks[0]).armed = false;
+        history.redo(&mut project).expect("redo");
+        assert!(!project.track(id).expect("track").armed, "nor redo arm");
     }
 
     #[test]

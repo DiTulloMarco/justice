@@ -116,7 +116,7 @@ impl Workspace {
         let Some(audio) = self.transport.audio_mut() else {
             return;
         };
-        if let Some(input) = audio.input.take_if(|input| input.is_lost()) {
+        if let Some(input) = audio.close_lost_input() {
             audio.input_error = Some(AudioError::DeviceNotFound(input.device.id.clone()));
             audio.input_error_shown = true;
             let notice = format!(
