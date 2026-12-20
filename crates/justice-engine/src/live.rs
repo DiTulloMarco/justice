@@ -518,10 +518,25 @@ pub struct InputFeed {
     block: [[f32; INTERNAL_BLOCK_FRAMES]; 2],
     /// Frames of `block` already played.
     read: usize,
-    /// Frames the current block waited in the ring: those still waiting behind it, plus
-    /// itself.
+    /// How long the current block waited, frames: when, on average, its frames arrived,
+    /// against the frames rendered since. See [`InputFeed::pull`].
     lag: u64,
+    /// Frames taken from the ring (played or skipped), and frames rendered, since the feed
+    /// began.
+    consumed: u64,
+    rendered: u64,
+    /// The most frames delivered less frames rendered seen lately (falling slowly, to
+    /// follow devices on separate clocks), once anything has been seen.
+    ahead: Option<f64>,
 }
+
+/// How fast the input's most-ahead mark falls, frames a block: about 0.4 frames a second
+/// at 48 kHz (PipeWire clocks its streams together; an input on a slower clock runs dry,
+/// and running dry learns the mark again). Input comes in bursts, and a
+/// burst that lands after an output callback rather than before it makes a whole burst
+/// less seem to wait, while its frames come back exactly as late: a burst can be late,
+/// never early, so the most ahead it has been is when it was on time.
+const AHEAD_FALL: f64 = 1.0 / 2_048.0;
 
 impl InputFeed {
     /// The input in `ring`, `width` samples (1 or 2) to a frame, lagging by about `target`
@@ -539,19 +554,34 @@ impl InputFeed {
             block: [[0.0; INTERNAL_BLOCK_FRAMES]; 2],
             read: 0,
             lag: 0,
+            consumed: 0,
+            rendered: 0,
+            ahead: None,
         })
     }
 
     /// Takes the next block from the ring, or silence while too little has arrived; skips
     /// what piled up past `high_water`. Counts both in `telemetry`. Real-time safe.
+    ///
+    /// The lag: frames delivered less frames rendered drops by a burst whenever one comes
+    /// late, while skipping and running dry leave it be; the most it has been lately is
+    /// when bursts came on time (see [`AHEAD_FALL`]). The block's lag is that, less how far
+    /// taking has fallen behind rendering. A latency measurement and a take thus count the
+    /// same lag, however the bursts fell.
     fn pull(&mut self, telemetry: &Telemetry) {
         self.read = 0;
         let width = self.width;
         let waiting = self.ring.slots() / width;
+        // Delivered less rendered, before this block is taken.
+        let now = (self.consumed + waiting as u64) as f64 - self.rendered as f64;
+        let ahead = self.ahead.map_or(now, |ahead| now.max(ahead - AHEAD_FALL));
+        self.ahead = Some(ahead);
+        self.rendered += INTERNAL_BLOCK_FRAMES as u64;
         if waiting > self.high_water {
             let skip = waiting - self.target;
             if let Ok(chunk) = self.ring.read_chunk(skip * width) {
                 chunk.commit_all();
+                self.consumed += skip as u64;
                 telemetry
                     .input_skipped
                     .fetch_add(skip as u64, Ordering::Relaxed);
@@ -563,8 +593,10 @@ impl InputFeed {
         }
         if !self.primed || waiting < INTERNAL_BLOCK_FRAMES {
             if self.primed {
-                // Ran dry: gather again rather than play in crumbs.
+                // Ran dry: gather again rather than play in crumbs, and learn anew how
+                // far ahead the input runs.
                 self.primed = false;
+                self.ahead = None;
                 telemetry.input_short.fetch_add(1, Ordering::Relaxed);
             }
             for side in &mut self.block {
@@ -573,6 +605,7 @@ impl InputFeed {
             self.lag = self.target as u64;
             return;
         }
+        let taken_at = self.consumed;
         let Ok(chunk) = self.ring.read_chunk(INTERNAL_BLOCK_FRAMES * width) else {
             return;
         };
@@ -581,7 +614,11 @@ impl InputFeed {
             self.block[index % width][index / width] = sample;
         }
         chunk.commit_all();
-        self.lag = (self.ring.slots() / width + INTERNAL_BLOCK_FRAMES) as u64;
+        self.consumed += INTERNAL_BLOCK_FRAMES as u64;
+        // This block's first frame arrived, on average, when `ahead` frames fewer had been
+        // rendered than its index: the lag to now (the block's own start).
+        let rendered = (self.rendered - INTERNAL_BLOCK_FRAMES as u64) as f64;
+        self.lag = (rendered - (taken_at as f64 - ahead)).round().max(0.0) as u64;
         if width == 1 {
             let [left, right] = &mut self.block;
             right.copy_from_slice(left);
@@ -3600,6 +3637,129 @@ mod tests {
                 "{measured} vs {round_trip}"
             );
             handle.measure(None);
+        }
+    }
+
+    /// A loopback whose input arrives in bursts of a callback's length, each landing
+    /// before or after the next output callback as `before` decides: what is waiting then
+    /// jumps by a burst, though every frame comes back exactly `round_trip` late.
+    struct BurstyCable {
+        cable: std::collections::VecDeque<f32>,
+        held: Vec<f32>,
+        noise: u32,
+    }
+
+    impl BurstyCable {
+        fn new(round_trip: usize) -> Self {
+            Self {
+                cable: std::collections::VecDeque::from(vec![0.0; round_trip]),
+                held: Vec::new(),
+                noise: 7,
+            }
+        }
+
+        /// One output callback of `out.len() / 2` frames, the input delivered around it.
+        fn cycle(
+            &mut self,
+            player: &mut LivePlayer,
+            input: &mut rtrb::Producer<f32>,
+            out: &mut [f32],
+            before: f64,
+        ) {
+            self.noise = self
+                .noise
+                .wrapping_mul(1_664_525)
+                .wrapping_add(1_013_904_223);
+            let early = f64::from(self.noise >> 8) / f64::from(1_u32 << 24) < before;
+            if early {
+                for sample in self.held.drain(..) {
+                    let _ = input.push(sample);
+                }
+            }
+            player.process(out, 2);
+            for frame in out.chunks_exact(2) {
+                self.cable.push_back(frame[0]);
+                self.held.push(self.cable.pop_front().unwrap_or(0.0));
+            }
+            if !early && self.held.len() >= 2 * out.len() / 2 {
+                // Two bursts held: the older goes in now, late.
+                let burst = out.len() / 2;
+                for sample in self.held.drain(..burst) {
+                    let _ = input.push(sample);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bursty_input_places_every_take_like_the_measurement() {
+        const ROUND_TRIP: usize = 1_000;
+        const CALLBACK: usize = 512;
+        let (mut handle, mut player) = EngineHandle::new(SampleRate::new(48_000).expect("rate"));
+        let mut project = monitoring_project(justice_core::Monitor::Off);
+        project.master.limiter_enabled = true;
+        handle.set_project(&project);
+        let (mut input, ring) = rtrb::RingBuffer::new(48_000);
+        handle.set_input(Some(InputFeed::new(ring, 1, 3 * CALLBACK)));
+        let mut cable = BurstyCable::new(ROUND_TRIP);
+        let mut out = vec![0.0; 2 * CALLBACK];
+        // Settle, then measure with most bursts early.
+        for _ in 0..200 {
+            cable.cycle(&mut player, &mut input, &mut out, 0.9);
+        }
+        let frames = crate::loopback::recording_frames(48_000);
+        let (heard, mut back) = rtrb::RingBuffer::new(frames + 4_096);
+        handle.measure(Some(Measurer::new(crate::loopback::signal(48_000), heard)));
+        let mut recorded = Vec::new();
+        while recorded.len() < frames {
+            cable.cycle(&mut player, &mut input, &mut out, 0.9);
+            while let Ok(sample) = back.pop() {
+                recorded.push(sample);
+            }
+        }
+        let crate::loopback::RoundTrip::Found { frames: found, .. } =
+            crate::loopback::round_trip(&crate::loopback::find_chirps(&recorded, 48_000), 48.0)
+        else {
+            panic!("the chirps were not found");
+        };
+        let measured = found - handle.telemetry().measure_lag();
+        handle.measure(None);
+
+        // Takes with the bursts falling otherwise: mostly late, then evenly.
+        handle.set_metronome(true);
+        for before in [0.1, 0.5, 0.9, 0.02, 0.0] {
+            for _ in 0..100 {
+                cable.cycle(&mut player, &mut input, &mut out, before);
+            }
+            let (take_ring, mut take) = rtrb::RingBuffer::new(48_000 * 4);
+            handle.record(Some(Recorder::new(take_ring, 1)));
+            handle.play(0.0);
+            let mut recorded = Vec::new();
+            for _ in 0..(48_000 / CALLBACK) {
+                cable.cycle(&mut player, &mut input, &mut out, before);
+                while let Ok(sample) = take.pop() {
+                    recorded.push(sample);
+                }
+            }
+            let telemetry = handle.telemetry();
+            let start = telemetry.record_start().expect("recorded") as f64;
+            let take_start =
+                start - telemetry.record_lag() - telemetry.output_delay() as f64 - measured;
+            let click = recorded
+                .iter()
+                .position(|sample| sample.abs() > 1.0e-3)
+                .expect("the click was recorded") as f64;
+            let lands = take_start + click;
+            assert!(
+                lands.abs() <= 8.0,
+                "bursts early {before}: the click lands at {lands}"
+            );
+            handle.record(None);
+            handle.stop();
+            for _ in 0..20 {
+                cable.cycle(&mut player, &mut input, &mut out, before);
+            }
+            handle.collect_garbage();
         }
     }
 
