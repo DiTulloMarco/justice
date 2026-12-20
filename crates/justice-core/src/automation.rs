@@ -1,9 +1,10 @@
-//! Automation: a parameter that changes over the song, as points joined by straight lines.
+//! Automation: a parameter that changes over the song, as points joined by lines or curves.
 //!
 //! A lane belongs to a track and names one [`Param`] of it. Its points are in ticks, with
 //! values in the parameter's own unit (decibels, hertz, …). Between two points the value
 //! moves in a straight line on the parameter's control scale, so a cutoff sweeps as its knob
-//! would (evenly in octaves), and a volume evenly in decibels. Before the first point the
+//! would (evenly in octaves), and a volume evenly in decibels; a point's `curve` bends the
+//! segment after it into an exponential ease, slow then fast or fast then slow. Before the first point the
 //! first value holds; after the last, the last. While a lane has points, the engine plays its
 //! values in place of the parameter's own setting.
 
@@ -17,6 +18,30 @@ pub struct AutomationPoint {
     pub tick: u64,
     /// The value there, in the parameter's unit.
     pub value: f64,
+    /// How the segment to the next point bends, -1..=1: 0 is straight, above 0 it starts
+    /// slowly and ends fast, below 0 the other way round.
+    #[serde(default, skip_serializing_if = "is_straight")]
+    pub curve: f64,
+}
+
+// Serde's `skip_serializing_if` passes a reference.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_straight(curve: &f64) -> bool {
+    *curve == 0.0
+}
+
+/// How steep the bend of a segment with curve ±1 is.
+const CURVE_STEEPNESS: f64 = 6.0;
+
+/// Where a bent segment is at `t` (0..=1 of the way along), as a fraction of its rise.
+#[must_use]
+pub fn bend(t: f64, curve: f64) -> f64 {
+    let curve = curve.clamp(-1.0, 1.0);
+    if curve.abs() < 1e-6 {
+        return t;
+    }
+    let k = curve * CURVE_STEEPNESS;
+    (k * t).exp_m1() / k.exp_m1()
 }
 
 /// A parameter's values over the song.
@@ -59,18 +84,38 @@ impl AutomationLane {
                     1.0
                 };
                 let (from, to) = (spec.to_normalized(a.value), spec.to_normalized(b.value));
-                spec.from_normalized(from + (to - from) * t)
+                spec.from_normalized(from + (to - from) * bend(t, a.curve))
             }
         };
         Some(spec.quantize(value))
     }
 
-    /// Puts a point at `tick`, replacing one already there; keeps the points in order.
+    /// Puts a point at `tick`, replacing the value of one already there (its curve stays);
+    /// keeps the points in order.
     pub fn put(&mut self, tick: u64, value: f64) {
+        self.put_curved(tick, value, None);
+    }
+
+    /// Puts a point at `tick` with `curve` (`None` keeps the curve of one already there, or
+    /// is straight).
+    pub fn put_curved(&mut self, tick: u64, value: f64, curve: Option<f64>) {
         let value = self.param.spec().quantize(value);
         match self.points.binary_search_by_key(&tick, |p| p.tick) {
-            Ok(index) => self.points[index].value = value,
-            Err(index) => self.points.insert(index, AutomationPoint { tick, value }),
+            Ok(index) => {
+                let point = &mut self.points[index];
+                point.value = value;
+                if let Some(curve) = curve {
+                    point.curve = curve.clamp(-1.0, 1.0);
+                }
+            }
+            Err(index) => self.points.insert(
+                index,
+                AutomationPoint {
+                    tick,
+                    value,
+                    curve: curve.unwrap_or(0.0).clamp(-1.0, 1.0),
+                },
+            ),
         }
     }
 
@@ -217,5 +262,53 @@ mod tests {
         lane.put(150, 0.0);
         lane.clear_between(100, 200);
         assert_eq!(lane.points.len(), 2);
+    }
+
+    #[test]
+    fn a_curve_bends_the_segment_after_its_point() {
+        assert_eq!(bend(0.3, 0.0), 0.3);
+        for curve in [-1.0, -0.4, 0.4, 1.0] {
+            assert!(bend(0.0, curve).abs() < 1e-12);
+            assert!((bend(1.0, curve) - 1.0).abs() < 1e-12);
+        }
+        // Above 0 it starts slowly; below, fast; the two mirror each other.
+        assert!(bend(0.5, 0.5) < 0.5);
+        assert!(bend(0.5, -0.5) > 0.5);
+        assert!((bend(0.25, 0.5) + bend(0.75, -0.5) - 1.0).abs() < 1e-12);
+        // Rising evenly in t, it never goes back.
+        let samples: Vec<f64> = (0..=20).map(|i| bend(f64::from(i) / 20.0, 1.0)).collect();
+        assert!(samples.windows(2).all(|w| w[1] >= w[0]));
+
+        let mut lane = lane(Param::TrackPan(TrackId::new(1)), &[(0, -1.0), (100, 1.0)]);
+        let straight = lane.value_at(50.0).expect("value");
+        lane.put_curved(0, -1.0, Some(0.8));
+        let bent = lane.value_at(50.0).expect("value");
+        assert!(bent < straight - 0.1, "{bent} vs {straight}");
+        // Moving the point's value keeps its curve; out of range is clamped.
+        lane.put(0, -0.5);
+        assert_eq!(lane.points[0].curve, 0.8);
+        lane.put_curved(0, -0.5, Some(3.0));
+        assert_eq!(lane.points[0].curve, 1.0);
+    }
+
+    #[test]
+    fn a_straight_point_is_saved_as_before_and_old_points_load_straight() {
+        let point = AutomationPoint {
+            tick: 10,
+            value: 0.5,
+            curve: 0.0,
+        };
+        let text = serde_json::to_string(&point).expect("save");
+        assert!(!text.contains("curve"), "{text}");
+        let old: AutomationPoint =
+            serde_json::from_str(r#"{"tick":10,"value":0.5}"#).expect("load");
+        assert_eq!(old, point);
+        let bent = AutomationPoint {
+            curve: -0.25,
+            ..point
+        };
+        let back: AutomationPoint =
+            serde_json::from_str(&serde_json::to_string(&bent).expect("save")).expect("load");
+        assert_eq!(back, bent);
     }
 }

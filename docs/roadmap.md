@@ -113,7 +113,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [x] Mixer with channel strips, sends and master (volume, pan, mute, solo, master volume and limiter editable; return tracks with sends, pre or post fader, automatable)
 - [x] Built-in effects: EQ, compressor, delay, reverb, filter, limiter, saturation, chorus (all on tracks, the limiter on the master; saturation runs at four times the rate with antiderivative anti-aliasing: below −100 dB of fold-back on a C7 at full drive)
 - [x] Effect chain editing and bypass (add, move, remove, power, fold; power from the mixer strip too)
-- [~] Automation lanes for any parameter: built-in instruments', effects' and the mixer's, drawn in the arrangement, written by turning a knob, played live and in exports alike. Plug-in parameters too (CLAP, VST3, VST2). Missing: the master's, curves between points
+- [~] Automation lanes for any parameter: built-in instruments', effects' and the mixer's, drawn in the arrangement, written by turning a knob, played live and in exports alike. Plug-in parameters too (CLAP, VST3, VST2). Curves between points (Shift and a drag bends a segment). Missing: the master's
 - [ ] Sidechain routing
 - [~] Metering (peak, RMS, LUFS) (peak meters per track and master; short-term and integrated LUFS, true peak, limiter gain reduction and an RMS line on the master)
 - [x] PDC verification with latency-inducing devices (a 300-frame test plug-in lines up live and exported; LSP's Limiter lines up in an export)

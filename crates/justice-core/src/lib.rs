@@ -16,7 +16,7 @@ pub mod scale;
 pub mod time;
 pub mod validation;
 
-pub use automation::{AutomationLane, AutomationPoint, automatable};
+pub use automation::{AutomationLane, AutomationPoint, automatable, bend};
 pub use demo::demo_project;
 
 pub use edit::{Coalesce, Edit, EditError, History};

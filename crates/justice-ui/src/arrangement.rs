@@ -754,7 +754,15 @@ impl Workspace {
         }
         // The automation view: the pointer edits the lanes, not the clips.
         if let Some(lane) = lane
-            && self.press_automation(lane, x, event.position.y, event.click_count, free, cx)
+            && self.press_automation(
+                lane,
+                x,
+                event.position.y,
+                event.click_count,
+                free,
+                event.modifiers.shift,
+                cx,
+            )
         {
             self.select_track(lane, cx);
             cx.notify();

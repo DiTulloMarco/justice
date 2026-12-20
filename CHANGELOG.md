@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Automation curves: Shift and a drag up or down between two points bends the line between them (slow then fast, or fast then slow); Shift and a double-click makes it straight again. Live playback and export follow the curve; projects without curves are saved as before.
+
 - The master meter shows its RMS level (400 ms) as a line across the meter, under the peaks.
 
 - VST2 shell libraries (one file holding several plug-ins, as some vendors ship them): each plug-in inside is listed in the browser and loads on its own.

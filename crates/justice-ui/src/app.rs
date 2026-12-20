@@ -980,6 +980,15 @@ pub enum Drag {
         tick: u64,
         committed: bool,
     },
+    /// Bending the automation segment that starts at `tick` (Shift and a drag).
+    AutomationBend {
+        lane: usize,
+        param: justice_core::Param,
+        tick: u64,
+        start_y: f32,
+        start_curve: f64,
+        committed: bool,
+    },
     /// Muting with the mute tool: the state clips crossed take.
     MuteClips { muted: bool, committed: bool },
     /// A minimap's view box.
@@ -2524,6 +2533,23 @@ impl Workspace {
                 tick,
                 committed,
             } => self.drag_automation(lane, param, tick, committed, event, cx),
+            Drag::AutomationBend {
+                lane,
+                param,
+                tick,
+                start_y,
+                start_curve,
+                committed,
+            } => self.drag_bend(
+                lane,
+                param,
+                tick,
+                start_y,
+                start_curve,
+                committed,
+                event,
+                cx,
+            ),
             Drag::Minimap { which, grab, span } => {
                 self.drag_minimap(which, grab, span, event, cx);
             }

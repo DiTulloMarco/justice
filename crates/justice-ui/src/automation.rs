@@ -4,6 +4,8 @@
 //!
 //! - A press on the lane adds a point there (on the grid; Alt for anywhere) and drags it.
 //! - A press on a point drags it, between its neighbours; a double-click removes it.
+//! - Shift and a drag up or down between two points bends the line between them into a
+//!   curve; Shift and a double-click there makes it straight again.
 //! - The chip under a track's name picks which parameter its lane shows; parameters with
 //!   automation are marked.
 //!
@@ -26,6 +28,8 @@ use std::{collections::HashMap, sync::Arc};
 
 /// How close, in pixels, a press must be to a point to take it.
 const POINT_GRAB: f32 = 7.0;
+/// Pixels of drag that bend a segment from straight to its steepest curve.
+const BEND_DRAG: f32 = 60.0;
 /// The value area's inset from the lane's top and bottom.
 const INSET: f32 = 10.0;
 
@@ -82,6 +86,25 @@ fn shown_value(project: &Project, track: &Track, param: Param, tick: f64) -> f64
         .and_then(|lane| lane.value_at(tick))
         .or_else(|| param.get(project).ok())
         .unwrap_or(param.spec().default)
+}
+
+/// The index of the point that starts the segment holding `tick`, if `tick` is between two
+/// points.
+fn segment_at(lane: &AutomationLane, tick: f64) -> Option<usize> {
+    let after = lane.points.partition_point(|p| (p.tick as f64) <= tick);
+    (after > 0 && after < lane.points.len()).then(|| after - 1)
+}
+
+/// The curve of a segment that rises by `rise` (normalized, negative falling) after a bend
+/// drag `up` pixels (negative down) from `start`: up bows the line up whichever way it runs.
+/// A flat segment cannot bend.
+fn bent_curve(start: f64, rise: f64, up: f32) -> f64 {
+    if rise.abs() < 1e-9 {
+        return start;
+    }
+    // Rising, a bow up is fast then slow (below 0); falling, slow then fast.
+    let delta = -rise.signum() * f64::from(up / BEND_DRAG);
+    (start + delta).clamp(-1.0, 1.0)
 }
 
 /// Paints the shown lanes over the clips: a wash dims the clips, then each track's line with
@@ -289,6 +312,7 @@ impl Workspace {
 
     /// A press in a lane in the automation view. `x` is from the timeline's left; `y` is the
     /// window's. False when the view is off.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn press_automation(
         &mut self,
         lane_index: usize,
@@ -296,6 +320,7 @@ impl Workspace {
         y: Pixels,
         click_count: usize,
         free: bool,
+        bend: bool,
         cx: &mut Context<'_, Self>,
     ) -> bool {
         if !self.automation.view {
@@ -317,6 +342,11 @@ impl Workspace {
                 (px_x - x).abs() <= POINT_GRAB && (px_y - y).abs() <= POINT_GRAB
             })
         });
+        if bend && hit.is_none() {
+            self.press_bend(lane_index, &track, param, x, y, click_count, cx);
+            cx.notify();
+            return true;
+        }
         match hit {
             Some(index) if click_count >= 2 => {
                 self.edit_lane(
@@ -406,14 +436,108 @@ impl Workspace {
             coalesce,
             cx,
             |lane| {
-                lane.points.remove(index);
-                lane.put(to, value);
+                let moved = lane.points.remove(index);
+                lane.put_curved(to, value, Some(moved.curve));
             },
         );
         self.drag = Some(Drag::Automation {
             lane: lane_index,
             param,
             tick: to,
+            committed: true,
+        });
+    }
+
+    /// Shift and a press between two points: starts bending the segment between them, or
+    /// with a double-click makes it straight.
+    #[allow(clippy::too_many_arguments)]
+    fn press_bend(
+        &mut self,
+        lane_index: usize,
+        track: &Track,
+        param: Param,
+        x: f32,
+        y: f32,
+        click_count: usize,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let tick = self.timeline.x_to_tick(x).max(0.0);
+        let Some(lane) = lane_of(track, param) else {
+            return;
+        };
+        let Some(start) = segment_at(lane, tick) else {
+            return;
+        };
+        let point = lane.points[start];
+        if click_count >= 2 {
+            if point.curve != 0.0 {
+                self.edit_lane(
+                    lane_index,
+                    param,
+                    "Straighten Automation",
+                    Coalesce::No,
+                    cx,
+                    |lane| lane.points[start].curve = 0.0,
+                );
+            }
+            return;
+        }
+        self.drag = Some(Drag::AutomationBend {
+            lane: lane_index,
+            param,
+            tick: point.tick,
+            start_y: y,
+            start_curve: point.curve,
+            committed: false,
+        });
+    }
+
+    /// Follows a bend drag: up bows the segment up, down bows it down.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn drag_bend(
+        &mut self,
+        lane_index: usize,
+        param: Param,
+        tick: u64,
+        start_y: f32,
+        start_curve: f64,
+        committed: bool,
+        event: &MouseMoveEvent,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(track) = self.project.tracks.get(lane_index).cloned() else {
+            return;
+        };
+        let Some(lane) = lane_of(&track, param) else {
+            return;
+        };
+        let Ok(index) = lane.points.binary_search_by_key(&tick, |p| p.tick) else {
+            return;
+        };
+        let (Some(a), Some(b)) = (lane.points.get(index), lane.points.get(index + 1)) else {
+            return;
+        };
+        let spec = param.spec();
+        let rise = spec.to_normalized(b.value) - spec.to_normalized(a.value);
+        let up = start_y - f32::from(event.position.y);
+        let curve = bent_curve(start_curve, rise, up);
+        if (curve - a.curve).abs() < 1e-4 {
+            return;
+        }
+        let coalesce = if committed {
+            Coalesce::WithPrevious
+        } else {
+            Coalesce::No
+        };
+        self.edit_lane(lane_index, param, "Bend Automation", coalesce, cx, |lane| {
+            lane.points[index].curve = curve;
+        });
+        self.drag = Some(Drag::AutomationBend {
+            lane: lane_index,
+            param,
+            tick,
+            start_y,
+            start_curve,
             committed: true,
         });
     }
@@ -517,6 +641,27 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bend_drag_bows_the_line_the_way_the_pointer_goes() {
+        // Up on a rising segment: fast then slow, so it bows up.
+        let rising = bent_curve(0.0, 0.5, 30.0);
+        assert!(rising < 0.0, "{rising}");
+        assert!(justice_core::bend(0.5, rising) > 0.5);
+        // Up on a falling one: slow then fast, so it stays high longer, bowing up too.
+        let falling = bent_curve(0.0, -0.5, 30.0);
+        assert!(falling > 0.0, "{falling}");
+        // Far drags stop at the steepest; flat segments do not bend.
+        assert_eq!(bent_curve(0.0, 0.5, 10_000.0), -1.0);
+        assert_eq!(bent_curve(0.3, 0.0, 50.0), 0.3);
+        // Between points only.
+        let mut lane = AutomationLane::new(Param::TrackPan(TrackId::new(1)));
+        lane.put(100, 0.0);
+        lane.put(200, 1.0);
+        assert_eq!(segment_at(&lane, 150.0), Some(0));
+        assert_eq!(segment_at(&lane, 50.0), None);
+        assert_eq!(segment_at(&lane, 250.0), None);
+    }
 
     #[test]
     fn values_and_heights_convert_both_ways() {
