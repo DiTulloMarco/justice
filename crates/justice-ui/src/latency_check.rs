@@ -92,9 +92,46 @@ impl Workspace {
     /// From the periodic audio poll: gathers what the input recorded, and once it is all
     /// there finds the chirps in the background and saves the round trip.
     pub(crate) fn poll_measurement(&mut self, cx: &mut Context<'_, Self>) {
+        // Playback started, or the devices changed under it: stop cleanly.
+        let setup_now = self.transport.audio().and_then(|audio| {
+            let input = audio.input.as_ref()?;
+            Some((
+                audio.stream.device.id.clone(),
+                input.device.id.clone(),
+                audio.stream.config.buffer_frames,
+                audio.stream.config.sample_rate.get(),
+            ))
+        });
         let Some(measuring) = self.measuring.as_mut() else {
             return;
         };
+        let setup = &measuring.setup;
+        let same = setup_now
+            .as_ref()
+            .is_some_and(|(output, input, buffer, rate)| {
+                (output, input, *buffer, *rate)
+                    == (
+                        &setup.output,
+                        &setup.input,
+                        setup.buffer_frames,
+                        setup.sample_rate,
+                    )
+            });
+        let interrupted = if !same || measuring.ring.is_abandoned() {
+            Some("Measuring stopped: the audio devices changed. Measure again.")
+        } else if self.transport.is_playing() || self.take.is_some() {
+            Some("Measuring stopped: playback started.")
+        } else {
+            None
+        };
+        if let Some(message) = interrupted {
+            self.measuring = None;
+            if let Some(audio) = self.transport.audio_mut() {
+                audio.engine.measure(None);
+            }
+            self.notify_user(message, cx);
+            return;
+        }
         while let Ok(chunk) = measuring.ring.read_chunk(measuring.ring.slots()) {
             let (first, second) = chunk.as_slices();
             measuring.recorded.extend_from_slice(first);

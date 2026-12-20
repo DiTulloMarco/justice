@@ -864,7 +864,7 @@ impl Workspace {
                             } else {
                                 "Measure latency".to_owned()
                             },
-                            "loopback".to_owned(),
+                            "plays 5 chirps".to_owned(),
                             measuring,
                             true,
                         )
@@ -884,11 +884,12 @@ impl Workspace {
                             "estimated: measure for accuracy"
                         },
                         if measured.is_some() {
-                            "If takes still sound late, lower the offset; early, raise it."
+                            "If takes still sound late, lower the offset; early, raise it. \
+                             Measure latency plays 5 short chirps on the output (-12 dB)."
                         } else {
                             "To measure, connect the output to the input (a cable, or the \
-                             microphone at a speaker) and press Measure latency: Justice \
-                             plays a few chirps."
+                             microphone at a speaker) and press Measure latency: it plays 5 \
+                             short chirps on the output (-12 dB), so mind your headphones."
                         }
                     ),
                 )

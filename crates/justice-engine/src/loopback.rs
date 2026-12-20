@@ -13,7 +13,8 @@ const LONGEST_SECONDS: f64 = 0.35;
 /// One chirp: seconds, and its sweep.
 const CHIRP_SECONDS: f64 = 0.02;
 const SWEEP_HZ: (f64, f64) = (500.0, 8_000.0);
-const LEVEL: f32 = 0.5;
+/// Peak level: -12 dBFS, kind to headphones; each chirp fades in and out (a Hann window).
+const LEVEL: f32 = 0.25;
 /// How closely the recording must match a chirp to count as hearing it (normalised
 /// correlation, 0..=1).
 const HEARD: f32 = 0.5;
@@ -156,6 +157,14 @@ mod tests {
                 spread: 0.0
             }
         );
+    }
+
+    #[test]
+    fn the_signal_is_moderate_and_fades_at_both_ends() {
+        let chirp = chirp(48_000);
+        let peak = chirp.iter().fold(0.0_f32, |most, s| most.max(s.abs()));
+        assert!(peak <= 0.2512 && peak > 0.2, "{peak}");
+        assert!(chirp[0].abs() < 1e-6 && chirp[chirp.len() - 1].abs() < 1e-3);
     }
 
     #[test]

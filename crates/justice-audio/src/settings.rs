@@ -352,7 +352,11 @@ mod tests {
         input.set_measured(setup(512, 44.3));
         input.set_measured(setup(256, 30.0));
         input.set_measured(setup(512, 44.1));
-        assert_eq!(input.measured.len(), 2, "a new measurement replaces the old");
+        assert_eq!(
+            input.measured.len(),
+            2,
+            "a new measurement replaces the old"
+        );
         assert_eq!(input.measured_ms("card", "mic", 512, 48_000), Some(44.1));
         assert_eq!(input.measured_ms("card", "mic", 1024, 48_000), None);
         assert_eq!(input.measured_ms("card", "mic", 512, 44_100), None);
