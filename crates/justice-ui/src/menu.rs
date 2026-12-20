@@ -543,7 +543,7 @@ impl Workspace {
                         action: MenuAction::ForgetMidi(param),
                     });
                 }
-                if param.track().is_some() {
+                if param.track().is_some() || crate::automation::MASTER_PARAMS.contains(&param) {
                     items.push(MenuItem {
                         label: "Show automation".into(),
                         hint: Some("Alt+A".into()),
@@ -569,7 +569,33 @@ impl Workspace {
             }
             MenuKind::Automation(index) => {
                 let Some(track) = self.project.tracks.get(index) else {
-                    return Vec::new();
+                    // The master's row: its volume and limiter.
+                    if index != self.project.tracks.len() {
+                        return Vec::new();
+                    }
+                    let shown = self.master_shown_param();
+                    return crate::automation::MASTER_PARAMS
+                        .into_iter()
+                        .map(|param| {
+                            let automated = crate::automation::is_automated(&self.project, param);
+                            MenuItem {
+                                label: self.param_name(param).into(),
+                                hint: Some(
+                                    if automated {
+                                        "Master · automated"
+                                    } else {
+                                        "Master"
+                                    }
+                                    .into(),
+                                ),
+                                checked: param == shown,
+                                separated: false,
+                                enabled: true,
+                                command: true,
+                                action: MenuAction::ShowAutomation(param),
+                            }
+                        })
+                        .collect();
                 };
                 let shown = self.shown_param(track);
                 let mut items = Vec::new();

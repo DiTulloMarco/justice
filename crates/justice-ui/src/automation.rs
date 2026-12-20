@@ -40,6 +40,8 @@ pub(crate) struct AutomationState {
     pub view: bool,
     /// The parameter each track's lane shows, when chosen.
     pub shown: HashMap<TrackId, Param>,
+    /// The parameter the master's lane shows, when chosen.
+    pub master_shown: Option<Param>,
     /// A knob turned during playback: its parameter and the last tick it wrote.
     pub writing: Option<(Param, u64)>,
     /// The project with automated values at the playhead, for the knobs: the values it was
@@ -68,21 +70,42 @@ fn y_to_value(param: Param, y: f32, top: f32, row: f32) -> f64 {
 
 /// The lane of `track` for `param`, if it has one.
 pub(crate) fn lane_of(track: &Track, param: Param) -> Option<&AutomationLane> {
-    track.automation.iter().find(|lane| lane.param == param)
+    find_lane(&track.automation, param)
 }
+
+fn find_lane(lanes: &[AutomationLane], param: Param) -> Option<&AutomationLane> {
+    lanes.iter().find(|lane| lane.param == param)
+}
+
+/// The lane for `param` wherever it is: on its track, or the master's.
+pub(crate) fn project_lane(project: &Project, param: Param) -> Option<&AutomationLane> {
+    match param.track() {
+        Some(id) => lane_of(project.track(id)?, param),
+        None => find_lane(&project.master_automation, param),
+    }
+}
+
+/// The lanes of row `row` of the automation view: a track's, or, in the row after the last
+/// track, the master's.
+pub(crate) fn row_lanes(project: &Project, row: usize) -> Option<&[AutomationLane]> {
+    match project.tracks.get(row) {
+        Some(track) => Some(&track.automation),
+        None if row == project.tracks.len() => Some(&project.master_automation),
+        None => None,
+    }
+}
+
+/// The master's parameters that automation can change.
+pub(crate) const MASTER_PARAMS: [Param; 2] = [Param::MasterVolume, Param::MasterLimiter];
 
 /// Whether `param` has automation points.
 pub(crate) fn is_automated(project: &Project, param: Param) -> bool {
-    param
-        .track()
-        .and_then(|id| project.track(id))
-        .and_then(|track| lane_of(track, param))
-        .is_some_and(|lane| !lane.points.is_empty())
+    project_lane(project, param).is_some_and(|lane| !lane.points.is_empty())
 }
 
 /// What a lane shows at `tick`: its automation, or the parameter's own value.
-fn shown_value(project: &Project, track: &Track, param: Param, tick: f64) -> f64 {
-    lane_of(track, param)
+fn shown_value(project: &Project, lanes: &[AutomationLane], param: Param, tick: f64) -> f64 {
+    find_lane(lanes, param)
         .and_then(|lane| lane.value_at(tick))
         .or_else(|| param.get(project).ok())
         .unwrap_or(param.spec().default)
@@ -124,12 +147,15 @@ pub(crate) fn paint_lanes(
 ) {
     let row = f32::from(theme::TRACK_ROW_HEIGHT);
     for index in rows {
-        let (Some(track), Some(&param)) = (project.tracks.get(index), shown.get(index)) else {
+        let (Some(lanes), Some(&param)) = (row_lanes(project, index), shown.get(index)) else {
             continue;
         };
         let top = f32::from(lane_top(index));
-        let color = t.track_color(track);
-        let lane = lane_of(track, param).filter(|lane| !lane.points.is_empty());
+        let color = project
+            .tracks
+            .get(index)
+            .map_or(t.accent, |track| t.track_color(track));
+        let lane = find_lane(lanes, param).filter(|lane| !lane.points.is_empty());
         // Dim the clips under the line.
         window.paint_quad(fill(
             Bounds::new(point(origin_x, px(top)), size(px(width), px(row - 1.0))),
@@ -154,7 +180,7 @@ pub(crate) fn paint_lanes(
         for column in 0..columns {
             let x = column as f32;
             let tick = timeline.x_to_tick(x + 0.5).max(0.0);
-            let value = shown_value(project, track, param, tick);
+            let value = shown_value(project, lanes, param, tick);
             let y = value_to_y(param, value, top, row);
             if lane.is_some() {
                 window.paint_quad(fill(
@@ -240,23 +266,76 @@ impl Workspace {
                     .tracks
                     .iter()
                     .map(|track| self.shown_param(track))
+                    // The master's lane, in the row after the last track.
+                    .chain([self.master_shown_param()])
                     .collect(),
             )
         })
     }
 
+    /// The parameter the master's lane shows: the one chosen, else its first automated one,
+    /// else its volume.
+    pub(crate) fn master_shown_param(&self) -> Param {
+        self.automation
+            .master_shown
+            .or_else(|| {
+                self.project
+                    .master_automation
+                    .iter()
+                    .find(|lane| !lane.points.is_empty())
+                    .map(|lane| lane.param)
+            })
+            .unwrap_or(Param::MasterVolume)
+    }
+
+    /// The parameter row `row`'s lane shows (the master's after the last track).
+    pub(crate) fn row_param(&self, row: usize) -> Option<Param> {
+        match self.project.tracks.get(row) {
+            Some(track) => Some(self.shown_param(track)),
+            None if row == self.project.tracks.len() => Some(self.master_shown_param()),
+            None => None,
+        }
+    }
+
+    /// The row of the automation view `param`'s lane is in.
+    fn row_of(&self, param: Param) -> Option<usize> {
+        match param.track() {
+            Some(id) => self.project.tracks.iter().position(|track| track.id == id),
+            None => Some(self.project.tracks.len()),
+        }
+    }
+
     /// Shows `param` in its track's lane, with the automation view on.
     pub(crate) fn show_automation(&mut self, param: Param, cx: &mut Context<'_, Self>) {
-        let Some(track) = param.track() else {
-            return;
-        };
-        self.automation.shown.insert(track, param);
+        match param.track() {
+            Some(track) => {
+                self.automation.shown.insert(track, param);
+            }
+            None => self.automation.master_shown = Some(param),
+        }
         self.automation.view = true;
         cx.notify();
     }
 
     /// Removes a parameter's automation: its own value plays again.
     pub(crate) fn clear_automation(&mut self, param: Param, cx: &mut Context<'_, Self>) {
+        if param.track().is_none() {
+            let before = self.project.master_automation.clone();
+            let mut after = before.clone();
+            after.retain(|lane| lane.param != param);
+            if after.len() != before.len() {
+                self.commit(
+                    justice_core::Edit::SetMasterAutomation {
+                        label: "Clear Automation",
+                        before,
+                        after,
+                    },
+                    Coalesce::No,
+                    cx,
+                );
+            }
+            return;
+        }
         let Some(index) = param
             .track()
             .and_then(|id| self.project.tracks.iter().position(|track| track.id == id))
@@ -292,21 +371,43 @@ impl Workspace {
         cx: &mut Context<'_, Self>,
         change: impl FnOnce(&mut AutomationLane),
     ) {
+        fn change_in(
+            lanes: &mut Vec<AutomationLane>,
+            param: Param,
+            change: impl FnOnce(&mut AutomationLane),
+        ) {
+            let lane = match lanes.iter().position(|lane| lane.param == param) {
+                Some(position) => &mut lanes[position],
+                None => {
+                    lanes.push(AutomationLane::new(param));
+                    lanes.last_mut().expect("just pushed")
+                }
+            };
+            change(lane);
+            // A lane left without points goes: its parameter's own value plays again.
+            lanes.retain(|lane| !lane.points.is_empty());
+        }
+        if lane_index == self.project.tracks.len() {
+            // The master's row.
+            let before = self.project.master_automation.clone();
+            let mut after = before.clone();
+            change_in(&mut after, param, change);
+            self.commit(
+                justice_core::Edit::SetMasterAutomation {
+                    label,
+                    before,
+                    after,
+                },
+                coalesce,
+                cx,
+            );
+            return;
+        }
         let mut after = self.project.tracks.clone();
         let Some(track) = after.get_mut(lane_index) else {
             return;
         };
-        let track = Arc::make_mut(track);
-        let lane = match track.automation.iter().position(|lane| lane.param == param) {
-            Some(position) => &mut track.automation[position],
-            None => {
-                track.automation.push(AutomationLane::new(param));
-                track.automation.last_mut().expect("just pushed")
-            }
-        };
-        change(lane);
-        // A lane left without points goes: its parameter's own value plays again.
-        track.automation.retain(|lane| !lane.points.is_empty());
+        change_in(&mut Arc::make_mut(track).automation, param, change);
         self.set_tracks(after, label, coalesce, cx);
     }
 
@@ -326,16 +427,16 @@ impl Workspace {
         if !self.automation.view {
             return false;
         }
-        let (Some(track), Some(top)) = (
-            self.project.tracks.get(lane_index).cloned(),
+        let (Some(lanes), Some(param), Some(top)) = (
+            row_lanes(&self.project, lane_index).map(<[AutomationLane]>::to_vec),
+            self.row_param(lane_index),
             self.lane_top_px(lane_index),
         ) else {
             return true;
         };
-        let param = self.shown_param(&track);
         let row = f32::from(theme::TRACK_ROW_HEIGHT);
         let y = f32::from(y);
-        let hit = lane_of(&track, param).and_then(|lane| {
+        let hit = find_lane(&lanes, param).and_then(|lane| {
             lane.points.iter().position(|p| {
                 let px_x = self.timeline.tick_to_x(p.tick as f64);
                 let px_y = value_to_y(param, p.value, top, row);
@@ -343,7 +444,7 @@ impl Workspace {
             })
         });
         if bend && hit.is_none() {
-            self.press_bend(lane_index, &track, param, x, y, click_count, cx);
+            self.press_bend(lane_index, &lanes, param, x, y, click_count, cx);
             cx.notify();
             return true;
         }
@@ -361,7 +462,7 @@ impl Workspace {
                 );
             }
             Some(index) => {
-                let tick = lane_of(&track, param).map_or(0, |lane| lane.points[index].tick);
+                let tick = find_lane(&lanes, param).map_or(0, |lane| lane.points[index].tick);
                 self.drag = Some(Drag::Automation {
                     lane: lane_index,
                     param,
@@ -398,14 +499,14 @@ impl Workspace {
         event: &MouseMoveEvent,
         cx: &mut Context<'_, Self>,
     ) {
-        let (Some(bounds), Some(top), Some(track)) = (
+        let (Some(bounds), Some(top), Some(lanes)) = (
             self.timeline_bounds.0.get(),
             self.lane_top_px(lane_index),
-            self.project.tracks.get(lane_index).cloned(),
+            row_lanes(&self.project, lane_index).map(<[AutomationLane]>::to_vec),
         ) else {
             return;
         };
-        let Some(lane) = lane_of(&track, param) else {
+        let Some(lane) = find_lane(&lanes, param) else {
             return;
         };
         let Ok(index) = lane.points.binary_search_by_key(&tick, |p| p.tick) else {
@@ -454,7 +555,7 @@ impl Workspace {
     fn press_bend(
         &mut self,
         lane_index: usize,
-        track: &Track,
+        lanes: &[AutomationLane],
         param: Param,
         x: f32,
         y: f32,
@@ -462,7 +563,7 @@ impl Workspace {
         cx: &mut Context<'_, Self>,
     ) {
         let tick = self.timeline.x_to_tick(x).max(0.0);
-        let Some(lane) = lane_of(track, param) else {
+        let Some(lane) = find_lane(lanes, param) else {
             return;
         };
         let Some(start) = segment_at(lane, tick) else {
@@ -505,10 +606,11 @@ impl Workspace {
         event: &MouseMoveEvent,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(track) = self.project.tracks.get(lane_index).cloned() else {
+        let Some(lanes) = row_lanes(&self.project, lane_index).map(<[AutomationLane]>::to_vec)
+        else {
             return;
         };
-        let Some(lane) = lane_of(&track, param) else {
+        let Some(lane) = find_lane(&lanes, param) else {
             return;
         };
         let Ok(index) = lane.points.binary_search_by_key(&tick, |p| p.tick) else {
@@ -555,10 +657,7 @@ impl Workspace {
         if !is_automated(&self.project, param) {
             return false;
         }
-        let Some(lane_index) = param
-            .track()
-            .and_then(|id| self.project.tracks.iter().position(|track| track.id == id))
-        else {
+        let Some(lane_index) = self.row_of(param) else {
             return false;
         };
         let tick = self
@@ -583,10 +682,7 @@ impl Workspace {
     /// The value a control shows for `param`: its automation at the playhead if it has any.
     pub(crate) fn param_value(&self, param: Param) -> Option<f64> {
         let tick = self.transport.position(self.ticks_per_second()).max(0.0);
-        param
-            .track()
-            .and_then(|id| self.project.track(id))
-            .and_then(|track| lane_of(track, param))
+        project_lane(&self.project, param)
             .and_then(|lane| lane.value_at(tick))
             .or_else(|| param.get(&self.project).ok())
     }
@@ -599,6 +695,7 @@ impl Workspace {
             .tracks
             .iter()
             .flat_map(|track| track.automation.iter())
+            .chain(&self.project.master_automation)
             .filter(|lane| !lane.points.is_empty())
             .map(|lane| (lane.param, lane))
             .collect();
@@ -661,6 +758,34 @@ mod tests {
         assert_eq!(segment_at(&lane, 150.0), Some(0));
         assert_eq!(segment_at(&lane, 50.0), None);
         assert_eq!(segment_at(&lane, 250.0), None);
+    }
+
+    #[test]
+    fn the_row_after_the_last_track_holds_the_masters_lanes() {
+        let mut project = justice_core::demo_project(
+            "Rows",
+            justice_core::SampleRate::new(48_000).expect("rate"),
+            justice_core::Tempo::new(120.0).expect("tempo"),
+        );
+        let mut volume = AutomationLane::new(Param::MasterVolume);
+        volume.put(0, -6.0);
+        project.master_automation = vec![volume];
+        let tracks = project.tracks.len();
+        assert_eq!(
+            row_lanes(&project, 0).map(<[AutomationLane]>::len),
+            Some(project.tracks[0].automation.len())
+        );
+        assert_eq!(
+            row_lanes(&project, tracks).map(<[AutomationLane]>::len),
+            Some(1)
+        );
+        assert!(row_lanes(&project, tracks + 1).is_none());
+        assert!(is_automated(&project, Param::MasterVolume));
+        assert!(!is_automated(&project, Param::MasterLimiter));
+        assert_eq!(
+            project_lane(&project, Param::MasterVolume).and_then(|lane| lane.value_at(10.0)),
+            Some(-6.0)
+        );
     }
 
     #[test]

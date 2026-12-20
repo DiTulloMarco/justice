@@ -265,6 +265,8 @@ struct State {
     ticks_per_bar: u64,
     master_gain: f32,
     limiter_enabled: bool,
+    /// The master's automation, which moves `master_gain` and `limiter_enabled`.
+    master_automation: crate::automation::MasterAutomated,
     meters: Arc<TrackMeters>,
     /// The returns' inputs, by track index (empty for other tracks).
     inputs: Vec<[Vec<f32>; 2]>,
@@ -588,6 +590,7 @@ impl EngineHandle {
             ticks_per_bar: 4 * TICKS_PER_QUARTER,
             master_gain: 1.0,
             limiter_enabled: false,
+            master_automation: crate::automation::MasterAutomated::default(),
             meters: meters.clone(),
             inputs: Vec::new(),
             click_delay: crate::latency::Delay::default(),
@@ -964,6 +967,7 @@ impl EngineHandle {
             ticks_per_bar: project.ticks_per_bar().max(1),
             master_gain: db_to_linear(project.master.volume_db),
             limiter_enabled: project.master.limiter_enabled,
+            master_automation: crate::automation::MasterAutomated::new(project),
             meters: self.meters.clone(),
             inputs: crate::sends::inputs(project, INTERNAL_BLOCK_FRAMES),
             // The metronome joins after the limiter: it waits for the limiter's look-ahead too.
@@ -1402,12 +1406,16 @@ impl LivePlayer {
             chains,
             frames_per_tick,
             nyquist,
+            master_gain,
+            limiter_enabled,
+            master_automation,
             ..
         } = &mut *self.state;
         if *frames_per_tick <= 0.0 {
             return;
         }
         let tick = self.position as f64 / *frames_per_tick;
+        master_automation.apply(tick, master_gain, limiter_enabled);
         for ((track, synth), chain) in tracks
             .iter_mut()
             .zip(synths.iter_mut())
@@ -2147,6 +2155,37 @@ mod tests {
             .expect("render")
             .samples;
         assert_ne!(offline, plain, "the automation changes the sound");
+        for buffer in [37, 64, 256, 1_000] {
+            let live = play(&project, frames, buffer);
+            assert_eq!(live, offline, "buffer {buffer}");
+        }
+    }
+
+    #[test]
+    fn master_automation_fades_the_mix_live_as_in_an_export() {
+        let mut project = demo();
+        let quarter = justice_core::TICKS_PER_QUARTER;
+        let mut volume = justice_core::AutomationLane::new(justice_core::Param::MasterVolume);
+        volume.put(0, 0.0);
+        volume.put_curved(quarter * 4, -50.0, None);
+        volume.points[0].curve = 0.5;
+        let mut limiter = justice_core::AutomationLane::new(justice_core::Param::MasterLimiter);
+        limiter.put(0, 1.0);
+        limiter.put(quarter * 2, 0.0);
+        project.master_automation = vec![volume, limiter];
+        project.validate().expect("valid");
+        let frames = 48_000 * 2;
+        let offline = Renderer::new(&project, frames as u64)
+            .expect("renderer")
+            .render()
+            .expect("render")
+            .samples;
+        let rms = |from: usize, to: usize| {
+            let part = &offline[from * 2..to * 2];
+            (part.iter().map(|s| s * s).sum::<f32>() / part.len() as f32).sqrt()
+        };
+        let (early, late) = (rms(0, 12_000), rms(84_000, 96_000));
+        assert!(late < early * 0.05, "early {early}, late {late}");
         for buffer in [37, 64, 256, 1_000] {
             let live = play(&project, frames, buffer);
             assert_eq!(live, offline, "buffer {buffer}");

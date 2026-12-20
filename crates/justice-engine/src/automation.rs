@@ -4,7 +4,7 @@
 //! allocates, so it runs on the audio thread; the export does exactly the same, on the same
 //! block boundaries, so a song with automation exports as it plays.
 
-use justice_core::{AutomationLane, Effect, Instrument, Param, Track};
+use justice_core::{AutomationLane, Effect, Instrument, Param, Project, Track};
 
 /// What a block's automation changed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -88,5 +88,46 @@ impl Automated {
             }
         }
         changes
+    }
+}
+
+/// The master's lanes that have points, with the value each set last.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MasterAutomated {
+    lanes: Vec<(AutomationLane, f64)>,
+}
+
+impl MasterAutomated {
+    /// The master's lanes that play (built on the UI thread).
+    pub fn new(project: &Project) -> Self {
+        Self {
+            lanes: project
+                .master_automation
+                .iter()
+                .filter(|lane| !lane.points.is_empty() && lane.param.track().is_none())
+                .map(|lane| (lane.clone(), f64::NAN))
+                .collect(),
+        }
+    }
+
+    /// Sets the master's volume (as a gain) and limiter from each lane's value at `tick`,
+    /// where it differs from the last one set.
+    pub fn apply(&mut self, tick: f64, gain: &mut f32, limiter: &mut bool) {
+        for (lane, last) in &mut self.lanes {
+            let Some(value) = lane.value_at(tick) else {
+                continue;
+            };
+            if value == *last {
+                continue;
+            }
+            *last = value;
+            match lane.param {
+                Param::MasterVolume => {
+                    *gain = justice_dsp::math::db_to_linear(value as f32);
+                }
+                Param::MasterLimiter => *limiter = value >= 0.5,
+                _ => {}
+            }
+        }
     }
 }

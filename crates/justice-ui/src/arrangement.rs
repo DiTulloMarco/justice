@@ -78,10 +78,11 @@ impl Props for ArrangementProps {
     ) -> AnyElement {
         // Rows that can be on screen: enough to cover the window. Using the window and not the
         // region keeps this right on the frame a resize happens, before the region is measured.
+        // In the automation view the master's lane is a row after the last track.
         let rows = visible_rows(
             self.track_scroll,
             f32::from(window.viewport_size().height),
-            self.project.tracks.len(),
+            self.project.tracks.len() + usize::from(self.automation.is_some()),
         );
         div()
             .flex()
@@ -102,6 +103,9 @@ impl ArrangementProps {
         let project = &self.project;
         let (beat, bar) = (project.ticks_per_beat(), project.ticks_per_bar());
         let rows_end = rows.end;
+        // The master's row (automation view) is drawn after the tracks.
+        let master_row = rows_end > project.tracks.len();
+        let rows = rows.start.min(project.tracks.len())..rows.end.min(project.tracks.len());
         let drop_tint = widgets::mix_over(t.panel, t.accent, 0.22);
         div()
             .flex()
@@ -265,10 +269,60 @@ impl ArrangementProps {
                                     ))
                                 },
                             ))
-                            .when(rows_end == project.tracks.len(), |column| {
+                            .when(master_row, |column| {
+                                column.child(self.master_lane_header(t, ws))
+                            })
+                            .when(rows_end >= project.tracks.len(), |column| {
                                 column.child(add_track_row(t, ws))
                             }),
                     ),
+            )
+    }
+
+    /// The automation view's last row: the master's lane, its name and the chip that picks
+    /// which of its parameters it shows.
+    fn master_lane_header(&self, t: &Theme, ws: &WorkspaceHandle) -> Div {
+        let index = self.project.tracks.len();
+        let param = self
+            .automation
+            .as_ref()
+            .and_then(|shown| shown.get(index).copied())
+            .unwrap_or(justice_core::Param::MasterVolume);
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(10.0))
+            .h(theme::TRACK_ROW_HEIGHT)
+            .pl(px(8.0))
+            .pr(theme::PADDING)
+            .border_b_1()
+            .border_color(t.border)
+            .bg(t.panel)
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(4.0))
+                    .h(px(28.0))
+                    .rounded(px(2.0))
+                    .bg(t.accent),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .gap(px(3.0))
+                    .child(div().text_size(px(13.0)).text_color(t.text).child("Master"))
+                    .child(automation_chip(
+                        t,
+                        ws,
+                        index,
+                        param.name(),
+                        crate::automation::is_automated(&self.project, param),
+                        self.open_menu == Some(crate::menu::MenuKind::Automation(index)),
+                    )),
             )
     }
 
@@ -678,7 +732,8 @@ impl Workspace {
 
     /// Scrolls the track lanes, keeping the last track at the bottom at most.
     pub(crate) fn scroll_tracks(&mut self, by: f32) {
-        let content = self.project.tracks.len() as f32 * f32::from(theme::TRACK_ROW_HEIGHT);
+        let rows = self.project.tracks.len() + usize::from(self.automation.view);
+        let content = rows as f32 * f32::from(theme::TRACK_ROW_HEIGHT);
         let max = (content - self.lanes_height()).max(0.0);
         self.track_scroll = (self.track_scroll + by).clamp(0.0, max);
     }
@@ -741,8 +796,24 @@ impl Workspace {
                 (f32::from(y - theme::STRIP_HEIGHT) + self.track_scroll)
                     / f32::from(theme::TRACK_ROW_HEIGHT)
             })
-            .map(|lane| lane as usize)
-            .filter(|lane| *lane < self.project.tracks.len());
+            .map(|lane| lane as usize);
+        // The master's lane, after the last track in the automation view.
+        if self.automation.view
+            && lane == Some(self.project.tracks.len())
+            && self.press_automation(
+                self.project.tracks.len(),
+                x,
+                event.position.y,
+                event.click_count,
+                free,
+                event.modifiers.shift,
+                cx,
+            )
+        {
+            cx.notify();
+            return;
+        }
+        let lane = lane.filter(|lane| *lane < self.project.tracks.len());
 
         // The slice and mute tools act on the lanes.
         if let Some(lane) = lane
@@ -1202,18 +1273,21 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
         window.paint_quad(fill(bounds, t.canvas));
 
-        // Only the rows on screen are painted: lanes, then their clips.
-        let rows = visible_rows(
+        // Only the rows on screen are painted: lanes, then their clips. In the automation
+        // view the master's lane is one more row.
+        let lane_rows = visible_rows(
             scene.track_scroll,
             f32::from(height - ruler),
-            scene.project.tracks.len(),
+            scene.project.tracks.len() + usize::from(scene.automation.is_some()),
         );
+        let rows = lane_rows.start.min(scene.project.tracks.len())
+            ..lane_rows.end.min(scene.project.tracks.len());
         let lane_top = |index: usize| {
             origin.y + ruler + px(index as f32 * f32::from(row) - scene.track_scroll)
         };
 
         // Lanes.
-        for index in rows.clone() {
+        for index in lane_rows.clone() {
             let top = lane_top(index);
             let lane = Bounds::new(point(origin.x, top), size(bounds.size.width, row));
             let shade = if scene.selected == Some(index) {
@@ -1359,7 +1433,7 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                 &scene.project,
                 shown,
                 &timeline,
-                rows.clone(),
+                lane_rows.clone(),
                 &lane_top,
                 origin.x,
                 width,

@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Master automation: in the automation view the master has its own lane after the last track, for its volume and its limiter (the chip picks which); a right-click on the master fader offers "Show automation". It plays live and in exports alike, and the master's volume now glides in exports as it does live.
+
 - Automation curves: Shift and a drag up or down between two points bends the line between them (slow then fast, or fast then slow); Shift and a double-click makes it straight again. Live playback and export follow the curve; projects without curves are saved as before.
 
 - The master meter shows its RMS level (400 ms) as a line across the meter, under the peaks.

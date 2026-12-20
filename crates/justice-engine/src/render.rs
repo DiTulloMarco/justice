@@ -81,9 +81,13 @@ pub struct Renderer {
     events: Vec<ScheduledEvent>,
     next_event: usize,
     master_gain: f32,
+    /// Where the master's gain is now: it glides to `master_gain`, as in live playback.
+    master_current: f32,
     /// Always in the path (its look-ahead delay is trimmed off); limits when enabled.
     limiter: Limiter,
     limiter_enabled: bool,
+    /// The master's automation, which moves `master_gain` and `limiter_enabled`.
+    master_automation: crate::automation::MasterAutomated,
     track_buf: Vec<f32>,
     /// A track's stereo signal, through its effects.
     effect_buf: [Vec<f32>; 2],
@@ -209,8 +213,10 @@ impl Renderer {
             events,
             next_event: 0,
             master_gain: db_to_linear(project.master.volume_db),
+            master_current: db_to_linear(project.master.volume_db),
             limiter,
             limiter_enabled: project.master.limiter_enabled,
+            master_automation: crate::automation::MasterAutomated::new(project),
             track_buf: vec![0.0; INTERNAL_BLOCK_FRAMES],
             effect_buf: [
                 vec![0.0; INTERNAL_BLOCK_FRAMES],
@@ -246,6 +252,8 @@ impl Renderer {
     /// Plays the tracks' automation at `frame`, the start of a block.
     fn automate(&mut self, frame: u64) {
         let tick = frame as f64 / self.frames_per_tick;
+        self.master_automation
+            .apply(tick, &mut self.master_gain, &mut self.limiter_enabled);
         for track in self.tracks.iter_mut().flatten() {
             if track.automation.is_empty() {
                 continue;
@@ -359,9 +367,14 @@ impl Renderer {
             }
 
             for index in 0..block_len {
+                let gain = justice_dsp::smooth::step(
+                    &mut self.master_current,
+                    self.master_gain,
+                    self.glide,
+                );
                 let (mut l, mut r) = self.limiter.process(
-                    left[index] * self.master_gain,
-                    right[index] * self.master_gain,
+                    left[index] * gain,
+                    right[index] * gain,
                     self.limiter_enabled,
                 );
                 if block_start + (index as u64) < self.latency {

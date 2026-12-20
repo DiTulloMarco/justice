@@ -1480,6 +1480,9 @@ pub struct Project {
     /// The scale the piano roll highlights; none by default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<crate::scale::Scale>,
+    /// The master's automation: lanes for its volume and limiter.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub master_automation: Vec<crate::AutomationLane>,
 }
 
 /// A MIDI controller bound to a parameter: moving it sets the parameter across its range.
@@ -1512,6 +1515,7 @@ impl Project {
             tracks: Vec::new(),
             midi_map: Vec::new(),
             scale: None,
+            master_automation: Vec::new(),
         }
     }
 

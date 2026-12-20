@@ -28,6 +28,15 @@ pub enum ValidationError {
         /// What is wrong.
         reason: &'static str,
     },
+    /// A master automation lane names a parameter that is not the master's, repeats another
+    /// lane's parameter, or has points out of order or not finite.
+    #[error("master automation lane {lane} is invalid: {reason}")]
+    InvalidMasterAutomation {
+        /// The lane's index.
+        lane: usize,
+        /// What is wrong.
+        reason: &'static str,
+    },
     /// The scale's root is not one of the twelve notes.
     #[error("scale root {0} is not 0 to 11")]
     InvalidScaleRoot(u8),
@@ -208,6 +217,9 @@ impl Project {
 pub fn validate_project(project: &Project) -> Result<(), ValidationError> {
     validate_project_name(&project.name)?;
     validate_master(project)?;
+    if let Err((lane, reason)) = check_lanes(&project.master_automation, None) {
+        return Err(ValidationError::InvalidMasterAutomation { lane, reason });
+    }
 
     if project.next_id == 0 {
         return Err(ValidationError::InvalidNextId);
@@ -299,32 +311,56 @@ fn validate_master(project: &Project) -> Result<(), ValidationError> {
 }
 
 fn validate_automation(track: &Track) -> Result<(), ValidationError> {
-    let mut params = HashSet::new();
-    for (lane, automation) in track.automation.iter().enumerate() {
-        let invalid = |reason| ValidationError::InvalidAutomation {
+    check_lanes(&track.automation, Some(track.id)).map_err(|(lane, reason)| {
+        ValidationError::InvalidAutomation {
             track: track.id,
             lane,
             reason,
-        };
-        if automation.param.track() != Some(track.id) {
-            return Err(invalid("its parameter is another track's"));
+        }
+    })
+}
+
+/// Checks lanes that belong to `owner` (a track, or the master for `None`): the failing
+/// lane's index and why.
+fn check_lanes(
+    lanes: &[crate::AutomationLane],
+    owner: Option<TrackId>,
+) -> Result<(), (usize, &'static str)> {
+    let mut params = HashSet::new();
+    for (lane, automation) in lanes.iter().enumerate() {
+        if automation.param.track() != owner {
+            return Err((
+                lane,
+                if owner.is_some() {
+                    "its parameter is another track's"
+                } else {
+                    "its parameter is not the master's"
+                },
+            ));
         }
         if !params.insert(automation.param) {
-            return Err(invalid("another lane has its parameter"));
+            return Err((lane, "another lane has its parameter"));
         }
         if automation
             .points
             .iter()
             .any(|point| !point.value.is_finite())
         {
-            return Err(invalid("a value is not finite"));
+            return Err((lane, "a value is not finite"));
+        }
+        if automation
+            .points
+            .iter()
+            .any(|point| !point.curve.is_finite() || point.curve.abs() > 1.0)
+        {
+            return Err((lane, "a curve is not between -1 and 1"));
         }
         if automation
             .points
             .windows(2)
             .any(|pair| pair[0].tick >= pair[1].tick)
         {
-            return Err(invalid("its points are out of order"));
+            return Err((lane, "its points are out of order"));
         }
     }
     Ok(())

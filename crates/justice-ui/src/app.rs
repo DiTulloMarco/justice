@@ -818,7 +818,10 @@ impl Scope {
                 // A plug-in's parameter shows on its card.
                 Param::Plugin(..) => only(false, false, true),
             },
-            Edit::SetTracks { .. } | Edit::SetMidiMap { .. } | Edit::SetScale { .. } => Self::ALL,
+            Edit::SetTracks { .. }
+            | Edit::SetMidiMap { .. }
+            | Edit::SetScale { .. }
+            | Edit::SetMasterAutomation { .. } => Self::ALL,
             // The arrangement previews the clip's notes.
             Edit::SetNotes { .. } => Self {
                 arrangement: true,

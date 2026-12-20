@@ -96,6 +96,15 @@ pub enum Edit {
         /// Bindings after the edit.
         after: Vec<crate::MidiMapping>,
     },
+    /// Replaces the master's automation lanes.
+    SetMasterAutomation {
+        /// What the change was ("Automate").
+        label: &'static str,
+        /// Lanes before the edit.
+        before: Vec<crate::AutomationLane>,
+        /// Lanes after the edit.
+        after: Vec<crate::AutomationLane>,
+    },
     /// Choose the project's scale, or none.
     SetScale {
         before: Option<crate::scale::Scale>,
@@ -222,6 +231,13 @@ impl Edit {
                 ref after,
                 ..
             } => project.midi_map.clone_from(pick(forward, before, after)),
+            Self::SetMasterAutomation {
+                ref before,
+                ref after,
+                ..
+            } => project
+                .master_automation
+                .clone_from(pick(forward, before, after)),
             Self::SetScale { before, after } => project.scale = *pick(forward, &before, &after),
         }
         Ok(())
@@ -241,7 +257,8 @@ impl Edit {
             Self::SetParam { param, .. } => param.label(),
             Self::SetNotes { label, .. }
             | Self::SetTracks { label, .. }
-            | Self::SetMidiMap { label, .. } => label,
+            | Self::SetMidiMap { label, .. }
+            | Self::SetMasterAutomation { label, .. } => label,
             Self::SetScale { .. } => "Set Scale",
         }
     }
@@ -300,6 +317,17 @@ impl Edit {
                 after.clone_from(next);
                 true
             }
+            (
+                Self::SetMasterAutomation { label, after, .. },
+                Self::SetMasterAutomation {
+                    label: next_label,
+                    after: next,
+                    ..
+                },
+            ) if label == next_label => {
+                after.clone_from(next);
+                true
+            }
             _ => false,
         }
     }
@@ -328,6 +356,7 @@ impl Edit {
                         .all(|(a, b)| Arc::ptr_eq(a, b) || a == b)
             }
             Self::SetMidiMap { before, after, .. } => before == after,
+            Self::SetMasterAutomation { before, after, .. } => before == after,
             Self::SetScale { before, after } => before == after,
         }
     }
@@ -544,6 +573,40 @@ mod tests {
             edit.revert(&mut edited).expect("revert");
         }
         assert_eq!(edited, original);
+    }
+
+    #[test]
+    fn master_automation_is_undone_and_a_drag_is_one_step() {
+        let mut project = project();
+        let lane = |value: f64| {
+            let mut lane = crate::AutomationLane::new(Param::MasterVolume);
+            lane.put(0, value);
+            lane
+        };
+        let mut history = History::new(10);
+        for (value, coalesce) in [(-6.0, Coalesce::No), (-9.0, Coalesce::WithPrevious)] {
+            let edit = Edit::SetMasterAutomation {
+                label: "Move Automation Point",
+                before: project.master_automation.clone(),
+                after: vec![lane(value)],
+            };
+            history
+                .commit(&mut project, edit, coalesce)
+                .expect("commit");
+        }
+        assert_eq!(project.master_automation, vec![lane(-9.0)]);
+        crate::validation::validate_project(&project).expect("valid");
+        assert_eq!(
+            history.undo(&mut project).expect("undo"),
+            Some("Move Automation Point")
+        );
+        assert!(project.master_automation.is_empty());
+        // A track's parameter is not the master's.
+        project.master_automation = vec![crate::AutomationLane {
+            param: Param::TrackVolume(project.tracks[0].id),
+            points: Vec::new(),
+        }];
+        assert!(crate::validation::validate_project(&project).is_err());
     }
 
     #[test]
