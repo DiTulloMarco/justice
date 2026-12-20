@@ -82,6 +82,8 @@ impl Workspace {
             for clip in &track.clips {
                 if let Clip::Audio(clip) = clip {
                     sources.push(&clip.source);
+                    // Every take shows its waveform in the clip editor.
+                    sources.extend(clip.takes.iter().map(|take| take.source.as_str()));
                 }
             }
             if let Some(Instrument::Sampler(sampler)) = &track.instrument {

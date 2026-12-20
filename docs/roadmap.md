@@ -100,7 +100,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [~] Punch-in/out and multiple takes: a punch range (PUNCH, or Set Punch from Selection) keeps only that range of a take, with a bar of pre-roll; recording while looping makes a take of each pass, and recording over a clip adds a take to it. Comp segments crossfade (5 ms, equal power). Acceptance pending the harness check; picking takes is the comping item below.
 - [x] Waveform display with peak cache
 - [x] Trim, split, fade, gain, normalize
-- [ ] Basic comping (select best take regions)
+- [~] Basic comping (select best take regions): the clip editor shows a clip's takes in lanes; click a lane to play that take for the section, drag to play it over a range, pick or remove takes in the list. The arrangement draws each section from its take. Acceptance pending the harness check.
 - [x] Import WAV, FLAC, MP3, OGG, M4A/AAC and AIFF (from the browser or dropped from the file manager) and copy assets into the project
 - [x] Stereo audio clips, and windowed-sinc resampling of files at another rate
 

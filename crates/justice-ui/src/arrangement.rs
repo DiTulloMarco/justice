@@ -1565,14 +1565,18 @@ fn paint_clip(
     });
     // Audio: the file's waveform, at the clip's zoom.
     if let Clip::Audio(audio) = clip {
-        let Some(peaks) = waveforms.get(&audio.source) else {
-            return;
-        };
         let body = Bounds::from_corners(
             point(bounds.origin.x, bounds.origin.y + title_height + px(2.0)),
             point(bounds.right(), bounds.bottom() - px(2.0)),
         );
         let ticks_per_px = audio.length_ticks as f64 / f64::from(bounds.size.width).max(1.0);
+        if !audio.takes.is_empty() {
+            crate::audio_editor::paint_comp(window, body, audio, waveforms, frames_per_tick, color);
+            return;
+        }
+        let Some(peaks) = waveforms.get(&audio.source) else {
+            return;
+        };
         window.with_content_mask(Some(ContentMask { bounds: body }), |window| {
             // The waveform shrinks and grows with the clip's gain and volume line (both set
             // in the audio clip editor).

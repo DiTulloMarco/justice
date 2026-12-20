@@ -5,6 +5,11 @@
 //! and ends in the file. The clip's gain is a slider on the left, and its volume line is
 //! drawn over the waveform: press on the line to add a point and drag it, drag a point to
 //! move it, double-click a point to remove it.
+//!
+//! A clip with takes shows them instead, one lane each over the clip's time, the parts the
+//! comp plays from each lit: clicking a lane plays that take for the section under the
+//! pointer, dragging across it plays that take over the range dragged. The takes are listed
+//! on the left, where one can be played throughout or removed.
 
 use crate::{
     app::{Drag, Workspace},
@@ -20,8 +25,8 @@ use gpui::{
     MouseMoveEvent, Pixels, Rgba, Window, canvas, div, fill, point, prelude::*, px, quad, size,
 };
 use justice_core::{
-    AudioClip, Clip, ClipId, Coalesce, GAIN_POINT_CEILING_DB, GAIN_POINT_FLOOR_DB, GainPoint,
-    PITCH_RANGE_SEMITONES, Project, STRETCH_RANGE, TICKS_PER_QUARTER,
+    AudioClip, Clip, ClipId, Coalesce, CompSegment, GAIN_POINT_CEILING_DB, GAIN_POINT_FLOOR_DB,
+    GainPoint, PITCH_RANGE_SEMITONES, Project, STRETCH_RANGE, TICKS_PER_QUARTER,
 };
 use std::sync::Arc;
 
@@ -35,6 +40,8 @@ const CONTROLS_WIDTH: f32 = 190.0;
 const GRAB: f32 = 6.0;
 /// The shortest a clip can be made by its markers, in seconds.
 const SHORTEST: f64 = 0.01;
+/// Height of a take's lane.
+const LANE: f32 = 40.0;
 /// Clip gain range, in dB.
 pub(crate) const GAIN_RANGE: (f32, f32) = (-60.0, 12.0);
 
@@ -43,6 +50,8 @@ pub(crate) const GAIN_RANGE: (f32, f32) = (-60.0, 12.0);
 pub(crate) struct AudioEditor {
     pub target: Option<Target>,
     pub bounds: BoundsCell,
+    /// The comp when a comping drag began: each step of the drag starts again from it.
+    pub comp_base: Vec<CompSegment>,
 }
 
 /// What a drag in the editor is changing.
@@ -54,6 +63,8 @@ pub enum AudioDrag {
     End,
     /// A point of the volume line, by index.
     Point(usize),
+    /// Comping: take `take` plays from `from_tick` (into the clip) to the pointer.
+    Comp { take: usize, from_tick: u64 },
     /// A knob, from the pointer's y and the knob's travel (0..=1) at the press.
     Knob {
         knob: ClipKnob,
@@ -296,6 +307,35 @@ impl Props for AudioEditorProps {
         let color = t.track_color(track);
         let peaks = self.waveforms.0.get(&audio.source).cloned().flatten();
         let fpt = frames_per_tick(&self.project) / audio.stretch;
+        if !audio.takes.is_empty() {
+            return div()
+                .flex()
+                .size_full()
+                .child(take_list(t, ws, &audio))
+                .child(
+                    div()
+                        .id("audio-comp-lanes")
+                        .flex_1()
+                        .h_full()
+                        .min_w(px(0.0))
+                        .overflow_y_scroll()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            ws.listener(|this, event: &MouseDownEvent, _, cx| {
+                                this.press_audio_editor(event, cx);
+                            }),
+                        )
+                        .child(comp_lanes(
+                            t,
+                            &audio,
+                            &self.waveforms,
+                            color,
+                            fpt,
+                            &self.bounds,
+                        )),
+                )
+                .into_any_element();
+        }
         div()
             .flex()
             .size_full()
@@ -523,6 +563,329 @@ fn wave_canvas(
     .size_full()
 }
 
+/// Where the lanes are: the clip's time across, a lane a take down.
+#[derive(Clone, Copy)]
+struct Lanes {
+    left: f32,
+    width: f32,
+    /// The comp strip's top, and the first lane's.
+    strip: f32,
+    top: f32,
+    ticks: f64,
+}
+
+impl Lanes {
+    fn new(bounds: Bounds<Pixels>, ticks: u64) -> Self {
+        let strip = f32::from(bounds.top()) + 6.0;
+        Self {
+            left: f32::from(bounds.left()) + PAD,
+            width: (f32::from(bounds.size.width) - 2.0 * PAD).max(1.0),
+            strip,
+            top: strip + MARKER_STRIP,
+            ticks: ticks.max(1) as f64,
+        }
+    }
+
+    fn x_of(&self, tick: f64) -> f32 {
+        self.left + (tick / self.ticks) as f32 * self.width
+    }
+
+    fn tick_at(&self, x: f32) -> f64 {
+        (f64::from((x - self.left) / self.width) * self.ticks).clamp(0.0, self.ticks)
+    }
+
+    fn lane_at(&self, y: f32) -> Option<usize> {
+        (y >= self.top).then(|| ((y - self.top) / LANE) as usize)
+    }
+}
+
+/// A comped clip's waveform in the arrangement: each segment drawn from its own take, a
+/// faint line where one hands over to the next. `frames_per_tick` is the project's.
+pub(crate) fn paint_comp(
+    window: &mut Window,
+    body: Bounds<Pixels>,
+    audio: &AudioClip,
+    waveforms: &Waveforms,
+    frames_per_tick: f64,
+    color: Rgba,
+) {
+    let width = f32::from(body.size.width).max(1.0);
+    let ticks_per_px = audio.length_ticks as f64 / f64::from(width);
+    let frames_per_px = ticks_per_px * frames_per_tick / audio.stretch;
+    let left = f32::from(body.left());
+    for (from, to, take) in segments(audio) {
+        let Some(take_at) = audio.takes.get(take) else {
+            continue;
+        };
+        let Some(peaks) = waveforms.0.get(&take_at.source).cloned().flatten() else {
+            continue;
+        };
+        let x0 = left + (from as f64 / ticks_per_px) as f32;
+        let x1 = left + (to as f64 / ticks_per_px) as f32;
+        let segment = Bounds::from_corners(point(px(x0), body.top()), point(px(x1), body.bottom()));
+        // Where the take's audio begins: a later take is silent before.
+        let at = take_at.frame_at_start() as f64;
+        let skip = ((-at).max(0.0) / frames_per_px) as f32;
+        let wave = Bounds::from_corners(point(px(left + skip), body.top()), body.bottom_right());
+        window.with_content_mask(Some(gpui::ContentMask { bounds: segment }), |window| {
+            crate::waveform::paint_with_gain(
+                window,
+                wave,
+                &peaks,
+                at.max(0.0),
+                frames_per_px,
+                WaveColors::on(color),
+                &|x| audio.level_at(f64::from(x + skip) * ticks_per_px),
+            );
+        });
+        if from > 0 {
+            window.paint_quad(fill(
+                Bounds::new(point(px(x0), body.top()), size(px(1.0), body.size.height)),
+                Rgba { a: 0.5, ..color },
+            ));
+        }
+    }
+}
+
+/// The comp's segments as tick ranges into the clip, with their takes.
+fn segments(audio: &AudioClip) -> Vec<(u64, u64, usize)> {
+    let length = audio.length_ticks;
+    audio
+        .comp
+        .iter()
+        .enumerate()
+        .filter(|(_, segment)| segment.from_tick < length)
+        .map(|(index, segment)| {
+            let to = audio
+                .comp
+                .get(index + 1)
+                .map_or(length, |next| next.from_tick.min(length));
+            (segment.from_tick, to, segment.take as usize)
+        })
+        .collect()
+}
+
+/// The left column of a clip with takes: each take, the one playing most marked; click
+/// one to play it throughout, × to remove it.
+fn take_list(t: &Theme, ws: &WorkspaceHandle, audio: &AudioClip) -> impl IntoElement {
+    let id = audio.id;
+    let playing: Vec<usize> = segments(audio).iter().map(|s| s.2).collect();
+    let last = audio.takes.len() == 1;
+    div()
+        .id("audio-take-list")
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w(px(CONTROLS_WIDTH))
+        .h_full()
+        .p(px(PAD))
+        .gap(px(4.0))
+        .border_r_1()
+        .border_color(t.border)
+        .overflow_y_scroll()
+        .child(
+            div()
+                .text_size(px(12.0))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(t.text)
+                .truncate()
+                .child(format!("{} · {} takes", audio.name, audio.takes.len())),
+        )
+        .children(audio.takes.iter().enumerate().map(|(index, take)| {
+            let heard = playing.contains(&index);
+            let only = heard && playing.iter().all(|p| *p == index);
+            div()
+                .id(("audio-take", index))
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .h(px(22.0))
+                .px(px(6.0))
+                .rounded(theme::RADIUS)
+                .bg(if heard { t.control } else { t.canvas })
+                .border_1()
+                .border_color(if only { t.accent } else { t.border })
+                .cursor_pointer()
+                .text_size(px(11.0))
+                .child(div().size(px(6.0)).rounded(px(3.0)).bg(if heard {
+                    t.accent
+                } else {
+                    t.text_disabled
+                }))
+                .child(
+                    div()
+                        .flex_1()
+                        .truncate()
+                        .text_color(if heard { t.text } else { t.text_muted })
+                        .child(take.name.clone()),
+                )
+                .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.edit_audio_clip(id, "Choose Take", Coalesce::No, cx, |a| {
+                        a.comp_range(0, a.length_ticks, index);
+                    });
+                }))
+                .child(
+                    div()
+                        .id(("audio-take-remove", index))
+                        .px(px(3.0))
+                        .text_color(t.text_muted)
+                        .when(last, |x| x.opacity(0.3))
+                        .hover({
+                            let hover = t.text;
+                            move |style| style.text_color(hover)
+                        })
+                        .child("×")
+                        .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.remove_take(id, index, cx);
+                        })),
+                )
+        }))
+        .child(div().flex_1())
+        .child(div().text_size(px(10.0)).text_color(t.text_disabled).child(
+            "Click a take's lane to play it there, or drag across it to play it over \
+             that range. Click a take here to play it throughout.",
+        ))
+}
+
+/// The takes' lanes: each take's waveform over the clip's time, lit where the comp plays
+/// it, under a strip showing the comp's segments.
+fn comp_lanes(
+    t: &Theme,
+    audio: &AudioClip,
+    waveforms: &Waveforms,
+    color: Rgba,
+    fpt: f64,
+    bounds: &BoundsCell,
+) -> impl IntoElement {
+    let cell = bounds.0.clone();
+    let peaks: Vec<Option<Arc<Peaks>>> = audio
+        .takes
+        .iter()
+        .map(|take| waveforms.0.get(&take.source).cloned().flatten())
+        .collect();
+    let audio = audio.clone();
+    let paint_t = t.clone();
+    let count = audio.takes.len();
+    let height = 6.0 + MARKER_STRIP + count as f32 * LANE + PAD;
+    let labels: Vec<_> = audio
+        .takes
+        .iter()
+        .enumerate()
+        .map(|(index, take)| {
+            div()
+                .absolute()
+                .left(px(PAD + 4.0))
+                .top(px(6.0 + MARKER_STRIP + index as f32 * LANE + 2.0))
+                .px(px(4.0))
+                .rounded(px(2.0))
+                .bg(Rgba { a: 0.7, ..t.canvas })
+                .text_size(px(9.0))
+                .text_color(t.text_muted)
+                .child(take.name.clone())
+        })
+        .collect();
+    let t = paint_t;
+    div()
+        .relative()
+        .w_full()
+        .h(px(height))
+        .child(
+            canvas(
+                move |bounds, _, _| cell.set(Some(bounds)),
+                move |bounds, (), window, _| {
+                    window.paint_quad(fill(bounds, t.canvas));
+                    let lanes = Lanes::new(bounds, audio.length_ticks);
+                    let segments = segments(&audio);
+                    let frames_per_px = lanes.ticks * fpt / f64::from(lanes.width);
+                    // The comp strip: each segment, its boundaries marked.
+                    for &(from, to, take) in &segments {
+                        let (x0, x1) = (lanes.x_of(from as f64), lanes.x_of(to as f64));
+                        let shade = 0.25 + 0.5 * (take % 2) as f32;
+                        window.paint_quad(fill(
+                            Bounds::from_corners(
+                                point(px(x0), px(lanes.strip)),
+                                point(px(x1), px(lanes.strip + MARKER_STRIP - 4.0)),
+                            ),
+                            widgets::mix_over(t.canvas, t.accent, shade),
+                        ));
+                    }
+                    for (index, take) in audio.takes.iter().enumerate() {
+                        let top = lanes.top + index as f32 * LANE;
+                        let lane = Bounds::from_corners(
+                            point(px(lanes.left), px(top + 1.0)),
+                            point(px(lanes.left + lanes.width), px(top + LANE - 1.0)),
+                        );
+                        window.paint_quad(fill(lane, widgets::mix_over(t.canvas, color, 0.10)));
+                        // Where the take's audio begins (a later take is silent before).
+                        let at = take.frame_at_start() as f64;
+                        if let Some(peaks) = &peaks[index] {
+                            let skip = (-at).max(0.0) / frames_per_px;
+                            let wave = Bounds::from_corners(
+                                point(px(lanes.left + skip as f32), px(top + 1.0)),
+                                point(px(lanes.left + lanes.width), px(top + LANE - 1.0)),
+                            );
+                            if wave.size.width > px(0.0) {
+                                crate::waveform::paint(
+                                    window,
+                                    wave,
+                                    peaks,
+                                    at.max(0.0),
+                                    frames_per_px,
+                                    WaveColors::on(color),
+                                );
+                            }
+                        }
+                        // Lit where it plays, shaded elsewhere.
+                        let shade = Rgba {
+                            a: 0.62,
+                            ..t.canvas
+                        };
+                        let mut x = lanes.left;
+                        for &(from, to, playing) in &segments {
+                            if playing != index {
+                                continue;
+                            }
+                            let (x0, x1) = (lanes.x_of(from as f64), lanes.x_of(to as f64));
+                            if x0 > x {
+                                window.paint_quad(fill(
+                                    Bounds::from_corners(
+                                        point(px(x), px(top + 1.0)),
+                                        point(px(x0), px(top + LANE - 1.0)),
+                                    ),
+                                    shade,
+                                ));
+                            }
+                            window.paint_quad(quad(
+                                Bounds::from_corners(
+                                    point(px(x0), px(top + 1.0)),
+                                    point(px(x1), px(top + LANE - 1.0)),
+                                ),
+                                px(0.0),
+                                gpui::transparent_black(),
+                                px(1.0),
+                                t.accent,
+                                gpui::BorderStyle::default(),
+                            ));
+                            x = x1;
+                        }
+                        if x < lanes.left + lanes.width {
+                            window.paint_quad(fill(
+                                Bounds::from_corners(
+                                    point(px(x), px(top + 1.0)),
+                                    point(px(lanes.left + lanes.width), px(top + LANE - 1.0)),
+                                ),
+                                shade,
+                            ));
+                        }
+                    }
+                },
+            )
+            .size_full(),
+        )
+        .children(labels)
+}
+
 /// Where the playhead is in the editor, over its cached waveform.
 pub(crate) fn overlay(
     t: &Theme,
@@ -536,7 +899,7 @@ pub(crate) fn overlay(
     let color = t.record;
     canvas(
         |_, _, _| {},
-        move |_, (), window, cx| {
+        move |area, (), window, cx| {
             let (Some(bounds), Some((start, length, offset)), Some(frames)) =
                 (cell.get(), clip, frames)
             else {
@@ -547,14 +910,13 @@ pub(crate) fn overlay(
             }
             let g = Geometry::new(bounds, frames);
             let x = g.x_of(offset as f64 + (tick - start as f64) * fpt);
-            widgets::paint_playhead(
-                window,
-                cx,
-                px(x.floor()),
-                px(g.strip),
-                px(g.bottom - g.strip),
-                color,
-            );
+            // Within the editor: the takes' lanes scroll past its edges.
+            let top = g.strip.max(f32::from(area.top()));
+            let bottom = g.bottom.min(f32::from(area.bottom()));
+            if bottom <= top {
+                return;
+            }
+            widgets::paint_playhead(window, cx, px(x.floor()), px(top), px(bottom - top), color);
         },
     )
 }
@@ -592,6 +954,20 @@ impl Workspace {
     /// frames, frames per tick.
     pub(crate) fn audio_editor_playhead(&self) -> (Option<(u64, u64, u64)>, Option<usize>, f64) {
         let fpt = frames_per_tick(&self.project);
+        // The takes' lanes span the clip's time: a tick a "frame", across the clip.
+        if let Some((audio, _)) = self
+            .audio_editor
+            .target
+            .and_then(|target| find(&self.project, target))
+            .filter(|(audio, _)| !audio.takes.is_empty())
+        {
+            let length = audio.length_ticks.max(1);
+            return (
+                Some((audio.start_tick, length, 0)),
+                Some(length as usize),
+                1.0,
+            );
+        }
         match self.audio_editor_clip() {
             Some((audio, peaks)) => (
                 Some((audio.start_tick, audio.length_ticks, audio.offset_frames)),
@@ -604,6 +980,16 @@ impl Workspace {
 
     /// A press on the editor's waveform: a marker, a volume point, or the volume line.
     fn press_audio_editor(&mut self, event: &MouseDownEvent, cx: &mut Context<'_, Self>) {
+        if let Some((audio, _)) = self
+            .audio_editor
+            .target
+            .and_then(|target| find(&self.project, target))
+            .filter(|(audio, _)| !audio.takes.is_empty())
+        {
+            let audio = audio.clone();
+            self.press_comp(&audio, event, cx);
+            return;
+        }
         let (Some(bounds), Some((audio, peaks))) =
             (self.audio_editor.bounds.0.get(), self.audio_editor_clip())
         else {
@@ -697,6 +1083,10 @@ impl Workspace {
         event: &MouseMoveEvent,
         cx: &mut Context<'_, Self>,
     ) {
+        if let AudioDrag::Comp { take, from_tick } = what {
+            self.drag_comp(take, from_tick, event, cx);
+            return;
+        }
         let Some((audio, peaks)) = self.audio_editor_clip() else {
             return;
         };
@@ -774,7 +1164,7 @@ impl Workspace {
                             a.gain_points[index] = GainPoint { tick, db };
                         })
                     }
-                    AudioDrag::Knob { .. } => false,
+                    AudioDrag::Knob { .. } | AudioDrag::Comp { .. } => false,
                 }
             }
         };
@@ -860,6 +1250,105 @@ impl Workspace {
         .detach();
     }
 
+    /// A press on a take's lane: that take plays the section under the pointer, and a drag
+    /// that follows plays it over the range dragged instead (one undo step).
+    fn press_comp(
+        &mut self,
+        audio: &AudioClip,
+        event: &MouseDownEvent,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(bounds) = self.audio_editor.bounds.0.get() else {
+            return;
+        };
+        let lanes = Lanes::new(bounds, audio.length_ticks);
+        let (x, y) = (f32::from(event.position.x), f32::from(event.position.y));
+        let Some(take) = lanes.lane_at(y).filter(|take| *take < audio.takes.len()) else {
+            return;
+        };
+        if x < lanes.left || x > lanes.left + lanes.width {
+            return;
+        }
+        let tick = lanes.tick_at(x).round() as u64;
+        self.audio_editor.comp_base.clone_from(&audio.comp);
+        let (from, to) = segments(audio)
+            .into_iter()
+            .find(|(from, to, _)| (*from..*to).contains(&tick))
+            .map_or((0, audio.length_ticks), |(from, to, _)| (from, to));
+        let changed = self.edit_audio_clip(audio.id, "Comp", Coalesce::No, cx, |a| {
+            a.comp_range(from, to, take);
+        });
+        self.drag = Some(Drag::Audio {
+            what: AudioDrag::Comp {
+                take,
+                from_tick: tick,
+            },
+            committed: changed,
+        });
+        cx.notify();
+    }
+
+    /// A comping drag: the take plays from where it began to the pointer, over the comp as
+    /// it was before the press. Ranges shorter than a 64th note are ignored, so a click
+    /// with a tremor stays a click.
+    fn drag_comp(
+        &mut self,
+        take: usize,
+        from_tick: u64,
+        event: &MouseMoveEvent,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let (Some(bounds), Some(target)) =
+            (self.audio_editor.bounds.0.get(), self.audio_editor.target)
+        else {
+            return;
+        };
+        let Some((audio, _)) = find(&self.project, target) else {
+            return;
+        };
+        let lanes = Lanes::new(bounds, audio.length_ticks);
+        let tick = lanes.tick_at(f32::from(event.position.x)).round() as u64;
+        let (from, to) = (from_tick.min(tick), from_tick.max(tick));
+        if to - from < TICKS_PER_QUARTER / 16 {
+            return;
+        }
+        let base = self.audio_editor.comp_base.clone();
+        let committed = matches!(
+            self.drag,
+            Some(Drag::Audio {
+                committed: true,
+                ..
+            })
+        );
+        let coalesce = if committed {
+            Coalesce::WithPrevious
+        } else {
+            Coalesce::No
+        };
+        let changed = self.edit_audio_clip(audio.id, "Comp", coalesce, cx, |a| {
+            a.comp = base;
+            a.comp_range(from, to, take);
+        });
+        if changed || committed {
+            self.drag = Some(Drag::Audio {
+                what: AudioDrag::Comp { take, from_tick },
+                committed: true,
+            });
+        }
+    }
+
+    /// Removes a take from a clip; what it played goes to a neighbouring take. The last
+    /// take stays: a notice says so.
+    fn remove_take(&mut self, id: ClipId, index: usize, cx: &mut Context<'_, Self>) {
+        let mut removed = false;
+        self.edit_audio_clip(id, "Remove Take", Coalesce::No, cx, |a| {
+            removed = a.remove_take(index);
+        });
+        if !removed {
+            self.notify_user("A clip keeps at least one take.", cx);
+        }
+    }
+
     /// Changes an audio clip as one edit (`coalesce` joins it to the last); false if nothing
     /// changed.
     pub(crate) fn edit_audio_clip(
@@ -891,5 +1380,35 @@ impl Workspace {
         Arc::make_mut(&mut after[track]).clips[index] = Clip::Audio(edited);
         self.set_tracks(after, label, coalesce, cx);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use justice_core::AudioTake;
+
+    #[test]
+    fn segments_cover_the_clip_and_stop_at_its_end() {
+        let mut clip = AudioClip::new(ClipId::new(1), "Voice", 0, 4_000, "samples/a.wav");
+        clip.add_take(AudioTake::at("Take 2", "samples/b.wav", 0), None);
+        clip.comp_range(1_000, 3_000, 0);
+        assert_eq!(
+            segments(&clip),
+            [(0, 1_000, 1), (1_000, 3_000, 0), (3_000, 4_000, 1)]
+        );
+        // Shortened: what lies past the end is not shown.
+        clip.length_ticks = 2_000;
+        assert_eq!(segments(&clip), [(0, 1_000, 1), (1_000, 2_000, 0)]);
+    }
+
+    #[test]
+    fn lanes_map_ticks_and_rows() {
+        let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(420.0), px(300.0)));
+        let lanes = Lanes::new(bounds, 4_000);
+        assert_eq!(lanes.x_of(0.0), PAD);
+        assert!((lanes.tick_at(lanes.x_of(1_000.0)) - 1_000.0).abs() < 1e-6);
+        assert_eq!(lanes.lane_at(lanes.top + LANE * 1.5), Some(1));
+        assert_eq!(lanes.lane_at(lanes.top - 1.0), None);
     }
 }
