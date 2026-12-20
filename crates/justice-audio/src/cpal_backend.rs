@@ -120,11 +120,26 @@ impl CpalBackend {
     }
 }
 
-/// Whether a device belongs in a list of inputs to choose from. Under PipeWire, cpal also
-/// lists the default stand-ins (the system default input is offered by name instead, as
-/// "System input") and other apps' streams.
+/// Whether a device belongs in a list of inputs to choose from, by its id. Under PipeWire,
+/// cpal also lists the default stand-ins: only the input's is kept (as "System input").
 fn is_choosable_input(id: &str) -> bool {
     !id.starts_with(PIPEWIRE) || !is_pipewire_default(id) || id.ends_with("input_default")
+}
+
+/// Whether a PipeWire input, by what cpal tells of it, is a device to record from. cpal
+/// does not pass on a node's media class, so it is told from what it does pass on:
+/// - outputs are listed as inputs too (recording what plays on them): left out, since
+///   they share their names with the microphones of the same card;
+/// - other programs' capture streams, Justice's own included, are listed as inputs: they
+///   carry no description (cpal names them "unknown"), which every device has.
+fn is_pipewire_recording_device(id: &str, device: &cpal::Device) -> bool {
+    if !id.starts_with(PIPEWIRE) || is_pipewire_default(id) {
+        return true;
+    }
+    let named = device
+        .description()
+        .is_ok_and(|description| description.name() != "unknown");
+    named && !device.supports_output()
 }
 
 impl CpalBackend {
@@ -179,9 +194,10 @@ impl CpalBackend {
             .input_devices()
             .map_err(|e| AudioError::Unavailable(e.to_string()))?
             .filter(|device| {
-                device
-                    .id()
-                    .is_ok_and(|id| is_choosable_input(&id.to_string()))
+                device.id().is_ok_and(|id| {
+                    let id = id.to_string();
+                    is_choosable_input(&id) && is_pipewire_recording_device(&id, device)
+                })
             })
             .filter_map(|device| self.input_info(&device, default.as_deref()))
             .filter(|device| !device.sample_rates.is_empty() && device.id != "alsa:null")
@@ -190,8 +206,25 @@ impl CpalBackend {
         Ok(devices)
     }
 
-    /// Whether input device `id` is there, asking only for the devices' ids (not what each
-    /// supports, which opens them): cheap enough to ask every couple of seconds.
+    /// The ids of every input device, sorted, asking for nothing else (not what each
+    /// supports, which opens them): cheap enough to ask every couple of seconds, to notice
+    /// a device coming or going.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the audio system cannot be reached.
+    pub fn input_ids(&self) -> Result<Vec<String>, AudioError> {
+        let mut ids: Vec<String> = self
+            .host
+            .input_devices()
+            .map_err(|e| AudioError::Unavailable(e.to_string()))?
+            .filter_map(|device| device.id().ok().map(|id| id.to_string()))
+            .collect();
+        ids.sort();
+        Ok(ids)
+    }
+
+    /// Whether input device `id` is there, asking only for the devices' ids.
     ///
     /// # Errors
     ///

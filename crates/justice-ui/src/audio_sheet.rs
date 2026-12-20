@@ -24,12 +24,18 @@ pub(crate) struct AudioSheet {
     devices: Option<Result<Vec<AudioDeviceInfo>, String>>,
     /// The input devices, likewise.
     inputs: Option<Result<Vec<InputDeviceInfo>, String>>,
-    /// The input's level shown, per channel, linear: the latest peak, falling slowly.
+    /// The input's level shown, per channel, linear: the latest peak, falling smoothly.
     input_level: [f32; 2],
+    /// When the meter last moved.
+    input_level_at: Option<Instant>,
+    /// The input device ids last seen, to notice one coming or going while open.
+    input_ids: Option<Vec<String>>,
+    /// Looking at the input ids on a background thread.
+    input_ids_watch: DeviceWatch,
 }
 
-/// How much the input meter keeps of its last level each poll, so peaks fall smoothly.
-const INPUT_METER_FALL: f32 = 0.85;
+/// How fast the input meter falls when the signal drops, dB a second.
+const INPUT_METER_FALL_DB: f32 = 24.0;
 
 /// What to tell the user when the chosen input `name` did not open.
 fn input_trouble(name: &str, error: &AudioError) -> String {
@@ -113,6 +119,7 @@ impl Workspace {
     /// The input's periodic housekeeping, from the top bar's poll: tells the user once why
     /// the chosen input is not open, closes one that went away, and feeds the sheet's meter.
     pub(crate) fn poll_audio_input(&mut self, cx: &mut Context<'_, Self>) {
+        self.watch_input_list(cx);
         let Some(audio) = self.transport.audio_mut() else {
             return;
         };
@@ -146,11 +153,57 @@ impl Workspace {
             .map_or([0.0; 2], |input| input.level().take_peaks());
         if let Some(sheet) = self.audio_sheet.as_mut() {
             let shown = sheet.input_level;
-            sheet.input_level = [0, 1].map(|c| peaks[c].max(shown[c] * INPUT_METER_FALL));
+            let now = Instant::now();
+            let elapsed = sheet
+                .input_level_at
+                .map_or(0.0, |at| now.duration_since(at).as_secs_f32());
+            sheet.input_level_at = Some(now);
+            let fall = 10_f32.powf(-INPUT_METER_FALL_DB * elapsed / 20.0);
+            sheet.input_level = [0, 1].map(|c| peaks[c].max(shown[c] * fall));
             if sheet.input_level != shown {
                 cx.notify();
             }
         }
+    }
+
+    /// While the sheet is open, asks every couple of seconds, on a background thread, for
+    /// the input device ids, and lists the inputs again when one came or went.
+    fn watch_input_list(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(sheet) = self.audio_sheet.as_mut() else {
+            return;
+        };
+        let watch = &mut sheet.input_ids_watch;
+        if watch.listing
+            || watch
+                .last
+                .is_some_and(|last| last.elapsed() < DEVICE_WATCH_INTERVAL)
+        {
+            return;
+        }
+        watch.listing = true;
+        let asking = cx
+            .background_executor()
+            .spawn(async { justice_audio::CpalBackend::new().input_ids().ok() });
+        cx.spawn(async move |this, cx| {
+            let ids = asking.await;
+            this.update(cx, |this, cx| {
+                let Some(sheet) = this.audio_sheet.as_mut() else {
+                    return;
+                };
+                sheet.input_ids_watch.listing = false;
+                sheet.input_ids_watch.last = Some(Instant::now());
+                let Some(ids) = ids else {
+                    return;
+                };
+                let changed = sheet.input_ids.as_ref().is_some_and(|seen| *seen != ids);
+                sheet.input_ids = Some(ids);
+                if changed {
+                    this.list_inputs(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// While the chosen input is unplugged, asks every couple of seconds, on a background
@@ -296,6 +349,9 @@ impl Workspace {
             devices: None,
             inputs: None,
             input_level: [0.0; 2],
+            input_level_at: None,
+            input_ids: None,
+            input_ids_watch: DeviceWatch::default(),
         });
         window.focus(&self.palette_focus);
         cx.notify();
@@ -658,7 +714,12 @@ impl Workspace {
                 detail.push_str(" · default");
             }
             if is_chosen && let Some(error) = error {
-                detail = format!("Off: {error}");
+                detail = match error {
+                    AudioError::DeviceNotFound(_) => {
+                        "Not connected · Justice opens it again when it is plugged in".to_owned()
+                    }
+                    _ => format!("Off: {error}"),
+                };
             }
             let id = input.id.clone();
             let keep = self.audio_settings.input.channels;
