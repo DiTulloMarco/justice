@@ -2,7 +2,9 @@
 //! PulseAudio or JACK through their ALSA plugins.
 
 use crate::config::{AudioConfig, MAX_BUFFER_FRAMES, MIN_BUFFER_FRAMES};
-use crate::device::{AudioBackend, AudioDeviceInfo, AudioError, RunningStream, StreamEvent};
+use crate::device::{
+    AudioBackend, AudioDeviceInfo, AudioError, MeasuredLatency, RunningStream, StreamEvent,
+};
 use crate::input::{INPUT_RING_SECONDS, InputDeviceInfo, InputLevel, RunningInput};
 use crate::settings::InputChannels;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -304,10 +306,14 @@ impl CpalBackend {
         let level = Arc::new(InputLevel::default());
         let lost = Arc::new(AtomicBool::new(false));
         let (callback_level, error_lost) = (level.clone(), lost.clone());
+        let latency = Arc::new(MeasuredLatency::default());
+        let reported = latency.clone();
         let stream = handle
             .build_input_stream(
                 config,
-                move |data: &[f32], _| {
+                move |data: &[f32], info: &cpal::InputCallbackInfo| {
+                    let at = info.timestamp();
+                    reported.note(at.callback.duration_since(at.capture));
                     crate::input::deliver(
                         data,
                         usize::from(device_channels),
@@ -337,6 +343,7 @@ impl CpalBackend {
             channels,
             sample_rate: rate,
             buffer_frames: buffer,
+            latency,
             samples: Some(consumer),
             level,
             lost,
@@ -439,12 +446,16 @@ impl AudioBackend for CpalBackend {
         let mut callback = make_callback(accepted);
         #[cfg(target_os = "linux")]
         crate::rt_guard::install(frames, rate);
+        let latency = Arc::new(MeasuredLatency::default());
+        let reported = latency.clone();
         let stream = handle
             .build_output_stream(
                 config,
-                move |data: &mut [f32], _| {
+                move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
                     #[cfg(target_os = "linux")]
                     crate::rt_guard::enter();
+                    let at = info.timestamp();
+                    reported.note(at.playback.duration_since(at.callback));
                     callback(data, channel_count);
                 },
                 move |error: cpal::Error| match error.kind() {
@@ -465,6 +476,7 @@ impl AudioBackend for CpalBackend {
         Ok(RunningStream {
             config: accepted,
             device: info,
+            latency,
             _stream: Box::new(stream),
         })
     }

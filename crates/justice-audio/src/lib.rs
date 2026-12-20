@@ -13,7 +13,8 @@ pub use config::{
 };
 pub use cpal_backend::{COMMON_SAMPLE_RATES, CpalBackend};
 pub use device::{
-    AudioBackend, AudioDeviceInfo, AudioError, NullBackend, RunningStream, StreamEvent,
+    AudioBackend, AudioDeviceInfo, AudioError, MeasuredLatency, NullBackend, RunningStream,
+    StreamEvent,
 };
 pub use input::{INPUT_RING_SECONDS, InputDeviceInfo, InputLevel, RunningInput};
 #[cfg(target_os = "linux")]
@@ -29,5 +30,6 @@ pub fn promote_audio_thread(frames: u32, rate: u32) {
     }
 }
 pub use settings::{
-    AudioSettings, BUFFER_CHOICES, DeviceSettings, InputChannels, InputSettings, config_dir,
+    AudioSettings, BUFFER_CHOICES, DeviceSettings, InputChannels, InputSettings,
+    RECORD_OFFSET_RANGE_MS, config_dir,
 };

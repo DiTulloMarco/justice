@@ -60,6 +60,16 @@ pub struct Telemetry {
     input_short: AtomicU64,
     /// Input frames skipped because more had piled up than monitoring may lag by.
     input_skipped: AtomicU64,
+    /// The playhead frame the take's first block was recorded at; `u64::MAX` before.
+    record_start: AtomicU64,
+    /// Over the take's first blocks: the summed input lag (frames from the input arriving
+    /// to being recorded) and how many blocks it sums.
+    record_lag: [AtomicU64; 2],
+    /// Frames of the take lost because the recorder's ring was full.
+    record_dropped: AtomicU64,
+    /// Frames from the engine rendering a playhead position to it leaving for the device:
+    /// the plug-ins' delay compensation and the master limiter's look-ahead.
+    output_delay: AtomicU64,
 }
 
 /// The master's loudness, as the audio thread last measured it.
@@ -80,6 +90,37 @@ pub struct MasterLoudness {
 }
 
 impl Telemetry {
+    /// The playhead frame the take began at, once its first block is recorded.
+    #[must_use]
+    pub fn record_start(&self) -> Option<u64> {
+        let start = self.record_start.load(Ordering::Acquire);
+        (start != u64::MAX).then_some(start)
+    }
+
+    /// The take's mean input lag, in frames: how long its input waited before being
+    /// recorded. 0 before any block.
+    #[must_use]
+    pub fn record_lag(&self) -> f64 {
+        let count = self.record_lag[1].load(Ordering::Relaxed);
+        if count == 0 {
+            return 0.0;
+        }
+        self.record_lag[0].load(Ordering::Relaxed) as f64 / count as f64
+    }
+
+    /// Frames of the take lost to a full ring.
+    #[must_use]
+    pub fn record_dropped(&self) -> u64 {
+        self.record_dropped.load(Ordering::Relaxed)
+    }
+
+    /// Frames from rendering a position to sending it to the device: plug-in delay
+    /// compensation plus the master limiter's look-ahead.
+    #[must_use]
+    pub fn output_delay(&self) -> u64 {
+        self.output_delay.load(Ordering::Relaxed)
+    }
+
     /// Blocks the monitored input played as silence so far, because it ran short.
     #[must_use]
     pub fn input_short_blocks(&self) -> u64 {
@@ -376,6 +417,60 @@ enum Command {
     Preview(Option<Arc<SampleBuffer>>),
     /// The audio input for monitored tracks, or none.
     Input(Option<Box<InputFeed>>),
+    /// Starts recording a take into a recorder, or ends it (`None`).
+    Record(Option<Box<Recorder>>),
+}
+
+/// Blocks over which a take's input lag is averaged.
+const RECORD_LAG_BLOCKS: u64 = 256;
+
+/// A take being recorded: the input, block by block while playing, into a ring a writer
+/// thread empties into a file. Built on the UI thread; the audio thread only pushes.
+pub struct Recorder {
+    ring: Producer<f32>,
+    /// Samples per frame: the input's width.
+    width: usize,
+    /// Whether the first block went in (and its playhead was stamped).
+    started: bool,
+}
+
+impl Recorder {
+    /// A take of `width` (1 or 2) samples a frame into `ring`.
+    #[must_use]
+    pub fn new(ring: Producer<f32>, width: usize) -> Box<Self> {
+        Box::new(Self {
+            ring,
+            width: width.clamp(1, 2),
+            started: false,
+        })
+    }
+
+    /// Records one block of input at playhead `position`, `lag` frames after it arrived.
+    /// A full ring drops the block whole and counts it. Real-time safe.
+    fn record(&mut self, input: &InputFeed, position: u64, lag: u64, telemetry: &Telemetry) {
+        if !self.started {
+            self.started = true;
+            telemetry.record_start.store(position, Ordering::Release);
+        }
+        if telemetry.record_lag[1].load(Ordering::Relaxed) < RECORD_LAG_BLOCKS {
+            telemetry.record_lag[0].fetch_add(lag, Ordering::Relaxed);
+            telemetry.record_lag[1].fetch_add(1, Ordering::Relaxed);
+        }
+        let width = self.width;
+        if self.ring.slots() < INTERNAL_BLOCK_FRAMES * width {
+            telemetry
+                .record_dropped
+                .fetch_add(INTERNAL_BLOCK_FRAMES as u64, Ordering::Relaxed);
+            return;
+        }
+        let [left, right] = &input.block;
+        for frame in 0..INTERNAL_BLOCK_FRAMES {
+            let _ = self.ring.push(left[frame]);
+            if width == 2 {
+                let _ = self.ring.push(right[frame]);
+            }
+        }
+    }
 }
 
 /// The audio input as monitored tracks hear it: the ring the input device fills, read a
@@ -396,6 +491,9 @@ pub struct InputFeed {
     block: [[f32; INTERNAL_BLOCK_FRAMES]; 2],
     /// Frames of `block` already played.
     read: usize,
+    /// Frames the current block waited in the ring: those still waiting behind it, plus
+    /// itself.
+    lag: u64,
 }
 
 impl InputFeed {
@@ -413,6 +511,7 @@ impl InputFeed {
             primed: false,
             block: [[0.0; INTERNAL_BLOCK_FRAMES]; 2],
             read: 0,
+            lag: 0,
         })
     }
 
@@ -444,6 +543,7 @@ impl InputFeed {
             for side in &mut self.block {
                 side.fill(0.0);
             }
+            self.lag = self.target as u64;
             return;
         }
         let Ok(chunk) = self.ring.read_chunk(INTERNAL_BLOCK_FRAMES * width) else {
@@ -454,6 +554,7 @@ impl InputFeed {
             self.block[index % width][index / width] = sample;
         }
         chunk.commit_all();
+        self.lag = (self.ring.slots() / width + INTERNAL_BLOCK_FRAMES) as u64;
         if width == 1 {
             let [left, right] = &mut self.block;
             right.copy_from_slice(left);
@@ -476,6 +577,7 @@ enum Garbage {
     State(Box<State>),
     Preview(Arc<SampleBuffer>),
     Input(Box<InputFeed>),
+    Recorder(Box<Recorder>),
 }
 
 /// Level of a preview: a centred track's (its equal-power pan), so a sample previews as
@@ -627,6 +729,7 @@ impl EngineHandle {
             send_buf: [[0.0; INTERNAL_BLOCK_FRAMES]; 2],
             programs: 0,
             input: None,
+            recorder: None,
             live: VecDeque::with_capacity(LIVE_QUEUE),
             last_callback: None,
             rendered: 0,
@@ -796,6 +899,14 @@ impl EngineHandle {
         self.send(Command::Preview(sample));
     }
 
+    /// Starts recording a take into `recorder`, from the next block played, or ends the
+    /// take (`None`). The recorder it replaces comes back to be freed here. While a take
+    /// records, playback does not loop.
+    pub fn record(&mut self, recorder: Option<Box<Recorder>>) {
+        self.collect_garbage();
+        self.send(Command::Record(recorder));
+    }
+
     /// Hands the audio thread the audio input for monitored tracks, or takes it away
     /// (`None`). The feed it replaces comes back to be freed here.
     pub fn set_input(&mut self, feed: Option<Box<InputFeed>>) {
@@ -845,6 +956,10 @@ impl EngineHandle {
         let any_solo = project.tracks.iter().any(|track| track.solo);
         let compensation = crate::latency::compensation(project, &self.plugins);
         let latency = compensation.total;
+        let output_delay = latency + justice_dsp::limiter::latency_at(rate.as_f64() as f32) as u32;
+        self.telemetry
+            .output_delay
+            .store(u64::from(output_delay), Ordering::Relaxed);
         let mut tracks = Vec::with_capacity(project.tracks.len());
         let mut synths = Vec::with_capacity(project.tracks.len());
         let mut chains = Vec::with_capacity(project.tracks.len());
@@ -971,9 +1086,7 @@ impl EngineHandle {
             meters: self.meters.clone(),
             inputs: crate::sends::inputs(project, INTERNAL_BLOCK_FRAMES),
             // The metronome joins after the limiter: it waits for the limiter's look-ahead too.
-            click_delay: crate::latency::Delay::new(
-                latency + justice_dsp::limiter::latency_at(rate.as_f64() as f32) as u32,
-            ),
+            click_delay: crate::latency::Delay::new(output_delay),
             nyquist: rate.nyquist(),
             transport: crate::plugin::Transport::stopped(
                 rate.as_f64(),
@@ -1060,6 +1173,8 @@ pub struct LivePlayer {
     programs: u32,
     /// The audio input monitored tracks hear, if any.
     input: Option<Box<InputFeed>>,
+    /// The take being recorded, if any.
+    recorder: Option<Box<Recorder>>,
     /// Live notes waiting for their frame, in order (never grows past [`LIVE_QUEUE`]).
     live: VecDeque<PendingNote>,
     /// When the last callback started: notes that arrived since play in this one.
@@ -1125,6 +1240,12 @@ impl LivePlayer {
             };
             match command {
                 Command::Play { from, seq } => {
+                    // A jump ends the take: it records one stretch of the song.
+                    if self.playing
+                        && let Some(old) = self.recorder.take()
+                    {
+                        self.discard(Garbage::Recorder(old));
+                    }
                     if !self.playing {
                         // A new run: the integrated loudness and the peak start over.
                         self.loudness.reset();
@@ -1138,6 +1259,10 @@ impl LivePlayer {
                     self.telemetry.applied.store(seq, Ordering::Release);
                 }
                 Command::Stop { seq } => {
+                    // Stopping ends the take where the playback ended.
+                    if let Some(old) = self.recorder.take() {
+                        self.discard(Garbage::Recorder(old));
+                    }
                     self.release_all();
                     self.fade_audio_out();
                     self.playing = false;
@@ -1156,6 +1281,18 @@ impl LivePlayer {
                 Command::Input(feed) => {
                     if let Some(old) = std::mem::replace(&mut self.input, feed) {
                         self.discard(Garbage::Input(old));
+                    }
+                }
+                Command::Record(recorder) => {
+                    if recorder.is_some() {
+                        let telemetry = &self.telemetry;
+                        telemetry.record_start.store(u64::MAX, Ordering::Release);
+                        telemetry.record_lag[0].store(0, Ordering::Relaxed);
+                        telemetry.record_lag[1].store(0, Ordering::Relaxed);
+                        telemetry.record_dropped.store(0, Ordering::Relaxed);
+                    }
+                    if let Some(old) = std::mem::replace(&mut self.recorder, recorder) {
+                        self.discard(Garbage::Recorder(old));
                     }
                 }
                 Command::Preview(sample) => {
@@ -1470,6 +1607,11 @@ impl LivePlayer {
         self.automate();
         if let Some(input) = self.input.as_deref_mut() {
             input.pull(&self.telemetry);
+            if self.playing
+                && let Some(recorder) = self.recorder.as_deref_mut()
+            {
+                recorder.record(input, self.position, input.lag, &self.telemetry);
+            }
         }
         // Where the song is, for plugins: playing or not, and the loop.
         let mut transport = self.state.transport;
@@ -1506,9 +1648,10 @@ impl LivePlayer {
                     frames = frames.min(until - done);
                 }
             }
+            // A take records straight on: no looping while recording.
             let loop_end = self
                 .loop_range
-                .filter(|(_, end)| self.playing && self.position < *end);
+                .filter(|(_, end)| self.playing && self.recorder.is_none() && self.position < *end);
             if let Some((_, end)) = loop_end {
                 frames = frames.min((end - self.position) as usize);
             }
@@ -3277,6 +3420,51 @@ mod tests {
         let left = monitor_blocks(&mut player, &mut input, 50, INTERNAL_BLOCK_FRAMES, 0.5);
         assert!(left.iter().all(|sample| sample.abs() < 1e-3));
         handle.collect_garbage();
+    }
+
+    #[test]
+    fn a_recorded_click_lands_on_its_beat_once_compensated() {
+        // A loopback: the output comes back into the input `ROUND_TRIP` frames later, as a
+        // cable from the output to the input of a card would bring it.
+        const ROUND_TRIP: usize = 300;
+        let (mut handle, mut player) = EngineHandle::new(SampleRate::new(48_000).expect("rate"));
+        let mut project = monitoring_project(justice_core::Monitor::Off);
+        project.master.limiter_enabled = true;
+        handle.set_project(&project);
+        handle.set_metronome(true);
+        let (mut input, ring) = rtrb::RingBuffer::new(48_000);
+        handle.set_input(Some(InputFeed::new(ring, 1, 4 * INTERNAL_BLOCK_FRAMES)));
+        let (take_ring, mut take) = rtrb::RingBuffer::new(48_000 * 2);
+        handle.record(Some(Recorder::new(take_ring, 1)));
+        handle.play(0.0);
+
+        let mut cable = std::collections::VecDeque::from(vec![0.0_f32; ROUND_TRIP]);
+        let mut out = vec![0.0; 2 * INTERNAL_BLOCK_FRAMES];
+        let mut recorded = Vec::new();
+        for _ in 0..(48_000 / INTERNAL_BLOCK_FRAMES) {
+            player.process(&mut out, 2);
+            for frame in out.chunks_exact(2) {
+                cable.push_back(frame[0]);
+                let _ = input.push(cable.pop_front().unwrap_or(0.0));
+            }
+            while let Ok(sample) = take.pop() {
+                recorded.push(sample);
+            }
+        }
+        let telemetry = handle.telemetry();
+        let start = telemetry.record_start().expect("recorded") as f64;
+        let lag = telemetry.record_lag();
+        let delay = telemetry.output_delay() as f64;
+        assert_eq!(telemetry.record_dropped(), 0);
+        // Where the take begins in the song, with the round trip the devices would report.
+        let take_start = start - lag - delay - ROUND_TRIP as f64;
+        let click = recorded
+            .iter()
+            .position(|sample| sample.abs() > 1.0e-3)
+            .expect("the click was recorded") as f64;
+        // The first click is on beat one, frame 0 of the song.
+        let lands = take_start + click;
+        assert!(lands.abs() <= 1.0, "the click lands at frame {lands}");
     }
 
     #[test]

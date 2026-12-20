@@ -804,7 +804,73 @@ impl Workspace {
             });
             rows.push(choice_row().children(chips).into_any_element());
         }
-        if let Some(input) = open {
+        if let (Some(input), Some(audio)) = (open, audio) {
+            // What a take is moved back by: the sound's way out and back in.
+            let id = input.device.id.clone();
+            let offset = self.audio_settings.input.offset_ms(&id);
+            let rate = f64::from(audio.stream.config.sample_rate.get());
+            let burst = input.buffer_frames.map_or(1_024.0, f64::from);
+            let round_trip = crate::recording::landing(&crate::recording::Timing {
+                rate,
+                record_start: 0.0,
+                input_lag: burst + justice_engine::INTERNAL_BLOCK_FRAMES as f64,
+                output_delay: audio.engine.telemetry().output_delay() as f64,
+                output_latency: audio.stream.latency.get().map(|d| d.as_secs_f64()),
+                input_latency: input.latency.get().map(|d| d.as_secs_f64()),
+                output_buffer: f64::from(audio.stream.config.buffer_frames),
+                input_buffer: input.buffer_frames.map(f64::from),
+                offset_ms: 0.0,
+            });
+            let round_trip = -round_trip.start_seconds;
+            let measured = audio.stream.latency.get().is_some() && input.latency.get().is_some();
+            rows.push(palette::group_heading(t, "Recording offset").into_any_element());
+            let steps = [-5.0_f32, -1.0, 0.0, 1.0, 5.0].into_iter().map(|step| {
+                let (value, detail) = if step == 0.0 {
+                    (format!("{offset:+.0} ms"), "reset".to_owned())
+                } else {
+                    (format!("{step:+.0}"), "ms".to_owned())
+                };
+                let id = id.clone();
+                choice(
+                    t,
+                    ("audio-record-offset", (step + 100.0) as usize).into(),
+                    value,
+                    detail,
+                    step == 0.0,
+                    true,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let input = &mut this.audio_settings.input;
+                    let ms = if step == 0.0 {
+                        0.0
+                    } else {
+                        input.offset_ms(&id) + step
+                    };
+                    input.set_offset_ms(&id, ms);
+                    if let Err(error) = this.audio_settings.save() {
+                        this.notify_user(format!("Audio settings not saved: {error}"), cx);
+                    }
+                    cx.notify();
+                }))
+                .into_any_element()
+            });
+            rows.push(choice_row().children(steps).into_any_element());
+            rows.push(
+                note(
+                    t,
+                    format!(
+                        "Takes are moved back by the sound's way out and in: {:.1} ms ({}). \
+                         If they sound late, lower the offset; early, raise it.",
+                        round_trip * 1_000.0,
+                        if measured {
+                            "measured"
+                        } else {
+                            "estimated from the buffers"
+                        }
+                    ),
+                )
+                .into_any_element(),
+            );
             rows.push(input_meter(t, input.channels.width(), sheet.input_level));
             rows.push(
                 note(

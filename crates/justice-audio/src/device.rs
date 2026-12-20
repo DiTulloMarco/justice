@@ -5,6 +5,9 @@
 //! the rules in `docs/real-time-safety.md`.
 
 use crate::config::{AudioConfig, AudioConfigError};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 use thiserror::Error;
 
 /// Information about an audio device.
@@ -67,12 +70,53 @@ pub enum AudioError {
     },
 }
 
+/// The longest device latency believed: a report past it is nonsense.
+const MAX_BELIEVED_LATENCY: Duration = Duration::from_millis(500);
+
+/// A device's latency as its callbacks report it (from the callback to the sound leaving,
+/// or from the sound arriving to the callback), smoothed. Some backends report zero or
+/// nonsense: those reports are ignored, and [`MeasuredLatency::get`] says `None`.
+#[derive(Debug, Default)]
+pub struct MeasuredLatency {
+    nanos: AtomicU64,
+}
+
+impl MeasuredLatency {
+    /// Takes one report, from the device's thread. Real-time safe.
+    #[inline]
+    pub(crate) fn note(&self, latency: Duration) {
+        if latency.is_zero() || latency > MAX_BELIEVED_LATENCY {
+            return;
+        }
+        let new = latency.as_nanos() as u64;
+        let old = self.nanos.load(Ordering::Relaxed);
+        let smoothed = if old == 0 {
+            new
+        } else {
+            // A sixteenth of the way each report: steady through callback jitter.
+            (old as i64 + (new as i64 - old as i64) / 16) as u64
+        };
+        self.nanos.store(smoothed.max(1), Ordering::Relaxed);
+    }
+
+    /// The latency reported, or `None` when the device reported none believable.
+    #[must_use]
+    pub fn get(&self) -> Option<Duration> {
+        match self.nanos.load(Ordering::Relaxed) {
+            0 => None,
+            nanos => Some(Duration::from_nanos(nanos)),
+        }
+    }
+}
+
 /// A running output stream. Dropping it stops the audio.
 pub struct RunningStream {
     /// The configuration the device accepted; it can differ from the one requested.
     pub config: AudioConfig,
     /// The device the stream plays on.
     pub device: AudioDeviceInfo,
+    /// From the callback to the sound leaving the device, as the device reports it.
+    pub latency: Arc<MeasuredLatency>,
     /// Keeps the backend's stream alive.
     pub(crate) _stream: Box<dyn std::any::Any>,
 }
@@ -150,6 +194,27 @@ impl AudioBackend for NullBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nonsense_latency_reports_are_ignored_and_believable_ones_smoothed() {
+        let latency = MeasuredLatency::default();
+        assert_eq!(latency.get(), None);
+        latency.note(Duration::ZERO);
+        latency.note(Duration::from_secs(3));
+        assert_eq!(
+            latency.get(),
+            None,
+            "zero and three seconds are not believed"
+        );
+        latency.note(Duration::from_millis(10));
+        assert_eq!(latency.get(), Some(Duration::from_millis(10)));
+        latency.note(Duration::from_millis(26));
+        assert_eq!(
+            latency.get(),
+            Some(Duration::from_millis(11)),
+            "a sixteenth of the way"
+        );
+    }
 
     #[test]
     fn null_backend_has_no_devices() {

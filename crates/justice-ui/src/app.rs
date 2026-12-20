@@ -1385,6 +1385,10 @@ pub struct Workspace {
     pub(crate) snap: bool,
     /// Recording is armed: the record button is lit. Capturing input arrives with M5.
     pub(crate) record_armed: bool,
+    /// The take being recorded, if any.
+    pub(crate) take: Option<crate::recording::Take>,
+    /// The "estimated latency" note was shown in this session.
+    pub(crate) estimated_noted: bool,
     pub(crate) panels: Panels,
     pub(crate) time_format: TimeFormat,
     pub(crate) drag: Option<Drag>,
@@ -1587,6 +1591,8 @@ impl Workspace {
             piano_grid: crate::grid::GridMode::default(),
             snap: true,
             record_armed: false,
+            take: None,
+            estimated_noted: false,
             panels: Panels::default(),
             time_format: TimeFormat::Clock,
             drag: None,
@@ -1682,6 +1688,7 @@ impl Workspace {
         }
         self.watch_chosen_device(cx);
         self.poll_audio_input(cx);
+        self.poll_recording(cx);
         let audio = self.transport.audio_mut()?;
         audio.engine.collect_garbage();
         let telemetry = audio.engine.telemetry();
@@ -2057,7 +2064,7 @@ impl Workspace {
         .detach();
     }
 
-    fn toggle_playback(&mut self) {
+    pub(crate) fn toggle_playback(&mut self) {
         let tps = self.ticks_per_second();
         if self.transport.is_playing() {
             self.transport.stop(tps);
@@ -2122,15 +2129,7 @@ impl Workspace {
                 self.transport.locate(0.0);
                 self.timeline.scroll_tick = 0.0;
             }
-            Command::ToggleRecord => {
-                self.record_armed = !self.record_armed;
-                if self.record_armed {
-                    self.notify_user(
-                        "Recording armed. Capturing audio and MIDI arrives with M5.",
-                        cx,
-                    );
-                }
-            }
+            Command::ToggleRecord => self.toggle_recording(cx),
             Command::ToggleLoop => self.toggle_loop(cx),
             Command::ToggleMetronome => {
                 let on = !self.transport.metronome;
@@ -2299,10 +2298,10 @@ impl Workspace {
             ),
             entry(
                 "Transport",
-                if self.record_armed {
-                    "Disarm Recording".into()
+                if self.take.is_some() {
+                    "Stop Recording".into()
                 } else {
-                    "Arm Recording".into()
+                    "Record".into()
                 },
                 Command::ToggleRecord,
                 true,
@@ -3348,6 +3347,7 @@ impl Render for Workspace {
                         .absolute()
                         .inset_0(),
                     )
+                    .children(self.take_overlay(t, position))
                     .children(self.bottom_dock(t, cx))
                     .children(self.floating_panels(t, cx))
                     .children(self.toast_view(t))

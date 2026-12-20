@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 pub const BUFFER_CHOICES: [u32; 6] = [64, 128, 256, 512, 1_024, 2_048];
 
 /// The audio preferences.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AudioSettings {
     /// The chosen output device's id; `None` follows the system default.
@@ -33,20 +33,54 @@ pub struct AudioSettings {
 }
 
 /// Which input to record from.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct InputSettings {
     /// The input device's id; `None` opens no input.
     pub device: Option<String>,
     /// Which of its channels to take.
     pub channels: InputChannels,
+    /// Milliseconds added to where a take lands, per input device id: what the measured
+    /// latency misses (positive moves takes later).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub offsets_ms: BTreeMap<String, f32>,
 }
 
+/// The recording offsets offered, in milliseconds.
+pub const RECORD_OFFSET_RANGE_MS: std::ops::RangeInclusive<f32> = -200.0..=200.0;
+
 impl InputSettings {
-    /// Whether no input is chosen.
+    /// Whether nothing about the input is set: no device chosen and no offsets.
     #[must_use]
     pub fn is_off(&self) -> bool {
-        self.device.is_none()
+        self.device.is_none() && self.offsets_ms.is_empty()
+    }
+
+    /// The recording offset of device `id`, ms, within [`RECORD_OFFSET_RANGE_MS`].
+    #[must_use]
+    pub fn offset_ms(&self, id: &str) -> f32 {
+        self.offsets_ms
+            .get(id)
+            .copied()
+            .filter(|ms| ms.is_finite())
+            .unwrap_or(0.0)
+            .clamp(
+                *RECORD_OFFSET_RANGE_MS.start(),
+                *RECORD_OFFSET_RANGE_MS.end(),
+            )
+    }
+
+    /// Sets the recording offset of device `id`; 0 forgets it.
+    pub fn set_offset_ms(&mut self, id: &str, ms: f32) {
+        let ms = ms.clamp(
+            *RECORD_OFFSET_RANGE_MS.start(),
+            *RECORD_OFFSET_RANGE_MS.end(),
+        );
+        if ms == 0.0 {
+            self.offsets_ms.remove(id);
+        } else {
+            self.offsets_ms.insert(id.to_owned(), ms);
+        }
     }
 }
 
@@ -307,11 +341,14 @@ mod tests {
         assert!(!text.contains("input"), "{text}");
 
         for channels in [InputChannels::Mono(0), InputChannels::Stereo(2)] {
+            let mut input = InputSettings {
+                device: Some("pipewire:mic".to_owned()),
+                channels,
+                ..InputSettings::default()
+            };
+            input.set_offset_ms("pipewire:mic", 12.5);
             let settings = AudioSettings {
-                input: InputSettings {
-                    device: Some("pipewire:mic".to_owned()),
-                    channels,
-                },
+                input,
                 ..old.clone()
             };
             settings.save_to(&path).expect("save");
@@ -319,6 +356,20 @@ mod tests {
         }
         let text = std::fs::read_to_string(&path).expect("read");
         assert!(text.contains(r#""stereo": 2"#), "{text}");
+    }
+
+    #[test]
+    fn recording_offsets_are_kept_per_device_and_in_range() {
+        let mut input = InputSettings::default();
+        assert_eq!(input.offset_ms("a"), 0.0);
+        input.set_offset_ms("a", 7.0);
+        input.set_offset_ms("b", 900.0);
+        assert_eq!(input.offset_ms("a"), 7.0);
+        assert_eq!(input.offset_ms("b"), 200.0);
+        assert!(!input.is_off(), "an offset is kept with no device chosen");
+        input.set_offset_ms("a", 0.0);
+        input.set_offset_ms("b", 0.0);
+        assert!(input.is_off());
     }
 
     #[test]

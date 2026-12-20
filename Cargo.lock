@@ -3462,6 +3462,7 @@ name = "justice-ui"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "hound",
  "justice-audio",
  "justice-core",
  "justice-dsp",
@@ -3469,6 +3470,7 @@ dependencies = [
  "justice-midi",
  "justice-plugins",
  "justice-project",
+ "rtrb",
  "serde",
  "serde_json",
  "tempfile",

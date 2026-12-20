@@ -77,6 +77,8 @@ pub struct RunningInput {
     pub sample_rate: u32,
     /// Frames it delivers at a time, when the device took a fixed size.
     pub buffer_frames: Option<u32>,
+    /// From the sound arriving at the device to its callback, as the device reports it.
+    pub latency: Arc<crate::device::MeasuredLatency>,
     /// The recorded samples, interleaved `channels.width()` to a frame, for the engine to
     /// take. Until something reads it, it fills and further frames are dropped (and
     /// counted in [`InputLevel::dropped`]).

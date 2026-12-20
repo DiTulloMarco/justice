@@ -33,6 +33,7 @@ mod places;
 mod plugin_manager;
 mod plugin_params;
 mod projects;
+mod recording;
 mod recovery;
 mod region;
 mod roll;
