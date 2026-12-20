@@ -1184,6 +1184,8 @@ impl AudioClip {
         if take >= self.takes.len() || to <= from {
             return;
         }
+        // Whatever played before goes on playing around the range.
+        self.sync_from_comp();
         let after = self.take_at(to).unwrap_or(take);
         self.comp
             .retain(|segment| segment.from_tick < from || segment.from_tick > to);
@@ -1203,13 +1205,18 @@ impl AudioClip {
     /// Adds a take, played over `from` to `to` ticks of the clip (all of it when `None`).
     pub fn add_take(&mut self, take: AudioTake, range: Option<(u64, u64)>) {
         if self.takes.is_empty() {
-            // The clip's own audio becomes its first take.
+            // The clip's own audio becomes its first take, playing throughout until the
+            // new one is comped in.
             self.takes.push(AudioTake {
                 name: "Take 1".to_owned(),
                 source: self.source.clone(),
                 offset_frames: self.offset_frames,
                 delay_frames: 0,
             });
+            self.comp = vec![CompSegment {
+                from_tick: 0,
+                take: 0,
+            }];
         }
         self.takes.push(take);
         let index = self.takes.len() - 1;
@@ -1903,6 +1910,29 @@ mod tests {
             (clip.source.as_str(), clip.offset_frames),
             ("samples/b.wav", 50)
         );
+        assert!(clip.takes_in_step());
+    }
+
+    #[test]
+    fn a_take_recorded_over_part_of_a_plain_clip_plays_only_there() {
+        // Punched in from tick 1000 to 2000 of a plain clip.
+        let mut clip = AudioClip::new(ClipId::new(1), "Voice", 0, 4_000, "samples/a.wav");
+        clip.add_take(
+            AudioTake::at("Take 2", "samples/b.wav", 50),
+            Some((1_000, 2_000)),
+        );
+        assert_eq!(segments(&clip), [(0, 0), (1_000, 1), (2_000, 0)]);
+        assert_eq!(
+            clip.source, "samples/a.wav",
+            "the clip still starts with its own audio"
+        );
+        // To the clip's end: no third segment.
+        let mut clip = AudioClip::new(ClipId::new(1), "Voice", 0, 4_000, "samples/a.wav");
+        clip.add_take(
+            AudioTake::at("Take 2", "samples/b.wav", 50),
+            Some((1_000, 4_000)),
+        );
+        assert_eq!(segments(&clip), [(0, 0), (1_000, 1)]);
         assert!(clip.takes_in_step());
     }
 
