@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- The master meter shows its RMS level (400 ms) as a line across the meter, under the peaks.
+
 - VST2 shell libraries (one file holding several plug-ins, as some vendors ship them): each plug-in inside is listed in the browser and loads on its own.
 
 - Plug-ins follow the song: they are told the tempo, time signature, whether it is playing, the song position and the loop (CLAP transport event, VST3 process context, VST2 `audioMasterGetTime`), so tempo-synced LFOs, delays and arpeggiators lock to the project, in live playback and exports alike.

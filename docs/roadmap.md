@@ -115,7 +115,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [x] Effect chain editing and bypass (add, move, remove, power, fold; power from the mixer strip too)
 - [~] Automation lanes for any parameter: built-in instruments', effects' and the mixer's, drawn in the arrangement, written by turning a knob, played live and in exports alike. Plug-in parameters too (CLAP, VST3, VST2). Missing: the master's, curves between points
 - [ ] Sidechain routing
-- [~] Metering (peak, RMS, LUFS) (peak meters per track and master; short-term and integrated LUFS, true peak and limiter gain reduction on the master; RMS measured but not shown)
+- [~] Metering (peak, RMS, LUFS) (peak meters per track and master; short-term and integrated LUFS, true peak, limiter gain reduction and an RMS line on the master)
 - [x] PDC verification with latency-inducing devices (a 300-frame test plug-in lines up live and exported; LSP's Limiter lines up in an export)
 
 **Exit criterion:** a full track mixed and exported without leaving the app.
@@ -148,7 +148,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
   - where each plug-in is used in the open project.
 - [ ] LV2 host
 - [~] VST3 host (on the `vst3` bindings; the SDK is MIT since 3.8): scanning, instruments and effects, parameters, state, editors. Tried with Surge XT, Surge XT Effects and Vital. Missing: the same as CLAP.
-- [~] VST2 host (on the clean-room `vst` crate): scanning, instruments and effects, parameters, state (chunks or parameter values), editors. Tried with Vital. Missing: shell plug-ins (one library holding several plug-ins), plus the same as CLAP.
+- [~] VST2 host (on the clean-room `vst` crate): scanning, instruments and effects, parameters, state (chunks or parameter values), editors. Tried with Vital. Shell libraries (one file holding several plug-ins) too. Missing: the same as CLAP.
 
 **Exit criterion:** load a popular synth and effect in each format, automate them, save and restore state.
 

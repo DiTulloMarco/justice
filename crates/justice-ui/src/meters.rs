@@ -209,6 +209,20 @@ pub(crate) fn overlay(t: &Theme, slots: &MeterSlots, levels: &Levels) -> Canvas<
                     };
                     paint_meter(window, well(0.0), *left, &colors);
                     paint_meter(window, well(1.0), *right, &colors);
+                    // The master's RMS (400 ms), as a line across both wells: the body
+                    // of the sound under its peaks.
+                    if *key == MASTER
+                        && let Some(y) = loudness.and_then(|reading| rms_line(reading.rms_db))
+                    {
+                        let top = bounds.origin.y + bounds.size.height * (1.0 - y);
+                        window.paint_quad(fill(
+                            Bounds::new(
+                                point(bounds.origin.x, top - px(1.0)),
+                                size(px(METER_WELL_STEP + METER_WELL_WIDTH), px(2.0)),
+                            ),
+                            text,
+                        ));
+                    }
                 });
             }
         },
@@ -337,6 +351,11 @@ fn paint_meter(window: &mut Window, bounds: Bounds<Pixels>, level: f32, colors: 
     }
 }
 
+/// Where the RMS line goes, as a height fraction; none when it is silent or off the scale.
+fn rms_line(rms_db: f32) -> Option<f32> {
+    (rms_db.is_finite() && rms_db > FLOOR_DB).then(|| position(rms_db))
+}
+
 /// Height fraction of a level in dBFS.
 fn position(db: f32) -> f32 {
     ((db - FLOOR_DB) / (CEILING_DB - FLOOR_DB)).clamp(0.0, 1.0)
@@ -363,6 +382,15 @@ impl NonEmpty for Bounds<Pixels> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_rms_line_shows_only_on_the_scale() {
+        assert_eq!(rms_line(f32::NEG_INFINITY), None);
+        assert_eq!(rms_line(-70.0), None);
+        assert_eq!(rms_line(f32::NAN), None);
+        assert!((rms_line(-27.0).expect("on the scale") - 0.5).abs() < 1e-6);
+        assert_eq!(rms_line(12.0), Some(1.0));
+    }
 
     #[test]
     fn meter_scale_runs_from_minus_sixty_to_plus_six() {
