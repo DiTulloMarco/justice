@@ -43,6 +43,13 @@ pub enum Edit {
         /// Setting after the edit.
         after: Monitor,
     },
+    /// Set or clear the punch range.
+    SetPunch {
+        /// Range before the edit.
+        before: Option<(u64, u64)>,
+        /// Range after the edit.
+        after: Option<(u64, u64)>,
+    },
     /// Solo or unsolo a track.
     SetTrackSolo {
         /// Target track.
@@ -174,6 +181,7 @@ impl Edit {
                     .ok_or(EditError::MissingTrack(track))?
                     .solo = pick(forward, before, after);
             }
+            Self::SetPunch { before, after } => project.punch = pick(forward, before, after),
             Self::SetTrackMonitor {
                 track,
                 before,
@@ -254,6 +262,8 @@ impl Edit {
             Self::SetTrackSolo { after: true, .. } => "Solo Track",
             Self::SetTrackSolo { after: false, .. } => "Unsolo Track",
             Self::SetTrackMonitor { .. } => "Set Monitoring",
+            Self::SetPunch { after: Some(_), .. } => "Set Punch Range",
+            Self::SetPunch { after: None, .. } => "Clear Punch Range",
             Self::SetParam { param, .. } => param.label(),
             Self::SetNotes { label, .. }
             | Self::SetTracks { label, .. }
@@ -341,6 +351,7 @@ impl Edit {
                 before == after
             }
             Self::SetTrackMonitor { before, after, .. } => before == after,
+            Self::SetPunch { before, after } => before == after,
             Self::SetParam { before, after, .. } => before == after,
             Self::SetNotes {
                 before,

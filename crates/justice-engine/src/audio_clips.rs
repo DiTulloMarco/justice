@@ -26,7 +26,18 @@ pub struct AudioRegion {
     pub fade_in: u64,
     pub fade_out: u64,
     pub buffer: Arc<SampleBuffer>,
+    /// Frames from the clip's start to this region's: a comped clip plays as one region per
+    /// segment, and its volume line is read from the clip's start.
+    pub clip_from: u64,
+    /// Equal-power crossfades with the neighbouring segments of a comp, in frames, centred
+    /// on the boundary: 0 at the clip's own edges.
+    pub crossfade_in: u64,
+    pub crossfade_out: u64,
 }
+
+/// How long a comp crossfades from one take to the next, in seconds, centred on the
+/// boundary so timing and length stay.
+pub const COMP_CROSSFADE_SECONDS: f64 = 0.005;
 
 /// The shortest fade, in seconds, where a clip cuts into its file (its start is past the
 /// file's first frame, or its end before the last): without one the cut clicks. A clip that
@@ -44,41 +55,103 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
     let rate = project.sample_rate;
     let frames = |ticks| ticks_to_frames(ticks, rate, project.tempo);
     let ms = |ms: f32| (f64::from(ms.max(0.0)) / 1_000.0 * rate.as_f64()) as u64;
-    track
-        .clips
-        .iter()
-        .filter_map(|clip| match clip {
-            Clip::Audio(clip) if !clip.muted => Some(clip),
-            _ => None,
-        })
-        .filter_map(|clip| {
-            let buffer = samples.processed(&clip.source, clip.stretch, clip.pitch_semitones)?;
-            // Where the clip starts in what plays: the file's frames, stretched.
-            let offset = (clip.offset_frames as f64 * clip.stretch).round() as u64;
-            let start = frames(clip.start_tick);
-            let end = frames(clip.start_tick + clip.length_ticks);
-            let edge = (EDGE_FADE_SECONDS * rate.as_f64()).round() as u64;
-            let mut fade_in = ms(clip.fade_in_ms);
-            let mut fade_out = ms(clip.fade_out_ms);
-            if offset > 0 {
-                fade_in = fade_in.max(edge);
+    let edge = (EDGE_FADE_SECONDS * rate.as_f64()).round() as u64;
+    let crossfade = (COMP_CROSSFADE_SECONDS * rate.as_f64()).round() as u64;
+    let mut regions = Vec::new();
+    for clip in track.clips.iter().filter_map(|clip| match clip {
+        Clip::Audio(clip) if !clip.muted => Some(clip),
+        _ => None,
+    }) {
+        let start = frames(clip.start_tick);
+        let end = frames(clip.start_tick + clip.length_ticks);
+        let length = end - start;
+        let ticks_per_frame = clip.length_ticks as f64 / length.max(1) as f64;
+        // What plays: one stretch of one file per segment of the comp; the whole clip from
+        // its own file without takes. Each: (from, to) frames into the clip, the source,
+        // and the file frame at the clip's start (negative: it begins later).
+        let mut pieces: Vec<(u64, u64, &str, i64)> = Vec::new();
+        if clip.takes.is_empty() {
+            pieces.push((0, length, &clip.source, clip.offset_frames as i64));
+        } else {
+            let bounds: Vec<(u64, usize)> = clip
+                .comp
+                .iter()
+                .map(|segment| {
+                    let at = frames(clip.start_tick + segment.from_tick) - start;
+                    (at.min(length), segment.take as usize)
+                })
+                .filter(|(at, _)| *at < length)
+                .collect();
+            for (index, &(from, take)) in bounds.iter().enumerate() {
+                let to = bounds.get(index + 1).map_or(length, |next| next.0);
+                if let Some(take) = clip.takes.get(take)
+                    && to > from
+                {
+                    pieces.push((from, to, &take.source, take.frame_at_start()));
+                }
             }
-            if offset + (end - start) < buffer.len() as u64 {
-                fade_out = fade_out.max(edge);
+        }
+        // Half of each inner boundary's crossfade, no more than half of either side.
+        let half = |at: usize| -> u64 {
+            if at == 0 || at >= pieces.len() {
+                return 0;
             }
-            Some(AudioRegion {
-                start,
-                end,
+            let before = pieces[at - 1].1 - pieces[at - 1].0;
+            let after = pieces[at].1 - pieces[at].0;
+            (crossfade / 2).min(before / 2).min(after / 2)
+        };
+        for (index, &(from, to, source, at_start)) in pieces.iter().enumerate() {
+            let Some(buffer) = samples.processed(source, clip.stretch, clip.pitch_semitones) else {
+                continue;
+            };
+            let (lead, tail) = (half(index), half(index + 1));
+            // In the stretched file: where the take's audio is at the clip's start.
+            let at_start = (at_start as f64 * clip.stretch).round() as i64;
+            let delay = (-at_start).max(0) as u64;
+            let mut region_from = from - lead;
+            let mut crossfade_in = 2 * lead;
+            if region_from < delay {
+                // A take that begins later: nothing to fade in from before it.
+                region_from = delay;
+                crossfade_in = 0;
+            }
+            let region_to = to + tail;
+            if region_from >= region_to {
+                continue;
+            }
+            let offset = (at_start + region_from as i64).max(0) as u64;
+            let (mut fade_in, mut fade_out) = (0, 0);
+            if region_from == 0 {
+                fade_in = ms(clip.fade_in_ms);
+                if offset > 0 {
+                    fade_in = fade_in.max(edge);
+                }
+            } else if crossfade_in == 0 {
+                fade_in = edge;
+            }
+            if region_to == length {
+                fade_out = ms(clip.fade_out_ms);
+                if offset + (region_to - region_from) < buffer.len() as u64 {
+                    fade_out = fade_out.max(edge);
+                }
+            }
+            regions.push(AudioRegion {
+                start: start + region_from,
+                end: start + region_to,
                 offset,
                 gain: db_to_linear(clip.gain_db),
                 points: clip.gain_points.clone().into(),
-                ticks_per_frame: clip.length_ticks as f64 / (end - start).max(1) as f64,
+                ticks_per_frame,
                 fade_in,
                 fade_out,
                 buffer,
-            })
-        })
-        .collect()
+                clip_from: region_from,
+                crossfade_in,
+                crossfade_out: 2 * tail,
+            });
+        }
+    }
+    regions
 }
 
 /// Adds what the regions play from frame `start` onwards to a stereo pair of buffers (a
@@ -170,7 +243,7 @@ pub fn render_add_where(
             if !region.points.is_empty() {
                 gain *= justice_core::points_level(
                     &region.points,
-                    into_clip as f64 * region.ticks_per_frame,
+                    (into_clip + region.clip_from) as f64 * region.ticks_per_frame,
                 );
             }
             if into_clip < region.fade_in {
@@ -179,6 +252,17 @@ pub fn render_add_where(
             let remaining = region.end - frame;
             if remaining < region.fade_out {
                 gain *= remaining as f32 / region.fade_out as f32;
+            }
+            // Equal power across a comp boundary: sin in, cos out, their squares summing
+            // to one at every frame of the crossfade.
+            if into_clip < region.crossfade_in {
+                let through = (into_clip as f32 + 0.5) / region.crossfade_in as f32;
+                gain *= (through * std::f32::consts::FRAC_PI_2).sin();
+            }
+            if remaining <= region.crossfade_out {
+                let through = (region.crossfade_out - remaining) as f32 + 0.5;
+                let through = through / region.crossfade_out as f32;
+                gain *= (through * std::f32::consts::FRAC_PI_2).cos();
             }
             let index = (frame - start) as usize;
             left[index] += value_l * gain;
@@ -190,6 +274,91 @@ pub fn render_add_where(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use justice_core::{AudioClip, AudioTake, ClipId, Project, SampleRate, Tempo, TrackId};
+
+    /// A project at 48 kHz and 120 bpm (one tick = 25 frames) with one audio track whose
+    /// clip comps two constant files: take 0 plays 1.0, take 1 plays -0.5 (as 0.5 here).
+    fn comped(edit: impl FnOnce(&mut AudioClip)) -> (Vec<AudioRegion>, Vec<f32>) {
+        let mut project = Project::new(
+            "Comp",
+            SampleRate::new(48_000).expect("rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        let mut clip = AudioClip::new(ClipId::new(2), "Voice", 0, 960, "a.wav");
+        clip.add_take(AudioTake::at("Take 2", "b.wav", 0), None);
+        edit(&mut clip);
+        let mut track = Track::new(TrackId::new(1), "Voice", TrackKind::Audio);
+        track.clips.push(Clip::Audio(clip));
+        project.tracks.push(Arc::new(track));
+        let mut samples = SampleCache::new(48_000);
+        let frames = 48_000;
+        samples.insert(
+            "a.wav",
+            Arc::new(SampleBuffer::stereo(vec![1.0; frames], vec![1.0; frames])),
+        );
+        samples.insert(
+            "b.wav",
+            Arc::new(SampleBuffer::stereo(vec![0.5; frames], vec![0.5; frames])),
+        );
+        let regions = regions(&project.tracks[0], &project, &mut samples);
+        let (mut left, mut right) = (vec![0.0; 24_000], vec![0.0; 24_000]);
+        render_add(&regions, 0, &mut left, &mut right);
+        (regions, left)
+    }
+
+    #[test]
+    fn a_comp_crossfades_on_its_boundaries_without_moving_them() {
+        // Take 0 from tick 480 (frame 12000) on.
+        let (regions, out) = comped(|clip| clip.comp_range(480, 960, 0));
+        assert_eq!(regions.len(), 2);
+        assert_eq!(
+            (regions[0].start, regions[1].end),
+            (0, 24_000),
+            "length kept"
+        );
+        let fade = (COMP_CROSSFADE_SECONDS * 48_000.0).round() as u64;
+        assert_eq!(regions[0].end, 12_000 + fade / 2, "centred on the boundary");
+        assert_eq!(regions[1].start, 12_000 - fade / 2);
+        assert!((out[11_000] - 0.5).abs() < 1.0e-6 && (out[13_000] - 1.0).abs() < 1.0e-6);
+        // Equal power: the two gains' squares sum to one through the crossfade.
+        let first = (12_000 - fade / 2) as usize;
+        for (frame, sample) in out.iter().enumerate().skip(first).take(fade as usize) {
+            let into = (frame as u64 - regions[1].start) as f32 + 0.5;
+            let gain_in = (into / fade as f32 * std::f32::consts::FRAC_PI_2).sin();
+            let gain_out = (into / fade as f32 * std::f32::consts::FRAC_PI_2).cos();
+            assert!((gain_in.powi(2) + gain_out.powi(2) - 1.0).abs() < 1.0e-5);
+            let want = 1.0 * gain_in + 0.5 * gain_out;
+            assert!((sample - want).abs() < 1.0e-5, "frame {frame}");
+        }
+    }
+
+    #[test]
+    fn a_segment_shorter_than_the_fade_fades_within_itself() {
+        // Take 0 for 2 ticks (50 frames), shorter than the 240-frame crossfade.
+        let (regions, out) = comped(|clip| clip.comp_range(480, 482, 0));
+        assert_eq!(regions.len(), 3);
+        let short = &regions[1];
+        assert_eq!((short.start, short.end), (12_000 - 25, 12_050 + 25));
+        assert!(short.crossfade_in + short.crossfade_out <= short.end - short.start);
+        // Equal power over correlated signals peaks at sqrt(1² + 0.5²), never past it.
+        assert!(
+            out.iter()
+                .all(|s| s.is_finite() && *s <= 1.25_f32.sqrt() + 1.0e-5)
+        );
+        assert!((out[11_000] - 0.5).abs() < 1.0e-6 && (out[13_000] - 0.5).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn a_take_that_begins_later_is_silent_until_it_does() {
+        // Take 2 begins 6000 frames into the clip.
+        let (regions, out) = comped(|clip| {
+            clip.takes[1] = AudioTake::at("Take 2", "b.wav", -6_000);
+            clip.sync_from_comp();
+        });
+        assert_eq!(regions[0].start, 6_000);
+        assert!(out[..6_000].iter().all(|s| *s == 0.0));
+        assert!((out[7_000] - 0.5).abs() < 1.0e-6);
+    }
 
     #[test]
     fn a_volume_line_shapes_the_clip_and_holds_past_its_points() {
@@ -211,6 +380,9 @@ mod tests {
             fade_in: 0,
             fade_out: 0,
             buffer: Arc::new(SampleBuffer::stereo(vec![1.0; 300], vec![1.0; 300])),
+            clip_from: 0,
+            crossfade_in: 0,
+            crossfade_out: 0,
         };
         let (mut left, mut right) = (vec![0.0; 300], vec![0.0; 300]);
         render_add(std::slice::from_ref(&region), 0, &mut left, &mut right);
@@ -239,6 +411,9 @@ mod tests {
                 (0..1_000).map(|i| i as f32).collect(),
                 (0..1_000).map(|i| -(i as f32)).collect(),
             )),
+            clip_from: 0,
+            crossfade_in: 0,
+            crossfade_out: 0,
         };
         let (mut left, mut right) = (vec![0.0; 64], vec![0.0; 64]);
         render_add(std::slice::from_ref(&region), 96, &mut left, &mut right);

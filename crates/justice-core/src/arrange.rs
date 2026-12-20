@@ -255,10 +255,9 @@ pub fn trim_starts(
                     );
                 }
                 Clip::Audio(audio) => {
-                    let frames = moved as f64 * frames_per_tick / audio.stretch;
-                    audio.offset_frames =
-                        (audio.offset_frames as f64 + frames).round().max(0.0) as u64;
                     let length = (end - new_start) as u64;
+                    audio.length_ticks = length;
+                    audio.shift_start(moved, frames_per_tick);
                     audio.gain_points = if moved > 0 {
                         audio.points_between(moved as u64, length)
                     } else {
@@ -468,15 +467,13 @@ pub fn split_clips(
                     let rest = audio.length_ticks - into;
                     let mut first = audio.clone();
                     first.length_ticks = into;
+                    first.sync_from_comp();
                     first.gain_points = audio.points_between(0, into);
                     first.fade_out_ms = 0.0;
                     let mut second = audio.clone();
                     second.start_tick = at;
                     second.length_ticks = rest;
-                    second.offset_frames = audio.offset_frames
-                        + (into as f64 * frames_per_tick / audio.stretch)
-                            .round()
-                            .max(0.0) as u64;
+                    second.shift_start(into as i64, frames_per_tick);
                     second.gain_points = audio.points_between(into, rest);
                     second.fade_in_ms = 0.0;
                     let second = copy_clip(&Clip::Audio(second), &mut alloc);
@@ -568,10 +565,7 @@ pub fn clear_under(
                         let mut piece = audio.clone();
                         piece.start_tick = from;
                         piece.length_ticks = to - from;
-                        piece.offset_frames = audio.offset_frames
-                            + (into as f64 * frames_per_tick / audio.stretch)
-                                .round()
-                                .max(0.0) as u64;
+                        piece.shift_start(into as i64, frames_per_tick);
                         // The volume line goes with the part of the clip it was over.
                         piece.gain_points = audio.points_between(into, to - from);
                         if into > 0 {
@@ -793,6 +787,8 @@ mod tests {
             pitch_semitones: 0.0,
             stretch: 1.0,
             muted: false,
+            takes: Vec::new(),
+            comp: Vec::new(),
         };
         let mut small = song.clone();
         small.id = ClipId::new(20);

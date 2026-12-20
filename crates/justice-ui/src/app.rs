@@ -799,6 +799,8 @@ impl Scope {
         };
         match edit {
             Edit::SetTempo { .. } | Edit::SetTimeSignature { .. } => Self::ALL,
+            // Drawn over the arrangement, and on the ruler.
+            Edit::SetPunch { .. } => only(true, false, false),
             // Headers show mute, solo and volume; strips show everything but the synth.
             Edit::SetTrackMute { .. }
             | Edit::SetTrackSolo { .. }
@@ -1182,7 +1184,7 @@ impl Transport {
         predicted
     }
 
-    fn play_from(&mut self, tick: f64) {
+    pub(crate) fn play_from(&mut self, tick: f64) {
         self.playing = true;
         self.started = Some(Instant::now());
         self.origin_tick = tick;
@@ -1389,6 +1391,9 @@ pub struct Workspace {
     pub(crate) take: Option<crate::recording::Take>,
     /// The "estimated latency" note was shown in this session.
     pub(crate) estimated_noted: bool,
+    /// Recording while looping records pass after pass, each a take (else it records
+    /// straight on past the loop).
+    pub(crate) loop_takes: bool,
     pub(crate) panels: Panels,
     pub(crate) time_format: TimeFormat,
     pub(crate) drag: Option<Drag>,
@@ -1593,6 +1598,7 @@ impl Workspace {
             record_armed: false,
             take: None,
             estimated_noted: false,
+            loop_takes: true,
             panels: Panels::default(),
             time_format: TimeFormat::Clock,
             drag: None,
@@ -2130,6 +2136,9 @@ impl Workspace {
                 self.timeline.scroll_tick = 0.0;
             }
             Command::ToggleRecord => self.toggle_recording(cx),
+            Command::TogglePunch => self.toggle_punch(cx),
+            Command::SetPunchFromSelection => self.set_punch_from_selection(cx),
+            Command::ToggleLoopTakes => self.toggle_loop_takes(cx),
             Command::ToggleLoop => self.toggle_loop(cx),
             Command::ToggleMetronome => {
                 let on = !self.transport.metronome;
@@ -2304,6 +2313,34 @@ impl Workspace {
                     "Record".into()
                 },
                 Command::ToggleRecord,
+                true,
+            ),
+            entry(
+                "Transport",
+                if self.project.punch.is_some() {
+                    "Clear Punch Range".into()
+                } else {
+                    "Punch In/Out".into()
+                },
+                Command::TogglePunch,
+                self.project.punch.is_some()
+                    || self.selection.is_some()
+                    || self.transport.loop_range.is_some(),
+            ),
+            entry(
+                "Transport",
+                "Set Punch from Selection".into(),
+                Command::SetPunchFromSelection,
+                self.selection.is_some(),
+            ),
+            entry(
+                "Transport",
+                if self.loop_takes {
+                    "Loop Recording Off (Record Straight On)".into()
+                } else {
+                    "Loop Recording On (A Take Each Pass)".into()
+                },
+                Command::ToggleLoopTakes,
                 true,
             ),
             entry(
@@ -2685,6 +2722,7 @@ impl Workspace {
             looping: self.looping,
             metronome: self.transport.metronome,
             record_armed: self.record_armed,
+            punch: self.project.punch.is_some(),
             tempo: format!("{:.2}", self.project.tempo.bpm()).into(),
             tapping: self.tap.is_open(),
             numerator: signature.numerator(),

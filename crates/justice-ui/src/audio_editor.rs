@@ -730,8 +730,12 @@ impl Workspace {
                         let new_start = frame.clamp(0.0, (end - shortest).max(0.0)).round();
                         let moved_ticks = (new_start - start) / fpt;
                         self.edit_audio_clip(audio.id, "Clip Start", coalesce, cx, |a| {
-                            a.offset_frames = new_start as u64;
                             a.length_ticks = ((end - new_start) / fpt).round().max(1.0) as u64;
+                            // Its takes and comp move with it.
+                            a.shift_start_by(
+                                moved_ticks.round() as i64,
+                                (new_start - a.offset_frames as f64).round() as i64,
+                            );
                             // Points stay on the same moments of the file.
                             for p in &mut a.gain_points {
                                 p.tick = (p.tick as f64 - moved_ticks).round().max(0.0) as u64;

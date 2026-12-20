@@ -231,6 +231,8 @@ impl Workspace {
                 pitch_semitones: 0.0,
                 stretch: 1.0,
                 muted: false,
+                takes: Vec::new(),
+                comp: Vec::new(),
             });
             match audio_lane.take() {
                 Some(index) => {

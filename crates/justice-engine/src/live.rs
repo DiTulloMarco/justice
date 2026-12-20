@@ -432,6 +432,9 @@ pub struct Recorder {
     width: usize,
     /// Whether the first block went in (and its playhead was stamped).
     started: bool,
+    /// Whether playback keeps looping while it records (each pass a take): the file
+    /// stays one unbroken recording, cut into passes where the loop wrapped.
+    loops: bool,
 }
 
 impl Recorder {
@@ -442,7 +445,17 @@ impl Recorder {
             ring,
             width: width.clamp(1, 2),
             started: false,
+            loops: false,
         })
+    }
+
+    /// The same, recording while playback loops: pass after pass into one file. Wraps
+    /// happen where the loop ends, so pass `k` starts `loop_end - start + k * length`
+    /// frames into the file, `start` being the playhead at its first block.
+    #[must_use]
+    pub fn looping(mut self: Box<Self>) -> Box<Self> {
+        self.loops = true;
+        self
     }
 
     /// Records one block of input at playhead `position`, `lag` frames after it arrived.
@@ -1648,10 +1661,14 @@ impl LivePlayer {
                     frames = frames.min(until - done);
                 }
             }
-            // A take records straight on: no looping while recording.
+            // A take records straight on, unless it records pass after pass.
+            let straight = self
+                .recorder
+                .as_deref()
+                .is_some_and(|recorder| !recorder.loops);
             let loop_end = self
                 .loop_range
-                .filter(|(_, end)| self.playing && self.recorder.is_none() && self.position < *end);
+                .filter(|(_, end)| self.playing && !straight && self.position < *end);
             if let Some((_, end)) = loop_end {
                 frames = frames.min((end - self.position) as usize);
             }
@@ -2101,6 +2118,8 @@ mod tests {
             pitch_semitones: 0.0,
             stretch: 1.0,
             muted: false,
+            takes: Vec::new(),
+            comp: Vec::new(),
         }));
         project.tracks = vec![track.into()];
         project.next_id = 902;
@@ -2174,6 +2193,8 @@ mod tests {
             pitch_semitones: 0.0,
             stretch: 1.0,
             muted: false,
+            takes: Vec::new(),
+            comp: Vec::new(),
         }));
         project.tracks = vec![track.into()];
         project.next_id = 902;
@@ -3465,6 +3486,64 @@ mod tests {
         // The first click is on beat one, frame 0 of the song.
         let lands = take_start + click;
         assert!(lands.abs() <= 1.0, "the click lands at frame {lands}");
+    }
+
+    #[test]
+    fn a_looping_take_wraps_and_each_pass_lines_up_with_the_loop() {
+        // The loopback of the test above, over a half-beat loop (12000 frames) entered
+        // mid-way: the click on beat one comes round once a pass.
+        const ROUND_TRIP: usize = 300;
+        let (mut handle, mut player) = EngineHandle::new(SampleRate::new(48_000).expect("rate"));
+        let project = monitoring_project(justice_core::Monitor::Off);
+        handle.set_project(&project);
+        handle.set_metronome(true);
+        handle.set_loop(Some((0.0, (TICKS_PER_QUARTER / 2) as f64)));
+        let (mut input, ring) = rtrb::RingBuffer::new(48_000);
+        handle.set_input(Some(InputFeed::new(ring, 1, 4 * INTERNAL_BLOCK_FRAMES)));
+        let (take_ring, mut take) = rtrb::RingBuffer::new(48_000 * 2);
+        handle.record(Some(Recorder::new(take_ring, 1).looping()));
+        handle.play((TICKS_PER_QUARTER / 4) as f64);
+
+        let mut cable = std::collections::VecDeque::from(vec![0.0_f32; ROUND_TRIP]);
+        let mut out = vec![0.0; 2 * INTERNAL_BLOCK_FRAMES];
+        let mut recorded = Vec::new();
+        for _ in 0..(48_000 / INTERNAL_BLOCK_FRAMES) {
+            player.process(&mut out, 2);
+            for frame in out.chunks_exact(2) {
+                cable.push_back(frame[0]);
+                let _ = input.push(cable.pop_front().unwrap_or(0.0));
+            }
+            while let Ok(sample) = take.pop() {
+                recorded.push(sample);
+            }
+        }
+        let telemetry = handle.telemetry();
+        let start = telemetry.record_start().expect("recorded") as f64;
+        assert_eq!(start, 6_000.0);
+        let take_start =
+            start - telemetry.record_lag() - telemetry.output_delay() as f64 - ROUND_TRIP as f64;
+        // Each click begins a run of sound: where the first sample of each run is.
+        let mut clicks = Vec::new();
+        let mut quiet = usize::MAX;
+        for (index, sample) in recorded.iter().enumerate() {
+            if sample.abs() > 1.0e-3 {
+                if quiet > 2_000 {
+                    clicks.push(index as f64);
+                }
+                quiet = 0;
+            } else {
+                quiet = quiet.saturating_add(1);
+            }
+        }
+        assert!(clicks.len() >= 3, "a click a pass: {clicks:?}");
+        for (pass, click) in clicks.iter().enumerate() {
+            // Pass k + 1 has the loop's start at (start of loop - take start) + k·length + length.
+            let expected = (0.0 - take_start) + (pass as f64 + 1.0) * 12_000.0;
+            assert!(
+                (click - expected).abs() <= 1.0,
+                "pass {pass}: {click} vs {expected}"
+            );
+        }
     }
 
     #[test]

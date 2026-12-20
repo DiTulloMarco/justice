@@ -38,6 +38,8 @@ pub(crate) struct TopBarProps {
     pub keyboard: Option<SharedString>,
     pub playing: bool,
     pub record_armed: bool,
+    /// A punch range is set: recording keeps only that range.
+    pub punch: bool,
     /// Whether playback loops the selection.
     pub looping: bool,
     /// Whether the metronome clicks.
@@ -269,6 +271,28 @@ impl TopBarProps {
                             this.run_command(Command::ToggleRecord, window, cx);
                         })),
                     )
+                    .child({
+                        // Punch In/Out: a word, as the transport has no glyph for it.
+                        let lit = self.punch.then_some(t.record);
+                        div()
+                            .id("punch")
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .h(px(28.0))
+                            .px(px(6.0))
+                            .rounded(theme::RADIUS)
+                            .bg(lit.map_or(t.canvas, |c| widgets::mix_over(t.canvas, c, 0.22)))
+                            .hover(|style| style.bg(t.control))
+                            .cursor_pointer()
+                            .text_size(px(9.0))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(lit.unwrap_or(t.text_muted))
+                            .child("PUNCH")
+                            .on_click(ws.listener(|this, _, window, cx| {
+                                this.run_command(Command::TogglePunch, window, cx);
+                            }))
+                    })
                     .child(
                         transport_button("loop", Icon::Loop, self.looping.then_some(t.accent))
                             .on_click(ws.listener(|this, _, window, cx| {

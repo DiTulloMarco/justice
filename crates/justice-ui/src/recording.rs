@@ -9,6 +9,12 @@
 //! the speakers and to come back through the input (measured when the devices report it,
 //! else estimated from their buffers), plus the input's recording offset.
 //!
+//! A take recorded over an audio clip that covers it becomes one of that clip's takes,
+//! played over the range it covers; otherwise it is a new clip. With a punch range, only
+//! that range is kept (the file holds all of it, for the clip's edges to reveal). While
+//! loop recording, playback keeps looping and each pass becomes a take of one clip over
+//! the loop.
+//!
 //! Takes go into the project's `samples/recordings/` folder, or, for a project with no
 //! folder yet, into Justice's recordings folder (linked by absolute path, copied into the
 //! project by Save As). Justice never deletes a recording.
@@ -18,7 +24,9 @@ use crate::arrangement::BoundsCell;
 use crate::theme::{self, Theme};
 use crate::waveform::Peaks;
 use gpui::{Bounds, ContentMask, Context, Rgba, Window, canvas, point, prelude::*, px, size};
-use justice_core::{AudioClip, Clip, ClipId, Coalesce, TrackId, TrackKind, arrange};
+use justice_core::{
+    AudioClip, AudioTake, Clip, ClipId, Coalesce, Edit, TrackId, TrackKind, arrange,
+};
 use std::collections::BTreeSet;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
@@ -53,6 +61,55 @@ pub(crate) struct Take {
     stop: Arc<AtomicBool>,
     /// Ended: waiting for the writer.
     ending: bool,
+    /// The loop it records pass after pass over, ticks; `None` records straight on.
+    looped: Option<(f64, f64)>,
+    /// The punch range when it began, ticks.
+    punch: Option<(u64, u64)>,
+}
+
+/// The shortest share of the span a loop pass must cover to become a take: a pass cut
+/// short by stopping (or begun late) gives one only if a quarter of it was played.
+const PASS_MIN_SHARE: f64 = 0.25;
+
+/// Where each take of a recording `duration` seconds long starts in its file, in seconds,
+/// for a clip whose start is `start` seconds after the recording's first sample (`landing`
+/// to clip start): one pass, or with `period` (the loop's length) one a pass, those that
+/// cover at least [`PASS_MIN_SHARE`] of the clip's `length`. Negative: the take begins
+/// that long after the clip's start.
+pub(crate) fn pass_starts(start: f64, length: f64, period: Option<f64>, duration: f64) -> Vec<f64> {
+    let covered = |at: f64| ((at + length).min(duration) - at.max(0.0)).max(0.0);
+    let Some(period) = period.filter(|period| *period > 0.0) else {
+        return if covered(start) > 0.0 {
+            vec![start]
+        } else {
+            Vec::new()
+        };
+    };
+    let mut starts = Vec::new();
+    let mut best: Option<(f64, f64)> = None;
+    let mut at = start;
+    while at < duration {
+        let share = covered(at);
+        if share >= length * PASS_MIN_SHARE {
+            starts.push(at);
+        }
+        if share > 0.0 && best.is_none_or(|(_, most)| share > most) {
+            best = Some((at, share));
+        }
+        at += period;
+    }
+    if starts.is_empty()
+        && let Some((at, _)) = best
+    {
+        starts.push(at);
+    }
+    starts
+}
+
+/// Of two ranges, what they share, if anything.
+fn overlap(a: (f64, f64), b: (f64, f64)) -> Option<(f64, f64)> {
+    let (from, to) = (a.0.max(b.0), a.1.min(b.1));
+    (to > from).then_some((from, to))
 }
 
 /// Where a finished take lands, and what is known about it.
@@ -254,10 +311,19 @@ impl Workspace {
                 return;
             }
         };
+        let looped = self
+            .transport
+            .loop_range
+            .filter(|_| self.looping && self.loop_takes);
+        let punch = self.project.punch;
         if let Some(audio) = self.transport.audio_mut() {
-            audio
-                .engine
-                .record(Some(justice_engine::Recorder::new(producer, width)));
+            let recorder = justice_engine::Recorder::new(producer, width);
+            let recorder = if looped.is_some() {
+                recorder.looping()
+            } else {
+                recorder
+            };
+            audio.engine.record(Some(recorder));
         }
         self.take = Some(Take {
             tracks: armed.iter().map(|(id, _)| *id).collect(),
@@ -267,10 +333,20 @@ impl Workspace {
             writer: Some(writer),
             stop,
             ending: false,
+            looped,
+            punch,
         });
         self.record_armed = true;
         if !self.transport.is_playing() {
-            self.toggle_playback();
+            match punch {
+                // A bar to play along to before punching in.
+                Some((from, _)) if looped.is_none() => {
+                    let bar = self.ticks_per_bar() as f64;
+                    self.audition(None);
+                    self.transport.play_from((from as f64 - bar).max(0.0));
+                }
+                _ => self.toggle_playback(),
+            }
         }
         cx.notify();
     }
@@ -332,7 +408,7 @@ impl Workspace {
     /// places it.
     fn finish_take(
         &mut self,
-        take: Take,
+        mut take: Take,
         written: Result<u64, String>,
         cx: &mut Context<'_, Self>,
     ) {
@@ -374,6 +450,12 @@ impl Workspace {
             offset_ms: f64::from(self.audio_settings.input.offset_ms(&input_id)),
         };
         let dropped = telemetry.record_dropped();
+        // A take that began past the loop's end never wrapped: it recorded straight on.
+        if let Some((_, end)) = take.looped
+            && record_start as f64 / audio.engine.frames_per_tick() >= end
+        {
+            take.looped = None;
+        }
         if dropped > 0 {
             self.notify_user(
                 format!(
@@ -403,8 +485,10 @@ impl Workspace {
         .detach();
     }
 
-    /// A clip of the take on each of its tracks, where it lands, as one undo step. Where
-    /// the take began before the song, its start is cut.
+    /// The take on each of its tracks, where it lands, as one undo step: a take of the
+    /// clip it was recorded over, when one covers it, else a new clip (replacing what it
+    /// was recorded over, as a recorder does). Where the take began before the song, its
+    /// start is cut.
     fn place_take(
         &mut self,
         take: Take,
@@ -429,34 +513,114 @@ impl Workspace {
                 .share_sample(&take.source, Arc::clone(&buffer), rate);
         }
         let tps = self.ticks_per_second();
-        let cut = (-landing.start_seconds).max(0.0);
-        let seconds = peaks.seconds() - cut;
-        if seconds <= 0.0 {
-            self.notify_user("The take ended before the song's start.", cx);
+        let duration = peaks.seconds();
+        let land = landing.start_seconds;
+        // The span the clip covers, seconds: the loop, else what was recorded from the
+        // song's start; either cut to the punch range.
+        let recorded = take
+            .looped
+            .map_or((land.max(0.0), land + duration), |(from, to)| {
+                (from / tps, to / tps)
+            });
+        let punch = take
+            .punch
+            .map(|(from, to)| (from as f64 / tps, to as f64 / tps));
+        let span = match punch {
+            Some(punch) => overlap(recorded, punch),
+            None => overlap(recorded, (0.0, f64::MAX)),
+        };
+        let Some(span) = span else {
+            self.notify_user(
+                if punch.is_some() {
+                    "The take did not reach the punch range."
+                } else {
+                    "The take ended before the song's start."
+                },
+                cx,
+            );
             return;
-        }
-        let start = (landing.start_seconds.max(0.0) * tps).round() as u64;
-        let length = (seconds * tps).ceil().max(1.0) as u64;
+        };
+        let period = take.looped.map(|(from, to)| (to - from) / tps);
+        let to_ticks = |seconds: f64| (seconds * tps).round().max(0.0) as u64;
+        let (span_from, span_to) = (to_ticks(span.0), to_ticks(span.1).max(to_ticks(span.0) + 1));
+        let frames = |seconds: f64| (seconds * f64::from(rate)).round() as i64;
         let mut waveforms = self.waveforms.0.as_ref().clone();
         waveforms.insert(take.source.clone(), Some(Arc::clone(&peaks)));
         let mut tracks = self.project.tracks.clone();
         let mut placed = BTreeSet::new();
+        let mut passes_placed = 0;
         for id in &take.tracks {
             let Some(index) = tracks.iter().position(|track| track.id == *id) else {
                 continue;
             };
+            // A plain clip covering the span takes the recording as takes.
+            let host = tracks[index].clips.iter().find_map(|clip| match clip {
+                Clip::Audio(audio)
+                    if audio.start_tick <= span_from
+                        && audio.start_tick + audio.length_ticks >= span_to
+                        && audio.stretch == 1.0
+                        && audio.pitch_semitones == 0.0 =>
+                {
+                    Some(audio.clone())
+                }
+                _ => None,
+            });
+            let clip_start = host.as_ref().map_or(span_from, |host| host.start_tick);
+            let starts = pass_starts(
+                clip_start as f64 / tps - land,
+                (span_to - clip_start) as f64 / tps,
+                period,
+                duration,
+            );
+            if starts.is_empty() {
+                continue;
+            }
+            passes_placed = passes_placed.max(starts.len());
+            if let Some(mut host) = host {
+                let first = host.takes.len().max(1) + 1;
+                for (n, at) in starts.iter().enumerate() {
+                    host.add_take(
+                        AudioTake::at(format!("Take {}", first + n), &take.source, frames(*at)),
+                        Some((span_from - clip_start, span_to - clip_start)),
+                    );
+                }
+                let host_id = host.id;
+                let mut track = tracks[index].as_ref().clone();
+                if let Some(slot) = track.clips.iter_mut().find(|clip| clip.id() == host_id) {
+                    *slot = Clip::Audio(host);
+                }
+                tracks[index] = Arc::new(track);
+                placed.insert(host_id);
+                continue;
+            }
             let clip_id = ClipId::new(self.alloc_id());
-            let mut clip = AudioClip::new(clip_id, &take.name, start, length, &take.source);
-            clip.offset_frames = (cut * f64::from(rate)).round() as u64;
+            let mut clip = AudioClip::new(
+                clip_id,
+                &take.name,
+                span_from,
+                span_to - span_from,
+                &take.source,
+            );
+            if starts.len() == 1 && starts[0] >= 0.0 {
+                clip.offset_frames = frames(starts[0]).max(0) as u64;
+            } else {
+                clip.takes = starts
+                    .iter()
+                    .enumerate()
+                    .map(|(n, at)| {
+                        AudioTake::at(format!("Take {}", n + 1), &take.source, frames(*at))
+                    })
+                    .collect();
+                clip.sync_from_comp();
+            }
             let added = arrange::add_clip(&tracks, index, Clip::Audio(clip));
-            // A take replaces what it was recorded over, as a recorder does.
             tracks = self.clear_under(&added, &std::iter::once(clip_id).collect());
             placed.insert(clip_id);
         }
         if placed.is_empty() {
             self.notify_user(
                 format!(
-                    "The tracks recorded on are gone; the take is in {}.",
+                    "Nothing of the take could be placed; it is in {}.",
                     take.path.display()
                 ),
                 cx,
@@ -467,7 +631,12 @@ impl Workspace {
         if self.set_tracks(tracks, "Record", Coalesce::No, cx) {
             self.clips.selection = Arc::new(placed);
         }
-        if landing.estimated && !self.estimated_noted {
+        if passes_placed > 1 {
+            self.notify_user(
+                format!("{passes_placed} takes recorded: pick and comp them in the clip editor."),
+                cx,
+            );
+        } else if landing.estimated && !self.estimated_noted {
             self.estimated_noted = true;
             self.notify_user(
                 "The take was placed using estimated device latency. If it sounds early or \
@@ -477,20 +646,103 @@ impl Workspace {
         }
     }
 
+    /// Punch In/Out: punches over the selection (else the loop), or clears the range.
+    /// One undo step, saved with the project.
+    pub(crate) fn toggle_punch(&mut self, cx: &mut Context<'_, Self>) {
+        let after = if self.project.punch.is_some() {
+            None
+        } else {
+            match self.selection.or(self.transport.loop_range) {
+                Some(range) => punch_range(range),
+                None => {
+                    self.notify_user(
+                        "Nothing to punch: double-click on the timeline and drag to select \
+                         a range.",
+                        cx,
+                    );
+                    return;
+                }
+            }
+        };
+        self.set_punch(after, cx);
+    }
+
+    /// Set Punch from Selection.
+    pub(crate) fn set_punch_from_selection(&mut self, cx: &mut Context<'_, Self>) {
+        match self.selection.and_then(punch_range) {
+            Some(range) => self.set_punch(Some(range), cx),
+            None => self.notify_user("Select a time range to punch in and out over.", cx),
+        }
+    }
+
+    fn set_punch(&mut self, after: Option<(u64, u64)>, cx: &mut Context<'_, Self>) {
+        let before = self.project.punch;
+        if before != after {
+            self.commit(Edit::SetPunch { before, after }, Coalesce::No, cx);
+            self.notify_user(
+                if after.is_some() {
+                    "Punch on: recording keeps only the punch range."
+                } else {
+                    "Punch off"
+                },
+                cx,
+            );
+        }
+    }
+
+    /// Toggle Loop Recording.
+    pub(crate) fn toggle_loop_takes(&mut self, cx: &mut Context<'_, Self>) {
+        self.loop_takes = !self.loop_takes;
+        self.notify_user(
+            if self.loop_takes {
+                "Loop recording on: each pass of the loop is a take."
+            } else {
+                "Loop recording off: recording plays straight on past the loop."
+            },
+            cx,
+        );
+        cx.notify();
+    }
+
     /// While a take records, a red band on each of its tracks from where it began to the
     /// playhead. Painted over the cached arrangement like the playhead, so it costs a few
     /// quads a frame, never a redraw of the arrangement.
+    /// With a punch range, it is marked on the ruler, and the band shows only what is kept
+    /// of it; while loop recording, the band covers the pass being played.
     pub(crate) fn take_overlay(&self, t: &Theme, playhead: f64) -> Option<impl IntoElement> {
-        let take = self.take.as_ref().filter(|take| !take.ending)?;
-        let audio = self.transport.audio()?;
-        let record_start = audio.engine.telemetry().record_start()?;
-        let rate = f64::from(audio.stream.config.sample_rate.get());
-        let start = record_start as f64 / rate * self.ticks_per_second();
-        let rows: Vec<usize> = take
-            .tracks
-            .iter()
-            .filter_map(|id| self.project.tracks.iter().position(|track| track.id == *id))
-            .collect();
+        let punch = self
+            .project
+            .punch
+            .map(|(from, to)| (from as f64, to as f64));
+        let band = self
+            .take
+            .as_ref()
+            .filter(|take| !take.ending)
+            .and_then(|take| {
+                let audio = self.transport.audio()?;
+                let record_start = audio.engine.telemetry().record_start()?;
+                let rate = f64::from(audio.stream.config.sample_rate.get());
+                let mut start = record_start as f64 / rate * self.ticks_per_second();
+                if let Some((from, _)) = take.looped
+                    && playhead < start
+                {
+                    // Round again: the pass from the loop's start.
+                    start = from;
+                }
+                let mut range = (start, playhead);
+                if let Some((from, to)) = take.punch.map(|(f, t)| (f as f64, t as f64)) {
+                    range = (range.0.max(from), range.1.min(to));
+                }
+                let rows: Vec<usize> = take
+                    .tracks
+                    .iter()
+                    .filter_map(|id| self.project.tracks.iter().position(|track| track.id == *id))
+                    .collect();
+                Some((rows, range))
+            });
+        if band.is_none() && punch.is_none() {
+            return None;
+        }
         let timeline = self.timeline;
         let scroll = self.track_scroll;
         let bounds = self.timeline_bounds.clone();
@@ -499,9 +751,12 @@ impl Workspace {
             canvas(
                 |_, _, _| {},
                 move |_, (), window: &mut Window, _| {
-                    paint_take(
-                        window, &bounds, timeline, scroll, &rows, start, playhead, color,
-                    );
+                    if let Some(punch) = punch {
+                        paint_punch(window, &bounds, timeline, punch, color);
+                    }
+                    if let Some((rows, range)) = &band {
+                        paint_take(window, &bounds, timeline, scroll, rows, *range, color);
+                    }
                 },
             )
             .absolute()
@@ -510,16 +765,63 @@ impl Workspace {
     }
 }
 
-/// Paints the take's bands: on each row in `rows`, from tick `start` to `playhead`.
-#[allow(clippy::too_many_arguments)]
+/// A time range in ticks as a punch range, if it is not empty.
+fn punch_range((from, to): (f64, f64)) -> Option<(u64, u64)> {
+    let (from, to) = (from.max(0.0).round() as u64, to.max(0.0).round() as u64);
+    (to > from).then_some((from, to))
+}
+
+/// Paints the punch range: a bar along the ruler's foot, with thin lines down from its
+/// ends.
+fn paint_punch(
+    window: &mut Window,
+    cell: &BoundsCell,
+    timeline: crate::timeline::Timeline,
+    (from, to): (f64, f64),
+    color: Rgba,
+) {
+    let Some(bounds) = cell.0.get() else {
+        return;
+    };
+    let width = f32::from(bounds.size.width);
+    let height = f32::from(bounds.size.height);
+    let (x0, x1) = (timeline.tick_to_x(from), timeline.tick_to_x(to));
+    if x1 < 0.0 || x0 > width {
+        return;
+    }
+    let ruler = f32::from(theme::STRIP_HEIGHT);
+    let origin = bounds.origin;
+    window.with_content_mask(Some(ContentMask { bounds }), |window| {
+        let (left, right) = (x0.max(-1.0), x1.min(width + 1.0));
+        window.paint_quad(gpui::fill(
+            Bounds::new(
+                point(origin.x + px(left), origin.y + px(ruler - 4.0)),
+                size(px(right - left), px(3.0)),
+            ),
+            Rgba { a: 0.85, ..color },
+        ));
+        for x in [x0, x1] {
+            if (0.0..=width).contains(&x) {
+                window.paint_quad(gpui::fill(
+                    Bounds::new(
+                        point(origin.x + px(x - 0.5), origin.y + px(ruler)),
+                        size(px(1.0), px(height - ruler)),
+                    ),
+                    Rgba { a: 0.35, ..color },
+                ));
+            }
+        }
+    });
+}
+
+/// Paints the take's bands: on each row in `rows`, over the tick range `range`.
 fn paint_take(
     window: &mut Window,
     cell: &BoundsCell,
     timeline: crate::timeline::Timeline,
     scroll: f32,
     rows: &[usize],
-    start: f64,
-    playhead: f64,
+    (start, end): (f64, f64),
     color: Rgba,
 ) {
     let Some(bounds) = cell.0.get() else {
@@ -527,7 +829,7 @@ fn paint_take(
     };
     let width = f32::from(bounds.size.width);
     let x0 = timeline.tick_to_x(start).clamp(0.0, width);
-    let x1 = timeline.tick_to_x(playhead).clamp(0.0, width);
+    let x1 = timeline.tick_to_x(end).clamp(0.0, width);
     if x1 <= x0 {
         return;
     }
@@ -589,6 +891,30 @@ mod tests {
         let expected = 2.0 - 720.0 / 48_000.0 - (256.0 + 1_024.0) / 48_000.0 + 0.010;
         assert!((landing.start_seconds - expected).abs() < 1e-9);
         assert!(landing.estimated);
+    }
+
+    #[test]
+    fn a_straight_take_is_one_pass_from_where_the_clip_starts() {
+        // A clip 2 s after the take began, 1 s long, in a 5 s recording.
+        assert_eq!(pass_starts(2.0, 1.0, None, 5.0), [2.0]);
+        // Wholly past the recording: nothing.
+        assert!(pass_starts(6.0, 1.0, None, 5.0).is_empty());
+    }
+
+    #[test]
+    fn a_looping_take_gives_a_take_a_pass_skipping_scraps() {
+        // A 2 s loop entered 1.5 s before its end: the first pass has 0.5 s of it (a
+        // quarter, kept, delayed 1.5 s), then whole passes, then 0.3 s (dropped).
+        let starts = pass_starts(-1.5, 2.0, Some(2.0), 4.8);
+        assert_eq!(starts, [-1.5, 0.5, 2.5]);
+        // Only a scrap was recorded: the scrap is the take.
+        assert_eq!(pass_starts(-1.8, 2.0, Some(2.0), 0.3), [-1.8]);
+    }
+
+    #[test]
+    fn punch_ranges_round_and_reject_empty_ranges() {
+        assert_eq!(punch_range((10.4, 99.6)), Some((10, 100)));
+        assert_eq!(punch_range((-5.0, 0.2)), None);
     }
 
     #[test]

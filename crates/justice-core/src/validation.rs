@@ -112,6 +112,17 @@ pub enum ValidationError {
         /// What is wrong.
         reason: &'static str,
     },
+    /// An audio clip's takes or comp are inconsistent.
+    #[error("clip {clip}: takes are invalid: {reason}")]
+    InvalidTakes {
+        /// Clip identifier.
+        clip: ClipId,
+        /// What is wrong.
+        reason: &'static str,
+    },
+    /// The punch range is empty or reversed.
+    #[error("punch range {0}..{1} is empty")]
+    InvalidPunch(u64, u64),
     /// A non-instrument track has an instrument.
     #[error("non-instrument track {0} must not have an instrument")]
     UnexpectedInstrument(TrackId),
@@ -228,6 +239,11 @@ pub fn validate_project(project: &Project) -> Result<(), ValidationError> {
         && scale.root > 11
     {
         return Err(ValidationError::InvalidScaleRoot(scale.root));
+    }
+    if let Some((from, to)) = project.punch
+        && to <= from
+    {
+        return Err(ValidationError::InvalidPunch(from, to));
     }
 
     let mut track_ids = HashSet::new();
@@ -765,7 +781,39 @@ fn validate_midi_clip(
 
 fn validate_audio_clip(clip: &AudioClip) -> Result<(), ValidationError> {
     validate_clip_header(clip.id, &clip.name, clip.length_ticks)?;
-    validate_audio_source(clip)?;
+    validate_audio_source(clip.id, &clip.source)?;
+    for take in &clip.takes {
+        validate_audio_source(clip.id, &take.source)?;
+    }
+    let takes = |reason| ValidationError::InvalidTakes {
+        clip: clip.id,
+        reason,
+    };
+    if clip.takes.is_empty() && !clip.comp.is_empty() {
+        return Err(takes("a comp without takes"));
+    }
+    if !clip.takes.is_empty() {
+        if clip.comp.first().is_none_or(|first| first.from_tick != 0) {
+            return Err(takes("the comp does not start at the clip's start"));
+        }
+        if clip
+            .comp
+            .iter()
+            .any(|segment| segment.take as usize >= clip.takes.len())
+        {
+            return Err(takes("the comp names a take that does not exist"));
+        }
+        if clip
+            .comp
+            .windows(2)
+            .any(|pair| pair[0].from_tick >= pair[1].from_tick)
+        {
+            return Err(takes("the comp is out of order"));
+        }
+        if !clip.takes_in_step() {
+            return Err(takes("the clip's source does not match its comp"));
+        }
+    }
     if !clip.gain_db.is_finite() || !(-96.0..=24.0).contains(&clip.gain_db) {
         return Err(ValidationError::AudioGainOutOfRange {
             clip: clip.id,
@@ -817,15 +865,15 @@ fn validate_clip_header(id: ClipId, name: &str, length_ticks: u64) -> Result<(),
     Ok(())
 }
 
-fn validate_audio_source(clip: &AudioClip) -> Result<(), ValidationError> {
-    if clip.source.trim().is_empty() {
-        return Err(ValidationError::EmptyAudioSource(clip.id));
+fn validate_audio_source(id: ClipId, source: &str) -> Result<(), ValidationError> {
+    if source.trim().is_empty() {
+        return Err(ValidationError::EmptyAudioSource(id));
     }
-    if clip.source.contains('\\') || clip.source.contains('\0') {
-        return Err(ValidationError::AudioSourceNotRelative(clip.id));
+    if source.contains('\\') || source.contains('\0') {
+        return Err(ValidationError::AudioSourceNotRelative(id));
     }
 
-    let path = Path::new(&clip.source);
+    let path = Path::new(source);
     // A file linked where it is: the project has no folder to copy it into yet.
     if path.is_absolute() {
         return Ok(());
@@ -838,12 +886,12 @@ fn validate_audio_source(clip: &AudioClip) -> Result<(), ValidationError> {
         Some(Component::Normal(folder)) if folder == "samples" || folder == "renders"
     );
     if !first_is_asset_folder {
-        return Err(ValidationError::AudioSourceOutsideAssetFolders(clip.id));
+        return Err(ValidationError::AudioSourceOutsideAssetFolders(id));
     }
 
     for component in components {
         if !matches!(component, Component::Normal(_)) {
-            return Err(ValidationError::AudioSourceEscapesProject(clip.id));
+            return Err(ValidationError::AudioSourceEscapesProject(id));
         }
     }
 
@@ -1124,6 +1172,8 @@ mod tests {
             pitch_semitones: 0.0,
             stretch: 1.0,
             muted: false,
+            takes: Vec::new(),
+            comp: Vec::new(),
         }));
         project.tracks.push(track.into());
         project.next_id = 3;
@@ -1148,6 +1198,8 @@ mod tests {
             pitch_semitones: 0.0,
             stretch: 1.0,
             muted: false,
+            takes: Vec::new(),
+            comp: Vec::new(),
         }));
         project.tracks.push(track.into());
         project.next_id = 3;
@@ -1175,6 +1227,8 @@ mod tests {
             pitch_semitones: 0.0,
             stretch: 1.0,
             muted: false,
+            takes: Vec::new(),
+            comp: Vec::new(),
         }));
         project.tracks.push(track.into());
         project.next_id = 3;

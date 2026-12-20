@@ -74,6 +74,12 @@ pub enum Command {
     ReturnToStart,
     /// Arm or disarm recording.
     ToggleRecord,
+    /// Punch in and out over the selection (or the loop), or stop punching.
+    TogglePunch,
+    /// Set the punch range to the selected time range.
+    SetPunchFromSelection,
+    /// Record a take a pass while looping, or record straight on.
+    ToggleLoopTakes,
     /// Loop the selected time range, or stop looping.
     ToggleLoop,
     /// Turn the metronome on or off.

@@ -922,6 +922,67 @@ pub struct AudioClip {
     /// Silent: kept in the arrangement, greyed, but not played.
     #[serde(default, skip_serializing_if = "is_false")]
     pub muted: bool,
+    /// Recordings of the same passage, for comping; empty for a plain clip. With takes,
+    /// `source` and `offset_frames` mirror the take the comp starts with
+    /// ([`AudioClip::sync_from_comp`] keeps them so).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub takes: Vec<AudioTake>,
+    /// Which take plays when: segments in time order, the first from the clip's start.
+    /// Empty without takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub comp: Vec<CompSegment>,
+}
+
+/// One take of a clip: where its recording lines up with the clip's start.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AudioTake {
+    /// Display name ("Take 2").
+    pub name: String,
+    /// Its audio file, as [`AudioClip::source`].
+    pub source: String,
+    /// Frames into the file at the clip's start.
+    pub offset_frames: u64,
+    /// Silence before its audio begins, in frames from the clip's start: a take whose
+    /// recording began after the clip's start (a first loop pass begun mid-loop).
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub delay_frames: u64,
+}
+
+impl AudioTake {
+    /// A take of `source` whose file frame at the clip's start is `at` (negative: its
+    /// recording begins that many frames after the clip's start).
+    #[must_use]
+    pub fn at(name: impl Into<String>, source: impl Into<String>, at: i64) -> Self {
+        Self {
+            name: name.into(),
+            source: source.into(),
+            offset_frames: at.max(0) as u64,
+            delay_frames: (-at).max(0) as u64,
+        }
+    }
+
+    /// Its file frame at the clip's start, negative when it begins later.
+    #[must_use]
+    pub fn frame_at_start(&self) -> i64 {
+        self.offset_frames as i64 - self.delay_frames as i64
+    }
+}
+
+/// A stretch of a comped clip played from one take: from `from_tick` (from the clip's
+/// start) to the next segment, or the clip's end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompSegment {
+    /// Where it starts, ticks from the clip's start.
+    pub from_tick: u64,
+    /// The take, by index in [`AudioClip::takes`].
+    pub take: u32,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
 }
 
 /// The shortest and longest an audio clip can stretch its file.
@@ -958,6 +1019,9 @@ impl Project {
             for clip in &track.clips {
                 if let Clip::Audio(audio) = clip {
                     add(&audio.source);
+                    for take in &audio.takes {
+                        add(&take.source);
+                    }
                 }
             }
             match &track.instrument {
@@ -978,7 +1042,13 @@ impl Project {
     pub fn rename_samples(&mut self, rename: impl Fn(&str) -> Option<String>) {
         for track in &mut self.tracks {
             let touches = track.clips.iter().any(|clip| match clip {
-                Clip::Audio(audio) => rename(&audio.source).is_some(),
+                Clip::Audio(audio) => {
+                    rename(&audio.source).is_some()
+                        || audio
+                            .takes
+                            .iter()
+                            .any(|take| rename(&take.source).is_some())
+                }
                 Clip::Midi(_) => false,
             }) || match &track.instrument {
                 Some(Instrument::Sampler(sampler)) => rename(&sampler.sample).is_some(),
@@ -994,6 +1064,14 @@ impl Project {
             }
             let track = std::sync::Arc::make_mut(track);
             for clip in &mut track.clips {
+                if let Clip::Audio(audio) = clip {
+                    // Every take of a moved file goes with it.
+                    for take in &mut audio.takes {
+                        if let Some(new) = rename(&take.source) {
+                            take.source = new;
+                        }
+                    }
+                }
                 if let Clip::Audio(audio) = clip
                     && let Some(new) = rename(&audio.source)
                 {
@@ -1043,6 +1121,169 @@ fn db_to_amplitude(db: f32) -> f32 {
 }
 
 impl AudioClip {
+    /// Puts the comp in order and makes `source` and `offset_frames` mirror the take it
+    /// starts with. Every change to takes or the comp ends here, so they never drift:
+    /// segments are sorted, on takes that exist, never two alike in a row,
+    /// and the first starts at the clip's start (the newest take when there is none).
+    /// Without takes the comp is cleared.
+    pub fn sync_from_comp(&mut self) {
+        if self.takes.is_empty() {
+            self.comp.clear();
+            return;
+        }
+        let takes = self.takes.len() as u32;
+        // Segments past the clip's end are kept: lengthening it again brings them back,
+        // and a clip shortened anywhere stays in step.
+        let mut comp: Vec<CompSegment> = self
+            .comp
+            .iter()
+            .copied()
+            .filter(|segment| segment.take < takes)
+            .collect();
+        comp.sort_by_key(|segment| segment.from_tick);
+        // Of segments starting together, the last set wins.
+        comp.reverse();
+        comp.dedup_by_key(|segment| segment.from_tick);
+        comp.reverse();
+        match comp.first_mut() {
+            Some(first) => first.from_tick = 0,
+            None => comp.push(CompSegment {
+                from_tick: 0,
+                take: takes - 1,
+            }),
+        }
+        comp.dedup_by_key(|segment| segment.take);
+        self.comp = comp;
+        let first = &self.takes[self.comp[0].take as usize];
+        self.source.clone_from(&first.source);
+        self.offset_frames = first.offset_frames;
+    }
+
+    /// Whether the takes, the comp and the mirrored source agree, as
+    /// [`AudioClip::sync_from_comp`] leaves them.
+    #[must_use]
+    pub fn takes_in_step(&self) -> bool {
+        let mut synced = self.clone();
+        synced.sync_from_comp();
+        synced == *self
+    }
+
+    /// The take playing at `tick` (from the clip's start), if the clip has takes.
+    #[must_use]
+    pub fn take_at(&self, tick: u64) -> Option<usize> {
+        self.comp
+            .iter()
+            .rev()
+            .find(|segment| segment.from_tick <= tick)
+            .map(|segment| segment.take as usize)
+    }
+
+    /// Plays take `take` from `from` to `to` ticks (from the clip's start), keeping the
+    /// rest of the comp.
+    pub fn comp_range(&mut self, from: u64, to: u64, take: usize) {
+        if take >= self.takes.len() || to <= from {
+            return;
+        }
+        let after = self.take_at(to).unwrap_or(take);
+        self.comp
+            .retain(|segment| segment.from_tick < from || segment.from_tick > to);
+        self.comp.push(CompSegment {
+            from_tick: from,
+            take: take as u32,
+        });
+        if to < self.length_ticks {
+            self.comp.push(CompSegment {
+                from_tick: to,
+                take: after as u32,
+            });
+        }
+        self.sync_from_comp();
+    }
+
+    /// Adds a take, played over `from` to `to` ticks of the clip (all of it when `None`).
+    pub fn add_take(&mut self, take: AudioTake, range: Option<(u64, u64)>) {
+        if self.takes.is_empty() {
+            // The clip's own audio becomes its first take.
+            self.takes.push(AudioTake {
+                name: "Take 1".to_owned(),
+                source: self.source.clone(),
+                offset_frames: self.offset_frames,
+                delay_frames: 0,
+            });
+        }
+        self.takes.push(take);
+        let index = self.takes.len() - 1;
+        let (from, to) = range.unwrap_or((0, self.length_ticks));
+        self.comp_range(from, to.min(self.length_ticks), index);
+    }
+
+    /// Removes take `index`: its stretches of the comp go to the take before them (else
+    /// the one after), so the comp never has a hole. The last take is not removed: returns
+    /// false.
+    pub fn remove_take(&mut self, index: usize) -> bool {
+        if index >= self.takes.len() || self.takes.len() < 2 {
+            return false;
+        }
+        let index32 = index as u32;
+        let segments = self.comp.clone();
+        for (at, segment) in segments.iter().enumerate() {
+            if segment.take != index32 {
+                continue;
+            }
+            let neighbour = segments[..at]
+                .iter()
+                .rev()
+                .chain(segments[at + 1..].iter())
+                .find(|other| other.take != index32)
+                .map_or(if index == 0 { 1 } else { 0 }, |other| other.take);
+            self.comp[at].take = neighbour;
+        }
+        self.takes.remove(index);
+        for segment in &mut self.comp {
+            if segment.take > index32 {
+                segment.take -= 1;
+            }
+        }
+        self.sync_from_comp();
+        true
+    }
+
+    /// Moves where the clip starts in its audio by `ticks` (positive: later), as trimming
+    /// its start or cutting it does: every take keeps its audio on the same moments and the
+    /// comp keeps its times. `frames_per_tick` is the project's.
+    pub fn shift_start(&mut self, ticks: i64, frames_per_tick: f64) {
+        let frames = (ticks as f64 * frames_per_tick / self.stretch).round() as i64;
+        self.shift_start_by(ticks, frames);
+    }
+
+    /// [`AudioClip::shift_start`] by `ticks` in the arrangement and `frames` in the files.
+    pub fn shift_start_by(&mut self, ticks: i64, frames: i64) {
+        self.offset_frames = (self.offset_frames as i64 + frames).max(0) as u64;
+        for take in &mut self.takes {
+            let at = take.frame_at_start() + frames;
+            take.offset_frames = at.max(0) as u64;
+            take.delay_frames = (-at).max(0) as u64;
+        }
+        if !self.comp.is_empty() {
+            let playing = self.take_at(ticks.max(0) as u64);
+            for segment in &mut self.comp {
+                segment.from_tick = (segment.from_tick as i64 - ticks).max(0) as u64;
+            }
+            // The take playing at the new start starts the comp.
+            if let Some(take) = playing.filter(|_| ticks > 0) {
+                self.comp.retain(|segment| segment.from_tick > 0);
+                self.comp.insert(
+                    0,
+                    CompSegment {
+                        from_tick: 0,
+                        take: take as u32,
+                    },
+                );
+            }
+        }
+        self.sync_from_comp();
+    }
+
     /// A clip playing `source` from its start as recorded, at `start_tick`, `length_ticks`
     /// long.
     #[must_use]
@@ -1067,6 +1308,8 @@ impl AudioClip {
             pitch_semitones: 0.0,
             stretch: 1.0,
             muted: false,
+            takes: Vec::new(),
+            comp: Vec::new(),
         }
     }
 
@@ -1483,6 +1726,10 @@ pub struct Project {
     /// The master's automation: lanes for its volume and limiter.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub master_automation: Vec<crate::AutomationLane>,
+    /// Where recording punches in and out, ticks: a take keeps only this range (what was
+    /// recorded around it stays in the file, for the clip's edges to reveal).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub punch: Option<(u64, u64)>,
 }
 
 /// A MIDI controller bound to a parameter: moving it sets the parameter across its range.
@@ -1516,6 +1763,7 @@ impl Project {
             midi_map: Vec::new(),
             scale: None,
             master_automation: Vec::new(),
+            punch: None,
         }
     }
 
@@ -1633,6 +1881,117 @@ pub struct DeviceSlot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn take_clip() -> AudioClip {
+        let mut clip = AudioClip::new(ClipId::new(1), "Voice", 0, 4_000, "samples/a.wav");
+        clip.offset_frames = 100;
+        clip.add_take(AudioTake::at("Take 2", "samples/b.wav", 50), None);
+        clip
+    }
+
+    fn segments(clip: &AudioClip) -> Vec<(u64, u32)> {
+        clip.comp.iter().map(|s| (s.from_tick, s.take)).collect()
+    }
+
+    #[test]
+    fn a_new_take_plays_and_the_clip_mirrors_it() {
+        let clip = take_clip();
+        assert_eq!(clip.takes.len(), 2, "the clip's own audio became take 1");
+        assert_eq!(clip.takes[0].offset_frames, 100);
+        assert_eq!(segments(&clip), [(0, 1)]);
+        assert_eq!(
+            (clip.source.as_str(), clip.offset_frames),
+            ("samples/b.wav", 50)
+        );
+        assert!(clip.takes_in_step());
+    }
+
+    #[test]
+    fn comping_a_range_keeps_the_rest_and_never_repeats_a_take() {
+        let mut clip = take_clip();
+        clip.comp_range(1_000, 2_000, 0);
+        assert_eq!(segments(&clip), [(0, 1), (1_000, 0), (2_000, 1)]);
+        clip.comp_range(0, 1_500, 0);
+        assert_eq!(segments(&clip), [(0, 0), (2_000, 1)]);
+        assert_eq!(clip.source, "samples/a.wav");
+        clip.comp_range(1_500, 4_000, 0);
+        assert_eq!(segments(&clip), [(0, 0)]);
+        assert!(clip.takes_in_step());
+    }
+
+    #[test]
+    fn removing_a_comped_take_gives_its_stretch_to_a_neighbour() {
+        let mut clip = take_clip();
+        clip.add_take(
+            AudioTake::at("Take 3", "samples/c.wav", 0),
+            Some((1_000, 2_000)),
+        );
+        assert_eq!(segments(&clip), [(0, 1), (1_000, 2), (2_000, 1)]);
+        assert!(clip.remove_take(2));
+        assert_eq!(segments(&clip), [(0, 1)], "no hole where take 3 was");
+        assert!(clip.remove_take(0));
+        assert_eq!(segments(&clip), [(0, 0)], "indices follow the removal");
+        assert_eq!(clip.source, "samples/b.wav");
+        assert!(!clip.remove_take(0), "the last take stays");
+    }
+
+    #[test]
+    fn trimming_the_start_moves_every_take_and_the_comp_together() {
+        let mut clip = take_clip();
+        clip.takes
+            .push(AudioTake::at("Take 3", "samples/c.wav", -30));
+        clip.comp_range(1_000, 2_000, 2);
+        // One frame a tick: trim 40 ticks off the start.
+        clip.shift_start(40, 1.0);
+        assert_eq!(clip.takes[0].offset_frames, 140);
+        assert_eq!(clip.takes[1].offset_frames, 90);
+        assert_eq!(
+            (clip.takes[2].offset_frames, clip.takes[2].delay_frames),
+            (10, 0),
+            "a later start eats the delay first"
+        );
+        assert_eq!(segments(&clip), [(0, 1), (960, 2), (1_960, 1)]);
+        // Into take 3's stretch: it starts the comp.
+        clip.shift_start(1_000, 1.0);
+        assert_eq!(segments(&clip), [(0, 2), (960, 1)]);
+        // Back out past the start: the takes regain their frames, delay included.
+        clip.shift_start(-1_100, 1.0);
+        assert_eq!(clip.takes[2].frame_at_start(), -90);
+        assert!(clip.takes_in_step());
+    }
+
+    #[test]
+    fn segments_past_a_shortened_end_stay_in_step() {
+        let mut clip = take_clip();
+        clip.comp_range(3_000, 4_000, 0);
+        clip.length_ticks = 2_000;
+        assert!(clip.takes_in_step(), "shortening does not break the comp");
+    }
+
+    #[test]
+    fn every_take_of_a_file_is_listed_and_renamed_together() {
+        let mut project = Project::new(
+            "Takes",
+            SampleRate::new(48_000).expect("rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        let mut track = Track::new(TrackId::new(2), "Voice", TrackKind::Audio);
+        let mut clip = take_clip();
+        clip.add_take(AudioTake::at("Take 3", "samples/b.wav", 9_000), None);
+        track.clips.push(Clip::Audio(clip));
+        project.tracks.push(Arc::new(track));
+        assert_eq!(project.sample_sources(), ["samples/b.wav", "samples/a.wav"]);
+        project.rename_samples(|source| {
+            (source == "samples/b.wav").then(|| "samples/moved.wav".to_owned())
+        });
+        let Clip::Audio(clip) = &project.tracks[0].clips[0] else {
+            panic!("audio")
+        };
+        assert_eq!(clip.takes[1].source, "samples/moved.wav");
+        assert_eq!(clip.takes[2].source, "samples/moved.wav");
+        assert_eq!(clip.source, "samples/moved.wav");
+        assert!(clip.takes_in_step());
+    }
 
     #[test]
     fn an_old_sampler_loads_whole_and_an_untouched_one_saves_as_before() {
