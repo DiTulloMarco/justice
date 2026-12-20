@@ -10,6 +10,7 @@ mod export;
 pub mod instrument;
 pub mod latency;
 pub mod live;
+pub mod loopback;
 pub mod offline;
 pub mod piano;
 pub mod plugin;
@@ -27,7 +28,7 @@ pub use event::{EventKind, ScheduledEvent, build_events};
 pub use export::{ExportFormat, mp3_encoder, write_audio};
 pub use instrument::{InstrumentPlayer, InstrumentSpec};
 pub use live::{
-    EngineHandle, InputFeed, LivePlayer, MasterLoudness, Recorder, Telemetry, TrackMeters,
+    EngineHandle, InputFeed, LivePlayer, MasterLoudness, Measurer, Recorder, Telemetry, TrackMeters,
 };
 pub use offline::{
     render_offline, render_offline_frames, render_project_folder, render_with_plugins,

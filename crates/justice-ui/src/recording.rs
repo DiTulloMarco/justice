@@ -6,8 +6,9 @@
 //! float, the output's rate) and flushes its header every second, so a crash leaves a
 //! playable file. When the take ends, the file is read back and placed where the take was
 //! heard: the engine's playhead at its first block, less the time the sound took to reach
-//! the speakers and to come back through the input (measured when the devices report it,
-//! else estimated from their buffers), plus the input's recording offset.
+//! the speakers and to come back through the input (measured by loopback for this setup,
+//! else estimated from the buffers), plus the input's recording offset. The devices' own
+//! latency reports are not used: on PipeWire they vary from run to run.
 //!
 //! A take recorded over an audio clip that covers it becomes one of that clip's takes,
 //! played over the range it covers; otherwise it is a new clip. With a punch range, only
@@ -118,7 +119,7 @@ pub(crate) struct Landing {
     /// Seconds from the song's start to the take's first sample; negative when the take
     /// began before the song (its start is then cut).
     pub start_seconds: f64,
-    /// Whether a device latency was estimated rather than reported.
+    /// Whether the devices' round trip was estimated rather than measured by loopback.
     pub estimated: bool,
 }
 
@@ -132,10 +133,9 @@ pub(crate) struct Timing {
     pub input_lag: f64,
     /// From rendering to leaving for the output device (plug-in compensation, limiter).
     pub output_delay: f64,
-    /// The devices' own latencies, seconds, when they reported them.
-    pub output_latency: Option<f64>,
-    pub input_latency: Option<f64>,
-    /// Their buffers, frames: the estimate when they did not.
+    /// The devices' round trip measured by loopback for this setup, seconds.
+    pub measured: Option<f64>,
+    /// Their buffers, frames: the estimate without a measurement.
     pub output_buffer: f64,
     pub input_buffer: Option<f64>,
     /// The input's recording offset, ms.
@@ -148,15 +148,20 @@ pub(crate) struct Timing {
 /// to be recorded.
 pub(crate) fn landing(timing: &Timing) -> Landing {
     let rate = timing.rate.max(1.0);
-    let output = timing.output_latency.unwrap_or(timing.output_buffer / rate);
-    let input = timing
-        .input_latency
-        .unwrap_or(timing.input_buffer.unwrap_or(INPUT_BURST_GUESS) / rate);
     let frames = timing.record_start - timing.input_lag - timing.output_delay;
     Landing {
-        start_seconds: frames / rate - output - input + timing.offset_ms / 1_000.0,
-        estimated: timing.output_latency.is_none() || timing.input_latency.is_none(),
+        start_seconds: frames / rate - devices_round_trip(timing) + timing.offset_ms / 1_000.0,
+        estimated: timing.measured.is_none(),
     }
+}
+
+/// The devices' round trip, seconds: measured, else both buffers (the input's guessed as
+/// PipeWire's usual quantum when it does not say).
+pub(crate) fn devices_round_trip(timing: &Timing) -> f64 {
+    timing.measured.unwrap_or_else(|| {
+        (timing.output_buffer + timing.input_buffer.unwrap_or(INPUT_BURST_GUESS))
+            / timing.rate.max(1.0)
+    })
 }
 
 /// Justice's own recordings folder, for projects with no folder: `$XDG_DATA_HOME/justice/
@@ -371,6 +376,7 @@ impl Workspace {
     /// From the periodic audio poll: ends the take when playback stopped, and places it
     /// once its file is written.
     pub(crate) fn poll_recording(&mut self, cx: &mut Context<'_, Self>) {
+        self.poll_measurement(cx);
         let Some(take) = self.take.as_ref() else {
             return;
         };
@@ -441,10 +447,7 @@ impl Workspace {
             record_start: record_start as f64,
             input_lag: telemetry.record_lag(),
             output_delay: telemetry.output_delay() as f64,
-            output_latency: audio.stream.latency.get().map(|d| d.as_secs_f64()),
-            input_latency: input
-                .and_then(|input| input.latency.get())
-                .map(|d| d.as_secs_f64()),
+            measured: self.measured_round_trip(),
             output_buffer: f64::from(audio.stream.config.buffer_frames),
             input_buffer: input.and_then(|input| input.buffer_frames).map(f64::from),
             offset_ms: f64::from(self.audio_settings.input.offset_ms(&input_id)),
@@ -639,8 +642,8 @@ impl Workspace {
         } else if landing.estimated && !self.estimated_noted {
             self.estimated_noted = true;
             self.notify_user(
-                "The take was placed using estimated device latency. If it sounds early or \
-                 late, set the input's recording offset in Audio settings.",
+                "The take was placed using an estimated latency. For accuracy, connect the \
+                 output to the input and use Measure latency in Audio settings (Ctrl+,).",
                 cx,
             );
         }
@@ -863,8 +866,7 @@ mod tests {
             record_start: 96_000.0,
             input_lag: 480.0,
             output_delay: 240.0,
-            output_latency: Some(0.005),
-            input_latency: Some(0.003),
+            measured: Some(0.008),
             output_buffer: 256.0,
             input_buffer: Some(256.0),
             offset_ms: 0.0,
@@ -883,8 +885,7 @@ mod tests {
     #[test]
     fn unreported_latency_is_estimated_from_buffers_and_the_offset_applies() {
         let mut timing = timing();
-        timing.output_latency = None;
-        timing.input_latency = None;
+        timing.measured = None;
         timing.input_buffer = None;
         timing.offset_ms = 10.0;
         let landing = landing(&timing);

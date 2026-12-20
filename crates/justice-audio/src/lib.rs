@@ -30,6 +30,6 @@ pub fn promote_audio_thread(frames: u32, rate: u32) {
     }
 }
 pub use settings::{
-    AudioSettings, BUFFER_CHOICES, DeviceSettings, InputChannels, InputSettings,
+    AudioSettings, BUFFER_CHOICES, DeviceSettings, InputChannels, InputSettings, MeasuredRoundTrip,
     RECORD_OFFSET_RANGE_MS, config_dir,
 };

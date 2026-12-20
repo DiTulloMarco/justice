@@ -44,6 +44,27 @@ pub struct InputSettings {
     /// latency misses (positive moves takes later).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub offsets_ms: BTreeMap<String, f32>,
+    /// Round trips measured by loopback, per setup: what places takes when the setup
+    /// recording matches one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub measured: Vec<MeasuredRoundTrip>,
+}
+
+/// A setup's round trip measured by loopback: from the engine handing a sound to the
+/// output device to the input device delivering it back, both devices' latency together
+/// (the engine's own lag is counted separately).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MeasuredRoundTrip {
+    /// Output device id (empty: the system default).
+    pub output: String,
+    /// Input device id.
+    pub input: String,
+    /// The output's buffer, frames, and the rate, Hz.
+    pub buffer_frames: u32,
+    pub sample_rate: u32,
+    /// The round trip, ms.
+    pub ms: f32,
 }
 
 /// The recording offsets offered, in milliseconds.
@@ -53,7 +74,42 @@ impl InputSettings {
     /// Whether nothing about the input is set: no device chosen and no offsets.
     #[must_use]
     pub fn is_off(&self) -> bool {
-        self.device.is_none() && self.offsets_ms.is_empty()
+        self.device.is_none() && self.offsets_ms.is_empty() && self.measured.is_empty()
+    }
+
+    /// The round trip measured for a setup, ms, if there is one.
+    #[must_use]
+    pub fn measured_ms(
+        &self,
+        output: &str,
+        input: &str,
+        buffer_frames: u32,
+        sample_rate: u32,
+    ) -> Option<f32> {
+        self.measured
+            .iter()
+            .find(|m| {
+                m.output == output
+                    && m.input == input
+                    && m.buffer_frames == buffer_frames
+                    && m.sample_rate == sample_rate
+            })
+            .map(|m| m.ms)
+            .filter(|ms| ms.is_finite() && *ms >= 0.0)
+    }
+
+    /// Saves a setup's measured round trip, replacing an older one.
+    pub fn set_measured(&mut self, measured: MeasuredRoundTrip) {
+        self.measured.retain(|m| {
+            (&m.output, &m.input, m.buffer_frames, m.sample_rate)
+                != (
+                    &measured.output,
+                    &measured.input,
+                    measured.buffer_frames,
+                    measured.sample_rate,
+                )
+        });
+        self.measured.push(measured);
     }
 
     /// The recording offset of device `id`, ms, within [`RECORD_OFFSET_RANGE_MS`].
@@ -282,6 +338,26 @@ pub fn config_dir() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_measured_round_trip_belongs_to_its_exact_setup() {
+        let mut input = InputSettings::default();
+        let setup = |buffer, ms| MeasuredRoundTrip {
+            output: "card".into(),
+            input: "mic".into(),
+            buffer_frames: buffer,
+            sample_rate: 48_000,
+            ms,
+        };
+        input.set_measured(setup(512, 44.3));
+        input.set_measured(setup(256, 30.0));
+        input.set_measured(setup(512, 44.1));
+        assert_eq!(input.measured.len(), 2, "a new measurement replaces the old");
+        assert_eq!(input.measured_ms("card", "mic", 512, 48_000), Some(44.1));
+        assert_eq!(input.measured_ms("card", "mic", 1024, 48_000), None);
+        assert_eq!(input.measured_ms("card", "mic", 512, 44_100), None);
+        assert!(!input.is_off(), "measurements are saved");
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(

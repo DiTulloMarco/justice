@@ -70,6 +70,8 @@ pub struct Telemetry {
     /// Frames from the engine rendering a playhead position to it leaving for the device:
     /// the plug-ins' delay compensation and the master limiter's look-ahead.
     output_delay: AtomicU64,
+    /// Over a latency measurement: the summed input lag and the blocks it sums.
+    measure_lag: [AtomicU64; 2],
 }
 
 /// The master's loudness, as the audio thread last measured it.
@@ -106,6 +108,16 @@ impl Telemetry {
             return 0.0;
         }
         self.record_lag[0].load(Ordering::Relaxed) as f64 / count as f64
+    }
+
+    /// The mean input lag over the latency measurement, in frames (0 before any block).
+    #[must_use]
+    pub fn measure_lag(&self) -> f64 {
+        let count = self.measure_lag[1].load(Ordering::Relaxed);
+        if count == 0 {
+            return 0.0;
+        }
+        self.measure_lag[0].load(Ordering::Relaxed) as f64 / count as f64
     }
 
     /// Frames of the take lost to a full ring.
@@ -419,6 +431,8 @@ enum Command {
     Input(Option<Box<InputFeed>>),
     /// Starts recording a take into a recorder, or ends it (`None`).
     Record(Option<Box<Recorder>>),
+    /// Starts a latency measurement, or ends it (`None`).
+    Measure(Option<Box<Measurer>>),
 }
 
 /// Blocks over which a take's input lag is averaged.
@@ -591,6 +605,30 @@ enum Garbage {
     Preview(Arc<SampleBuffer>),
     Input(Box<InputFeed>),
     Recorder(Box<Recorder>),
+    Measurer(Box<Measurer>),
+}
+
+/// A latency measurement: a test signal played on the output, straight after the master,
+/// while the input is recorded from the same block on. Where the signal turns up in the
+/// recording, less the input's lag in the engine, is the devices' round trip. Built on the
+/// UI thread; the audio thread only reads the signal and pushes.
+pub struct Measurer {
+    signal: Box<[f32]>,
+    played: usize,
+    ring: Producer<f32>,
+}
+
+impl Measurer {
+    /// Plays `signal` (mono, on both sides) and records the input's first channel into
+    /// `ring`, until it is taken away.
+    #[must_use]
+    pub fn new(signal: Box<[f32]>, ring: Producer<f32>) -> Box<Self> {
+        Box::new(Self {
+            signal,
+            played: 0,
+            ring,
+        })
+    }
 }
 
 /// Level of a preview: a centred track's (its equal-power pan), so a sample previews as
@@ -743,6 +781,7 @@ impl EngineHandle {
             programs: 0,
             input: None,
             recorder: None,
+            measurer: None,
             live: VecDeque::with_capacity(LIVE_QUEUE),
             last_callback: None,
             rendered: 0,
@@ -910,6 +949,12 @@ impl EngineHandle {
     pub fn preview(&mut self, sample: Option<Arc<SampleBuffer>>) {
         self.collect_garbage();
         self.send(Command::Preview(sample));
+    }
+
+    /// Starts a latency measurement, from the next block, or ends it (`None`); the old one
+    /// comes back to be freed.
+    pub fn measure(&mut self, measurer: Option<Box<Measurer>>) {
+        self.send(Command::Measure(measurer));
     }
 
     /// Starts recording a take into `recorder`, from the next block played, or ends the
@@ -1188,6 +1233,7 @@ pub struct LivePlayer {
     input: Option<Box<InputFeed>>,
     /// The take being recorded, if any.
     recorder: Option<Box<Recorder>>,
+    measurer: Option<Box<Measurer>>,
     /// Live notes waiting for their frame, in order (never grows past [`LIVE_QUEUE`]).
     live: VecDeque<PendingNote>,
     /// When the last callback started: notes that arrived since play in this one.
@@ -1306,6 +1352,15 @@ impl LivePlayer {
                     }
                     if let Some(old) = std::mem::replace(&mut self.recorder, recorder) {
                         self.discard(Garbage::Recorder(old));
+                    }
+                }
+                Command::Measure(measurer) => {
+                    if measurer.is_some() {
+                        self.telemetry.measure_lag[0].store(0, Ordering::Relaxed);
+                        self.telemetry.measure_lag[1].store(0, Ordering::Relaxed);
+                    }
+                    if let Some(old) = std::mem::replace(&mut self.measurer, measurer) {
+                        self.discard(Garbage::Measurer(old));
                     }
                 }
                 Command::Preview(sample) => {
@@ -1625,6 +1680,16 @@ impl LivePlayer {
             {
                 recorder.record(input, self.position, input.lag, &self.telemetry);
             }
+            if let Some(measurer) = self.measurer.as_deref_mut() {
+                let telemetry = &self.telemetry;
+                telemetry.measure_lag[0].fetch_add(input.lag, Ordering::Relaxed);
+                telemetry.measure_lag[1].fetch_add(1, Ordering::Relaxed);
+                if measurer.ring.slots() >= INTERNAL_BLOCK_FRAMES {
+                    for &sample in &input.block[0] {
+                        let _ = measurer.ring.push(sample);
+                    }
+                }
+            }
         }
         // Where the song is, for plugins: playing or not, and the loop.
         let mut transport = self.state.transport;
@@ -1721,6 +1786,15 @@ impl LivePlayer {
             self.loudness.process(l, r);
             self.left[index] = l;
             self.right[index] = r;
+        }
+        // A latency measurement's signal, after the master: nothing delays it in here.
+        if let Some(measurer) = self.measurer.as_deref_mut() {
+            for index in 0..INTERNAL_BLOCK_FRAMES {
+                let value = measurer.signal.get(measurer.played).copied().unwrap_or(0.0);
+                measurer.played += 1;
+                self.left[index] += value;
+                self.right[index] += value;
+            }
         }
         self.telemetry
             .publish_loudness(&self.loudness, &self.limiter);
@@ -3486,6 +3560,47 @@ mod tests {
         // The first click is on beat one, frame 0 of the song.
         let lands = take_start + click;
         assert!(lands.abs() <= 1.0, "the click lands at frame {lands}");
+    }
+
+    #[test]
+    fn a_loopback_measurement_finds_the_round_trip_recording_compensates() {
+        // The cable of the recording test: what the measurement finds, less the input's
+        // lag, must be the round trip a take is placed with.
+        for round_trip in [300_usize, 1_789] {
+            let (mut handle, mut player) =
+                EngineHandle::new(SampleRate::new(48_000).expect("rate"));
+            handle.set_project(&monitoring_project(justice_core::Monitor::Off));
+            let (mut input, ring) = rtrb::RingBuffer::new(48_000);
+            handle.set_input(Some(InputFeed::new(ring, 1, 4 * INTERNAL_BLOCK_FRAMES)));
+            let frames = crate::loopback::recording_frames(48_000);
+            let (heard, mut back) = rtrb::RingBuffer::new(frames + 1_024);
+            handle.measure(Some(Measurer::new(crate::loopback::signal(48_000), heard)));
+            let mut cable = std::collections::VecDeque::from(vec![0.0_f32; round_trip]);
+            let mut out = vec![0.0; 2 * INTERNAL_BLOCK_FRAMES];
+            let mut recorded = Vec::new();
+            while recorded.len() < frames {
+                player.process(&mut out, 2);
+                for frame in out.chunks_exact(2) {
+                    cable.push_back(frame[0]);
+                    let _ = input.push(cable.pop_front().unwrap_or(0.0));
+                }
+                while let Ok(sample) = back.pop() {
+                    recorded.push(sample);
+                }
+            }
+            let found = crate::loopback::find_chirps(&recorded, 48_000);
+            let crate::loopback::RoundTrip::Found { frames, .. } =
+                crate::loopback::round_trip(&found, 48.0)
+            else {
+                panic!("not found: {found:?}");
+            };
+            let measured = frames - handle.telemetry().measure_lag();
+            assert!(
+                (measured - round_trip as f64).abs() <= 1.0,
+                "{measured} vs {round_trip}"
+            );
+            handle.measure(None);
+        }
     }
 
     #[test]

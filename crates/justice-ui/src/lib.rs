@@ -21,6 +21,7 @@ pub mod format;
 mod grid;
 mod hosted;
 mod icons;
+mod latency_check;
 mod menu;
 mod meters;
 mod midi;

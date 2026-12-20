@@ -809,20 +809,18 @@ impl Workspace {
             let id = input.device.id.clone();
             let offset = self.audio_settings.input.offset_ms(&id);
             let rate = f64::from(audio.stream.config.sample_rate.get());
-            let burst = input.buffer_frames.map_or(1_024.0, f64::from);
-            let round_trip = crate::recording::landing(&crate::recording::Timing {
+            let measured = self.measured_round_trip();
+            let round_trip = crate::recording::devices_round_trip(&crate::recording::Timing {
                 rate,
                 record_start: 0.0,
-                input_lag: burst + justice_engine::INTERNAL_BLOCK_FRAMES as f64,
-                output_delay: audio.engine.telemetry().output_delay() as f64,
-                output_latency: audio.stream.latency.get().map(|d| d.as_secs_f64()),
-                input_latency: input.latency.get().map(|d| d.as_secs_f64()),
+                input_lag: 0.0,
+                output_delay: 0.0,
+                measured,
                 output_buffer: f64::from(audio.stream.config.buffer_frames),
                 input_buffer: input.buffer_frames.map(f64::from),
                 offset_ms: 0.0,
             });
-            let round_trip = -round_trip.start_seconds;
-            let measured = audio.stream.latency.get().is_some() && input.latency.get().is_some();
+            let measuring = self.is_measuring();
             rows.push(palette::group_heading(t, "Recording offset").into_any_element());
             let steps = [-5.0_f32, -1.0, 0.0, 1.0, 5.0].into_iter().map(|step| {
                 let (value, detail) = if step == 0.0 {
@@ -856,16 +854,41 @@ impl Workspace {
             });
             rows.push(choice_row().children(steps).into_any_element());
             rows.push(
+                choice_row()
+                    .child(
+                        choice(
+                            t,
+                            "audio-measure-latency".into(),
+                            if measuring {
+                                "Measuring…".to_owned()
+                            } else {
+                                "Measure latency".to_owned()
+                            },
+                            "loopback".to_owned(),
+                            measuring,
+                            true,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.measure_latency(cx))),
+                    )
+                    .into_any_element(),
+            );
+            rows.push(
                 note(
                     t,
                     format!(
-                        "Takes are moved back by the sound's way out and in: {:.1} ms ({}). \
-                         If they sound late, lower the offset; early, raise it.",
+                        "Takes are moved back by the devices' round trip: {:.1} ms ({}). {}",
                         round_trip * 1_000.0,
-                        if measured {
-                            "measured"
+                        if measured.is_some() {
+                            "measured by loopback"
                         } else {
-                            "estimated from the buffers"
+                            "estimated: measure for accuracy"
+                        },
+                        if measured.is_some() {
+                            "If takes still sound late, lower the offset; early, raise it."
+                        } else {
+                            "To measure, connect the output to the input (a cable, or the \
+                             microphone at a speaker) and press Measure latency: Justice \
+                             plays a few chirps."
                         }
                     ),
                 )

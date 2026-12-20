@@ -1394,6 +1394,8 @@ pub struct Workspace {
     /// Recording while looping records pass after pass, each a take (else it records
     /// straight on past the loop).
     pub(crate) loop_takes: bool,
+    /// A latency measurement under way.
+    pub(crate) measuring: Option<crate::latency_check::Measuring>,
     pub(crate) panels: Panels,
     pub(crate) time_format: TimeFormat,
     pub(crate) drag: Option<Drag>,
@@ -1599,6 +1601,7 @@ impl Workspace {
             take: None,
             estimated_noted: false,
             loop_takes: true,
+            measuring: None,
             panels: Panels::default(),
             time_format: TimeFormat::Clock,
             drag: None,
@@ -1835,7 +1838,7 @@ impl Workspace {
         self.notify_user_for(message, Duration::from_secs(8), cx);
     }
 
-    fn notify_user_for(
+    pub(crate) fn notify_user_for(
         &mut self,
         message: impl Into<SharedString>,
         shown: Duration,
