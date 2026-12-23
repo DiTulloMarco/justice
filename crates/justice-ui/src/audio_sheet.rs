@@ -52,7 +52,22 @@ fn input_trouble(name: &str, error: &AudioError) -> String {
     }
 }
 
-/// How often to look for the chosen device while playing on another one.
+/// What to tell the user when the output the settings choose did not open.
+pub(crate) fn output_trouble(
+    settings: &justice_audio::AudioSettings,
+    error: &AudioError,
+) -> String {
+    match (error, settings.device.as_deref()) {
+        (AudioError::DeviceNotFound(_), Some(id)) => format!(
+            "{} is not connected: Justice stays silent until it is back, or until you choose \
+             another output in Audio settings (Ctrl+,).",
+            settings.name_of(id)
+        ),
+        _ => format!("No audio output, playback is silent: {error}"),
+    }
+}
+
+/// How often to look for the chosen device while it is away.
 const DEVICE_WATCH_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Looking for the chosen output device while it is unplugged.
@@ -74,6 +89,21 @@ impl Workspace {
             .audio()
             .map(|audio| audio.stream.device.id.as_str());
         (running != Some(chosen)).then_some(chosen)
+    }
+
+    /// False, telling the user, when the chosen output is away: nothing would be heard, so
+    /// playback and recording do not start.
+    pub(crate) fn output_is_here(&mut self, cx: &mut Context<'_, Self>) -> bool {
+        let Some(id) = self.chosen_device_away() else {
+            return true;
+        };
+        let notice = format!(
+            "{} is not available, so nothing would be heard. Connect it, or choose another \
+             output in Audio settings (Ctrl+,).",
+            self.audio_settings.name_of(id)
+        );
+        self.notify_device(notice, cx);
+        false
     }
 
     /// While the chosen device is away, lists the devices every couple of seconds on a
@@ -100,8 +130,8 @@ impl Workspace {
                 && devices.iter().any(|device| device.id == chosen)
             {
                 let notice = match this.restart_audio() {
-                    Ok(name) => format!("{name} is back; playing on it."),
-                    Err(error) => format!("No audio output, playback is silent: {error}"),
+                    Ok(name) => format!("{name} is back; Justice plays on it again."),
+                    Err(error) => output_trouble(&this.audio_settings, &error),
                 };
                 this.notify_device(notice, cx);
             }
@@ -371,7 +401,8 @@ impl Workspace {
             self.notify_user(format!("Audio settings not saved: {error}"), cx);
         }
         if let Err(error) = self.restart_audio() {
-            self.notify_device(format!("No audio output, playback is silent: {error}"), cx);
+            let notice = output_trouble(&self.audio_settings, &error);
+            self.notify_device(notice, cx);
         }
         cx.notify();
     }
@@ -414,18 +445,11 @@ impl Workspace {
         // What the running device supports, as found when it was opened: it may be one the
         // list leaves out, such as PipeWire's stand-in for the default output.
         let running_info = running.map(|audio| &audio.stream.device);
-        let running_id = running_info.map(|device| device.id.as_str());
         let away = self.chosen_device_away();
-        let away_name = away.map(|id| self.audio_settings.name_of(id));
-        let mut default_name = devices.iter().find(|device| device.is_default).map_or_else(
+        let default_name = devices.iter().find(|device| device.is_default).map_or_else(
             || "Follows the system output".to_owned(),
             |device| device.name.clone(),
         );
-        // Playing on the default while the chosen device is away: say so where it shows.
-        if let (Some(away_name), Some(running)) = (away_name, running_info) {
-            default_name = format!("{} · playing until {away_name} is back", running.name);
-        }
-
         // Output device: follow the system default, or a fixed device.
         let mut device_rows = vec![
             device_row(
@@ -433,9 +457,7 @@ impl Workspace {
                 "audio-device-default".into(),
                 "System default".into(),
                 default_name.into(),
-                // Selected: what is playing. While the chosen device is away, that is the
-                // default (the fallback), though the choice is kept for when it is back.
-                self.audio_settings.device.is_none() || away.is_some(),
+                self.audio_settings.device.is_none(),
             )
             .on_click(cx.listener(|this, _, _, cx| this.choose_device(None, cx)))
             .into_any_element(),
@@ -449,8 +471,6 @@ impl Workspace {
             };
             if away == Some(device.id.as_str()) {
                 detail = "Connected again · switching to it…".to_owned();
-            } else if away.is_some() && running_id == Some(device.id.as_str()) {
-                detail.push_str(" · playing for now");
             }
             device_rows.push(
                 device_row(
@@ -458,8 +478,7 @@ impl Workspace {
                     ("audio-device", index).into(),
                     device.name.clone().into(),
                     detail.into(),
-                    away.is_none()
-                        && self.audio_settings.device.as_deref() == Some(device.id.as_str()),
+                    self.audio_settings.device.as_deref() == Some(device.id.as_str()),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.choose_device(Some(id.clone()), cx);
@@ -476,8 +495,8 @@ impl Workspace {
                     t,
                     "audio-device-missing".into(),
                     self.audio_settings.name_of(chosen).to_owned().into(),
-                    "Not connected · Justice switches back to it when it is plugged in".into(),
-                    false,
+                    "Not connected · silent until it is plugged in, or another is chosen".into(),
+                    true,
                 )
                 .into_any_element(),
             );
@@ -1104,4 +1123,30 @@ pub(crate) fn note(t: &Theme, text: String) -> Div {
         .text_size(px(11.0))
         .text_color(t.text_muted)
         .child(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_output_is_named_and_never_replaced() {
+        let id = "alsa:not-a-device-of-this-computer";
+        let mut settings = justice_audio::AudioSettings {
+            device: Some(id.into()),
+            ..Default::default()
+        };
+        settings.remember_name(id, "Desk interface");
+        let missing = AudioError::DeviceNotFound(id.into());
+        let notice = output_trouble(&settings, &missing);
+        assert!(
+            notice.contains("Desk interface is not connected"),
+            "{notice}"
+        );
+        assert!(notice.contains("silent"), "{notice}");
+        // Nothing opens in its place: an error, whatever outputs this computer has.
+        let started =
+            crate::audio::LiveAudio::start(&settings, justice_core::SampleRate::default());
+        assert!(started.is_err());
+    }
 }

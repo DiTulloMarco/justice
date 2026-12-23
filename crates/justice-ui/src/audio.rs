@@ -34,50 +34,24 @@ pub struct LiveAudio {
     pub(crate) input_watch: crate::audio_sheet::DeviceWatch,
 }
 
-/// A started engine, and whether it is not on the device the settings asked for.
-pub struct Started {
-    /// The running engine.
-    pub audio: LiveAudio,
-    /// The chosen device's id when it was missing and the default device was used instead.
-    pub missing: Option<String>,
-}
-
 impl LiveAudio {
     /// Starts the engine on the device the settings choose, with that device's remembered
     /// rate and buffer. The rate defaults to the project's; the device may run at another,
-    /// and the engine follows it. A chosen device that is missing falls back to the default.
+    /// and the engine follows it. With no device chosen it follows the system default.
     ///
     /// # Errors
     ///
-    /// Returns an error if there is no usable output device.
-    pub fn start(
-        settings: &AudioSettings,
-        project_rate: SampleRate,
-    ) -> Result<Started, AudioError> {
+    /// [`AudioError::DeviceNotFound`] when the chosen device is not connected: another one is
+    /// never used in its place, so speakers do not start unexpectedly. Other errors when the
+    /// device does not open.
+    pub fn start(settings: &AudioSettings, project_rate: SampleRate) -> Result<Self, AudioError> {
         let mut backend = CpalBackend::new();
-        if let Some(id) = settings.device.as_deref() {
-            match Self::start_on(&mut backend, Some(id), settings, project_rate) {
-                Ok(audio) => {
-                    return Ok(Started {
-                        audio,
-                        missing: None,
-                    });
-                }
-                Err(AudioError::DeviceNotFound(_)) => {
-                    let audio = Self::start_on(&mut backend, None, settings, project_rate)?;
-                    return Ok(Started {
-                        audio,
-                        missing: Some(id.to_owned()),
-                    });
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        let audio = Self::start_on(&mut backend, None, settings, project_rate)?;
-        Ok(Started {
-            audio,
-            missing: None,
-        })
+        Self::start_on(
+            &mut backend,
+            settings.device.as_deref(),
+            settings,
+            project_rate,
+        )
     }
 
     /// Opens the input the settings choose, at the output's rate, after closing the one

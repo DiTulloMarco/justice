@@ -352,6 +352,9 @@ impl Workspace {
             self.end_take(cx);
             return;
         }
+        if !self.output_is_here(cx) {
+            return;
+        }
         let armed: Vec<(TrackId, String)> = self
             .project
             .tracks

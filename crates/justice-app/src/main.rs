@@ -418,12 +418,9 @@ fn play(path: Option<PathBuf>, seconds: Option<f64>, looped: bool, every: f64) -
             demo_project("Demo", SampleRate::default(), Tempo::new(120.0)?),
         ),
     };
-    let started = justice_ui::audio::LiveAudio::start(&AudioSettings::load(), project.sample_rate)
-        .context("could not start audio output")?;
-    if let Some(missing) = &started.missing {
-        println!("chosen device {missing} is missing; using the default");
-    }
-    let mut audio = started.audio;
+    let mut audio =
+        justice_ui::audio::LiveAudio::start(&AudioSettings::load(), project.sample_rate)
+            .context("could not start audio output")?;
     let config = audio.stream.config;
     println!(
         "playing {} on {} ({} Hz, {} frames, {:.1} ms)",

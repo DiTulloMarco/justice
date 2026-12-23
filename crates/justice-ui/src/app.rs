@@ -15,7 +15,7 @@
 //! toasts and the playhead. Everything else is a cached [`Region`] that it hands props to on
 //! each render, so a frame costs what changed (`docs/gpui.md`).
 
-use crate::audio::{LiveAudio, Started};
+use crate::audio::LiveAudio;
 use crate::meters::{self, MeterSlots};
 use crate::{
     arrangement::{self, ArrangementProps, BoundsCell},
@@ -1589,27 +1589,20 @@ impl Workspace {
         let mut audio_settings = AudioSettings::load();
         let sample_folder = store.as_ref().map(|store| store.root().to_path_buf());
         let (audio, audio_error) = match LiveAudio::start(&audio_settings, project.sample_rate) {
-            Ok(Started { mut audio, missing }) => {
+            Ok(mut audio) => {
                 audio.engine.set_sample_folder(sample_folder.clone());
                 audio.engine.set_project(&project);
-                let notice = missing.map(|id| {
-                    format!(
-                        "{} is not connected; playing on {} until it is.",
-                        audio_settings.name_of(&id),
-                        audio.stream.device.name
-                    )
-                });
-                if notice.is_none() && audio_settings.device.is_some() {
+                if audio_settings.device.is_some() {
                     let device = &audio.stream.device;
                     if audio_settings.remember_name(&device.id, &device.name) {
                         audio_settings.save().ok();
                     }
                 }
-                (Some(audio), notice)
+                (Some(audio), None)
             }
             Err(error) => (
                 None,
-                Some(format!("No audio output, playback is silent: {error}")),
+                Some(crate::audio_sheet::output_trouble(&audio_settings, &error)),
             ),
         };
         // A field being edited takes keystrokes before key bindings: typing a space into the
@@ -1823,10 +1816,16 @@ impl Workspace {
             .filter(|audio| audio.is_lost())
             .map(|audio| audio.stream.device.name.clone())
         {
-            // Unplugged: carry on on whatever is there now, the default device included.
+            // Unplugged: playback stops, and never goes on by itself on other speakers.
+            if self.transport.is_playing() {
+                self.toggle_playback();
+            }
             let notice = match self.restart_audio() {
-                Ok(name) => format!("{lost} was disconnected; playing on {name} until it is back."),
-                Err(error) => format!("{lost} was disconnected; playback is silent: {error}"),
+                Ok(name) => format!("{lost} was disconnected; playback stopped. Play uses {name}."),
+                Err(error) => format!(
+                    "{lost} was disconnected; playback stopped. {}",
+                    crate::audio_sheet::output_trouble(&self.audio_settings, &error)
+                ),
             };
             self.notify_device(notice, cx);
             self.refresh_audio_devices(cx);
@@ -1858,9 +1857,9 @@ impl Workspace {
     pub(crate) fn restart_audio(&mut self) -> Result<String, justice_audio::AudioError> {
         let position = self.transport.close_audio(self.ticks_per_second());
         match LiveAudio::start(&self.audio_settings, self.project.sample_rate) {
-            Ok(Started { audio, missing }) => {
+            Ok(audio) => {
                 let name = audio.stream.device.name.clone();
-                if missing.is_none() && self.audio_settings.device.is_some() {
+                if self.audio_settings.device.is_some() {
                     let device = &audio.stream.device;
                     if self.audio_settings.remember_name(&device.id, &device.name) {
                         self.audio_settings.save().ok();
@@ -2278,9 +2277,13 @@ impl Workspace {
             }
             Command::Undo => self.undo(cx),
             Command::Redo => self.redo(cx),
-            Command::PlayStop => self.toggle_playback(),
+            Command::PlayStop => {
+                if self.transport.is_playing() || self.output_is_here(cx) {
+                    self.toggle_playback();
+                }
+            }
             Command::Continue => {
-                if !self.transport.is_playing() {
+                if !self.transport.is_playing() && self.output_is_here(cx) {
                     self.transport.play_from(self.transport.stopped_tick);
                 }
             }

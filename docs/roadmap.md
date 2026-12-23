@@ -72,7 +72,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [x] Lock-free UI → engine commands and engine → UI telemetry
 - [x] Playhead and meters driven by engine telemetry
 - [x] Xrun and CPU load reporting
-- [x] Device hotplug and graceful fallback (a lost device falls back to the default; Justice switches back on its own when the chosen device is plugged in again; tried with a USB card)
+- [x] Device hotplug and graceful fallback (losing the output stops playback, with a notice; a chosen device that is away leaves Justice silent, never on another output, and it is used again on its own when it is plugged in)
 
 **Exit criterion:** 24-track demo plays for one hour at 48 kHz/128 without xruns; changing buffer size does not change rendered output.
 

@@ -136,6 +136,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- When the chosen audio output is not connected, playback stops and Justice says so and stays silent. It no longer moves to the system output.
 - The loop button and Ctrl+L without a time range loop the selected clips, or else the whole song.
 - Reverb, Delay and Chorus start fully wet on a return track.
 - Projects open with every track disarmed, so a microphone is never monitored by surprise.
