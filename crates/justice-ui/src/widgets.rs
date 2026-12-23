@@ -226,6 +226,63 @@ pub fn selector(t: &Theme, label: &'static str, value: &'static str) -> AnyEleme
         .into_any_element()
 }
 
+/// A line of text that reads upwards, `length` px tall from its foot, cut short with "…"
+/// when it is longer.
+pub(crate) fn sideways(text: SharedString, length: f32, color: Rgba) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, cx| {
+            let mut font = window.text_style().font();
+            font.weight = gpui::FontWeight::SEMIBOLD;
+            let fits = |text: &str| {
+                let run = TextRun {
+                    len: text.len(),
+                    font: font.clone(),
+                    color: color.into(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let line = window.text_system().shape_line(
+                    SharedString::from(text.to_owned()),
+                    px(icons::SIDEWAYS_TEXT),
+                    &[run],
+                    None,
+                );
+                line.width <= px(length)
+            };
+            let text = shortened(&text.replace('\n', " "), fits);
+            window
+                .paint_svg(
+                    bounds,
+                    icons::sideways(&text, length as u32),
+                    TransformationMatrix::unit(),
+                    color.into(),
+                    cx,
+                )
+                .ok();
+        },
+    )
+    .flex_none()
+    .w(px(icons::SIDEWAYS_WIDTH))
+    .h(px(length))
+}
+
+/// `text`, or as much of its start as `fits` with "…" after it.
+fn shortened(text: &str, fits: impl Fn(&str) -> bool) -> String {
+    if fits(text) {
+        return text.to_owned();
+    }
+    let mut letters: Vec<char> = text.chars().collect();
+    while letters.pop().is_some() {
+        let cut = format!("{}…", letters.iter().collect::<String>().trim_end());
+        if fits(&cut) {
+            return cut;
+        }
+    }
+    String::new()
+}
+
 /// A filled circle as a quad: corner radii make it round, and GPUI antialiases its edge.
 fn disc(center: gpui::Point<Pixels>, radius: f32, color: Rgba) -> PaintQuad {
     rect(
@@ -484,6 +541,17 @@ pub(crate) fn menu_open(t: &Theme) -> gpui::Rgba {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_names_are_cut_with_an_ellipsis() {
+        let fits = |text: &str| text.chars().count() <= 8;
+        assert_eq!(shortened("Reverb", fits), "Reverb");
+        assert_eq!(shortened("Surge XT Effects", fits), "Surge X…");
+        assert_eq!(
+            shortened("Surge  Xtra", |t| t.chars().count() <= 7),
+            "Surge…"
+        );
+    }
 
     #[test]
     fn fader_maps_unity_near_the_top() {

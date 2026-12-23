@@ -1049,10 +1049,12 @@ fn device_card(
         .child(bar)
 }
 
-/// A folded device: a narrow strip with its name down it; a click unfolds it.
 /// Width of a folded device card.
-const FOLDED_WIDTH: f32 = 104.0;
+const FOLDED_WIDTH: f32 = 26.0;
+/// How much of its height its name may take.
+const FOLDED_NAME: f32 = 108.0;
 
+/// A folded device: a narrow strip with its name up it; a click unfolds it.
 fn folded_card(
     t: &Theme,
     ws: &WorkspaceHandle,
@@ -1060,15 +1062,15 @@ fn folded_card(
     key: DeviceKey,
     title: impl Into<SharedString>,
 ) -> AnyElement {
-    let title: SharedString = title.into();
     let hover = t.control;
-    // A narrow card with the name written across it, cut short when long: GPUI cannot
-    // turn text sideways, and letters stacked one per line are hard to read.
     div()
         .id(("device-folded", device_number(key)))
         .flex()
         .flex_col()
         .flex_none()
+        .items_center()
+        .gap(px(4.0))
+        .py(px(6.0))
         .w(px(FOLDED_WIDTH))
         .h(px(160.0))
         .rounded(theme::RADIUS)
@@ -1077,28 +1079,10 @@ fn folded_card(
         .border_color(t.border)
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .h(px(24.0))
-                .px(px(5.0))
-                .border_b_1()
-                .border_color(t.border)
-                .child(crate::icons::icon(Icon::ChevronRight, 11.0, t.text_muted))
-                .child(power_button(t, ws, project, key))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(t.text)
-                        .truncate()
-                        .child(title),
-                ),
-        )
+        .child(crate::icons::icon(Icon::ChevronRight, 11.0, t.text_muted))
+        .child(power_button(t, ws, project, key))
+        .child(div().flex_1())
+        .child(widgets::sideways(title.into(), FOLDED_NAME, t.text))
         .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
             this.toggle_folded(key, cx);
         }))
