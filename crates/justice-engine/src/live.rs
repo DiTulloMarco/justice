@@ -543,18 +543,85 @@ pub struct InputFeed {
     /// began.
     consumed: u64,
     rendered: u64,
-    /// The most frames delivered less frames rendered seen lately (falling slowly, to
-    /// follow devices on separate clocks), once anything has been seen.
+    /// Where the device's own stream was at the start of this callback, in `rendered`'s
+    /// count: behind it by what was left over of the last block.
+    callback: i64,
+    /// How many frames ahead of the output the input runs when its bursts are on time: the
+    /// mark lags are counted from. `None` before the first block. See [`OnTime`].
     ahead: Option<f64>,
+    seen: OnTime,
 }
 
-/// How fast the input's most-ahead mark falls, frames a block: about 0.4 frames a second
-/// at 48 kHz (PipeWire clocks its streams together; an input on a slower clock runs dry,
-/// and running dry learns the mark again). Input comes in bursts, and a
-/// burst that lands after an output callback rather than before it makes a whole burst
-/// less seem to wait, while its frames come back exactly as late: a burst can be late,
-/// never early, so the most ahead it has been is when it was on time.
-const AHEAD_FALL: f64 = 1.0 / 2_048.0;
+/// Finds how far ahead the input runs when its bursts are on time, from how far ahead it
+/// was in each output callback.
+///
+/// The input's and the output's threads wake together, so a burst lands before, during or
+/// after the callback it was due by, while its frames come back exactly as late. During a
+/// callback counts as before it: frames are counted against where the callback started. A
+/// burst after it shows a burst less, so the most seen is the truth, but for an output
+/// callback that itself ran late and saw a burst too many: a level counts only once
+/// [`CONFIRM`] callbacks within a window reached it.
+///
+/// The mark does not fall by itself: that would drift takes. When the input ran dry it may
+/// have lost frames (or run on a slower clock), so the next whole window sets it anew.
+#[derive(Debug)]
+struct OnTime {
+    /// The most ahead this callback has been.
+    callback: Option<f64>,
+    /// The highest levels of this window's callbacks, highest first.
+    top: [f64; CONFIRM],
+    /// When the window ends, in rendered frames.
+    until: u64,
+    /// The window's end sets the mark, lower too.
+    relearn: bool,
+}
+
+const CONFIRM: usize = 3;
+/// A window of [`OnTime`], in frames: two seconds at 48 kHz.
+const ON_TIME_WINDOW: u64 = 96_000;
+
+impl OnTime {
+    fn new() -> Self {
+        Self {
+            callback: None,
+            top: [f64::NEG_INFINITY; CONFIRM],
+            until: ON_TIME_WINDOW,
+            relearn: true,
+        }
+    }
+
+    /// Learns the mark anew from the next whole window. Real-time safe.
+    fn restart(&mut self, rendered: u64) {
+        if !self.relearn {
+            self.relearn = true;
+            self.top = [f64::NEG_INFINITY; CONFIRM];
+            self.until = rendered + ON_TIME_WINDOW;
+        }
+    }
+
+    /// Ends a callback, moving `ahead` if what was seen says so. Real-time safe.
+    fn end_callback(&mut self, rendered: u64, ahead: &mut Option<f64>) {
+        let Some(level) = self.callback.take() else {
+            return;
+        };
+        if let Some(at) = self.top.iter().position(|top| level > *top) {
+            self.top[at..].rotate_right(1);
+            self.top[at] = level;
+        }
+        let confirmed = self.top[CONFIRM - 1];
+        if confirmed.is_finite() && ahead.is_none_or(|ahead| confirmed > ahead) {
+            *ahead = Some(confirmed);
+        }
+        if rendered >= self.until {
+            if self.relearn && confirmed.is_finite() {
+                *ahead = Some(confirmed);
+                self.relearn = false;
+            }
+            self.top = [f64::NEG_INFINITY; CONFIRM];
+            self.until = rendered + ON_TIME_WINDOW;
+        }
+    }
+}
 
 impl InputFeed {
     /// The input in `ring`, `width` samples (1 or 2) to a frame, lagging by about `target`
@@ -574,26 +641,33 @@ impl InputFeed {
             lag: 0,
             consumed: 0,
             rendered: 0,
+            callback: 0,
             ahead: None,
+            seen: OnTime::new(),
         })
+    }
+
+    /// An output callback starts, with `left` frames of the last block still to play.
+    fn start_callback(&mut self, left: usize) {
+        self.seen.end_callback(self.rendered, &mut self.ahead);
+        self.callback = self.rendered as i64 - left as i64;
     }
 
     /// Takes the next block from the ring, or silence while too little has arrived; skips
     /// what piled up past `high_water`. Counts both in `telemetry`. Real-time safe.
     ///
-    /// The lag: frames delivered less frames rendered drops by a burst whenever one comes
-    /// late, while skipping and running dry leave it be; the most it has been lately is
-    /// when bursts came on time (see [`AHEAD_FALL`]). The block's lag is that, less how far
-    /// taking has fallen behind rendering. A latency measurement and a take thus count the
-    /// same lag, however the bursts fell.
+    /// The lag: how far ahead the input runs when its bursts are on time (see [`OnTime`]),
+    /// which skipping and running dry leave be, less how far taking has fallen behind
+    /// rendering. A latency measurement and a take thus count the same lag, however the
+    /// bursts fell.
     fn pull(&mut self, telemetry: &Telemetry) {
         self.read = 0;
         let width = self.width;
         let waiting = self.ring.slots() / width;
-        // Delivered less rendered, before this block is taken.
-        let now = (self.consumed + waiting as u64) as f64 - self.rendered as f64;
-        let ahead = self.ahead.map_or(now, |ahead| now.max(ahead - AHEAD_FALL));
-        self.ahead = Some(ahead);
+        // Delivered less played when this callback started.
+        let now = ((self.consumed + waiting as u64) as i64 - self.callback) as f64;
+        self.seen.callback = Some(self.seen.callback.map_or(now, |seen| seen.max(now)));
+        let ahead = *self.ahead.get_or_insert(now);
         self.rendered += INTERNAL_BLOCK_FRAMES as u64;
         if waiting > self.high_water {
             let skip = waiting - self.target;
@@ -614,7 +688,7 @@ impl InputFeed {
                 // Ran dry: gather again rather than play in crumbs, and learn anew how
                 // far ahead the input runs.
                 self.primed = false;
-                self.ahead = None;
+                self.seen.restart(self.rendered);
                 telemetry.input_short.fetch_add(1, Ordering::Relaxed);
             }
             for side in &mut self.block {
@@ -1308,6 +1382,9 @@ impl LivePlayer {
         let channels = channels.max(1);
         let frames = out.len() / channels;
         self.handle_commands(started, frames);
+        if let Some(input) = self.input.as_deref_mut() {
+            input.start_callback(INTERNAL_BLOCK_FRAMES - self.read);
+        }
         let mut peak = [0.0_f32; 2];
         for frame in out.chunks_exact_mut(channels) {
             if self.read == INTERNAL_BLOCK_FRAMES {
@@ -3699,6 +3776,78 @@ mod tests {
                 "{measured} vs {round_trip}"
             );
             handle.measure(None);
+        }
+    }
+
+    /// Drives a feed for `callbacks` output callbacks of 512 frames whose input bursts are
+    /// due just before each. `land` says after how many blocks burst `n` turns up (0:
+    /// before the callback, 8 or more: after it). Returns the mark after each callback; a
+    /// burst on time is 512 frames ahead.
+    fn marks(callbacks: usize, target: usize, land: impl Fn(usize) -> usize) -> Vec<f64> {
+        const BURST: usize = 512;
+        let telemetry = Telemetry::default();
+        let (mut input, ring) = rtrb::RingBuffer::new(48_000);
+        let mut feed = InputFeed::new(ring, 1, target);
+        let mut late = 0;
+        let mut marks = Vec::with_capacity(callbacks);
+        for n in 0..callbacks {
+            let mut deliver = |bursts: usize| {
+                for _ in 0..bursts * BURST {
+                    let _ = input.push(0.1);
+                }
+            };
+            deliver(std::mem::take(&mut late));
+            let at = land(n);
+            if at == 0 {
+                deliver(1);
+            }
+            feed.start_callback(0);
+            for block in 1..=BURST / INTERNAL_BLOCK_FRAMES {
+                feed.pull(&telemetry);
+                if at == block && block < BURST / INTERNAL_BLOCK_FRAMES {
+                    deliver(1);
+                }
+            }
+            late = usize::from(at >= BURST / INTERNAL_BLOCK_FRAMES);
+            marks.push(feed.ahead.unwrap_or(0.0));
+        }
+        marks
+    }
+
+    #[test]
+    fn the_input_lag_is_the_same_in_every_session_and_does_not_drift() {
+        // Two and a half minutes each, after two seconds to settle. The input's thread and
+        // the output's wake together, so a burst can land while the callback renders.
+        let noise = |n: usize| (n as u32).wrapping_mul(2_654_435_761) >> 16;
+        type Land = Box<dyn Fn(usize) -> usize>;
+        let sessions: [(&str, Land); 6] = [
+            ("always before", Box::new(|_| 0)),
+            ("always during", Box::new(|_| 1)),
+            (
+                "anywhere during",
+                Box::new(move |n| 1 + noise(n) as usize % 7),
+            ),
+            (
+                "during, rarely before",
+                Box::new(|n| usize::from(n % 3_000 != 100)),
+            ),
+            (
+                "during or after",
+                Box::new(move |n| if noise(n) % 10 < 3 { 8 } else { 2 }),
+            ),
+            ("before, then during", Box::new(|n| usize::from(n > 1_000))),
+        ];
+        for (name, land) in sessions {
+            for target in [512, 1_536] {
+                let marks = marks(14_000, target, &land);
+                let settled = &marks[200..];
+                let low = settled.iter().copied().fold(f64::MAX, f64::min);
+                let high = settled.iter().copied().fold(f64::MIN, f64::max);
+                assert!(
+                    (low - 512.0).abs() < 1.0 && (high - 512.0).abs() < 1.0,
+                    "{name}, target {target}: {low} to {high}"
+                );
+            }
         }
     }
 
