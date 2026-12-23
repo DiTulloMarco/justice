@@ -161,6 +161,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- An edit that changes the sound under the playhead (a new tempo, a stretched file now ready) fades over instead of clicking.
 - A comp of takes from several recordings no longer loses the sound of some of them when it is stretched or pitched.
 - Moving the pointer over the mixer, or dragging a fader, costs one strip, not all of them.
 - In the Channel panel, the knob groups of an effect are on rows of their own with a line between them; the dividers stood at a different place in each row.

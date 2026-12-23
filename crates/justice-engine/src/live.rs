@@ -427,6 +427,11 @@ struct TrackProgram {
     /// Its audio clips fading in where playback resumed mid-clip: that frame, and frames
     /// faded so far.
     head: Option<(u64, u32)>,
+    /// What the previous program played here, fading out under this one's when an edit
+    /// changed it (another tempo, a stretched file now ready): the frame it continues from
+    /// and frames faded so far. Its regions stay until this program is freed.
+    was: Option<(u64, u32)>,
+    was_audio: Vec<crate::audio_clips::AudioRegion>,
     /// Waits for the project's slowest plugin (see [`crate::latency`]).
     delay: crate::latency::Delay,
     settings: Option<InstrumentSpec>,
@@ -1376,6 +1381,8 @@ impl EngineHandle {
                 current: [gain * pan_left, gain * pan_right],
                 tail: None,
                 head: None,
+                was: None,
+                was_audio: Vec::new(),
                 delay: crate::latency::Delay::new(delay),
                 same_track: self.previous.iter().position(|old| old.id == track.id),
                 settings,
@@ -1723,6 +1730,16 @@ impl LivePlayer {
                 .and_then(|from| self.state.tracks.get_mut(from))
             {
                 track.current = old.current;
+                if playing
+                    && !crate::audio_clips::carries_on(
+                        (&old.audio, self.position),
+                        (&track.audio, position),
+                    )
+                {
+                    std::mem::swap(&mut track.was_audio, &mut old.audio);
+                    track.was = Some((self.position, 0));
+                    track.head = Some((position, 0));
+                }
                 // Sends glide on too, and keep what their delays hold.
                 for tap in &mut track.sends {
                     if let Some(was) = old.sends.iter_mut().find(|was| was.to == tap.to) {
@@ -2238,6 +2255,7 @@ impl LivePlayer {
                 && audio.is_none()
                 && chain.is_none()
                 && track.tail.is_none()
+                && track.was.is_none()
                 && heard.is_none()
             {
                 // Nothing sounds, so nothing can click: a fader, mute or solo changed now
@@ -2261,7 +2279,9 @@ impl LivePlayer {
                 }
                 meters.set_playhead(index, synth.playhead());
             }
-            if (audio.is_some() || track.tail.is_some() || heard.is_some()) && !stereo_ready {
+            if (audio.is_some() || track.tail.is_some() || track.was.is_some() || heard.is_some())
+                && !stereo_ready
+            {
                 // Audio clips are stereo: they join the pair the effects run on.
                 effect_l[..frames].fill(0.0);
                 effect_r[..frames].fill(0.0);
@@ -2318,6 +2338,17 @@ impl LivePlayer {
                 );
                 let done = done + frames as u32;
                 track.tail = (done < edge).then_some((at + frames as u64, done));
+            }
+            if let Some((at, done)) = track.was {
+                crate::audio_clips::render_ramped(
+                    &track.was_audio,
+                    at,
+                    crate::audio_clips::Ramp::Out { done, length: edge },
+                    &mut effect_l[..frames],
+                    &mut effect_r[..frames],
+                );
+                let done = done + frames as u32;
+                track.was = (done < edge).then_some((at + frames as u64, done));
             }
             let mut none = crate::effects::EffectChain::default();
             let delayed = track.delay.frames() > 0;
@@ -2620,6 +2651,27 @@ mod tests {
             "loop: {}",
             largest_step(&looping[2 * 4_800..])
         );
+
+        // An edit that moves the clip in its file while it sounds, half a cycle here, fades
+        // from one to the other.
+        handle.set_loop(None);
+        handle.play(0.51 * TICKS_PER_QUARTER as f64);
+        let mut before = vec![0.0; 2 * 4_800];
+        player.process(&mut before, 2);
+        let mut moved = project.clone();
+        if let Clip::Audio(clip) = &mut Arc::make_mut(&mut moved.tracks[0]).clips[0] {
+            clip.offset_frames = 109;
+        }
+        handle.set_project(&moved);
+        let mut after = vec![0.0; 2 * 4_800];
+        player.process(&mut after, 2);
+        let joined: Vec<f32> = before.iter().chain(&after).copied().collect();
+        assert!(
+            largest_step(&joined) <= tone * 1.4,
+            "edit: {}",
+            largest_step(&joined)
+        );
+        handle.set_project(&project);
 
         // Muted while stopped (or silenced by a solo): the next playback is silent from its
         // first sample, with no glide from the old level.

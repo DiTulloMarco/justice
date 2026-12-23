@@ -180,6 +180,29 @@ pub fn render_add(regions: &[AudioRegion], start: u64, left: &mut [f32], right: 
     render_add_where(regions, start, left, right, |_| true);
 }
 
+/// Whether `before` at one frame and `after` at another are in the same place of the same
+/// files, so going from one to the other makes no jump.
+pub fn carries_on(before: (&[AudioRegion], u64), after: (&[AudioRegion], u64)) -> bool {
+    fn sounding((regions, frame): (&[AudioRegion], u64)) -> impl Iterator<Item = (usize, f64)> {
+        regions
+            .iter()
+            .filter(move |region| (region.start..region.end).contains(&frame))
+            .map(move |region| {
+                let at = (frame - region.start + region.offset) as f64 / region.draw_out;
+                (Arc::as_ptr(&region.buffer) as usize, at)
+            })
+    }
+    let (mut before, mut after) = (sounding(before), sounding(after));
+    loop {
+        match (before.next(), after.next()) {
+            (None, None) => return true,
+            (Some((file, at)), Some((next_file, next_at)))
+                if file == next_file && (at - next_at).abs() < 1.0 => {}
+            _ => return false,
+        }
+    }
+}
+
 /// A fade over a few milliseconds, for playback that stops or jumps in the middle of clips.
 #[derive(Clone, Copy, Debug)]
 pub enum Ramp {
