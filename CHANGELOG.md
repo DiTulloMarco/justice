@@ -152,6 +152,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Soloing or muting while stopped no longer lets the silenced audio tracks through for a moment when playback starts.
 - Notes and keys are named after the project's key: Eb and not D# in C minor.
 - Replacing an export with stems removes the stems of tracks that are gone; files of your own in that folder stay.
 - Plug-in manager rows no longer overlap when a plug-in is in use.

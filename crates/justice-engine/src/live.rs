@@ -2240,6 +2240,12 @@ impl LivePlayer {
                 && track.tail.is_none()
                 && heard.is_none()
             {
+                // Nothing sounds, so nothing can click: a fader, mute or solo changed now
+                // is there at once, and playback does not start with a glide from before.
+                track.current = [track.gain * track.pan_left, track.gain * track.pan_right];
+                for send in &mut track.sends {
+                    send.current = send.target(track.volume_db, track.pan);
+                }
                 continue;
             }
             let buffer = &mut self.track_buf[..frames];
@@ -2612,6 +2618,20 @@ mod tests {
             "loop: {}",
             largest_step(&looping[2 * 4_800..])
         );
+
+        // Muted while stopped (or silenced by a solo): the next playback is silent from its
+        // first sample, with no glide from the old level.
+        handle.stop();
+        let mut idle = vec![0.0; 2 * 4_800];
+        player.process(&mut idle, 2);
+        Arc::make_mut(&mut project.tracks[0]).mute = true;
+        handle.set_project(&project);
+        player.process(&mut idle, 2);
+        handle.set_loop(None);
+        handle.play(0.51 * TICKS_PER_QUARTER as f64);
+        let mut muted = vec![0.0; 2 * 4_800];
+        player.process(&mut muted, 2);
+        assert!(muted.iter().all(|sample| *sample == 0.0), "a muted start");
     }
 
     #[test]

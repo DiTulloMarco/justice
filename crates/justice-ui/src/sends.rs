@@ -70,6 +70,15 @@ impl Workspace {
     }
 }
 
+/// A send's level as its number shows it.
+fn send_text(level: f64) -> String {
+    if level as f32 <= SEND_OFF_DB {
+        "off".into()
+    } else {
+        crate::format::decibels(level as f32)
+    }
+}
+
 /// One send: the knob over the return's letter, which says "pre" when before the fader and
 /// switches it on a click.
 fn send_control(
@@ -83,11 +92,6 @@ fn send_control(
 ) -> Div {
     let pre = track.send_to(to.id).is_some_and(|send| send.pre_fader);
     let level = track.send_level(to.id);
-    let value: SharedString = if level <= SEND_OFF_DB {
-        "off".into()
-    } else {
-        crate::format::decibels(level).into()
-    };
     let (from, bus) = (track.id, to.id);
     // On a strip one short line: the letter and the level in whole dB (amber when
     // before the fader, like the arc).
@@ -126,7 +130,13 @@ fn send_control(
                     } else {
                         t.text
                     })
-                    .child(value),
+                    // Typed with a double-click, dragged like the knob.
+                    .child(crate::controls::value_text(
+                        ws,
+                        project,
+                        Param::Send(track.id, to.id),
+                        send_text,
+                    )),
             )
         })
         .child(

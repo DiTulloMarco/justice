@@ -172,7 +172,13 @@ impl Workspace {
             .as_ref()
             .filter(|edit| edit.target == TextTarget::Value)?
             .typed();
-        let width = field.at.size.width.max(px(64.0));
+        // As wide as its text needs: beside a strip's knob there is little room.
+        let letters = typed.text.chars().count() as f32;
+        let width = field
+            .at
+            .size
+            .width
+            .max(px((letters * 6.2 + 10.0).max(40.0)));
         let height = px(18.0);
         let center = field.at.center();
         Some(
