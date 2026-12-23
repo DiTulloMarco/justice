@@ -439,35 +439,39 @@ pub fn neutral(color: Rgba) -> Rgba {
 }
 
 /// Text being edited in a one-line field: highlighted while it is all selected (the first key
-/// typed replaces it), otherwise followed by a caret `caret` pixels tall.
+/// typed replaces it), otherwise with a caret `caret` pixels tall where typing goes.
 pub(crate) fn edited_text(
     t: &Theme,
-    text: gpui::SharedString,
-    selected: bool,
+    typed: &crate::text_input::Typed,
     caret: f32,
 ) -> gpui::AnyElement {
     use gpui::{IntoElement, ParentElement, Styled, div, px};
-    if selected {
+    if typed.selected {
         div()
             .px(px(1.0))
             .rounded(px(2.0))
             .bg(mix_over(t.canvas, t.accent, 0.45))
             .text_color(t.text)
-            .child(text)
+            .child(typed.text.clone())
             .into_any_element()
     } else {
+        let (before, after) = typed.text.split_at(typed.cursor);
         div()
             .flex()
             .items_center()
-            .child(text)
+            .child(SharedString::from(before.to_owned()))
+            // No width of its own, so the text does not shift as the caret passes.
             .child(
-                div()
-                    .flex_none()
-                    .w(px(1.0))
-                    .h(px(caret))
-                    .ml(px(1.0))
-                    .bg(t.accent),
+                div().relative().flex_none().w(px(0.0)).h(px(caret)).child(
+                    div()
+                        .absolute()
+                        .left(px(0.0))
+                        .w(px(1.0))
+                        .h_full()
+                        .bg(t.accent),
+                ),
             )
+            .child(SharedString::from(after.to_owned()))
             .into_any_element()
     }
 }

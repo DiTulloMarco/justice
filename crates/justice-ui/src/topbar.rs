@@ -58,7 +58,7 @@ pub(crate) struct TopBarProps {
     /// The settings menu is open: its button is lit.
     pub app_menu_open: bool,
     /// The value field being typed in, with its text so far.
-    pub typing: Option<(Field, SharedString, bool)>,
+    pub typing: Option<(Field, crate::text_input::Typed)>,
     /// Where the typed field is painted, so a click outside it ends the edit.
     pub field_bounds: crate::arrangement::BoundsCell,
     /// Whether each panel in [`PanelId::ALL`] is visible.
@@ -411,8 +411,8 @@ impl TopBarProps {
         let typing = self
             .typing
             .as_ref()
-            .filter(|(typed, _, _)| *typed == field)
-            .map(|(_, text, selected)| (text.clone(), *selected));
+            .filter(|(typed, _)| *typed == field)
+            .map(|(_, typed)| typed.clone());
         let active = self.active_field == Some(field) || typing.is_some();
         let cell = self.field_bounds.0.clone();
         let id = match field {
@@ -486,9 +486,9 @@ impl TopBarProps {
                 }),
             )
             .map(|cell_div| match typing {
-                Some((typed, selected)) => cell_div
+                Some(typed) => cell_div
                     .cursor(CursorStyle::IBeam)
-                    .child(widgets::edited_text(t, typed, selected, 16.0))
+                    .child(widgets::edited_text(t, &typed, 16.0))
                     .child(
                         canvas(move |b, _, _| cell.set(Some(b)), |_, (), _, _| {})
                             .absolute()

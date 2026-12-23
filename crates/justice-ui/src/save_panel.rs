@@ -12,15 +12,16 @@ use crate::{
     app::Workspace,
     audio_sheet::note,
     palette,
-    text_input::{TextEdit, TextTarget},
+    text_input::{TextEdit, TextTarget, Typed},
     theme::{self, Theme},
 };
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, MouseButton, PathPromptOptions, SharedString, canvas,
-    div, prelude::*, px,
+    AnyElement, Bounds, ClickEvent, ContentMask, Context, Div, HitboxBehavior, MouseButton,
+    MouseDownEvent, PathPromptOptions, SharedString, TextRun, canvas, div, fill, point, prelude::*,
+    px,
 };
 use justice_core::Project;
-use justice_core::scale::Mode;
+use justice_core::scale::{Mode, Scale};
 use std::path::PathBuf;
 
 /// The name template when none is set.
@@ -56,8 +57,8 @@ fn placeholders(template: &str) -> Vec<(&str, std::ops::Range<usize>)> {
 }
 
 /// The scale as musicians write it in a file name: "C", "Bm", "D dor".
-fn compact_scale(project: &Project) -> String {
-    project.scale.map_or_else(String::new, |scale| {
+fn compact_scale(scale: Option<Scale>) -> String {
+    scale.map_or_else(String::new, |scale| {
         let full = scale.short_name();
         let root = full.split(' ').next().unwrap_or_default();
         match scale.mode {
@@ -68,9 +69,44 @@ fn compact_scale(project: &Project) -> String {
     })
 }
 
+/// What the `{project.…}` placeholders stand for.
+#[derive(Clone, Debug)]
+pub(crate) struct Values {
+    name: String,
+    bpm: String,
+    scale: String,
+    date: String,
+}
+
+impl Values {
+    pub(crate) fn of(project: &Project) -> Self {
+        let bpm = project.tempo.bpm();
+        Self {
+            name: project.name.clone(),
+            bpm: if (bpm - bpm.round()).abs() < 0.005 {
+                format!("{bpm:.0}")
+            } else {
+                format!("{bpm:.1}")
+            },
+            scale: compact_scale(project.scale),
+            date: today(),
+        }
+    }
+
+    /// The ones Preferences shows a template with: always the same, whatever is open.
+    fn example() -> Self {
+        Self {
+            name: "My project".to_owned(),
+            bpm: "120".to_owned(),
+            scale: "Am".to_owned(),
+            date: "2026-01-31".to_owned(),
+        }
+    }
+}
+
 /// The name `template` gives with these inputs: placeholders filled in, characters a file
 /// name cannot hold replaced, and " - " parts that came out empty dropped.
-pub(crate) fn render(template: &str, inputs: &[(String, String)], project: &Project) -> String {
+pub(crate) fn render(template: &str, inputs: &[(String, String)], values: &Values) -> String {
     let mut out = String::new();
     let mut at = 0;
     for (key, range) in placeholders(template) {
@@ -83,17 +119,10 @@ pub(crate) fn render(template: &str, inputs: &[(String, String)], project: &Proj
                 .map_or_else(String::new, |(_, value)| value.trim().to_owned())
         } else {
             match key {
-                "project.bpm" => {
-                    let bpm = project.tempo.bpm();
-                    if (bpm - bpm.round()).abs() < 0.005 {
-                        format!("{bpm:.0}")
-                    } else {
-                        format!("{bpm:.1}")
-                    }
-                }
-                "project.scale" | "project.key" => compact_scale(project),
-                "project.name" => project.name.clone(),
-                "project.date" => today(),
+                "project.bpm" => values.bpm.clone(),
+                "project.scale" | "project.key" => values.scale.clone(),
+                "project.name" => values.name.clone(),
+                "project.date" => values.date.clone(),
                 // Unknown: kept as typed, so a mistake shows in the preview.
                 _ => template[range.clone()].to_owned(),
             }
@@ -101,16 +130,7 @@ pub(crate) fn render(template: &str, inputs: &[(String, String)], project: &Proj
         out.push_str(&value);
     }
     out.push_str(&template[at..]);
-    let cleaned: String = out
-        .chars()
-        .map(|c| {
-            if c == '/' || c == '\\' || c.is_control() {
-                '-'
-            } else {
-                c
-            }
-        })
-        .collect();
+    let cleaned = clean(&out);
     let parts: Vec<&str> = cleaned
         .split(" - ")
         .map(str::trim)
@@ -119,6 +139,19 @@ pub(crate) fn render(template: &str, inputs: &[(String, String)], project: &Proj
     let name = parts.join(" - ");
     name.trim_matches(|c: char| c == '.' || c.is_whitespace())
         .to_owned()
+}
+
+/// `text` with the characters a file name cannot hold replaced.
+fn clean(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c == '/' || c == '\\' || c.is_control() {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect()
 }
 
 /// Today as YYYY-MM-DD (UTC).
@@ -139,17 +172,129 @@ fn today() -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
-/// What was typed for `{input.name}` when `template` made `name`: the shortest run of its
-/// leading " - " parts that the template turns back into `name`; `name` itself when none
-/// does (a name typed some other way).
-pub(crate) fn typed_name(template: &str, name: &str, project: &Project) -> String {
-    let parts: Vec<&str> = name.split(" - ").collect();
-    (1..=parts.len())
-        .map(|count| parts[..count].join(" - "))
-        .find(|candidate| {
-            render(template, &[("name".to_owned(), candidate.clone())], project) == name
-        })
-        .unwrap_or_else(|| name.to_owned())
+/// A piece of a template: text as it is, or a placeholder's key.
+#[derive(Clone, Debug)]
+enum Piece<'a> {
+    Text(String),
+    Key(&'a str),
+}
+
+/// The keys [`render`] knows; anything else in braces is text.
+fn is_known_key(key: &str) -> bool {
+    key.starts_with(INPUT)
+        || matches!(
+            key,
+            "project.bpm" | "project.scale" | "project.key" | "project.name" | "project.date"
+        )
+}
+
+fn pieces(part: &str) -> Vec<Piece<'_>> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for (key, range) in placeholders(part) {
+        if is_known_key(key) {
+            out.push(Piece::Text(clean(&part[at..range.start])));
+            out.push(Piece::Key(key));
+            at = range.end;
+        }
+    }
+    out.push(Piece::Text(clean(&part[at..])));
+    out
+}
+
+/// Whether `text` could be the value of `key`: a tempo is a number, a scale a scale's name,
+/// whatever the project's are now (they may have changed since it was saved).
+fn could_be(key: &str, text: &str) -> bool {
+    match key {
+        "project.bpm" => {
+            text.parse::<f64>().is_ok() && text.chars().all(|c| c.is_ascii_digit() || c == '.')
+        }
+        "project.scale" | "project.key" => (0..12).any(|root| {
+            Mode::ALL
+                .into_iter()
+                .any(|mode| compact_scale(Some(Scale { root, mode })) == text)
+        }),
+        "project.date" => {
+            text.len() == 10
+                && text.char_indices().all(|(at, c)| match at {
+                    4 | 7 => c == '-',
+                    _ => c.is_ascii_digit(),
+                })
+        }
+        _ => text.trim() == text,
+    }
+}
+
+/// Reads `name` as `pieces`, adding what each key stood for to `found`.
+fn read<'a>(pieces: &[Piece<'a>], name: &str, found: &mut Vec<(&'a str, String)>) -> bool {
+    let Some((piece, rest)) = pieces.split_first() else {
+        return name.is_empty();
+    };
+    match piece {
+        Piece::Text(text) => name
+            .strip_prefix(text.as_str())
+            .is_some_and(|after| read(rest, after, found)),
+        Piece::Key(key) => {
+            // Longest first: a name may hold a " - " of its own.
+            for end in (1..=name.len())
+                .rev()
+                .filter(|at| name.is_char_boundary(*at))
+            {
+                let value = &name[..end];
+                let same = found
+                    .iter()
+                    .find(|(known, _)| known == key)
+                    .is_none_or(|(_, before)| before == value);
+                if !same || !could_be(key, value) {
+                    continue;
+                }
+                let count = found.len();
+                found.push((*key, value.to_owned()));
+                if read(rest, &name[end..], found) {
+                    return true;
+                }
+                found.truncate(count);
+            }
+            false
+        }
+    }
+}
+
+/// What was typed (`input.…`), and the project's own name, when `template` made `name`.
+/// Empty when it did not. The tempo, scale and date in the name need not be the project's
+/// current ones.
+pub(crate) fn typed_inputs(template: &str, name: &str) -> Vec<(String, String)> {
+    let parts: Vec<&str> = template.split(" - ").map(str::trim).collect();
+    if parts.len() > 8 {
+        return Vec::new();
+    }
+    // Parts that came out empty were dropped: try with every part, then with fewer.
+    let mut kept: Vec<u32> = (1..1_u32 << parts.len()).collect();
+    kept.sort_by_key(|mask| std::cmp::Reverse(mask.count_ones()));
+    for mask in kept {
+        let mut all = Vec::new();
+        for (_, part) in parts
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| mask & (1 << at) != 0)
+        {
+            if !all.is_empty() {
+                all.push(Piece::Text(" - ".to_owned()));
+            }
+            all.extend(pieces(part));
+        }
+        let named = all
+            .iter()
+            .any(|piece| matches!(piece, Piece::Key("input.name" | "project.name")));
+        let mut found = Vec::new();
+        if named && read(&all, name, &mut found) {
+            return found
+                .into_iter()
+                .map(|(key, value)| (key.to_owned(), value))
+                .collect();
+        }
+    }
+    Vec::new()
 }
 
 /// A word as a field label: "name" → "Name", "take_no" → "Take no".
@@ -166,6 +311,8 @@ fn label(word: &str) -> String {
 pub(crate) struct SavePanel {
     /// The template's inputs and what has been typed in each.
     pub(crate) inputs: Vec<(String, String)>,
+    /// What `{project.name}` stands for: the project's name without what the template added.
+    base_name: String,
     /// Where the project folder goes.
     pub(crate) folder: PathBuf,
 }
@@ -194,21 +341,31 @@ impl Workspace {
     pub(crate) fn open_save_panel(&mut self, cx: &mut Context<'_, Self>) {
         let words = template_inputs(self.name_template());
         let current = self.project.name.trim();
-        let start_name = if self.store.is_some() || !matches!(current, "Untitled" | "Justice Demo")
-        {
-            // A name the template made: what was typed, so Save as does not apply it twice.
-            typed_name(self.name_template(), current, &self.project)
+        let named = self.store.is_some() || !matches!(current, "Untitled" | "Justice Demo");
+        // A name the template made: what was typed, so Save as does not apply it twice.
+        let typed = if named {
+            typed_inputs(self.name_template(), current)
         } else {
-            String::new()
+            Vec::new()
         };
+        let known = |key: &str| {
+            typed
+                .iter()
+                .find(|(known, _)| known == key)
+                .map(|(_, value)| value.clone())
+        };
+        let base_name = known("project.name").unwrap_or_else(|| current.to_owned());
         let inputs: Vec<(String, String)> = words
             .into_iter()
             .map(|word| {
-                let value = if word == "name" {
-                    start_name.clone()
-                } else {
-                    String::new()
-                };
+                let value = known(&format!("{INPUT}{word}")).unwrap_or_else(|| {
+                    // Not made by the template: the whole name.
+                    if word == "name" && named && typed.is_empty() {
+                        current.to_owned()
+                    } else {
+                        String::new()
+                    }
+                });
                 (word, value)
             })
             .collect();
@@ -219,7 +376,11 @@ impl Workspace {
             .and_then(|store| store.root().parent().map(std::path::Path::to_path_buf))
             .unwrap_or_else(|| self.default_save_folder());
         let first = !inputs.is_empty();
-        self.save_panel = Some(SavePanel { inputs, folder });
+        self.save_panel = Some(SavePanel {
+            inputs,
+            base_name,
+            folder,
+        });
         if first {
             self.edit_save_input(0, cx);
         }
@@ -251,11 +412,7 @@ impl Workspace {
         else {
             return;
         };
-        self.text_edit = Some(TextEdit {
-            target: TextTarget::SaveInput(index),
-            selected: !text.is_empty(),
-            text,
-        });
+        self.text_edit = Some(TextEdit::new(TextTarget::SaveInput(index), text, true));
         cx.notify();
     }
 
@@ -279,7 +436,11 @@ impl Workspace {
 
     /// The name the panel would save under.
     fn save_panel_name(&self) -> String {
-        render(self.name_template(), &self.live_inputs(), &self.project)
+        let mut values = Values::of(&self.project);
+        if let Some(panel) = &self.save_panel {
+            values.name.clone_from(&panel.base_name);
+        }
+        render(self.name_template(), &self.live_inputs(), &values)
     }
 
     /// Save in the panel (or Enter): saves the project folder under the previewed name.
@@ -364,11 +525,30 @@ impl Workspace {
     /// Preferences → Project name: starts typing the template.
     pub(crate) fn edit_name_template(&mut self, cx: &mut Context<'_, Self>) {
         self.finish_text(true, cx);
-        self.text_edit = Some(TextEdit {
-            target: TextTarget::NameTemplate,
-            text: self.name_template().to_owned(),
-            selected: false,
-        });
+        self.text_edit = Some(TextEdit::new(
+            TextTarget::NameTemplate,
+            self.name_template().to_owned(),
+            false,
+        ));
+        cx.notify();
+    }
+
+    /// A press in one of the fields here: it is typed in, with the caret where it was pressed.
+    fn press_text_field(&mut self, target: TextTarget, at: usize, cx: &mut Context<'_, Self>) {
+        if self
+            .text_edit
+            .as_ref()
+            .is_none_or(|edit| edit.target != target)
+        {
+            match target {
+                TextTarget::SaveInput(index) => self.edit_save_input(index, cx),
+                TextTarget::NameTemplate => self.edit_name_template(cx),
+                _ => return,
+            }
+        }
+        if let Some(edit) = &mut self.text_edit {
+            edit.place(at);
+        }
         cx.notify();
     }
 
@@ -384,61 +564,107 @@ impl Workspace {
         cx.notify();
     }
 
-    /// A one-line text field: the value (or what is being typed, with a caret), lit while
-    /// typed in, reporting its bounds then so a click outside ends the typing.
+    /// A one-line text field: the value, or what is being typed with a caret, lit while typed
+    /// in. A press puts the caret there; text longer than the field follows the caret. It
+    /// reports its bounds while typed in, so a click outside ends the typing.
     fn text_field(
         &self,
         t: &Theme,
         id: SharedString,
+        target: TextTarget,
         value: &str,
         typing: Option<&TextEdit>,
-        placeholder: &str,
     ) -> gpui::Stateful<Div> {
         let cell = self.text_bounds.0.clone();
-        let (text, selected) = match typing {
-            Some(edit) => (edit.text.clone(), edit.selected),
-            None => (value.to_owned(), false),
-        };
-        let empty = text.is_empty();
+        let handle = self.handle.clone();
         let focused = typing.is_some();
+        let typed = typing.map_or_else(
+            || Typed {
+                text: value.to_owned().into(),
+                selected: false,
+                cursor: 0,
+            },
+            TextEdit::typed,
+        );
+        let (ink, caret) = (t.text, t.accent);
+        let lit = crate::widgets::mix_over(t.canvas, t.accent, 0.35);
         div()
             .id(id)
             .relative()
-            .flex()
-            .items_center()
             .h(px(28.0))
-            .px(px(8.0))
             .rounded(theme::RADIUS)
             .bg(t.canvas)
             .border_1()
             .border_color(if focused { t.accent } else { t.border })
             .cursor(gpui::CursorStyle::IBeam)
-            .text_size(px(12.0))
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .when(!empty, |row| {
-                row.child(
-                    div()
-                        .text_color(t.text)
-                        .when(selected, |text| {
-                            text.bg(crate::widgets::mix_over(t.canvas, t.accent, 0.35))
-                        })
-                        .child(text),
+            .child(
+                canvas(
+                    move |bounds, window, _| {
+                        if focused {
+                            cell.set(Some(bounds));
+                        }
+                        window.insert_hitbox(bounds, HitboxBehavior::Normal)
+                    },
+                    move |bounds, hitbox, window, cx| {
+                        let size = px(12.0);
+                        let run = TextRun {
+                            len: typed.text.len(),
+                            font: window.text_style().font(),
+                            color: ink.into(),
+                            background_color: None,
+                            underline: None,
+                            strikethrough: None,
+                        };
+                        let line =
+                            window
+                                .text_system()
+                                .shape_line(typed.text.clone(), size, &[run], None);
+                        let inset = px(8.0);
+                        let room = bounds.size.width - inset * 2.0;
+                        let caret_x = line.x_for_index(typed.cursor);
+                        let scroll = (caret_x - room).max(px(0.0));
+                        let left = bounds.left() + inset - scroll;
+                        let (height, tall) = (size * 1.25, px(14.0));
+                        let middle = bounds.center().y;
+                        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                            if typed.selected {
+                                window.paint_quad(fill(
+                                    Bounds::new(
+                                        point(left, middle - tall / 2.0),
+                                        gpui::size(line.width, tall),
+                                    ),
+                                    lit,
+                                ));
+                            }
+                            let _ =
+                                line.paint(point(left, middle - height / 2.0), height, window, cx);
+                            if focused && !typed.selected {
+                                window.paint_quad(fill(
+                                    Bounds::new(
+                                        point(left + caret_x, middle - tall / 2.0),
+                                        gpui::size(px(1.0), tall),
+                                    ),
+                                    caret,
+                                ));
+                            }
+                        });
+                        let press = handle.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            let at = line.closest_index_for_x(event.position.x - left);
+                            this.press_text_field(target, at, cx);
+                        });
+                        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                            if phase.bubble()
+                                && event.button == MouseButton::Left
+                                && hitbox.is_hovered(window)
+                            {
+                                press(event, window, cx);
+                                cx.stop_propagation();
+                            }
+                        });
+                    },
                 )
-            })
-            .when(focused, |row| {
-                row.child(div().w(px(1.0)).h(px(14.0)).ml(px(1.0)).bg(t.accent))
-                    .child(
-                        canvas(move |b, _, _| cell.set(Some(b)), |_, (), _, _| {})
-                            .absolute()
-                            .inset_0(),
-                    )
-            })
-            .when(empty && !focused, |row| {
-                row.text_color(t.text_disabled)
-                    .child(placeholder.to_owned())
-            })
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .size_full(),
+            )
     }
 
     /// Preferences' "Save folder" and "Project name" groups.
@@ -465,7 +691,7 @@ impl Workspace {
                 (word, value)
             })
             .collect();
-        let example = render(&template, &example_inputs, &self.project);
+        let example = render(&template, &example_inputs, &Values::example());
         vec![
             palette::group_heading(t, "Save folder").into_any_element(),
             div()
@@ -510,14 +736,11 @@ impl Workspace {
                     self.text_field(
                         t,
                         "prefs-name-template".into(),
+                        TextTarget::NameTemplate,
                         &template,
                         typing,
-                        DEFAULT_TEMPLATE,
                     )
-                    .font_family(theme::mono_font())
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.edit_name_template(cx);
-                    })),
+                    .font_family(theme::mono_font()),
                 )
                 .into_any_element(),
             div()
@@ -564,11 +787,14 @@ impl Workspace {
                         .child(label(word)),
                 )
                 .child(
-                    self.text_field(t, format!("save-input-{index}").into(), value, typing, "")
-                        .flex_1()
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.edit_save_input(index, cx);
-                        })),
+                    self.text_field(
+                        t,
+                        format!("save-input-{index}").into(),
+                        TextTarget::SaveInput(index),
+                        value,
+                        typing,
+                    )
+                    .flex_1(),
                 )
         });
         let place = crate::projects::shorten_middle(&panel.folder.display().to_string(), 34);
@@ -733,7 +959,6 @@ fn button(t: &Theme, id: &'static str, label: &'static str, primary: bool) -> gp
 #[cfg(test)]
 mod tests {
     use super::*;
-    use justice_core::scale::Scale;
     use justice_core::{SampleRate, Tempo};
 
     fn project(bpm: f64, scale: Option<Scale>) -> Project {
@@ -758,42 +983,98 @@ mod tests {
         });
         let template = "{input.name} - {project.scale} - {project.bpm}BPM";
         assert_eq!(
-            render(template, &name("keep it"), &project(108.0, b_minor)),
+            render(
+                template,
+                &name("keep it"),
+                &Values::of(&project(108.0, b_minor))
+            ),
             "keep it - Bm - 108BPM"
         );
         // No scale: its part goes, with its separator.
         assert_eq!(
-            render(template, &name("creepy"), &project(133.5, None)),
+            render(
+                template,
+                &name("creepy"),
+                &Values::of(&project(133.5, None))
+            ),
             "creepy - 133.5BPM"
         );
         // Slashes cannot be in a folder name.
         assert_eq!(
-            render("{input.name}", &name("a/b"), &project(120.0, None)),
+            render(
+                "{input.name}",
+                &name("a/b"),
+                &Values::of(&project(120.0, None))
+            ),
             "a-b"
         );
         assert_eq!(
-            render("{input.name}", &name("  "), &project(120.0, None)),
+            render(
+                "{input.name}",
+                &name("  "),
+                &Values::of(&project(120.0, None))
+            ),
             ""
         );
     }
 
+    fn typed(template: &str, name: &str) -> Vec<(String, String)> {
+        typed_inputs(template, name)
+    }
+
+    fn found(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect()
+    }
+
     #[test]
-    fn save_as_finds_the_typed_name_in_a_templated_one() {
+    fn save_as_finds_what_was_typed_in_a_templated_name() {
         let template = "{input.name} - {project.scale} - {project.bpm}BPM";
-        let b_minor = Some(Scale {
-            root: 11,
-            mode: Mode::Minor,
-        });
-        let song = project(108.0, b_minor);
+        let of = |name| {
+            typed(template, name)
+                .into_iter()
+                .find(|(key, _)| key == "input.name")
+                .map(|(_, value)| value)
+        };
+        // Whatever the tempo and scale are now: they may have changed since.
+        assert_eq!(of("keep it - Bm - 108BPM").as_deref(), Some("keep it"));
+        // A name with its own " - " comes back whole, and a scale left out is no matter.
+        assert_eq!(of("a - b - Bm - 108.5BPM").as_deref(), Some("a - b"));
+        assert_eq!(of("song - 120BPM").as_deref(), Some("song"));
+        // Not made by the template.
+        assert_eq!(of("demo"), Some("demo".to_owned()));
+        assert!(typed("{input.name} (demo)", "song").is_empty());
+    }
+
+    #[test]
+    fn save_as_finds_every_input_and_the_project_name() {
         assert_eq!(
-            typed_name(template, "keep it - Bm - 108BPM", &song),
-            "keep it"
+            typed("{input.name} - {input.take}", "song - 2"),
+            found(&[("input.name", "song"), ("input.take", "2")])
         );
-        // A name with its own " - " still comes back whole.
-        assert_eq!(typed_name(template, "a - b - Bm - 108BPM", &song), "a - b");
-        // Not made by the template: kept as it is.
-        assert_eq!(typed_name(template, "demo", &song), "demo");
-        assert_eq!(typed_name("{input.name}", "demo", &song), "demo");
+        // {project.name} would otherwise grow by the rest of the template on every save.
+        assert_eq!(
+            typed("{project.name} - {project.bpm}BPM", "song - 120BPM"),
+            found(&[("project.name", "song"), ("project.bpm", "120")])
+        );
+        assert_eq!(
+            typed("{project.date} {input.name}", "2026-12-23 song"),
+            found(&[("project.date", "2026-12-23"), ("input.name", "song")])
+        );
+    }
+
+    #[test]
+    fn the_preferences_example_fills_in_every_value() {
+        assert_eq!(
+            render(
+                "{input.name} - {project.scale} - {project.bpm}BPM - {project.date} - {project.name}",
+                &name("My song"),
+                &Values::example(),
+            ),
+            "My song - Am - 120BPM - 2026-01-31 - My project"
+        );
     }
 
     #[test]

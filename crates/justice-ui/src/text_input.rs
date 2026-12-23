@@ -5,7 +5,7 @@
 //! it up, and a click anywhere else keeps it too.
 
 use crate::app::Workspace;
-use gpui::{Context, Keystroke};
+use gpui::{Context, Keystroke, SharedString};
 use justice_core::{Coalesce, TrackId};
 use std::sync::Arc;
 
@@ -29,20 +29,146 @@ pub(crate) struct TextEdit {
     pub text: String,
     /// The whole text is selected: the first key typed replaces it.
     pub selected: bool,
+    /// Where the caret is: a byte offset into `text`, on a character boundary.
+    pub cursor: usize,
+}
+
+/// What a region draws of a field being edited.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Typed {
+    pub text: SharedString,
+    pub selected: bool,
+    pub cursor: usize,
 }
 
 /// Longest text a field accepts, in characters.
 const MAX_CHARS: usize = 64;
+/// A name template spells its placeholders out, so it gets more.
+const MAX_TEMPLATE_CHARS: usize = 200;
+
+impl TextEdit {
+    /// An edit of `text` with the caret at its end, or all of it selected.
+    pub(crate) fn new(target: TextTarget, text: String, selected: bool) -> Self {
+        Self {
+            target,
+            selected: selected && !text.is_empty(),
+            cursor: text.len(),
+            text,
+        }
+    }
+
+    pub(crate) fn typed(&self) -> Typed {
+        Typed {
+            text: SharedString::from(self.text.clone()),
+            selected: self.selected,
+            cursor: self.cursor,
+        }
+    }
+
+    /// Puts the caret at byte `at`, or at the nearest character before it.
+    pub(crate) fn place(&mut self, at: usize) {
+        let mut at = at.min(self.text.len());
+        while !self.text.is_char_boundary(at) {
+            at -= 1;
+        }
+        self.cursor = at;
+        self.selected = false;
+    }
+
+    /// One character (or word) before the caret.
+    fn left(&self, word: bool) -> usize {
+        let before = &self.text[..self.cursor];
+        if word {
+            let trimmed = before.trim_end();
+            trimmed.rfind(' ').map_or(0, |at| at + 1)
+        } else {
+            before.char_indices().next_back().map_or(0, |(at, _)| at)
+        }
+    }
+
+    /// One character (or word) after the caret.
+    fn right(&self, word: bool) -> usize {
+        let after = &self.text[self.cursor..];
+        let step = if word {
+            let blank = after.len() - after.trim_start().len();
+            after[blank..]
+                .find(' ')
+                .map_or(after.len(), |at| blank + at)
+        } else {
+            after.chars().next().map_or(0, char::len_utf8)
+        };
+        self.cursor + step
+    }
+
+    /// A key that moves the caret or deletes. Returns false for any other key.
+    fn edit_key(&mut self, key: &str, control: bool) -> bool {
+        let selected = std::mem::take(&mut self.selected);
+        match key {
+            "backspace" | "delete" if selected => {
+                self.text.clear();
+                self.cursor = 0;
+            }
+            "backspace" => {
+                let from = self.left(control);
+                self.text.replace_range(from..self.cursor, "");
+                self.cursor = from;
+            }
+            "delete" => {
+                let to = self.right(control);
+                self.text.replace_range(self.cursor..to, "");
+            }
+            // From a selection, an arrow goes to that end of it.
+            "left" if selected => self.cursor = 0,
+            "right" if selected => self.cursor = self.text.len(),
+            "left" => self.cursor = self.left(control),
+            "right" => self.cursor = self.right(control),
+            "home" | "up" => self.cursor = 0,
+            "end" | "down" => self.cursor = self.text.len(),
+            "a" if control => {
+                self.selected = !self.text.is_empty();
+                self.cursor = self.text.len();
+            }
+            _ => {
+                self.selected = selected;
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Types `typed` at the caret, over the selection.
+    fn insert(&mut self, typed: &str) {
+        let (numeric, longest) = match self.target {
+            TextTarget::Field(_) => (true, MAX_CHARS),
+            TextTarget::NameTemplate => (false, MAX_TEMPLATE_CHARS),
+            _ => (false, MAX_CHARS),
+        };
+        if std::mem::take(&mut self.selected) {
+            self.text.clear();
+            self.cursor = 0;
+        }
+        for c in typed
+            .chars()
+            .filter(|c| !c.is_control())
+            .filter(|c| !numeric || c.is_ascii_digit() || *c == '.' || *c == ',')
+        {
+            if self.text.chars().count() < longest {
+                self.text.insert(self.cursor, c);
+                self.cursor += c.len_utf8();
+            }
+        }
+    }
+}
 
 impl Workspace {
     /// Starts editing the browser's search field.
     pub(crate) fn edit_search(&mut self, cx: &mut Context<'_, Self>) {
         self.finish_text(true, cx);
-        self.text_edit = Some(TextEdit {
-            target: TextTarget::BrowserSearch,
-            text: self.browser_query.clone(),
-            selected: false,
-        });
+        self.text_edit = Some(TextEdit::new(
+            TextTarget::BrowserSearch,
+            self.browser_query.clone(),
+            false,
+        ));
         cx.notify();
     }
 
@@ -63,11 +189,7 @@ impl Workspace {
             crate::app::Field::Numerator => signature.numerator().to_string(),
             crate::app::Field::Denominator => signature.denominator().to_string(),
         };
-        self.text_edit = Some(TextEdit {
-            target: TextTarget::Field(field),
-            text,
-            selected: true,
-        });
+        self.text_edit = Some(TextEdit::new(TextTarget::Field(field), text, true));
         cx.notify();
     }
 
@@ -76,11 +198,7 @@ impl Workspace {
         let Some(track) = self.project.tracks.get(index) else {
             return;
         };
-        let edit = TextEdit {
-            target: TextTarget::TrackName(track.id),
-            text: track.name.clone(),
-            selected: true,
-        };
+        let edit = TextEdit::new(TextTarget::TrackName(track.id), track.name.clone(), true);
         self.finish_text(true, cx);
         self.select_track(index, cx);
         self.text_edit = Some(edit);
@@ -139,12 +257,6 @@ impl Workspace {
             return false;
         };
         let modifiers = keystroke.modifiers;
-        let selected = std::mem::take(&mut edit.selected);
-        if selected && matches!(keystroke.key.as_str(), "backspace" | "delete") {
-            edit.text.clear();
-            cx.notify();
-            return true;
-        }
         let saving = matches!(edit.target, TextTarget::SaveInput(_));
         match keystroke.key.as_str() {
             "enter" => {
@@ -178,35 +290,14 @@ impl Workspace {
                 }
                 return true;
             }
-            "backspace" if modifiers.control => {
-                // Back to the previous word.
-                let trimmed = edit.text.trim_end();
-                let cut = trimmed.rfind(' ').map_or(0, |at| at + 1);
-                edit.text.truncate(cut);
-            }
-            "backspace" => {
-                edit.text.pop();
-            }
-            "a" if modifiers.control => edit.text.clear(),
-            _ => {
-                if let Some(typed) = keystroke.key_char.as_deref()
+            key => {
+                if !edit.edit_key(key, modifiers.control)
+                    && let Some(typed) = keystroke.key_char.as_deref()
                     && !modifiers.control
                     && !modifiers.alt
                     && !modifiers.platform
                 {
-                    let numeric = matches!(edit.target, TextTarget::Field(_));
-                    if selected {
-                        edit.text.clear();
-                    }
-                    for c in typed
-                        .chars()
-                        .filter(|c| !c.is_control())
-                        .filter(|c| !numeric || c.is_ascii_digit() || *c == '.' || *c == ',')
-                    {
-                        if edit.text.chars().count() < MAX_CHARS {
-                            edit.text.push(c);
-                        }
-                    }
+                    edit.insert(typed);
                 }
             }
         }
@@ -215,5 +306,62 @@ impl Workspace {
         }
         cx.notify();
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn edit(text: &str) -> TextEdit {
+        TextEdit::new(TextTarget::NameTemplate, text.to_owned(), false)
+    }
+
+    #[test]
+    fn the_caret_moves_between_characters_and_types_there() {
+        let mut edit = edit("sòng");
+        assert!(edit.edit_key("left", false) && edit.edit_key("left", false));
+        edit.insert("X");
+        assert_eq!(edit.text, "sòXng");
+        // Over the two-byte ò, in both directions.
+        edit.edit_key("backspace", false);
+        edit.edit_key("backspace", false);
+        assert_eq!((edit.text.as_str(), edit.cursor), ("sng", 1));
+        edit.edit_key("delete", false);
+        assert_eq!(edit.text, "sg");
+        edit.edit_key("home", false);
+        edit.edit_key("left", false);
+        edit.insert("a");
+        edit.edit_key("end", false);
+        edit.edit_key("right", false);
+        edit.insert("z");
+        assert_eq!(edit.text, "asgz");
+    }
+
+    #[test]
+    fn control_moves_and_deletes_by_words() {
+        let mut edit = edit("one two three");
+        edit.edit_key("left", true);
+        assert_eq!(edit.cursor, 8);
+        edit.edit_key("backspace", true);
+        assert_eq!(edit.text, "one three");
+        edit.edit_key("right", true);
+        assert_eq!(edit.cursor, edit.text.len());
+    }
+
+    #[test]
+    fn a_selection_is_replaced_or_left_by_an_arrow() {
+        let mut edit = edit("song");
+        edit.edit_key("a", true);
+        assert!(edit.selected);
+        edit.edit_key("left", false);
+        assert_eq!((edit.selected, edit.cursor), (false, 0));
+        edit.edit_key("a", true);
+        edit.insert("new");
+        assert_eq!((edit.text.as_str(), edit.cursor), ("new", 3));
+        // Between the bytes of a character: the caret goes before it.
+        edit.text = "è".to_owned();
+        edit.place(1);
+        assert_eq!(edit.cursor, 0);
     }
 }

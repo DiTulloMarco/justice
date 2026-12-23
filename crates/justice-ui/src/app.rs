@@ -2742,9 +2742,7 @@ impl Workspace {
                 _ => None,
             },
             typing: self.text_edit.as_ref().and_then(|edit| match edit.target {
-                crate::text_input::TextTarget::Field(field) => {
-                    Some((field, edit.text.clone().into(), edit.selected))
-                }
+                crate::text_input::TextTarget::Field(field) => Some((field, edit.typed())),
                 _ => None,
             }),
             field_bounds: self.text_bounds.clone(),
@@ -2773,9 +2771,7 @@ impl Workspace {
             snap: self.snap,
             open_menu: self.menu.map(|menu| menu.kind),
             renaming: self.text_edit.as_ref().and_then(|edit| match edit.target {
-                crate::text_input::TextTarget::TrackName(id) => {
-                    Some((id, SharedString::from(edit.text.clone()), edit.selected))
-                }
+                crate::text_input::TextTarget::TrackName(id) => Some((id, edit.typed())),
                 _ => None,
             }),
             field_bounds: self.text_bounds.clone(),
@@ -2799,7 +2795,8 @@ impl Workspace {
             searching: self
                 .text_edit
                 .as_ref()
-                .is_some_and(|edit| edit.target == crate::text_input::TextTarget::BrowserSearch),
+                .filter(|edit| edit.target == crate::text_input::TextTarget::BrowserSearch)
+                .map(crate::text_input::TextEdit::typed),
             samples: self.samples.clone(),
             hosted: self.hosted.listed.clone(),
             settings: self.browser_settings.clone(),

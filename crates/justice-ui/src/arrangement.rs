@@ -42,7 +42,7 @@ pub(crate) struct ArrangementProps {
     /// The track being renamed, its text so far, and whether that text is all selected.
     /// The menu open, so the button that opened it is lit.
     pub open_menu: Option<MenuKind>,
-    pub renaming: Option<(justice_core::TrackId, SharedString, bool)>,
+    pub renaming: Option<(justice_core::TrackId, crate::text_input::Typed)>,
     /// Where the rename field is painted, while it is edited.
     pub field_bounds: BoundsCell,
     /// Where the timeline canvas reports its bounds for hit-testing and the playhead.
@@ -170,14 +170,11 @@ impl ArrangementProps {
                             .mt(px(offset))
                             .children(project.tracks[rows.clone()].iter().zip(rows).map(
                                 |(track, index)| {
-                                    let renaming = self
-                                        .renaming
-                                        .as_ref()
-                                        .filter(|(id, _, _)| *id == track.id)
-                                        .map(|(_, text, selected)| (text.clone(), *selected));
+                                    let renaming =
+                                        self.renaming.as_ref().filter(|(id, _)| *id == track.id);
                                     let name = match renaming {
-                                        Some((text, selected)) => {
-                                            rename_field(t, &text, selected, &self.field_bounds)
+                                        Some((_, typed)) => {
+                                            rename_field(t, typed, &self.field_bounds)
                                         }
                                         None => track_name(
                                             t,
@@ -1149,7 +1146,7 @@ fn track_name(
 
 /// The name being typed while a track is renamed, with a caret. Enter keeps it, Escape
 /// gives it up.
-fn rename_field(t: &Theme, text: &SharedString, selected: bool, bounds: &BoundsCell) -> AnyElement {
+fn rename_field(t: &Theme, typed: &crate::text_input::Typed, bounds: &BoundsCell) -> AnyElement {
     let cell = bounds.0.clone();
     div()
         .relative()
@@ -1166,7 +1163,7 @@ fn rename_field(t: &Theme, text: &SharedString, selected: bool, bounds: &BoundsC
         .text_color(t.text)
         .whitespace_nowrap()
         .overflow_hidden()
-        .child(widgets::edited_text(t, text.clone(), selected, 15.0))
+        .child(widgets::edited_text(t, typed, 15.0))
         .child(
             canvas(move |b, _, _| cell.set(Some(b)), |_, (), _, _| {})
                 .absolute()

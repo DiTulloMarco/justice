@@ -386,7 +386,8 @@ pub(crate) struct BrowserProps {
     pub filter: BrowserFilter,
     pub query: SharedString,
     /// The search field is being typed in.
-    pub searching: bool,
+    /// The search being typed.
+    pub searching: Option<crate::text_input::Typed>,
     /// Every sample in the places, for search.
     pub samples: Arc<Vec<SampleFile>>,
     /// Installed plugins (CLAP, VST3, VST2).
@@ -1095,7 +1096,7 @@ impl Props for BrowserProps {
                 t,
                 ws,
                 &self.query,
-                self.searching,
+                self.searching.as_ref(),
                 &self.field_bounds,
             ))
             .child(div().flex().gap(px(2.0)).px(px(8.0)).pb(px(8.0)).children(
@@ -1369,11 +1370,12 @@ fn search_field(
     t: &Theme,
     ws: &WorkspaceHandle,
     query: &SharedString,
-    focused: bool,
+    typing: Option<&crate::text_input::Typed>,
     bounds: &BoundsCell,
 ) -> Stateful<Div> {
     let cell = bounds.0.clone();
     let empty = query.is_empty();
+    let focused = typing.is_some();
     div()
         .id("browser-search")
         .relative()
@@ -1401,9 +1403,12 @@ fn search_field(
                 .flex_1()
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .when(!empty, |row| row.text_color(t.text).child(query.clone()))
-                .when(focused, |row| {
-                    row.child(div().w(px(1.0)).h(px(14.0)).ml(px(1.0)).bg(t.accent))
+                .when(!empty && !focused, |row| {
+                    row.text_color(t.text).child(query.clone())
+                })
+                .when_some(typing, |row, typed| {
+                    row.text_color(t.text)
+                        .child(crate::widgets::edited_text(t, typed, 14.0))
                 })
                 .when(empty && !focused, |row| {
                     row.text_color(t.text_disabled).child("Search")
