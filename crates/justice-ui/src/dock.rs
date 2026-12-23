@@ -606,10 +606,19 @@ impl MixerProps {
         }
     }
 
+    fn master(&self) -> MasterProps {
+        MasterProps {
+            project: self.project.clone(),
+            meters: self.meters.clone(),
+            sends_scroll: self.sends_scroll.clone(),
+            area: self.strips.area.clone(),
+        }
+    }
+
     /// Hands the strips in view their props. Before the frame, as for any region: a strip
     /// told while the mixer is being drawn would show it a frame late.
     pub(crate) fn sync_strips(&self, cx: &mut App) {
-        let mut strips = self.strips.0.borrow_mut();
+        let mut strips = self.strips.tracks.borrow_mut();
         let mut there = std::collections::HashSet::new();
         for (index, track) in self.project.tracks.iter().enumerate() {
             if let Some(strip) = strips.get(&track.id) {
@@ -618,22 +627,60 @@ impl MixerProps {
             }
         }
         strips.retain(|id, _| there.contains(id));
+        if let Some(master) = self.strips.master.borrow().as_ref() {
+            region::update_region(master, self.master(), cx);
+        }
     }
 }
 
 /// The strips in view, each a cached region of its own, so the pointer moving over one draws
 /// only that one again. The mixer makes one as it comes into view and drops it after.
 #[derive(Clone, Default)]
-pub(crate) struct Strips(
-    std::rc::Rc<
-        std::cell::RefCell<
-            std::collections::HashMap<TrackId, gpui::Entity<region::Region<StripProps>>>,
-        >,
-    >,
-);
+pub(crate) struct Strips {
+    tracks: std::rc::Rc<std::cell::RefCell<StripRegions>>,
+    master: std::rc::Rc<std::cell::RefCell<Option<gpui::Entity<region::Region<MasterProps>>>>>,
+    area: EffectsArea,
+}
+
+type StripRegions = std::collections::HashMap<TrackId, gpui::Entity<region::Region<StripProps>>>;
+
+impl PartialEq for StripProps {
+    /// Whether the strip looks the same. An edit of another track changes the project but
+    /// not this strip: a fader being dragged draws its own alone.
+    fn eq(&self, other: &Self) -> bool {
+        let same_place = self.index == other.index
+            && self.selected == other.selected
+            && self.meters == other.meters
+            && self.room == other.room
+            && self.sends_scroll == other.sends_scroll;
+        same_place && (self.project == other.project || self.same_track(other))
+    }
+}
+
+impl StripProps {
+    /// Whether all that the strip shows of the project is the same: its track, whether
+    /// others silence it, the returns its sends go to, the room effects get on every strip
+    /// and which controls are bound to a MIDI controller.
+    fn same_track(&self, other: &Self) -> bool {
+        let (project, before) = (&*self.project, &*other.project);
+        let (Some(track), Some(old)) = (
+            project.tracks.get(self.index),
+            before.tracks.get(other.index),
+        ) else {
+            return false;
+        };
+        std::sync::Arc::ptr_eq(track, old)
+            && crate::arrangement::silenced(project, track)
+                == crate::arrangement::silenced(before, old)
+            && effect_limits(project) == effect_limits(before)
+            && project.midi_map == before.midi_map
+            && crate::sends::returns(project)
+                .map(|(letter, bus)| (letter, bus.id, &bus.name))
+                .eq(crate::sends::returns(before).map(|(letter, bus)| (letter, bus.id, &bus.name)))
+    }
+}
 
 /// Props of a track's strip in the mixer.
-#[derive(PartialEq)]
 pub(crate) struct StripProps {
     project: ProjectRef,
     index: usize,
@@ -796,6 +843,96 @@ const STRIP_WIDTH: f32 = 96.0;
 /// The master strip is wider: its loudness readout sits beside the fader.
 const MASTER_WIDTH: f32 = 150.0;
 
+/// Props of the master's strip.
+#[derive(PartialEq)]
+pub(crate) struct MasterProps {
+    project: ProjectRef,
+    meters: MeterSlots,
+    sends_scroll: crate::sends::SendsScroll,
+    area: EffectsArea,
+}
+
+/// The height the strips give their effects, which the master leaves too so that its fader
+/// lines up; the mixer sets it as it is drawn.
+#[derive(Clone, Default)]
+pub(crate) struct EffectsArea(std::rc::Rc<std::cell::Cell<f32>>);
+
+impl EffectsArea {
+    fn get(&self) -> f32 {
+        self.0.get()
+    }
+}
+
+impl PartialEq for EffectsArea {
+    fn eq(&self, other: &Self) -> bool {
+        std::rc::Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Props for MasterProps {
+    fn render(&self, t: &Theme, ws: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
+        let master = &self.project.master;
+        let limiter = master.limiter_enabled;
+        let tracks = justice_core::arrange::first_return(&self.project.tracks);
+        strip_frame(t, false)
+                    .w(px(MASTER_WIDTH))
+                    .border_l_1()
+                    .child(div().flex_none().h(px(3.0)).w_full().bg(t.text_muted))
+                    .child(strip_name(
+                        t,
+                        "Master",
+                        div()
+                            .h(px(widgets::PAN_KNOB_SIZE))
+                            .flex()
+                            .items_center()
+                            .child("Out"),
+                        None,
+                    ))
+                    // The room the strips give their sends and effects, so that its fader
+                    // lines up with theirs.
+                    .children(self.project.tracks.get(tracks).and_then(|track| {
+                        crate::sends::strip_sends(t, ws, &self.project, track, &self.sends_scroll)
+                            .map(|sends| sends.w(px(STRIP_WIDTH)))
+                    }))
+                    .child(gives_way(div()).h(px(self.area.get())))
+                    // The loudness readout sits beside the fader, at its foot.
+                    .child(
+                        fader_height(div())
+                            .flex()
+                            .w_full()
+                            .child(strip_fader(
+                                t,
+                                ws,
+                                &self.project,
+                                Param::MasterVolume,
+                                meters::slot(&self.meters, meters::MASTER),
+                            ))
+                            .child(meters::loudness_slot(&self.meters)),
+                    )
+                    .child(
+                        div().flex().gap(px(3.0)).child(
+                            widgets::chip("limiter", t, "L", master.limiter_enabled, t.accent)
+.hint("Limiter: keeps the song's peaks under -1 dB, so that it never distorts", None)
+                                .cursor_pointer()
+                                .on_click(ws.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    let before = f64::from(u8::from(limiter));
+                                    this.commit(
+                                        Edit::SetParam {
+                                            param: Param::MasterLimiter,
+                                            before,
+                                            after: 1.0 - before,
+                                        },
+                                        Coalesce::No,
+                                        cx,
+                                    );
+                                })),
+                        ),
+                    )
+        .into_any_element()
+    }
+}
+
 impl Props for MixerProps {
     fn render(
         &self,
@@ -804,8 +941,6 @@ impl Props for MixerProps {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let master = &self.project.master;
-        let limiter = master.limiter_enabled;
         // Only the strips in view are built; spacers stand in for the rest, so a cached replay
         // of the region costs the same with 20 tracks or 2000. The width is known once the
         // strips have been laid out: until then build none, and render again next frame.
@@ -836,13 +971,34 @@ impl Props for MixerProps {
         let shown =
             |index: usize| visible.contains(&index) || (count..tracks + returns).contains(&index);
         self.meters.keep(shown);
-        let mut kept = self.strips.0.borrow_mut();
+        let mut kept = self.strips.tracks.borrow_mut();
         let ids: std::collections::HashSet<TrackId> = visible
             .clone()
             .chain(count..tracks + returns)
             .map(|index| self.project.tracks[index].id)
             .collect();
         kept.retain(|id, _| ids.contains(id));
+        let master = {
+            let (cap, most) = effect_limits(&self.project);
+            // From a strip in view: one scrolled away kept the room it had when it was last
+            // laid out.
+            let room = visible
+                .clone()
+                .chain(count..tracks + returns)
+                .filter_map(|index| self.project.tracks.get(index))
+                .find_map(|track| self.room.room(track.id));
+            let area = effects_area(room, most, cap);
+            let changed = self.strips.area.0.replace(area) != area;
+            let mut master = self.strips.master.borrow_mut();
+            let is_new = master.is_none();
+            let master = master.get_or_insert_with(|| region::new_region(self.master(), ws, cx));
+            if changed && !is_new {
+                // Told while drawing: it takes it on the next frame.
+                master.update(cx, |_, cx| cx.notify());
+                window.request_animation_frame();
+            }
+            master.clone()
+        };
         let mut strip = |index: usize| {
             let region = kept
                 .entry(self.project.tracks[index].id)
@@ -903,72 +1059,13 @@ impl Props for MixerProps {
                         .children(pinned_returns),
                 )
             })
-            .child(
-                strip_frame(t, false)
+            .child(region::cached(
+                &master,
+                gpui::StyleRefinement::default()
+                    .flex_none()
                     .w(px(MASTER_WIDTH))
-                    .border_l_1()
-                    .child(div().flex_none().h(px(3.0)).w_full().bg(t.text_muted))
-                    .child(strip_name(
-                        t,
-                        "Master",
-                        div()
-                            .h(px(widgets::PAN_KNOB_SIZE))
-                            .flex()
-                            .items_center()
-                            .child("Out"),
-                        None,
-                    ))
-                    // The room the strips give their sends and effects, so that its fader
-                    // lines up with theirs.
-                    .children(self.project.tracks.get(tracks).and_then(|track| {
-                        crate::sends::strip_sends(t, ws, &self.project, track, &self.sends_scroll)
-                            .map(|sends| sends.w(px(STRIP_WIDTH)))
-                    }))
-                    .child({
-                        let (cap, most) = effect_limits(&self.project);
-                        // From a strip in view: one scrolled away kept the room it had when
-                        // it was last laid out.
-                        let shown = visible.clone().chain(count..self.project.tracks.len());
-                        let room = shown
-                            .filter_map(|index| self.project.tracks.get(index))
-                            .find_map(|track| self.room.room(track.id));
-                        gives_way(div()).h(px(effects_area(room, most, cap)))
-                    })
-                    // The loudness readout sits beside the fader, at its foot.
-                    .child(
-                        fader_height(div())
-                            .flex()
-                            .w_full()
-                            .child(strip_fader(
-                                t,
-                                ws,
-                                &self.project,
-                                Param::MasterVolume,
-                                meters::slot(&self.meters, meters::MASTER),
-                            ))
-                            .child(meters::loudness_slot(&self.meters)),
-                    )
-                    .child(
-                        div().flex().gap(px(3.0)).child(
-                            widgets::chip("limiter", t, "L", master.limiter_enabled, t.accent)
-.hint("Limiter: keeps the song's peaks under -1 dB, so that it never distorts", None)
-                                .cursor_pointer()
-                                .on_click(ws.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    let before = f64::from(u8::from(limiter));
-                                    this.commit(
-                                        Edit::SetParam {
-                                            param: Param::MasterLimiter,
-                                            before,
-                                            after: 1.0 - before,
-                                        },
-                                        Coalesce::No,
-                                        cx,
-                                    );
-                                })),
-                        ),
-                    ),
-            )
+                    .h_full(),
+            ))
             .into_any_element()
     }
 }
@@ -2808,5 +2905,46 @@ mod tests {
         assert!(!effect_hint(Some(20.0), 0, 0), "no effects");
         assert!(!effect_hint(Some(40.0), 10, 1), "a row shows");
         assert!(!effect_hint(None, 10, 0), "not measured yet");
+    }
+
+    #[test]
+    fn a_strip_is_drawn_again_only_for_what_it_shows() {
+        use super::*;
+        use justice_core::{SampleRate, Tempo, TrackKind};
+        let mut project = Project::new(
+            "Mix",
+            SampleRate::new(48_000).expect("rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        for (id, kind) in [
+            (1, TrackKind::Audio),
+            (2, TrackKind::Audio),
+            (3, TrackKind::Bus),
+        ] {
+            let track = Track::new(TrackId::new(id), format!("T{id}"), kind);
+            project.tracks.push(std::sync::Arc::new(track));
+        }
+        let shared = (MeterSlots::default(), StripRoom::default());
+        let strip = |project: &Project, revision| StripProps {
+            project: ProjectRef {
+                project: std::sync::Arc::new(project.clone()),
+                revision,
+            },
+            index: 0,
+            selected: false,
+            meters: shared.0.clone(),
+            room: shared.1.clone(),
+            sends_scroll: crate::sends::SendsScroll::default(),
+        };
+        let before = strip(&project, 1);
+        let edited = |index: usize, change: &dyn Fn(&mut Track)| {
+            let mut project = project.clone();
+            change(std::sync::Arc::make_mut(&mut project.tracks[index]));
+            strip(&project, 2)
+        };
+        assert!(before == edited(1, &|track| track.volume_db = -6.0));
+        assert!(before != edited(0, &|track| track.volume_db = -6.0));
+        assert!(before != edited(1, &|track| track.solo = true), "silenced");
+        assert!(before != edited(2, &|track| track.name = "Hall".into()));
     }
 }
