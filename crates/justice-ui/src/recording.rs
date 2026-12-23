@@ -759,7 +759,7 @@ impl Workspace {
             .map(|&row| (self.rows().top(row), self.rows().row_height(row)))
             .collect();
         let bounds = self.timeline_bounds.clone();
-        let color = t.record;
+        let color = t.recording;
         Some(
             canvas(
                 |_, _, _| {},

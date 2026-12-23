@@ -118,7 +118,7 @@ pub(crate) fn header_chips(index: usize, track: &Track, t: &Theme, ws: &Workspac
             .flex()
             .gap(px(3.0))
             .child(
-                widgets::chip(("arm", index), t, "●", armed, t.record)
+                widgets::chip(("arm", index), t, "●", armed, t.recording)
                     .cursor_pointer()
                     .on_click(ws.listener(move |this, _, _, cx| {
                         cx.stop_propagation();

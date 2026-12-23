@@ -71,8 +71,10 @@ pub struct Theme {
     pub accent: Rgba,
     /// Text drawn on top of [`Theme::accent`] or a clip colour.
     pub on_accent: Rgba,
-    /// Record arm, playhead and focus ring.
+    /// Playhead, automation dots and errors: the theme's red.
     pub record: Rgba,
+    /// Recording (armed, the take, punch): a true red in every theme.
+    pub recording: Rgba,
     /// Meter: nominal signal.
     pub meter_ok: Rgba,
     /// Meter: headroom warning.
@@ -93,6 +95,9 @@ pub enum Hue {
     Sample,
     Folder,
 }
+
+/// The red of recording. Not the theme's: some themes' red is nearer orange or brown.
+const RECORDING: u32 = 0x00e5_1f2b;
 
 impl Default for Theme {
     fn default() -> Self {
@@ -119,6 +124,7 @@ impl Theme {
             accent: rgb(0xc82333),
             on_accent: rgb(0xebebfa),
             record: rgb(0xc82333),
+            recording: rgb(RECORDING),
             meter_ok: rgb(0x3b9e6e),
             meter_warn: rgb(0xd4a338),
             meter_clip: rgb(0xff1e27),
@@ -182,6 +188,7 @@ impl Theme {
             accent,
             on_accent: readable_on(accent, background, foreground),
             record: red,
+            recording: rgb(RECORDING),
             meter_ok: colors.get("green").unwrap_or(builtin.meter_ok),
             meter_warn: colors.get("yellow").unwrap_or(builtin.meter_warn),
             meter_clip: colors.get("bright_red").unwrap_or(red),

@@ -265,7 +265,7 @@ impl TopBarProps {
                         transport_button(
                             "record",
                             Icon::Record,
-                            self.record_armed.then_some(t.record),
+                            self.record_armed.then_some(t.recording),
                         )
                         .on_click(ws.listener(|this, _, window, cx| {
                             this.run_command(Command::ToggleRecord, window, cx);
@@ -273,7 +273,7 @@ impl TopBarProps {
                     )
                     .child({
                         // Punch In/Out: a word, as the transport has no glyph for it.
-                        let lit = self.punch.then_some(t.record);
+                        let lit = self.punch.then_some(t.recording);
                         div()
                             .id("punch")
                             .flex()
