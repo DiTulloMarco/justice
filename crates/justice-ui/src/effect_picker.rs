@@ -1,10 +1,12 @@
 //! The list behind "+ Add effect" and the "+ Effect" slot: every effect, built-in and
 //! installed, with a search field that has the keys at once. Recently added ones come first,
-//! then the browser's groups; typing narrows the list, the arrows and Enter pick.
+//! then the browser's groups, closed until one is opened; typing searches them all, the
+//! arrows and Enter pick or open.
 
 use crate::app::Workspace;
 use crate::arrangement::BoundsCell;
 use crate::effects::EffectType;
+use crate::icons::{self, Icon};
 use crate::text_input::{TextEdit, TextTarget};
 use crate::theme::{self, Theme};
 use crate::widgets;
@@ -13,7 +15,7 @@ use gpui::{
     SharedString, UniformListScrollHandle, Window, div, hsla, point, prelude::*, px, uniform_list,
 };
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::{collections::BTreeSet, path::PathBuf};
 
 /// Height of every row, headings included.
 const ROW: f32 = 24.0;
@@ -46,7 +48,14 @@ struct Choice {
 
 #[derive(Clone, Debug, PartialEq)]
 enum Row {
+    /// Over the recent ones, which are always shown.
     Heading(&'static str),
+    /// A group, how many effects it has and whether they are shown under it.
+    Group {
+        name: &'static str,
+        count: usize,
+        open: bool,
+    },
     Effect(Choice),
 }
 
@@ -70,9 +79,13 @@ pub(crate) struct EffectPicker {
     pub(crate) from: AddButton,
     anchor: Point<Pixels>,
     height: f32,
+    /// Over its button rather than under it.
+    above: bool,
     choices: Vec<Choice>,
     rows: Vec<Row>,
-    /// The highlighted row: always an effect, unless there is none.
+    /// The groups opened since the list was.
+    open: BTreeSet<&'static str>,
+    /// The highlighted row, an effect or a group; 0 when there is none.
     selected: usize,
     scroll: UniformListScrollHandle,
 }
@@ -143,9 +156,14 @@ fn fit(choice: &Choice, query: &str) -> Option<u32> {
     })
 }
 
-/// The rows for `query`: with none, the recent ones and then every group; else what fits,
-/// best first.
-fn rows_for(choices: &[Choice], recent: &RecentEffects, query: &str) -> Vec<Row> {
+/// The rows for `query`: with none, the recent ones and then every group, with its effects
+/// if it is `open`; else what fits, best first.
+fn rows_for(
+    choices: &[Choice],
+    recent: &RecentEffects,
+    open: &BTreeSet<&'static str>,
+    query: &str,
+) -> Vec<Row> {
     let query = query.trim().to_lowercase();
     if !query.is_empty() {
         let mut fitting: Vec<(u32, &Choice)> = choices
@@ -179,17 +197,24 @@ fn rows_for(choices: &[Choice], recent: &RecentEffects, query: &str) -> Vec<Row>
             )
         });
         if !inside.is_empty() {
-            rows.push(Row::Heading(group));
-            rows.extend(inside.into_iter().cloned().map(Row::Effect));
+            let open = open.contains(group);
+            rows.push(Row::Group {
+                name: group,
+                count: inside.len(),
+                open,
+            });
+            if open {
+                rows.extend(inside.into_iter().cloned().map(Row::Effect));
+            }
         }
     }
     rows
 }
 
-/// The effect row `by` effects away from `from`, going round at the ends.
+/// The row `by` effects or groups away from `from`, going round at the ends.
 fn step(rows: &[Row], from: usize, by: isize) -> usize {
     let effects: Vec<usize> = (0..rows.len())
-        .filter(|&row| matches!(rows[row], Row::Effect(_)))
+        .filter(|&row| !matches!(rows[row], Row::Heading(_)))
         .collect();
     if effects.is_empty() {
         return 0;
@@ -234,7 +259,8 @@ impl Workspace {
                 maker: info.vendor.clone().into(),
             });
         let choices: Vec<Choice> = builtin.chain(installed).collect();
-        let rows = rows_for(&choices, &self.recent_effects, "");
+        let open = BTreeSet::new();
+        let rows = rows_for(&choices, &self.recent_effects, &open, "");
         let button = match from {
             AddButton::Channel => &self.effect_buttons.channel,
             AddButton::Devices => &self.effect_buttons.devices,
@@ -247,10 +273,14 @@ impl Workspace {
             Some(bounds) => (bounds.left(), bounds.top(), bounds.bottom()),
             None => (at.x - px(12.0), at.y - px(8.0), at.y + px(8.0)),
         };
-        let y = if bottom + px(2.0 + height) <= viewport.height {
-            bottom + px(2.0)
-        } else {
+        // Its side is chosen for the list at its tallest, so opening groups has room.
+        let tallest = SEARCH_HEIGHT + ROWS_IN_VIEW as f32 * ROW + 10.0;
+        let above = bottom + px(2.0 + tallest) > viewport.height
+            && (top > viewport.height - bottom || bottom + px(2.0 + height) > viewport.height);
+        let y = if above {
             (top - px(2.0 + height)).max(px(8.0))
+        } else {
+            bottom + px(2.0)
         };
         let x = x.min(viewport.width - px(WIDTH + 8.0)).max(px(4.0));
         let selected = step(&rows, 0, 0);
@@ -258,8 +288,10 @@ impl Workspace {
             from,
             anchor: point(x, y),
             height,
+            above,
             choices,
             rows,
+            open,
             selected,
             scroll: UniformListScrollHandle::new(),
         });
@@ -293,10 +325,52 @@ impl Workspace {
     /// Shows what fits the text typed so far.
     pub(crate) fn search_effects(&mut self, query: &str) {
         if let Some(picker) = &mut self.effect_picker {
-            picker.rows = rows_for(&picker.choices, &self.recent_effects, query);
+            picker.rows = rows_for(&picker.choices, &self.recent_effects, &picker.open, query);
             picker.selected = step(&picker.rows, 0, 0);
             picker.scroll.scroll_to_item(0, ScrollStrategy::Top);
         }
+    }
+
+    /// Opens or closes the group at row `index`.
+    fn toggle_effect_group(
+        &mut self,
+        index: usize,
+        window_height: f32,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(picker) = &mut self.effect_picker else {
+            return;
+        };
+        let Some(Row::Group { name, count, open }) = picker.rows.get(index).cloned() else {
+            return;
+        };
+        if open {
+            picker.open.remove(name);
+        } else {
+            picker.open.insert(name);
+        }
+        picker.rows = rows_for(&picker.choices, &self.recent_effects, &picker.open, "");
+        picker.selected = index;
+        // The list grows for what it now shows, never shrinks under the pointer.
+        let wanted = SEARCH_HEIGHT + picker.rows.len().min(ROWS_IN_VIEW) as f32 * ROW + 10.0;
+        let room = if picker.above {
+            // Its foot stays at the button.
+            f32::from(picker.anchor.y) + picker.height - 8.0
+        } else {
+            window_height - f32::from(picker.anchor.y) - 8.0
+        };
+        let height = wanted.min(room).max(picker.height);
+        if picker.above {
+            picker.anchor.y -= px(height - picker.height);
+        }
+        picker.height = height;
+        if !open {
+            // As much of the group as fits, its name included.
+            picker
+                .scroll
+                .scroll_to_item((index + count).min(index + 8), ScrollStrategy::Bottom);
+        }
+        cx.notify();
     }
 
     /// Up and Down in the list.
@@ -310,11 +384,15 @@ impl Workspace {
         }
     }
 
-    /// Adds the highlighted effect to the selected track.
-    pub(crate) fn pick_effect(&mut self, cx: &mut Context<'_, Self>) {
+    /// Adds the highlighted effect to the selected track, or opens the highlighted group.
+    pub(crate) fn pick_effect(&mut self, window_height: f32, cx: &mut Context<'_, Self>) {
         let Some(picker) = &self.effect_picker else {
             return;
         };
+        if let Some(Row::Group { .. }) = picker.rows.get(picker.selected) {
+            self.toggle_effect_group(picker.selected, window_height, cx);
+            return;
+        }
         // Nothing fits what was typed: leave the list open to change it.
         let Some(Row::Effect(choice)) = picker.rows.get(picker.selected) else {
             return;
@@ -346,11 +424,6 @@ impl Workspace {
             .as_ref()
             .filter(|edit| edit.target == TextTarget::EffectSearch)
             .map(TextEdit::typed)?;
-        let effects = |rows: &[Row]| {
-            rows.iter()
-                .filter(|row| matches!(row, Row::Effect(_)))
-                .count()
-        };
         let theme = t.clone();
         let list = uniform_list(
             "effect-list",
@@ -402,7 +475,14 @@ impl Workspace {
                     .flex_none()
                     .text_size(px(10.0))
                     .text_color(t.text_muted)
-                    .child(effects(&picker.rows).to_string()),
+                    .child(
+                        if typed.text.trim().is_empty() {
+                            picker.choices.len()
+                        } else {
+                            picker.rows.len()
+                        }
+                        .to_string(),
+                    ),
             );
         let card = div()
             .id("effect-picker")
@@ -486,6 +566,42 @@ fn row_view(
             .text_color(t.text_muted)
             .child(*name)
             .into_any_element(),
+        Row::Group { name, count, open } => {
+            let hover = t.control;
+            let chevron = if *open {
+                Icon::ChevronDown
+            } else {
+                Icon::ChevronRight
+            };
+            div()
+                .id(("effect-group", index))
+                .w(px(WIDTH - 2.0))
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .h(px(ROW))
+                .px(px(10.0))
+                .cursor_pointer()
+                .when(selected, |row| row.bg(widgets::menu_open(t)))
+                .when(!selected, |row| row.hover(move |style| style.bg(hover)))
+                .text_size(px(12.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.text)
+                .child(icons::icon(chevron, 10.0, t.text_muted))
+                .child(widgets::line(*name))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(10.0))
+                        .text_color(t.text_muted)
+                        .child(count.to_string()),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let height = f32::from(window.viewport_size().height);
+                    this.toggle_effect_group(index, height, cx);
+                }))
+                .into_any_element()
+        }
         Row::Effect(choice) => {
             let hover = t.control;
             div()
@@ -515,11 +631,11 @@ fn row_view(
                         .text_color(t.text_muted)
                         .child(choice.maker.clone()),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     if let Some(picker) = &mut this.effect_picker {
                         picker.selected = index;
                     }
-                    this.pick_effect(cx);
+                    this.pick_effect(f32::from(window.viewport_size().height), cx);
                 }))
                 .into_any_element()
         }
@@ -565,6 +681,9 @@ mod tests {
         rows.iter()
             .map(|row| match row {
                 Row::Heading(name) => format!("[{name}]"),
+                Row::Group { name, count, open } => {
+                    format!("{} {name} {count}", if *open { "v" } else { ">" })
+                }
                 Row::Effect(choice) => choice.name.to_string(),
             })
             .collect()
@@ -576,16 +695,14 @@ mod tests {
         recent.put_first("gone".to_owned());
         recent.put_first("Impulse Reverb Mono".to_owned());
         assert_eq!(
-            names(&rows_for(&choices(), &recent, " ")),
+            names(&rows_for(&choices(), &recent, &BTreeSet::from(["EQ"]), " ")),
             [
                 "[Recent]",
                 "Impulse Reverb Mono",
-                "[EQ]",
+                "v EQ 2",
                 "EQ",
                 "Parametric Equalizer x16",
-                "[Reverb]",
-                "Reverb",
-                "Impulse Reverb Mono",
+                "> Reverb 2",
             ]
         );
         for n in 0..10 {
@@ -596,7 +713,9 @@ mod tests {
 
     #[test]
     fn typing_finds_by_name_then_group_and_maker() {
-        let find = |query| names(&rows_for(&choices(), &RecentEffects::default(), query));
+        // In closed groups too.
+        let none = (RecentEffects::default(), BTreeSet::new());
+        let find = |query| names(&rows_for(&choices(), &none.0, &none.1, query));
         assert_eq!(find("rev"), ["Reverb", "Impulse Reverb Mono"]);
         assert_eq!(find("lsp eq"), ["Parametric Equalizer x16"]);
         assert_eq!(find("EQ"), ["EQ", "Parametric Equalizer x16"]);
@@ -604,11 +723,14 @@ mod tests {
     }
 
     #[test]
-    fn the_arrows_skip_headings_and_go_round() {
-        let rows = rows_for(&choices(), &RecentEffects::default(), "");
+    fn the_arrows_skip_the_heading_and_go_round() {
+        let mut recent = RecentEffects::default();
+        recent.put_first("EQ".to_owned());
+        let rows = rows_for(&choices(), &recent, &BTreeSet::new(), "");
+        // [Recent], EQ, > EQ, > Reverb.
         let first = step(&rows, 0, 0);
         assert_eq!(first, 1);
-        assert_eq!(step(&rows, 2, 1), 4, "over the next heading");
+        assert_eq!(step(&rows, 1, 1), 2, "groups are stepped on");
         assert_eq!(step(&rows, first, -1), rows.len() - 1);
         assert_eq!(step(&rows, rows.len() - 1, 1), first);
         assert_eq!(step(&[], 0, 1), 0);

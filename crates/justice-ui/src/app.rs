@@ -1612,11 +1612,11 @@ impl Workspace {
         // A field being edited takes keystrokes before key bindings: typing a space into the
         // search must not start playback.
         let editor = cx.weak_entity();
-        cx.intercept_keystrokes(move |event, _, cx| {
+        cx.intercept_keystrokes(move |event, window, cx| {
             let keystroke = event.keystroke.clone();
             editor
                 .update(cx, |this, cx| {
-                    if this.text_key(&keystroke, cx) {
+                    if this.text_key(&keystroke, window, cx) {
                         cx.stop_propagation();
                     } else if this.roll.is_some() && keystroke.key == "enter" {
                         // Its highlighted Done.

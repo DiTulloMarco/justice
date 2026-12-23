@@ -190,6 +190,18 @@ fn send_control(
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover))
                 .child(label)
+                .tooltip(crate::widgets::tip(
+                    format!(
+                        "Send to {}, {}. Click to switch; turn the knob for how much",
+                        to.name,
+                        if pre {
+                            "before the fader: the fader does not change it"
+                        } else {
+                            "after the fader: it follows the fader"
+                        }
+                    ),
+                    None,
+                ))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();

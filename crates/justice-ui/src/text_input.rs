@@ -5,7 +5,7 @@
 //! it up, and a click anywhere else keeps it too.
 
 use crate::app::Workspace;
-use gpui::{Context, Keystroke, SharedString};
+use gpui::{Context, Keystroke, SharedString, Window};
 use justice_core::{Coalesce, TrackId};
 use std::sync::Arc;
 
@@ -265,7 +265,12 @@ impl Workspace {
     }
 
     /// A keystroke while a field is edited. Returns false when nothing is being edited.
-    pub(crate) fn text_key(&mut self, keystroke: &Keystroke, cx: &mut Context<'_, Self>) -> bool {
+    pub(crate) fn text_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
         let Some(edit) = &mut self.text_edit else {
             return false;
         };
@@ -274,7 +279,7 @@ impl Workspace {
         if edit.target == TextTarget::EffectSearch {
             match keystroke.key.as_str() {
                 "enter" => {
-                    self.pick_effect(cx);
+                    self.pick_effect(f32::from(window.viewport_size().height), cx);
                     return true;
                 }
                 "up" => {
