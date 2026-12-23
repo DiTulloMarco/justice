@@ -579,7 +579,7 @@ impl Effect {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum EffectKind {
-    /// Three-band equaliser.
+    /// Eight-band equaliser.
     Eq(EqSettings),
     /// Compressor.
     Compressor(CompressorSettings),
@@ -614,7 +614,30 @@ impl EffectKind {
     }
 }
 
-/// Three-band equaliser: low shelf, peak, high shelf.
+/// A bell of the equaliser.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EqBell {
+    /// Gain, dB, -18..=18.
+    pub gain_db: f32,
+    /// Frequency, Hz, 20..=20000.
+    pub hz: f32,
+    /// Width (Q), 0.3..=8.
+    pub q: f32,
+}
+
+impl EqBell {
+    const fn flat(hz: f32) -> Self {
+        Self {
+            gain_db: 0.0,
+            hz,
+            q: 1.0,
+        }
+    }
+}
+
+/// Eight-band equaliser: a low cut, a low shelf, four bells (the mid and `bells`), a high
+/// shelf and a high cut.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct EqSettings {
@@ -632,6 +655,18 @@ pub struct EqSettings {
     pub high_gain_db: f32,
     /// High shelf frequency, Hz, 1000..=18000.
     pub high_hz: f32,
+    /// Low cut (24 dB per octave), Hz, 20..=2000; at 20 it is off.
+    pub low_cut_hz: f32,
+    /// High cut (24 dB per octave), Hz, 1000..=20000; at 20000 it is off.
+    pub high_cut_hz: f32,
+    /// The bells beside the mid one.
+    pub bells: [EqBell; 3],
+}
+
+impl EqSettings {
+    /// The low cut's frequency when it is off, and the high cut's.
+    pub const LOW_CUT_OFF: f32 = 20.0;
+    pub const HIGH_CUT_OFF: f32 = 20_000.0;
 }
 
 impl Default for EqSettings {
@@ -644,6 +679,13 @@ impl Default for EqSettings {
             mid_q: 1.0,
             high_gain_db: 0.0,
             high_hz: 6_000.0,
+            low_cut_hz: Self::LOW_CUT_OFF,
+            high_cut_hz: Self::HIGH_CUT_OFF,
+            bells: [
+                EqBell::flat(250.0),
+                EqBell::flat(500.0),
+                EqBell::flat(2_500.0),
+            ],
         }
     }
 }

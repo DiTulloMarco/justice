@@ -8,7 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- Channel panel: a tab beside Browser shows the selected track's EQ and effects, as Logic's inspector. The EQ is a curve with a handle per band: drag one for frequency and gain, scroll for the mid band's width, double-click for 0 dB. Effects below open on their knobs, and can be added, switched off, moved and removed there.
+- Channel panel: a tab beside Browser shows the selected track's EQ and effects, as Logic's inspector. The EQ is a curve with a handle per band: drag one for frequency and gain, scroll for a bell's width, double-click for 0 dB.
+
+- The EQ has eight bands: a low cut, a low shelf, four bells, a high shelf and a high cut. Existing projects sound the same.
+
+- In the Channel panel, the effects below the EQ open on their knobs, and can be added, switched off, moved and removed.
 
 - Master automation: in the automation view the master has its own lane after the last track, for its volume and its limiter (the chip picks which); a right-click on the master fader offers "Show automation". It plays live and in exports alike, and the master's volume now glides in exports as it does live.
 
@@ -37,7 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `justice repair --relink FOLDER…` looks for missing samples by file name in those folders.
 - After a crash, plug-ins wait until the recovery banner is answered ("Open backup", "Without plug-ins" or "Not now"), so a plug-in that crashed Justice while loading cannot stop you choosing to open without it.
 
-- Sampler slicing: the Slice chip cuts the sample at its hits (with a sensitivity knob) or into equal parts, and plays slice after slice on the keys from C3 up. Markers can be dragged on the waveform, and a double-click adds or removes one.
+- Sampler slicing: the Slice chip cuts the sample at its hits (with a sensitivity knob) or into equal parts, and plays slice after slice on the keys from C4 up. Markers can be dragged on the waveform, and a double-click adds or removes one.
 - Sampler key range: Low and High knobs set the notes that play the sample.
 
 - `justice repair <project>`: reads a damaged project as far as it goes and lists what was left out, its plug-ins and its missing samples; `--remove-plugins [NAME…]` and `--drop-missing-samples` fix them. The result is saved as "<name> (repaired)" beside the original, which is never changed.

@@ -8,7 +8,7 @@ use crate::plugin::PluginSlot;
 use justice_core::{Effect, EffectId, EffectKind};
 use justice_dsp::compressor::Compressor;
 use justice_dsp::delay::Delay;
-use justice_dsp::eq::{Eq, EqSettings};
+use justice_dsp::eq::{Bell, Eq, EqSettings};
 use justice_dsp::filter::FilterMode;
 use justice_dsp::fx::{Chorus, Saturator, StereoFilter};
 use justice_dsp::reverb::Reverb;
@@ -25,6 +25,27 @@ enum Dsp {
     Chorus(Box<Chorus>),
     /// A plugin, and the parameter changes for its next block.
     Plugin(PluginSlot, Vec<crate::plugin::PluginEvent>),
+}
+
+/// An equaliser's settings as the filters take them.
+#[must_use]
+pub fn eq_settings(s: &justice_core::EqSettings) -> EqSettings {
+    EqSettings {
+        low_cut_hz: s.low_cut_hz,
+        low_hz: s.low_hz,
+        low_gain_db: s.low_gain_db,
+        mid_hz: s.mid_hz,
+        mid_q: s.mid_q,
+        mid_gain_db: s.mid_gain_db,
+        bells: s.bells.each_ref().map(|bell| Bell {
+            hz: bell.hz,
+            q: bell.q,
+            gain_db: bell.gain_db,
+        }),
+        high_hz: s.high_hz,
+        high_gain_db: s.high_gain_db,
+        high_cut_hz: s.high_cut_hz,
+    }
 }
 
 /// Most parameter changes queued for a plugin effect between two blocks; more are dropped.
@@ -134,15 +155,7 @@ impl EffectChain {
             unit.enabled = effect.enabled;
             match (&mut unit.dsp, &effect.kind) {
                 (Dsp::Eq(eq), EffectKind::Eq(s)) => {
-                    eq.set(&EqSettings {
-                        low_hz: s.low_hz,
-                        low_gain_db: s.low_gain_db,
-                        mid_hz: s.mid_hz,
-                        mid_q: s.mid_q,
-                        mid_gain_db: s.mid_gain_db,
-                        high_hz: s.high_hz,
-                        high_gain_db: s.high_gain_db,
-                    });
+                    eq.set(&eq_settings(s));
                 }
                 (Dsp::Compressor(c), EffectKind::Compressor(s)) => {
                     c.set(

@@ -16,8 +16,8 @@ use crate::{
 };
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Point, Rgba, SharedString, Stateful, Window, canvas, div, fill, point,
-    prelude::*, px, quad, size,
+    MouseMoveEvent, Pixels, Point, Rgba, ScrollWheelEvent, SharedString, Stateful, Window, canvas,
+    div, fill, point, prelude::*, px, quad, size,
 };
 use justice_core::{
     Coalesce, Effect, EffectId, EffectKind, EffectParam, EqSettings, Param, Track, TrackId,
@@ -40,38 +40,91 @@ const CURVE_HEIGHT: f32 = 112.0;
 /// Shift divides the speed of a drag by this, as for knobs.
 const FINE: f32 = 10.0;
 
-/// An EQ band: its handle moves the frequency across and the gain up and down.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// An EQ band: its handle moves the frequency across and the gain up and down (a cut has
+/// no gain, only a frequency).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Band {
+    LowCut,
     Low,
+    Bell1,
+    Bell2,
+    #[default]
     Mid,
+    Bell3,
     High,
+    HighCut,
 }
 
 impl Band {
-    const ALL: [Self; 3] = [Self::Low, Self::Mid, Self::High];
+    const ALL: [Self; 8] = [
+        Self::LowCut,
+        Self::Low,
+        Self::Bell1,
+        Self::Bell2,
+        Self::Mid,
+        Self::Bell3,
+        Self::High,
+        Self::HighCut,
+    ];
 
     fn name(self) -> &'static str {
         match self {
-            Self::Low => "Low",
+            Self::LowCut => "Low cut",
+            Self::Low => "Low shelf",
+            Self::Bell1 => "Bell 1",
+            Self::Bell2 => "Bell 2",
             Self::Mid => "Mid",
-            Self::High => "High",
+            Self::Bell3 => "Bell 3",
+            Self::High => "High shelf",
+            Self::HighCut => "High cut",
         }
     }
 
-    fn params(self) -> (EffectParam, EffectParam) {
+    fn freq(self) -> EffectParam {
         match self {
-            Self::Low => (EffectParam::EqLowFreq, EffectParam::EqLowGain),
-            Self::Mid => (EffectParam::EqMidFreq, EffectParam::EqMidGain),
-            Self::High => (EffectParam::EqHighFreq, EffectParam::EqHighGain),
+            Self::LowCut => EffectParam::EqLowCut,
+            Self::Low => EffectParam::EqLowFreq,
+            Self::Bell1 => EffectParam::EqBell1Freq,
+            Self::Bell2 => EffectParam::EqBell2Freq,
+            Self::Mid => EffectParam::EqMidFreq,
+            Self::Bell3 => EffectParam::EqBell3Freq,
+            Self::High => EffectParam::EqHighFreq,
+            Self::HighCut => EffectParam::EqHighCut,
+        }
+    }
+
+    fn gain(self) -> Option<EffectParam> {
+        match self {
+            Self::LowCut | Self::HighCut => None,
+            Self::Low => Some(EffectParam::EqLowGain),
+            Self::Bell1 => Some(EffectParam::EqBell1Gain),
+            Self::Bell2 => Some(EffectParam::EqBell2Gain),
+            Self::Mid => Some(EffectParam::EqMidGain),
+            Self::Bell3 => Some(EffectParam::EqBell3Gain),
+            Self::High => Some(EffectParam::EqHighGain),
+        }
+    }
+
+    fn width(self) -> Option<EffectParam> {
+        match self {
+            Self::Bell1 => Some(EffectParam::EqBell1Q),
+            Self::Bell2 => Some(EffectParam::EqBell2Q),
+            Self::Mid => Some(EffectParam::EqMidQ),
+            Self::Bell3 => Some(EffectParam::EqBell3Q),
+            Self::LowCut | Self::Low | Self::High | Self::HighCut => None,
         }
     }
 
     fn of(self, eq: &EqSettings) -> (f32, f32) {
         match self {
+            Self::LowCut => (eq.low_cut_hz, 0.0),
             Self::Low => (eq.low_hz, eq.low_gain_db),
+            Self::Bell1 => (eq.bells[0].hz, eq.bells[0].gain_db),
+            Self::Bell2 => (eq.bells[1].hz, eq.bells[1].gain_db),
             Self::Mid => (eq.mid_hz, eq.mid_gain_db),
+            Self::Bell3 => (eq.bells[2].hz, eq.bells[2].gain_db),
             Self::High => (eq.high_hz, eq.high_gain_db),
+            Self::HighCut => (eq.high_cut_hz, 0.0),
         }
     }
 
@@ -79,6 +132,23 @@ impl Band {
     fn place(self, eq: &EqSettings) -> (f32, f32) {
         let (hz, db) = self.of(eq);
         (x_of(hz), y_of(db))
+    }
+}
+
+/// A cut's frequency, or that it is off.
+pub(crate) fn low_cut(hz: f64) -> String {
+    if hz <= f64::from(EqSettings::LOW_CUT_OFF) {
+        "Off".to_owned()
+    } else {
+        format::hertz(hz as f32)
+    }
+}
+
+pub(crate) fn high_cut(hz: f64) -> String {
+    if hz >= f64::from(EqSettings::HIGH_CUT_OFF) {
+        "Off".to_owned()
+    } else {
+        format::hertz(hz as f32)
     }
 }
 
@@ -142,8 +212,9 @@ pub(crate) struct ChannelProps {
     pub plugins: Arc<HashMap<DeviceKey, crate::hosted::PluginView>>,
     /// The "Add effect" menu is open.
     pub adding: bool,
-    /// Where the curve is painted.
+    /// Where the curve is painted, and the band whose values are under it.
     pub curve: BoundsCell,
+    pub band: Band,
 }
 
 impl Props for ChannelProps {
@@ -197,7 +268,8 @@ impl ChannelProps {
         let on = found.is_some_and(|(effect, _)| effect.enabled);
         let settings = found.map(|(_, eq)| eq.clone());
         let ink = if on { t.accent } else { t.text_disabled };
-        let (grid, handle, canvas_color) = (t.border, t.text, t.canvas);
+        let (grid, handle, canvas_color) = (t.border, t.text_muted, t.canvas);
+        let (picked, picked_ink) = (self.band, t.text);
         let cell = self.curve.0.clone();
         let curve = div()
             .id("eq-curve")
@@ -218,7 +290,10 @@ impl ChannelProps {
                         paint_grid(window, bounds, grid);
                         if let Some(eq) = &settings {
                             paint_curve(window, bounds, eq, rate, ink);
-                            paint_handles(window, bounds, eq, handle, canvas_color);
+                            for band in Band::ALL {
+                                let ink = if band == picked { picked_ink } else { handle };
+                                paint_handle(window, bounds, band.place(eq), ink, canvas_color);
+                            }
                         }
                     },
                 )
@@ -250,10 +325,18 @@ impl ChannelProps {
                     this.press_eq(id, effect, event, cx);
                 }),
             )
-            .on_scroll_wheel(ws.listener(move |this, event, window, cx| {
-                let width = Param::Effect(id, effect, EffectParam::EqMidQ);
-                this.wheel_param(width, event, window, cx);
-            }));
+            .on_scroll_wheel(
+                ws.listener(move |this, event: &ScrollWheelEvent, window, cx| {
+                    cx.stop_propagation();
+                    let Some((band, ..)) = this.band_at(id, effect, event.position) else {
+                        return;
+                    };
+                    if let Some(width) = band.width() {
+                        this.eq_band = band;
+                        this.wheel_param(Param::Effect(id, effect, width), event, window, cx);
+                    }
+                }),
+            );
         let value = |param, format: fn(f64) -> String| {
             controls::value_text(ws, &self.project, Param::Effect(id, effect, param), format)
         };
@@ -269,20 +352,25 @@ impl ChannelProps {
                     .justify_between()
                     .px(px(4.0))
                     .text_size(px(10.0))
-                    .children(Band::ALL.map(|band| {
-                        let (freq, gain) = band.params();
-                        div()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .gap(px(1.0))
-                            .child(div().text_color(t.text_muted).child(band.name()))
-                            .child(value(freq, |v| format::hertz(v as f32)))
-                            .child(value(gain, |v| format::decibels(v as f32)))
-                            .when(band == Band::Mid, |column| {
-                                column.child(value(EffectParam::EqMidQ, |v| format!("Q {v:.2}")))
-                            })
-                    })),
+                    .child(div().text_color(t.text_muted).child(self.band.name()))
+                    .child(value(
+                        self.band.freq(),
+                        match self.band {
+                            Band::LowCut => low_cut,
+                            Band::HighCut => high_cut,
+                            _ => |v| format::hertz(v as f32),
+                        },
+                    ))
+                    .children(
+                        self.band
+                            .gain()
+                            .map(|gain| value(gain, |v| format::decibels(v as f32))),
+                    )
+                    .children(
+                        self.band
+                            .width()
+                            .map(|width| value(width, |v| format!("Q {v:.2}"))),
+                    ),
             )
     }
 
@@ -474,22 +562,11 @@ fn paint_grid(window: &mut Window, bounds: Bounds<Pixels>, color: Rgba) {
 
 /// The EQ's response: a line with a faint fill to 0 dB, one column per pixel.
 fn paint_curve(window: &mut Window, bounds: Bounds<Pixels>, eq: &EqSettings, rate: f32, ink: Rgba) {
-    let bands = justice_dsp::eq::bands(
-        &justice_dsp::eq::EqSettings {
-            low_hz: eq.low_hz,
-            low_gain_db: eq.low_gain_db,
-            mid_hz: eq.mid_hz,
-            mid_q: eq.mid_q,
-            mid_gain_db: eq.mid_gain_db,
-            high_hz: eq.high_hz,
-            high_gain_db: eq.high_gain_db,
-        },
-        rate,
-    );
+    let filters = justice_dsp::eq::filters(&justice_engine::effects::eq_settings(eq), rate);
     let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let y_at = |x: f32| {
         let hz = hz_at(x / width);
-        let db: f32 = bands.iter().map(|band| band.gain_db(rate, hz)).sum();
+        let db: f32 = filters.iter().map(|filter| filter.gain_db(rate, hz)).sum();
         (y_of(db) * height).clamp(0.0, height)
     };
     let zero = y_of(0.0) * height;
@@ -514,31 +591,29 @@ fn paint_curve(window: &mut Window, bounds: Bounds<Pixels>, eq: &EqSettings, rat
     }
 }
 
-fn paint_handles(
+/// A band's handle at `x`, `y` (fractions of the curve), whole at the curve's ends.
+fn paint_handle(
     window: &mut Window,
     bounds: Bounds<Pixels>,
-    eq: &EqSettings,
+    (x, y): (f32, f32),
     color: Rgba,
     edge: Rgba,
 ) {
-    for band in Band::ALL {
-        let (x, y) = band.place(eq);
-        let centre = point(
-            bounds.left() + bounds.size.width * x,
-            bounds.top() + bounds.size.height * y,
-        );
-        window.paint_quad(quad(
-            Bounds::new(
-                point(centre.x - px(4.5), centre.y - px(4.5)),
-                size(px(9.0), px(9.0)),
-            ),
-            px(4.5),
-            color,
-            px(1.5),
-            edge,
-            gpui::BorderStyle::default(),
-        ));
-    }
+    const RADIUS: f32 = 4.5;
+    let left = (f32::from(bounds.size.width) * x - RADIUS)
+        .clamp(0.0, (f32::from(bounds.size.width) - 2.0 * RADIUS).max(0.0));
+    let top = f32::from(bounds.size.height) * y - RADIUS;
+    window.paint_quad(quad(
+        Bounds::new(
+            point(bounds.left() + px(left), bounds.top() + px(top)),
+            size(px(2.0 * RADIUS), px(2.0 * RADIUS)),
+        ),
+        px(RADIUS),
+        color,
+        px(1.5),
+        edge,
+        gpui::BorderStyle::default(),
+    ));
 }
 
 impl Workspace {
@@ -568,6 +643,7 @@ impl Workspace {
                 .menu
                 .is_some_and(|menu| menu.kind == MenuKind::AddEffect),
             curve: self.eq_curve.clone(),
+            band: self.eq_band,
         }
     }
 
@@ -597,7 +673,30 @@ impl Workspace {
             .child(tab("Channel", LeftTab::Channel))
     }
 
-    /// A press on the curve takes the nearest band; a double-click sets it back to 0 dB.
+    /// The band whose handle is nearest a point on the curve, and where that handle is.
+    fn band_at(
+        &mut self,
+        track: TrackId,
+        effect: EffectId,
+        position: Point<Pixels>,
+    ) -> Option<(Band, (f32, f32))> {
+        let project = self.devices_project();
+        let bounds = self.eq_curve.0.get()?;
+        let eq = eq_of(&project, track, effect)?;
+        let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+        if width <= 0.0 || height <= 0.0 {
+            return None;
+        }
+        let at = (
+            f32::from(position.x - bounds.left()) / width,
+            f32::from(position.y - bounds.top()) / height,
+        );
+        let band = nearest_band(eq, at, (width, height));
+        Some((band, band.place(eq)))
+    }
+
+    /// A press on the curve takes the nearest band; a double-click sets it back to 0 dB, or
+    /// a cut to off.
     fn press_eq(
         &mut self,
         track: TrackId,
@@ -605,28 +704,21 @@ impl Workspace {
         event: &MouseDownEvent,
         cx: &mut Context<'_, Self>,
     ) {
-        let project = self.devices_project();
-        let Some((bounds, eq)) = self.eq_curve.0.get().zip(eq_of(&project, track, effect)) else {
+        let Some((band, at)) = self.band_at(track, effect, event.position) else {
             return;
         };
-        let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-        if width <= 0.0 || height <= 0.0 {
-            return;
-        }
-        let at = (
-            f32::from(event.position.x - bounds.left()) / width,
-            f32::from(event.position.y - bounds.top()) / height,
-        );
-        let band = nearest_band(eq, at, (width, height));
+        self.eq_band = band;
+        cx.notify();
         if event.click_count >= 2 {
-            self.reset_param(Param::Effect(track, effect, band.params().1), cx);
+            let reset = band.gain().unwrap_or(band.freq());
+            self.reset_param(Param::Effect(track, effect, reset), cx);
             return;
         }
         self.drag = Some(Drag::EqBand(BandDrag {
             track,
             effect,
             band,
-            at: band.place(eq),
+            at,
             pointer: event.position,
             committed: false,
         }));
@@ -647,9 +739,10 @@ impl Workspace {
         drag.pointer = event.position;
         drag.at.0 += f32::from(moved.x) / f32::from(bounds.size.width).max(1.0) / speed;
         drag.at.1 += f32::from(moved.y) / f32::from(bounds.size.height).max(1.0) / speed;
-        let (freq, gain) = drag.band.params();
-        let targets = [(freq, hz_at(drag.at.0)), (gain, db_at(drag.at.1))]
-            .map(|(param, value)| (Param::Effect(drag.track, drag.effect, param), value));
+        let targets: Vec<(Param, f32)> = std::iter::once((drag.band.freq(), hz_at(drag.at.0)))
+            .chain(drag.band.gain().map(|gain| (gain, db_at(drag.at.1))))
+            .map(|(param, value)| (Param::Effect(drag.track, drag.effect, param), value))
+            .collect();
         let coalesce = if drag.committed {
             Coalesce::WithPrevious
         } else {
@@ -711,7 +804,8 @@ mod tests {
         for band in Band::ALL {
             assert_eq!(nearest_band(&eq, band.place(&eq), size), band);
         }
-        assert_eq!(nearest_band(&eq, (0.0, 0.0), size), Band::Low);
+        assert_eq!(nearest_band(&eq, (0.0, 0.0), size), Band::LowCut);
+        assert_eq!(nearest_band(&eq, (1.0, 0.5), size), Band::HighCut);
         // Two bands at one frequency: the height tells them apart.
         eq.low_hz = 1_000.0;
         eq.low_gain_db = -12.0;

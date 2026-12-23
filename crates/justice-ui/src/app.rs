@@ -1352,6 +1352,7 @@ pub struct Workspace {
     pub(crate) left_tab: crate::channel::LeftTab,
     pub(crate) channel_open: Option<justice_core::EffectId>,
     pub(crate) eq_curve: crate::arrangement::BoundsCell,
+    pub(crate) eq_band: crate::channel::Band,
     pub(crate) browser_filter: crate::browser::BrowserFilter,
     /// Sample files found on disk, for the browser.
     pub(crate) samples: Arc<Vec<crate::samples::SampleFile>>,
@@ -1600,6 +1601,7 @@ impl Workspace {
             left_tab: crate::channel::LeftTab::default(),
             channel_open: None,
             eq_curve: crate::arrangement::BoundsCell::default(),
+            eq_band: crate::channel::Band::default(),
             browser_filter: crate::browser::BrowserFilter::default(),
             samples: Arc::default(),
             previewing: None,

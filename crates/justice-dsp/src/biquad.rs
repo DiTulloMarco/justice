@@ -67,6 +67,19 @@ impl Coefficients {
         )
     }
 
+    /// A low-pass (or high-pass) at `hz`, 12 dB per octave.
+    #[must_use]
+    pub fn cut(sample_rate: f32, hz: f32, q: f32, high_pass: bool) -> Self {
+        let (cos, sin) = Self::omega(sample_rate, hz);
+        let alpha = sin / (2.0 * q.max(0.05));
+        let (edge, middle) = if high_pass {
+            ((1.0 + cos) / 2.0, -(1.0 + cos))
+        } else {
+            ((1.0 - cos) / 2.0, 1.0 - cos)
+        };
+        Self::normalise([edge, middle, edge], [1.0 + alpha, -2.0 * cos, 1.0 - alpha])
+    }
+
     /// A low shelf of `gain_db` below `hz`.
     #[must_use]
     pub fn low_shelf(sample_rate: f32, hz: f32, gain_db: f32) -> Self {

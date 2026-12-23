@@ -185,10 +185,33 @@ pub(crate) fn effect_body(
     let sections: Vec<(&'static str, Vec<AnyElement>)> = match &effect.kind {
         EffectKind::Eq(_) => vec![
             (
+                "CUTS",
+                vec![
+                    knob(EffectParam::EqLowCut, "Low", crate::channel::low_cut),
+                    knob(EffectParam::EqHighCut, "High", crate::channel::high_cut),
+                ],
+            ),
+            (
                 "LOW",
                 vec![
                     knob(EffectParam::EqLowGain, "Gain", gain),
                     knob(EffectParam::EqLowFreq, "Freq", hertz),
+                ],
+            ),
+            (
+                "BELL 1",
+                vec![
+                    knob(EffectParam::EqBell1Gain, "Gain", gain),
+                    knob(EffectParam::EqBell1Freq, "Freq", hertz),
+                    knob(EffectParam::EqBell1Q, "Q", |v| format!("{v:.2}")),
+                ],
+            ),
+            (
+                "BELL 2",
+                vec![
+                    knob(EffectParam::EqBell2Gain, "Gain", gain),
+                    knob(EffectParam::EqBell2Freq, "Freq", hertz),
+                    knob(EffectParam::EqBell2Q, "Q", |v| format!("{v:.2}")),
                 ],
             ),
             (
@@ -197,6 +220,14 @@ pub(crate) fn effect_body(
                     knob(EffectParam::EqMidGain, "Gain", gain),
                     knob(EffectParam::EqMidFreq, "Freq", hertz),
                     knob(EffectParam::EqMidQ, "Q", |v| format!("{v:.2}")),
+                ],
+            ),
+            (
+                "BELL 3",
+                vec![
+                    knob(EffectParam::EqBell3Gain, "Gain", gain),
+                    knob(EffectParam::EqBell3Freq, "Freq", hertz),
+                    knob(EffectParam::EqBell3Q, "Q", |v| format!("{v:.2}")),
                 ],
             ),
             (
