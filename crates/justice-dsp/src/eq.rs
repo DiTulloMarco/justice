@@ -23,6 +23,17 @@ pub struct EqSettings {
     pub high_gain_db: f32,
 }
 
+/// The filters `s` settles to, low to high: for drawing the response
+/// ([`Coefficients::gain_db`]; the bands' gains in dB add up).
+#[must_use]
+pub fn bands(s: &EqSettings, sample_rate: f32) -> [Coefficients; 3] {
+    [
+        Coefficients::low_shelf(sample_rate, s.low_hz, s.low_gain_db),
+        Coefficients::peak(sample_rate, s.mid_hz, s.mid_q, s.mid_gain_db),
+        Coefficients::high_shelf(sample_rate, s.high_hz, s.high_gain_db),
+    ]
+}
+
 /// A running equaliser.
 #[derive(Clone, Debug)]
 pub struct Eq {
@@ -176,6 +187,32 @@ mod tests {
         }
         let db = 20.0 * (peak / 0.5).log10();
         assert!((db - 18.0).abs() < 0.5, "{db} dB");
+    }
+
+    #[test]
+    fn the_drawn_response_is_what_is_heard() {
+        let mut s = flat();
+        (s.low_gain_db, s.mid_gain_db, s.high_gain_db) = (9.0, -12.0, 6.0);
+        let drawn = bands(&s, 48_000.0);
+        for hz in [50.0, 120.0, 700.0, 1_000.0, 3_000.0, 8_000.0, 15_000.0] {
+            let mut eq = Eq::new(48_000.0);
+            eq.set(&s);
+            let (mut before, mut after) = (0.0_f64, 0.0_f64);
+            for n in 0..96_000 {
+                let x = (TAU * ((hz * n as f32 / 48_000.0) % 1.0)).sin() * 0.5;
+                let (y, _) = eq.process(x, x);
+                if n >= 48_000 {
+                    before += f64::from(x * x);
+                    after += f64::from(y * y);
+                }
+            }
+            let heard = (10.0 * (after / before).log10()) as f32;
+            let db: f32 = drawn.iter().map(|band| band.gain_db(48_000.0, hz)).sum();
+            assert!(
+                (heard - db).abs() < 0.1,
+                "{hz} Hz: {heard} heard, {db} drawn"
+            );
+        }
     }
 
     #[test]

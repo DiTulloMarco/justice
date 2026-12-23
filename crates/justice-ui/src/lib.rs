@@ -9,6 +9,7 @@ mod audio_tracks;
 mod automation;
 mod backups;
 mod browser;
+mod channel;
 mod clips;
 mod computer_keys;
 mod controls;

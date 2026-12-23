@@ -324,7 +324,7 @@ impl Workspace {
     }
 
     /// Scrolling over a control steps it.
-    fn wheel_param(
+    pub(crate) fn wheel_param(
         &mut self,
         param: Param,
         event: &ScrollWheelEvent,
@@ -381,7 +381,7 @@ impl Workspace {
     }
 
     /// Double-click: back to the default value, as one undo step.
-    fn reset_param(&mut self, param: Param, cx: &mut Context<'_, Self>) {
+    pub(crate) fn reset_param(&mut self, param: Param, cx: &mut Context<'_, Self>) {
         self.drag = None;
         self.set_param(param, param.spec().default, Coalesce::No, cx);
     }

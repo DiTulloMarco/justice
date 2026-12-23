@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Channel panel: a tab beside Browser shows the selected track's EQ and effects, as Logic's inspector. The EQ is a curve with a handle per band: drag one for frequency and gain, scroll for the mid band's width, double-click for 0 dB. Effects below open on their knobs, and can be added, switched off, moved and removed there.
+
 - Master automation: in the automation view the master has its own lane after the last track, for its volume and its limiter (the chip picks which); a right-click on the master fader offers "Show automation". It plays live and in exports alike, and the master's volume now glides in exports as it does live.
 
 - Automation curves: Shift and a drag up or down between two points bends the line between them (slow then fast, or fast then slow); Shift and a double-click makes it straight again. Live playback and export follow the curve; projects without curves are saved as before.

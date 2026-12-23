@@ -85,7 +85,8 @@ impl EffectType {
 }
 
 impl Workspace {
-    /// Adds an effect at the end of a track's chain and shows the chain.
+    /// Adds an effect at the end of a track's chain and shows it, in the Channel panel or
+    /// the device chain.
     pub(crate) fn add_effect(
         &mut self,
         index: usize,
@@ -102,7 +103,12 @@ impl Workspace {
             .push(Effect::new(id, effect.kind()));
         if self.set_tracks(after, "Add Effect", Coalesce::No, cx) {
             self.select_track(index, cx);
-            self.panels.show(crate::panels::PanelId::Devices);
+            // The Channel panel shows the chain too: leave the bottom dock as it is.
+            if self.channel_visible() {
+                self.channel_open = Some(id);
+            } else {
+                self.panels.show(crate::panels::PanelId::Devices);
+            }
         }
     }
 

@@ -33,7 +33,10 @@ impl Workspace {
         let style = || StyleRefinement::default().flex_1().size_full();
         let regions = self.regions();
         match id {
-            PanelId::Browser => region::cached(&regions.browser, style()),
+            PanelId::Browser => match self.left_tab {
+                crate::channel::LeftTab::Browser => region::cached(&regions.browser, style()),
+                crate::channel::LeftTab::Channel => region::cached(&regions.channel, style()),
+            },
             // The sampler's playhead moves every frame: painted over the cached devices.
             PanelId::Devices => div()
                 .relative()
@@ -213,10 +216,7 @@ impl Workspace {
                     .pr(px(4.0))
                     .border_b_1()
                     .border_color(t.border)
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text)
-                    .child("Browser")
+                    .child(self.left_tabs(t, cx))
                     .child(self.panel_controls(PanelId::Browser, t, cx)),
             )
             .child(self.panel_content(PanelId::Browser, t, cx.entity_id()))
@@ -438,13 +438,15 @@ impl Workspace {
                             cx.notify();
                         }),
                     )
-                    .child(
+                    .child(if id == PanelId::Browser {
+                        self.left_tabs(t, cx)
+                    } else {
                         div()
                             .text_size(px(11.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if front { t.text } else { t.text_muted })
-                            .child(id.title()),
-                    )
+                            .child(id.title())
+                    })
                     .child(
                         div()
                             .flex()

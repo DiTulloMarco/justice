@@ -879,6 +879,8 @@ pub enum Drag {
         /// Whether an edit has been committed during this drag.
         committed: bool,
     },
+    /// A band of the EQ curve (`channel.rs`).
+    EqBand(crate::channel::BandDrag),
     /// A slice marker on the sampler's waveform (`slicing.rs`).
     SliceMarker {
         /// The sampler's track, and which marker.
@@ -1286,6 +1288,7 @@ pub(crate) struct Regions {
     pub clock: Entity<Region<ClockProps>>,
     pub arrangement: Entity<Region<ArrangementProps>>,
     pub browser: Entity<Region<BrowserProps>>,
+    pub channel: Entity<Region<crate::channel::ChannelProps>>,
     pub devices: Entity<Region<DevicesProps>>,
     pub mixer: Entity<Region<MixerProps>>,
     pub piano: Entity<Region<crate::piano_roll::PianoProps>>,
@@ -1344,6 +1347,11 @@ pub struct Workspace {
     pub(crate) text_bounds: crate::arrangement::BoundsCell,
     /// The browser's search text and category filter.
     pub(crate) browser_query: String,
+    /// Whether the left panel shows the browser or the channel (`channel.rs`), the effect
+    /// whose knobs the channel shows, and where its EQ curve is painted.
+    pub(crate) left_tab: crate::channel::LeftTab,
+    pub(crate) channel_open: Option<justice_core::EffectId>,
+    pub(crate) eq_curve: crate::arrangement::BoundsCell,
     pub(crate) browser_filter: crate::browser::BrowserFilter,
     /// Sample files found on disk, for the browser.
     pub(crate) samples: Arc<Vec<crate::samples::SampleFile>>,
@@ -1589,6 +1597,9 @@ impl Workspace {
             text_edit: None,
             text_bounds: crate::arrangement::BoundsCell::default(),
             browser_query: String::new(),
+            left_tab: crate::channel::LeftTab::default(),
+            channel_open: None,
+            eq_curve: crate::arrangement::BoundsCell::default(),
             browser_filter: crate::browser::BrowserFilter::default(),
             samples: Arc::default(),
             previewing: None,
@@ -2642,6 +2653,7 @@ impl Workspace {
             }
             Drag::Value { .. } => self.drag_value(event, cx),
             Drag::Param { .. } => self.drag_param(event.position.y, event.modifiers.shift, cx),
+            Drag::EqBand(drag) => self.drag_eq_band(drag, event, cx),
             Drag::SampleEdge {
                 param,
                 left,
@@ -2843,14 +2855,20 @@ impl Workspace {
         }
     }
 
+    /// The project as the device controls show it (automated values at the playhead).
+    pub(crate) fn devices_project(&mut self) -> crate::region::ProjectRef {
+        self.controls_project(self.revisions.devices)
+    }
+
     /// Hands every region its props; each re-renders only if they changed.
     fn sync_regions(&mut self, position: f64, cx: &mut Context<'_, Self>) {
         let clock = self.clock_props(position);
         let arrangement = self.arrangement_props();
         let selected = self.selected_track;
         let browser = self.browser_props();
+        let channel = self.channel_props();
         let devices = DevicesProps {
-            project: self.controls_project(self.revisions.devices),
+            project: self.devices_project(),
             selected,
             waveforms: self.waveforms.clone(),
             folded: self.folded_devices.clone(),
@@ -2889,6 +2907,7 @@ impl Workspace {
                 update_region(&regions.top_bar, top_bar, cx);
                 update_region(&regions.arrangement, arrangement, cx);
                 update_region(&regions.browser, browser, cx);
+                update_region(&regions.channel, channel, cx);
                 update_region(&regions.devices, devices, cx);
                 update_region(&regions.mixer, mixer, cx);
                 update_region(&regions.piano, piano, cx);
@@ -2904,6 +2923,7 @@ impl Workspace {
                     clock,
                     arrangement: new_region(arrangement, ws, cx),
                     browser: new_region(browser, ws, cx),
+                    channel: new_region(channel, ws, cx),
                     devices: new_region(devices, ws, cx),
                     mixer: new_region(mixer, ws, cx),
                     piano: new_region(piano, ws, cx),

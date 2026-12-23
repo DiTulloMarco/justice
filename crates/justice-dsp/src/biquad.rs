@@ -33,6 +33,20 @@ impl Coefficients {
         }
     }
 
+    /// Its gain at `hz`, in dB.
+    #[must_use]
+    pub fn gain_db(&self, sample_rate: f32, hz: f32) -> f32 {
+        let w = std::f64::consts::TAU * f64::from(hz) / f64::from(sample_rate);
+        let power = |c0: f32, c1: f32, c2: f32| {
+            let (c0, c1, c2) = (f64::from(c0), f64::from(c1), f64::from(c2));
+            let re = c0 + c1 * w.cos() + c2 * (2.0 * w).cos();
+            let im = c1 * w.sin() + c2 * (2.0 * w).sin();
+            re * re + im * im
+        };
+        let ratio = power(self.b0, self.b1, self.b2) / power(1.0, self.a1, self.a2);
+        (10.0 * ratio.max(1.0e-20).log10()) as f32
+    }
+
     fn omega(sample_rate: f32, hz: f32) -> (f32, f32) {
         let w = 2.0 * PI * hz.clamp(1.0, sample_rate * 0.49) / sample_rate;
         (w.cos(), w.sin())

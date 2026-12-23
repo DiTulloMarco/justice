@@ -133,6 +133,12 @@ Lists what can be added, never the project's own tracks, which the arrangement a
 
 - **Installed plug-ins:** the CLAP, VST3 and VST2 plug-ins installed on the system (`~/.clap`, `~/.vst3`, `~/.vst`, their `/usr/lib` folders, and `$CLAP_PATH`, `$VST3_PATH`, `$VST_PATH`), listed in the Instruments and Effects groups with their format as detail ("VST3"; "built-in" for Justice's own). A plug-in installed in several formats is listed once per format. Click or drag them like the built-ins: an instrument replaces the track's instrument (below the tracks it adds one), an effect joins the track's chain (below the tracks it goes nowhere). "Scan for plug-ins again" looks for new ones; the scan runs in a separate process, so a broken plug-in cannot crash Justice.
 
+### Channel
+
+- The left panel's second tab, beside Browser (docked or floating): the selected track's EQ and effects, as Logic's inspector (`channel.rs`).
+- **EQ curve:** the response of the first EQ in the chain, 20 Hz to 20 kHz on a log scale, ±21 dB, with lines at 100 Hz, 1 kHz, 10 kHz, 0 and ±12 dB. The line is `accent` with a faint fill to 0 dB, `text_disabled` while the EQ is off. Each band has a 9 px handle; a press takes the nearest one without a jump, a drag sets its frequency and gain as one undo step (Shift for fine), scrolling sets the mid band's width, a double-click puts the band at 0 dB. The bands' values are under it and drag like knobs. Without an EQ, a click adds one.
+- **Effects:** the chain in order. A row has the power button, the name (a click opens its knobs, one effect at a time), move and remove. An effect added while this panel is showing opens here, not in the Devices dock.
+
 ### Device presets
 The device header shows the preset its settings match ("Deep Bass") or "Custom" once a knob moves; a click opens the preset menu (`justice_core::presets`). Choosing one is one undo step.
 
