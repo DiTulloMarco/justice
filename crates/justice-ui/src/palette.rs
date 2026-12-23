@@ -118,10 +118,14 @@ pub enum Command {
     DeleteNotes,
     /// Select every note in the piano roll.
     SelectAllNotes,
+    /// Select every clip in the arrangement.
+    SelectAllClips,
     /// Play the selected track from the computer keyboard, or stop.
     ToggleComputerKeys,
     /// Add an instrument track after the selected one.
     AddTrack,
+    /// Add an audio track.
+    AddAudioTrack,
     /// Add a return track at the end.
     AddReturnTrack,
     /// Delete the selected track.

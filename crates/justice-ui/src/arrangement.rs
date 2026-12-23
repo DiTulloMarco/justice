@@ -116,7 +116,12 @@ impl ArrangementProps {
         rows: Rows,
         visible: Range<usize>,
     ) -> Div {
-        let offset = rows.top(visible.start);
+        // Without tracks, the "Add track" row is first (row 0 would be the returns).
+        let offset = if rows.tracks == 0 {
+            -rows.scroll
+        } else {
+            rows.top(visible.start)
+        };
         let project = &self.project;
         let (beat, bar) = (project.ticks_per_beat(), project.ticks_per_bar());
         let add_track = visible.end >= rows.tracks;
@@ -904,7 +909,8 @@ impl Workspace {
             return;
         }
 
-        // Shift+drag from empty space (a lane or below the tracks): a selection box.
+        // A drag from empty space is a selection box: below the tracks and on audio tracks,
+        // where nothing can be drawn, and with Shift anywhere, adding to the selection.
         let on_clip = lane.is_some_and(|lane| {
             justice_core::arrange::clip_at(
                 &self.project.tracks,
@@ -913,7 +919,13 @@ impl Workspace {
             )
             .is_some()
         });
-        if event.modifiers.shift && !on_clip {
+        let shift = event.modifiers.shift;
+        let draws = lane
+            .is_some_and(|lane| self.project.tracks[lane].kind != justice_core::TrackKind::Audio);
+        if !on_clip && (shift || !draws) && !lane.is_some_and(|lane| self.on_clip_edge(lane, x)) {
+            if !shift {
+                self.clips.selection = Arc::default();
+            }
             let at = (
                 self.timeline.x_to_tick(x).max(0.0),
                 f32::from(y - theme::STRIP_HEIGHT) + self.track_scroll,
@@ -957,6 +969,13 @@ impl Workspace {
             }
             self.select_track(lane, cx);
         }
+    }
+
+    /// Whether `x` (timeline pixels) grabs the edge of a clip on `lane`, from outside too.
+    fn on_clip_edge(&self, lane: usize, x: f32) -> bool {
+        let tracks = &self.project.tracks;
+        crate::clips::clip_edge_at(tracks, lane, x, &self.timeline).is_some()
+            || crate::clips::clip_start_at(tracks, lane, x, &self.timeline).is_some()
     }
 
     /// If `x` (timeline pixels) is on an edge of the selection, the opposite edge: the one
@@ -1076,7 +1095,8 @@ pub(crate) fn grid_button(
         }))
 }
 
-/// Below the last track: a quiet row that adds an instrument track (Ctrl+T).
+/// Below the last track: a quiet row that adds an instrument track (Ctrl+T), or at its right
+/// an audio track.
 fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
     div()
         .id("add-track")
@@ -1101,6 +1121,21 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
                 .text_size(px(10.0))
                 .text_color(t.text_disabled)
                 .child("Ctrl+T"),
+        )
+        .child(
+            div()
+                .id("add-audio-track")
+                .ml_auto()
+                .px(px(6.0))
+                .py(px(3.0))
+                .rounded(theme::RADIUS_SMALL)
+                .text_size(px(11.0))
+                .hover(|style| style.bg(t.control))
+                .child("Audio track")
+                .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.add_audio_track(cx);
+                })),
         )
         .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.add_track(cx)))
         .on_drop(ws.listener(|this, dragged: &Dragged, _, cx| {

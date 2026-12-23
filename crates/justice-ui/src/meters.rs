@@ -246,6 +246,15 @@ fn paint_loudness(
             "–".to_owned()
         }
     };
+    // Below the meter's own gate (as the sound dies away after a stop) there is no loudness
+    // to speak of.
+    let loudness = |value: f32| {
+        number(if value < -70.0 {
+            f32::NEG_INFINITY
+        } else {
+            value
+        })
+    };
     let reduction = if reading.gain_reduction_db < -0.05 {
         number(reading.gain_reduction_db)
     } else {
@@ -253,8 +262,8 @@ fn paint_loudness(
     };
     let rows = [
         ("LUFS", String::new(), muted),
-        ("S", number(reading.short_term), text),
-        ("I", number(reading.integrated), text),
+        ("S", loudness(reading.short_term), text),
+        ("I", loudness(reading.integrated), text),
         (
             "TP",
             number(reading.true_peak_db),

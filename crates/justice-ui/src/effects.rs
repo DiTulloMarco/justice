@@ -58,6 +58,21 @@ impl EffectType {
         }
     }
 
+    /// As added to a track. On a return the dry sound already comes from the tracks that
+    /// send to it, so there an effect gives only its own.
+    fn kind_on(self, track: justice_core::TrackKind) -> EffectKind {
+        let mut kind = self.kind();
+        if track == justice_core::TrackKind::Bus {
+            match &mut kind {
+                EffectKind::Delay(delay) => delay.mix = 1.0,
+                EffectKind::Reverb(reverb) => reverb.mix = 1.0,
+                EffectKind::Chorus(chorus) => chorus.mix = 1.0,
+                _ => {}
+            }
+        }
+        kind
+    }
+
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Eq => "EQ",
@@ -98,9 +113,10 @@ impl Workspace {
         }
         let id = EffectId::new(self.alloc_id());
         let mut after = self.project.tracks.clone();
+        let kind = effect.kind_on(after[index].kind);
         Arc::make_mut(&mut after[index])
             .effects
-            .push(Effect::new(id, effect.kind()));
+            .push(Effect::new(id, kind));
         if self.set_tracks(after, "Add Effect", Coalesce::No, cx) {
             self.select_track(index, cx);
             // The Channel panel shows the chain too: leave the bottom dock as it is.

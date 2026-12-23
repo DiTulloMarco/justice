@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Empty audio tracks: "Audio track" beside "Add track" under the headers, Ctrl+Shift+T, and the command palette.
+- Ctrl+A in the arrangement selects every clip. A plain drag below the tracks or on an empty part of an audio track draws a selection box; Shift still draws one anywhere and adds to the selection.
+- The browser lists Filter, Saturation and Chorus, and "+ Add effect" lists the installed plug-in effects.
 - Instrument tracks can be armed (●) too: record then keeps what you play on a MIDI keyboard or the computer keyboard, where you heard it. Notes played over a clip join it, the rest get a clip of their own, and over a loop each pass adds to the last. Arming an instrument track selects it, so the keyboards play it.
 
 - Recording: arm audio tracks and press record; the input goes into a new clip on each, named after its track and placed where you heard it. Measure latency, in Audio settings, plays a few chirps through your interface to learn its round trip. Run it again if you measured with an earlier build.
@@ -110,6 +113,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- The loop button and Ctrl+L without a time range loop the selected clips, or else the whole song.
+- Reverb, Delay and Chorus start fully wet on a return track.
+- Projects open with every track disarmed, so a microphone is never monitored by surprise.
 - A folded device is a narrow strip with its name turned to read upwards.
 - Effects in the Channel panel move with up and down arrows.
 - Notes can be placed past a clip's end, where they are dimmed and do not play; the clip no longer grows on its own, and lengthening it takes them in.
@@ -126,6 +132,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- An empty project shows "Add track" in the track list.
+- Drawing a clip leftwards from the press works, instead of leaving a stray short clip.
+- A click below the tracks clears the clip selection.
+- The master's loudness shows a dash as soon as the sound has died away, not numbers like -1431.
 - FLAC export could write a huge file that no player opens, when a loud hit followed near silence. Every FLAC file is now decoded and compared with the audio before the export counts as done.
 - Playing with audio clips in view made the window slow to draw, the more so the wider it was: every column of a waveform was sorted again for each frame. A waveform is now sorted as one.
 

@@ -94,6 +94,8 @@ actions!(
         ToggleAutomation,
         /// Add an instrument track.
         AddTrack,
+        /// Add an audio track.
+        AddAudioTrack,
         /// Delete the selected track.
         DeleteTrack,
         DuplicateTrack,
@@ -201,6 +203,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("alt-3", MuteTool, Some(CONTEXT)),
         KeyBinding::new("alt-a", ToggleAutomation, Some(CONTEXT)),
         KeyBinding::new("ctrl-t", AddTrack, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-t", AddAudioTrack, Some(CONTEXT)),
         KeyBinding::new("ctrl-delete", DeleteTrack, Some(CONTEXT)),
         KeyBinding::new("ctrl-shift-d", DuplicateTrack, Some(CONTEXT)),
         KeyBinding::new("escape", ClearSelection, Some(CONTEXT)),
@@ -502,6 +505,18 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Ctrl+T",
         "Add an instrument track",
         Some(Command::AddTrack),
+    ),
+    shortcut(
+        "Arrangement",
+        "Ctrl+Shift+T",
+        "Add an audio track, to record on",
+        Some(Command::AddAudioTrack),
+    ),
+    shortcut(
+        "Arrangement",
+        "Ctrl+A",
+        "Select every clip",
+        Some(Command::SelectAllClips),
     ),
     shortcut(
         "Arrangement",
@@ -1461,6 +1476,8 @@ pub struct Workspace {
     pub(crate) selection: Option<(f64, f64)>,
     /// Whether playback loops the selection.
     pub(crate) looping: bool,
+    /// The loop button chose the time selection itself (from the clips, or the song).
+    loop_picked_range: bool,
     pub(crate) levels: meters::Levels,
     pub(crate) toast: Option<SharedString>,
     toast_generation: u64,
@@ -1516,7 +1533,17 @@ pub struct Workspace {
 
 impl Workspace {
     /// Creates the root view for a project, optionally backed by a project folder.
-    pub fn new(project: Project, store: Option<ProjectStore>, cx: &mut Context<'_, Self>) -> Self {
+    pub fn new(
+        mut project: Project,
+        store: Option<ProjectStore>,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
+        // Never open listening to a microphone: with speakers it could howl at once.
+        for track in &mut project.tracks {
+            if track.armed {
+                Arc::make_mut(track).armed = false;
+            }
+        }
         let selected_track = (!project.tracks.is_empty()).then_some(0);
         crate::topbar::start_cpu_monitor(cx);
         let mut audio_settings = AudioSettings::load();
@@ -1666,6 +1693,7 @@ impl Workspace {
             audio_sheet: None,
             selection: None,
             looping: false,
+            loop_picked_range: false,
             levels: meters::Levels::default(),
             toast: None,
             toast_generation: 0,
@@ -1843,6 +1871,7 @@ impl Workspace {
     /// Sets the time selection; a looping transport follows it.
     pub(crate) fn set_selection(&mut self, selection: Option<(f64, f64)>) {
         self.selection = selection;
+        self.loop_picked_range = false;
         if self.looping {
             if selection.is_none() {
                 self.looping = false;
@@ -1851,16 +1880,26 @@ impl Workspace {
         }
     }
 
+    /// Loops the time selection, else the selected clips, else the whole song; or stops.
     fn toggle_loop(&mut self, cx: &mut Context<'_, Self>) {
+        if !self.looping && self.selection.is_none() {
+            self.selection = self.selected_clips_range().or(self.transport.song);
+            self.loop_picked_range = self.selection.is_some();
+        }
         if self.looping {
             self.looping = false;
             self.transport.set_loop(None);
+            // A range the loop button chose goes with the loop, so the next press looks at
+            // the clips again.
+            if std::mem::take(&mut self.loop_picked_range) {
+                self.selection = None;
+            }
         } else if let Some(selection) = self.selection {
             self.looping = true;
             self.transport.set_loop(Some(selection));
         } else {
             self.notify_user(
-                "Nothing to loop: double-click on the timeline and drag to select a range.",
+                "Nothing to loop yet: add a clip, or double-click on the timeline and drag.",
                 cx,
             );
         }
@@ -2270,6 +2309,7 @@ impl Workspace {
             Command::Legato => self.edit_notes(crate::piano_roll::NoteEdit::Legato, cx),
             Command::RollNotes => self.open_roll_panel(cx),
             Command::AddTrack => self.add_track(cx),
+            Command::AddAudioTrack => self.add_audio_track(cx),
             Command::AddReturnTrack => self.add_return_track(cx),
             Command::DeleteTrack => self.delete_selected_track(cx),
             Command::DuplicateTrack => self.duplicate_selected_tracks(cx),
@@ -2295,6 +2335,7 @@ impl Workspace {
                 }
             }
             Command::SelectAllNotes => self.select_all_notes(cx),
+            Command::SelectAllClips => self.select_all_clips(cx),
             Command::ToggleComputerKeys => self.toggle_computer_keys(cx),
             Command::ToggleTimeFormat => {
                 self.time_format = match self.time_format {
@@ -2541,6 +2582,12 @@ impl Workspace {
             ),
             entry(
                 "Track",
+                "Add Audio Track".into(),
+                Command::AddAudioTrack,
+                true,
+            ),
+            entry(
+                "Track",
                 "Add Return Track".into(),
                 Command::AddReturnTrack,
                 true,
@@ -2556,6 +2603,12 @@ impl Workspace {
                 "Duplicate Track".into(),
                 Command::DuplicateTrack,
                 self.selected_track.is_some(),
+            ),
+            entry(
+                "Edit",
+                "Select All Clips".into(),
+                Command::SelectAllClips,
+                true,
             ),
             entry(
                 "Edit",
@@ -3249,10 +3302,18 @@ impl Render for Workspace {
             )))
             .on_action(cx.listener(on_command!(ToggleAutomation, Command::ToggleAutomation)))
             .on_action(cx.listener(on_command!(AddTrack, Command::AddTrack)))
+            .on_action(cx.listener(on_command!(AddAudioTrack, Command::AddAudioTrack)))
             .on_action(cx.listener(on_command!(DeleteTrack, Command::DeleteTrack)))
             .on_action(cx.listener(on_command!(DuplicateTrack, Command::DuplicateTrack)))
             .on_action(cx.listener(on_command!(ClearSelection, Command::ClearSelection)))
-            .on_action(cx.listener(on_command!(SelectAllNotes, Command::SelectAllNotes)))
+            // Everything in the pane that has the keys: clips, or notes.
+            .on_action(cx.listener(|this, _: &SelectAllNotes, window, cx| {
+                if this.pane == Pane::Arrangement {
+                    this.run_command(Command::SelectAllClips, window, cx);
+                } else if this.key_reaches(Command::SelectAllNotes) {
+                    this.run_command(Command::SelectAllNotes, window, cx);
+                }
+            }))
             .on_action(cx.listener(on_command!(
                 ToggleComputerKeyboard,
                 Command::ToggleComputerKeys

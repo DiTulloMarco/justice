@@ -203,6 +203,31 @@ pub(crate) fn y_level(y: f32, top: f32, bottom: f32) -> f32 {
     floor + fraction * (ceiling - floor)
 }
 
+/// Where a clip drawn from the grid line `start` to `tick` lies, either way from the press:
+/// whole steps, at least one, and not over the clips beside it. `drawn` is the clip itself.
+fn drawn_span(
+    track: &Track,
+    drawn: Option<ClipId>,
+    start: u64,
+    tick: u64,
+    step: u64,
+) -> Option<(u64, u64)> {
+    let others = || track.clips.iter().filter(|other| Some(other.id()) != drawn);
+    let next = others()
+        .map(Clip::start_tick)
+        .filter(|&other| other > start)
+        .min()
+        .unwrap_or(u64::MAX);
+    let previous = others()
+        .filter(|other| other.start_tick() <= start)
+        .map(Clip::end_tick)
+        .max()
+        .unwrap_or(0);
+    let from = start.min(tick / step * step).max(previous);
+    let end = (tick.div_ceil(step) * step).max(start + step).min(next);
+    (from < end).then_some((from, end))
+}
+
 impl Workspace {
     /// Commits a new track list; false if nothing changed.
     pub(crate) fn set_tracks(
@@ -602,19 +627,9 @@ impl Workspace {
         let free = event.modifiers.alt;
         let step = if free { 1 } else { self.grid_step().max(1) };
         let tick = self.timeline.x_to_tick(x).max(0.0) as u64;
-        // Up to the grid line past the pointer, at least one step.
-        let end = (tick.div_ceil(step) * step).max(start + step);
-        let limit = track
-            .clips
-            .iter()
-            .filter(|other| Some(other.id()) != clip)
-            .map(Clip::start_tick)
-            .filter(|&other| other > start)
-            .min();
-        let end = limit.map_or(end, |limit| end.min(limit));
-        if end <= start {
+        let Some((from, end)) = drawn_span(&track, clip, start, tick, step) else {
             return;
-        }
+        };
         let mut after = self.project.tracks.clone();
         let id = match clip {
             Some(id) => {
@@ -625,7 +640,8 @@ impl Workspace {
                     if existing.id() == id
                         && let Clip::Midi(midi) = existing
                     {
-                        midi.length_ticks = end - start;
+                        midi.start_tick = from;
+                        midi.length_ticks = end - from;
                     }
                 }
                 id
@@ -635,8 +651,8 @@ impl Workspace {
                 let new = Clip::Midi(MidiClip {
                     id,
                     name: track.name.clone(),
-                    start_tick: start,
-                    length_ticks: end - start,
+                    start_tick: from,
+                    length_ticks: end - from,
                     notes: Arc::default(),
                     muted: false,
                 });
@@ -660,7 +676,29 @@ impl Workspace {
         }
     }
 
-    /// Grows the Shift+drag box to the pointer and selects what it touches, on top of the
+    /// Selects every clip.
+    pub(crate) fn select_all_clips(&mut self, cx: &mut Context<'_, Self>) {
+        let clips = self.project.tracks.iter().flat_map(|track| &track.clips);
+        self.clips.selection = Arc::new(clips.map(Clip::id).collect());
+        self.pane = crate::app::Pane::Arrangement;
+        cx.notify();
+    }
+
+    /// From the start of the first selected clip to the end of the last, in ticks.
+    pub(crate) fn selected_clips_range(&self) -> Option<(f64, f64)> {
+        let clips = || {
+            self.project
+                .tracks
+                .iter()
+                .flat_map(|track| &track.clips)
+                .filter(|clip| self.clips.selection.contains(&clip.id()))
+        };
+        let start = clips().map(Clip::start_tick).min()?;
+        let end = clips().map(Clip::end_tick).max()?;
+        Some((start as f64, end as f64))
+    }
+
+    /// Grows the selection box to the pointer and selects what it touches, on top of the
     /// clips selected before it began.
     pub(crate) fn drag_clip_box(&mut self, event: &MouseMoveEvent, cx: &mut Context<'_, Self>) {
         let Some(Drag::ClipBox { from, .. }) = self.drag else {
@@ -827,6 +865,17 @@ impl Workspace {
         let track = Track::new(TrackId::new(self.alloc_id()), name, TrackKind::Instrument);
         let after = arrange::insert_track(&self.project.tracks, index, track);
         if self.set_tracks(after, "Add Track", Coalesce::No, cx) {
+            self.select_track(index, cx);
+        }
+    }
+
+    /// Adds an empty audio track after the others, to record on.
+    pub(crate) fn add_audio_track(&mut self, cx: &mut Context<'_, Self>) {
+        let index = arrange::first_return(&self.project.tracks);
+        let name = self.free_track_name("Audio");
+        let track = Track::new(TrackId::new(self.alloc_id()), name, TrackKind::Audio);
+        let after = arrange::insert_track(&self.project.tracks, index, track);
+        if self.set_tracks(after, "Add Audio Track", Coalesce::No, cx) {
             self.select_track(index, cx);
         }
     }
@@ -1391,4 +1440,35 @@ fn copy_name(name: &str, taken: &[String]) -> String {
         .map(|n| format!("{base} {n}"))
         .find(|candidate| !taken.iter().any(|name| name == candidate))
         .unwrap_or_else(|| format!("{name} copy"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clips_are_drawn_both_ways_between_their_neighbours() {
+        let mut track = Track::new(TrackId::new(1), "Keys", TrackKind::Instrument);
+        for (id, start, length) in [(1, 0, 960), (2, 3_840, 960)] {
+            track.clips.push(Clip::Midi(MidiClip::new(
+                ClipId::new(id),
+                "Clip",
+                start,
+                length,
+            )));
+        }
+        let span = |start, tick| drawn_span(&track, None, start, tick, 240);
+        assert_eq!(span(1_920, 2_500), Some((1_920, 2_640)));
+        assert_eq!(span(1_920, 1_500), Some((1_440, 2_160)), "leftwards");
+        assert_eq!(
+            span(1_920, 100),
+            Some((960, 2_160)),
+            "up to the clip before"
+        );
+        assert_eq!(span(1_920, 9_000), Some((1_920, 3_840)), "up to the next");
+        assert_eq!(
+            drawn_span(&track, Some(ClipId::new(1)), 0, 700, 240),
+            Some((0, 720))
+        );
+    }
 }

@@ -182,7 +182,7 @@ const PLUGINS: [Plugin; 4] = [
 ];
 
 /// Built-in effects.
-const EFFECTS: [Plugin; 4] = {
+const EFFECTS: [Plugin; 7] = {
     use crate::effects::EffectType;
     [
         Plugin {
@@ -204,6 +204,21 @@ const EFFECTS: [Plugin; 4] = {
             name: "Reverb",
             group: "Reverb",
             plugin: PluginKind::Effect(EffectType::Reverb),
+        },
+        Plugin {
+            name: "Filter",
+            group: "Filter",
+            plugin: PluginKind::Effect(EffectType::Filter),
+        },
+        Plugin {
+            name: "Saturation",
+            group: "Distortion",
+            plugin: PluginKind::Effect(EffectType::Saturation),
+        },
+        Plugin {
+            name: "Chorus",
+            group: "Modulation",
+            plugin: PluginKind::Effect(EffectType::Chorus),
         },
     ]
 };

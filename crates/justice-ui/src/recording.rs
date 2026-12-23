@@ -283,7 +283,10 @@ impl Workspace {
             .collect();
         let players = self.armed_for_notes();
         if armed.is_empty() && players.is_empty() {
-            self.notify_user("Arm a track (●) to record on it.", cx);
+            self.notify_user(
+                "Arm a track (●) to record on it. Ctrl+Shift+T adds an audio track.",
+                cx,
+            );
             return;
         }
         if !armed.is_empty() && !self.start_audio_take(&armed, cx) {

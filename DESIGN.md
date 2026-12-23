@@ -289,7 +289,7 @@ A built-in instrument modelled on struck strings rather than recordings, so it c
 | Shift+Space | Continue from where playback stopped (Ableton) |
 | Home | Start marker to the beginning |
 | Ctrl+R | Record on the armed tracks, or stop: audio tracks take the input, instrument tracks the notes played on them |
-| Ctrl+L or the loop button | Loop the selection / stop looping; the loop is sample-accurate in the engine, and playback started after its end plays on. The selection is not saved with the project |
+| Ctrl+L or the loop button | Loop the time selection, else the selected clips, else the whole song / stop looping; the loop is sample-accurate in the engine, and playback started after its end plays on. The selection is not saved with the project |
 | Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y | Undo / redo (a toast names the step) |
 | Ctrl+S / Ctrl+Shift+S | Save; Save as. A project not saved yet (and Save as) opens the desktop's save dialog, in `~/Music/Justice/Projects` (or beside the current project); the name typed becomes the folder and the document, `Name/Name.jstc`, and the project's samples are copied along |
 | Ctrl+S | Save to the project folder (the built-in demo cannot be saved) |
@@ -322,7 +322,7 @@ A built-in instrument modelled on struck strings rather than recordings, so it c
 | Press and drag on an empty part of an instrument lane | Draw a new clip from the grid line at the press to the one past the pointer (at least one step, never over the next clip); one undo step; it opens in the piano roll (or sequencer) on release |
 | Double-click an empty lane | Create a one-bar clip at that bar and open it in the piano roll |
 | Click a clip, Shift-click | Select it, add it to the selection (or remove it, if not dragged) |
-| Shift+drag from empty space in the arrangement | A selection box (a faint fill, a 1 px outline): every clip it touches joins the selection, kept from before the box |
+| Drag below the tracks or on an empty part of an audio track; Shift+drag from empty space anywhere | A selection box (a faint fill, a 1 px outline): every clip it touches is selected; with Shift they join the clips selected before the box |
 | Drag a clip, its right end | Move the selection in time and across tracks / resize it, on the grid (Alt: free); Shift while moving duplicates |
 | M / S with several tracks selected | On one of the selected tracks: sets mute (solo) on all of them to the opposite of that track's, as one undo step; on a track outside the selection, only that track |
 | Shift+Up/Down (arrangement), Ctrl+Shift+Left/Right (mixer), Shift+scroll over track names | Move the selected tracks (all Shift-selected ones together) a row; none moves past the first or last row. A wheel notch is one row; a touchpad moves a row per track height. Quick moves (under 0.7 s apart) are one undo step. In the piano roll, Shift+arrows move notes instead |
@@ -338,6 +338,8 @@ A built-in instrument modelled on struck strings rather than recordings, so it c
 | Keys that edit | Act only in the pane of the last press (arrangement, piano roll, sequencer, mixer, browser, devices): after a press in the arrangement the piano roll's keys (arrows, Shift/Ctrl/Alt+arrows, Ctrl+A, Ctrl+U, Ctrl+Shift+L) do nothing, and the other way. Transport, panels, undo and saving work everywhere |
 | Clip and note ends | Grab from 6 px inside the end (less on short items, so they can still be moved) to 8 px past it, up to the next item. Over one, the system cursor is hidden and Justice draws its own: a slim bar with an arrow either side, light with a dark outline |
 | Audio clip's volume line (in the audio clip editor) | Press on the line: a point there, dragged with the pointer (time between its neighbours, level from silence at the bottom to +6 dB at the top); press on a point: drag it; double-click a point: remove it. One undo step a gesture. Between points the level moves in a straight line; before the first and after the last it holds. The line is faint while flat at 0 dB; the waveform follows it. "Reset volume line" in the clip's menu flattens it |
+| Ctrl+Shift+T, "Audio track" under the headers | Add an empty audio track ("Audio 2") at the end, to record on |
+| Ctrl+A in the arrangement | Select every clip |
 | Ctrl+T, "Add track" under the headers | Add an empty instrument track ("Track 2") at the end: no devices ("No instrument" in the device panel) until one is loaded from the browser, but it takes patterns already |
 | Shift+click a track header or mixer strip; Shift+Left/Right in the mixer | Add it to the selected tracks, or take it out (Shift+Left/Right grows the selection by the next strip that way, or shrinks it when that strip is already selected); Delete (or the header menu's Delete) removes them all in one undo step. With several selected, M or S on one of them, and dragging (or scrolling, or double-clicking) the fader of one of them, act on all of them as one undo step: every volume moves by the same number of dB, each within its range |
 | Ctrl+Delete | Delete the selected track (also in a track header's right-click menu, with Rename) |

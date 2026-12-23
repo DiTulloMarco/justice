@@ -66,6 +66,8 @@ pub(crate) enum MenuAction {
     /// Remove a parameter's automation.
     ClearAutomation(justice_core::Param),
     AddEffect(crate::effects::EffectType),
+    /// Add an installed plug-in effect, by its place in the list of plug-ins.
+    AddPluginEffect(usize),
     ForgetMidi(justice_core::Param),
     RenameTrack(usize),
     DeleteTrack(usize),
@@ -125,6 +127,15 @@ const RECENT_WIDTH: f32 = 340.0;
 const SEPARATOR: f32 = 9.0;
 
 impl Workspace {
+    /// The installed plug-in effects, each with its place in the list of plug-ins.
+    fn effect_plugins(&self) -> impl Iterator<Item = (usize, &justice_plugins::PluginInfo)> {
+        self.hosted
+            .listed
+            .iter()
+            .enumerate()
+            .filter(|(_, info)| info.kind == justice_plugins::PluginKind::Effect)
+    }
+
     /// Opens `kind` under the pointer position of the click that asked for it, or closes it
     /// when it is already open.
     pub(crate) fn toggle_menu(
@@ -513,6 +524,19 @@ impl Workspace {
                     command: true,
                     action: MenuAction::AddEffect(effect),
                 })
+                .chain(
+                    self.effect_plugins()
+                        .enumerate()
+                        .map(|(n, (index, info))| MenuItem {
+                            label: info.name.clone().into(),
+                            hint: Some(info.vendor.clone().into()),
+                            checked: false,
+                            separated: n == 0,
+                            enabled: true,
+                            command: true,
+                            action: MenuAction::AddPluginEffect(index),
+                        }),
+                )
                 .collect(),
             MenuKind::Control(param) => {
                 let learning = self.midi.learning == Some(param);
@@ -717,6 +741,11 @@ impl Workspace {
             MenuAction::AddEffect(effect) => {
                 if let Some(index) = self.selected_track {
                     self.add_effect(index, effect, cx);
+                }
+            }
+            MenuAction::AddPluginEffect(index) => {
+                if let Some(info) = self.hosted.listed.get(index).cloned() {
+                    self.load_hosted(&info, None, cx);
                 }
             }
             MenuAction::ForgetMidi(param) => self.forget_midi(param, cx),
