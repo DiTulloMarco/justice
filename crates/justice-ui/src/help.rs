@@ -167,10 +167,7 @@ fn text_of(param: Param, moves: &str) -> String {
     let what = match param {
         Param::TrackVolume(_) => "how loud the track is in the mix",
         Param::TrackPan(_) => "where the track sits between left and right",
-        Param::Send(..) => {
-            "how much of the track also goes to the return track with this letter (its reverb or \
-             delay, say). From off, up to 0 dB (all of it) and a little over"
-        }
+        Param::Send(..) => "how much of the track goes to this return",
         Param::MasterVolume => "how loud the whole song is",
         Param::MasterLimiter => "keeps the song's peaks under -1 dB",
         Param::Piano(_, param) => match param {
@@ -289,7 +286,7 @@ mod tests {
     fn a_control_is_named_and_explained() {
         let track = justice_core::TrackId::new(1);
         let send = param_text(Param::Send(track, justice_core::TrackId::new(2)));
-        assert!(send.contains(": how much of the track also goes"), "{send}");
+        assert!(send.contains(": how much of the track goes"), "{send}");
         assert!(send.ends_with("MIDI Learn"));
     }
 }
