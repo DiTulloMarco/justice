@@ -29,14 +29,16 @@ pub(crate) fn sample(
 /// Paints a line `width` thick along `ys` (from [`sample`]); what leaves `bounds` is cut.
 pub(crate) fn line(window: &mut Window, bounds: Bounds<Pixels>, ys: &[f32], width: f32, ink: Rgba) {
     let half = width * window.scale_factor() / 2.0;
-    paint(window, bounds, ys, ink, |from, to, rows, runs| {
-        line_runs(from, to, half, rows, runs);
+    paint(window, bounds, ys, ink, |x, rows, runs| {
+        line_runs(ys, x, half, rows, runs);
     });
 }
 
 /// Fills from the curve `ys` (from [`sample`]) down to the foot of `bounds`.
 pub(crate) fn area(window: &mut Window, bounds: Bounds<Pixels>, ys: &[f32], ink: Rgba) {
-    paint(window, bounds, ys, ink, area_runs);
+    paint(window, bounds, ys, ink, |x, rows, runs| {
+        area_runs(ys[x], ys[x + 1], rows, runs);
+    });
 }
 
 /// Fills between the curve and the height `base`, a fraction. Its edge on the curve is not
@@ -49,34 +51,56 @@ pub(crate) fn fill_to(
     ink: Rgba,
 ) {
     let base = (base * f32::from(bounds.size.height) * window.scale_factor()).round() as i32;
-    paint(window, bounds, ys, ink, |from, to, rows, runs| {
-        let y = (0.5 * (from + to)).round().clamp(0.0, rows as f32) as i32;
+    paint(window, bounds, ys, ink, |x, rows, runs| {
+        let y = (0.5 * (ys[x] + ys[x + 1])).round().clamp(0.0, rows as f32) as i32;
         push(runs, y.min(base), (y - base).abs(), 1.0);
     });
 }
 
-/// How much longer a slanted edge is than the column it crosses.
-fn slant(from: f32, to: f32) -> f32 {
-    (1.0 + (to - from) * (to - from)).sqrt()
-}
-
-fn line_runs(from: f32, to: f32, half: f32, rows: i32, runs: &mut Vec<Run>) {
-    let (y, slant) = (0.5 * (from + to), slant(from, to));
-    let reach = (half + 0.5) * slant;
-    let first = (y - reach).floor().clamp(0.0, rows as f32) as i32;
-    let last = (y + reach).ceil().clamp(0.0, rows as f32) as i32;
-    for row in first..last {
-        let away = (row as f32 + 0.5 - y).abs() / slant;
-        push(runs, row, 1, half + 0.5 - away);
+/// Column `x` of the line along `ys`: each pixel by how far its middle is from the curve
+/// itself, the columns beside it included, so a sharp turn is round and nothing sticks out.
+fn line_runs(ys: &[f32], x: usize, half: f32, rows: i32, runs: &mut Vec<Run>) {
+    let reach = half + 0.5;
+    let beside = reach.ceil() as usize;
+    let first = x.saturating_sub(beside);
+    let near = &ys[first..(x + beside + 2).min(ys.len())];
+    let high = near.iter().copied().fold(f32::MAX, f32::min);
+    let low = near.iter().copied().fold(f32::MIN, f32::max);
+    let from = (high - reach).floor().clamp(0.0, rows as f32) as i32;
+    let to = (low + reach).ceil().clamp(0.0, rows as f32) as i32;
+    for row in from..to {
+        let away = near
+            .windows(2)
+            .zip(first..)
+            .map(|(edges, column)| {
+                // From the pixel's middle to the piece of curve across `column`.
+                let (dx, dy) = (x as f32 + 0.5 - column as f32, row as f32 + 0.5 - edges[0]);
+                let rise = edges[1] - edges[0];
+                let along = ((dx + dy * rise) / (1.0 + rise * rise)).clamp(0.0, 1.0);
+                (dx - along).hypot(dy - along * rise)
+            })
+            .fold(f32::MAX, f32::min);
+        push(runs, row, 1, reach - away);
     }
 }
 
+/// A column under the edge from `from` to `to`: exactly the share of each pixel below it.
 fn area_runs(from: f32, to: f32, rows: i32, runs: &mut Vec<Run>) {
-    let (y, slant) = (0.5 * (from + to), slant(from, to));
-    let first = (y - 0.5 * slant).floor().clamp(0.0, rows as f32) as i32;
-    let last = (y + 0.5 * slant).ceil().clamp(0.0, rows as f32) as i32;
+    let (high, low) = (from.min(to), from.max(to));
+    // How much of the column lies between the edge and the height `y`.
+    let above = |y: f32| {
+        if y <= high {
+            0.0
+        } else if y >= low {
+            y - 0.5 * (high + low)
+        } else {
+            (y - high) * (y - high) / (2.0 * (low - high))
+        }
+    };
+    let first = high.floor().clamp(0.0, rows as f32) as i32;
+    let last = low.ceil().clamp(0.0, rows as f32) as i32;
     for row in first..last {
-        push(runs, row, 1, 0.5 + (row as f32 + 0.5 - y) / slant);
+        push(runs, row, 1, above(row as f32 + 1.0) - above(row as f32));
     }
     push(runs, last, rows - last, 1.0);
 }
@@ -93,14 +117,13 @@ fn push(runs: &mut Vec<Run>, row: i32, count: i32, opacity: f32) {
     }
 }
 
-/// Paints the runs `column` gives for each pixel column (its edges' heights, and the rows
-/// there are); columns alike side by side go down as one.
+/// Paints the runs `column` gives for each pixel column (which one, and the rows there are); columns alike side by side go down as one.
 fn paint(
     window: &mut Window,
     bounds: Bounds<Pixels>,
     ys: &[f32],
     ink: Rgba,
-    column: impl Fn(f32, f32, i32, &mut Vec<Run>),
+    column: impl Fn(usize, i32, &mut Vec<Run>),
 ) {
     let scale = window.scale_factor();
     let left = (f32::from(bounds.left()) * scale).round();
@@ -123,9 +146,9 @@ fn paint(
         }
     };
     let (mut since, mut runs, mut next) = (0, Vec::new(), Vec::new());
-    for (x, edges) in ys.windows(2).enumerate() {
+    for x in 0..ys.len().saturating_sub(1) {
         next.clear();
-        column(edges[0], edges[1], rows, &mut next);
+        column(x, rows, &mut next);
         if next != runs {
             put(since, x, &runs);
             since = x;
@@ -153,15 +176,33 @@ mod tests {
     fn a_line_is_as_heavy_wherever_it_lies_and_heavier_across_when_steep() {
         for y in [20.0, 20.25, 20.5, 20.9] {
             let mut runs = Vec::new();
-            line_runs(y, y, 1.0, 100, &mut runs);
+            line_runs(&[y; 12], 5, 1.0, 100, &mut runs);
             assert!((covered(&runs) - 2.0).abs() < 0.1, "at {y}: {runs:?}");
         }
         let mut runs = Vec::new();
-        line_runs(20.0, 23.0, 1.0, 100, &mut runs);
+        let steep: Vec<f32> = (0..12).map(|x| 20.0 + 3.0 * x as f32).collect();
+        line_runs(&steep, 5, 1.0, 100, &mut runs);
         let wanted = 2.0 * 10.0_f32.sqrt();
         assert!((covered(&runs) - wanted).abs() < 0.3, "{runs:?}");
         // Softer at its edges than inside.
         assert!(runs[0].2 < LEVELS as u8 && runs.len() > 2);
+    }
+
+    #[test]
+    fn a_sharp_peak_does_not_stick_out_above_its_top() {
+        // Up 30 pixels and down again within two columns, its top at 40.
+        let ys = [70.0, 70.0, 70.0, 40.0, 70.0, 70.0, 70.0];
+        for x in 0..6 {
+            let mut runs = Vec::new();
+            line_runs(&ys, x, 1.0, 100, &mut runs);
+            assert!(runs.iter().all(|(row, ..)| *row >= 38), "{x}: {runs:?}");
+            let mut runs = Vec::new();
+            area_runs(ys[x], ys[x + 1], 100, &mut runs);
+            assert!(runs.iter().all(|(row, ..)| *row >= 40), "{x}: {runs:?}");
+        }
+        let mut runs = Vec::new();
+        area_runs(40.0, 70.0, 100, &mut runs);
+        assert!((covered(&runs) - 45.0).abs() < 0.5, "{runs:?}");
     }
 
     #[test]
@@ -172,7 +213,7 @@ mod tests {
                 if area {
                     area_runs(y, y + 1.0, 100, &mut runs);
                 } else {
-                    line_runs(y, y + 1.0, 1.0, 100, &mut runs);
+                    line_runs(&[y, y + 1.0], 0, 1.0, 100, &mut runs);
                 }
                 assert!(runs.iter().all(|(row, n, _)| *row >= 0 && row + n <= 100));
             }
