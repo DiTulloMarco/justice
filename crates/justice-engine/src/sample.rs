@@ -453,6 +453,23 @@ impl SampleCache {
         Some(done)
     }
 
+    /// What an audio clip plays of `sample` now, and how many times its frames are to be
+    /// drawn out while playing: 1 for the file ready as [`Self::processed`] makes it. While
+    /// that one is deferred, the file itself, if loaded, with the stretch: it keeps time,
+    /// at another pitch.
+    pub fn playable(
+        &mut self,
+        sample: &str,
+        stretch: f64,
+        semitones: f32,
+    ) -> Option<(Arc<SampleBuffer>, f64)> {
+        if let Some(ready) = self.processed(sample, stretch, semitones) {
+            return Some((ready, 1.0));
+        }
+        let path = self.resolve(sample);
+        self.loaded(&path).map(|source| (source, stretch))
+    }
+
     /// Forgets processed samples no audio clip of `project` plays any more.
     pub fn keep_processed_for(&mut self, project: &justice_core::Project) {
         let mut used = Vec::new();
@@ -461,11 +478,13 @@ impl SampleCache {
                 if let justice_core::Clip::Audio(audio) = clip
                     && !audio.as_recorded()
                 {
-                    used.push(ProcessKey::new(
-                        self.resolve(&audio.source),
-                        audio.stretch,
-                        audio.pitch_semitones,
-                    ));
+                    for source in audio.sources() {
+                        used.push(ProcessKey::new(
+                            self.resolve(source),
+                            audio.stretch,
+                            audio.pitch_semitones,
+                        ));
+                    }
                 }
             }
         }

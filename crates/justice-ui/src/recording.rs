@@ -743,6 +743,7 @@ impl Workspace {
         let mut tracks = self.project.tracks.clone();
         let mut placed = BTreeSet::new();
         let mut passes_placed = 0;
+        let mut over_stretched = false;
         for id in &take.tracks {
             let Some(index) = tracks.iter().position(|track| track.id == *id) else {
                 continue;
@@ -791,6 +792,14 @@ impl Workspace {
                 placed.insert(host_id);
                 continue;
             }
+            over_stretched |= tracks[index].clips.iter().any(|clip| match clip {
+                Clip::Audio(audio) => {
+                    !audio.as_recorded()
+                        && clip.start_tick() < span_to
+                        && span_from < clip.end_tick()
+                }
+                Clip::Midi(_) => false,
+            });
             let clip_id = ClipId::new(self.alloc_id());
             let name = clip_name(&take.name, &tracks[index].name);
             let mut clip =
@@ -839,7 +848,13 @@ impl Workspace {
         if self.set_tracks(tracks, label, coalesce, cx) {
             self.clips.selection = Arc::new(placed);
         }
-        if passes_placed > 1 {
+        if over_stretched {
+            self.notify_user(
+                "The clip there is stretched or pitched, so the take replaced that part instead \
+                 of joining its takes. Undo (Ctrl+Z) brings it back.",
+                cx,
+            );
+        } else if passes_placed > 1 {
             self.notify_user(
                 format!("{passes_placed} takes recorded: pick and comp them in the clip editor."),
                 cx,

@@ -1199,7 +1199,7 @@ impl EngineHandle {
     /// Stretched or pitched samples audio clips need that are not made yet: the UI makes
     /// them with [`crate::stretch::process`] off the UI thread, hands them over with
     /// [`EngineHandle::share_processed`] and sets the project again. Until then those clips
-    /// are silent. Each is returned once, with the file it is made from when loaded.
+    /// play their file in time but at another pitch (silent when it is not loaded). Each is returned once, with the file it is made from when loaded.
     pub fn wanted_processing(&mut self) -> Vec<(ProcessKey, Option<Arc<SampleBuffer>>)> {
         self.samples
             .take_wanted()

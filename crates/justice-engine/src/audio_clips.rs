@@ -26,6 +26,9 @@ pub struct AudioRegion {
     pub fade_in: u64,
     pub fade_out: u64,
     pub buffer: Arc<SampleBuffer>,
+    /// How many times each frame of `buffer` is drawn out: 1, or the clip's stretch while
+    /// the stretched file is still being made.
+    pub draw_out: f64,
     /// Frames from the clip's start to this region's: a comped clip plays as one region per
     /// segment, and its volume line is read from the clip's start.
     pub clip_from: u64,
@@ -47,7 +50,8 @@ pub const EDGE_FADE_SECONDS: f64 = 0.002;
 /// How long audio clips fade when playback stops, loops or jumps in the middle of them.
 pub const STOP_FADE_SECONDS: f64 = 0.003;
 
-/// The regions of a track's audio clips whose files load.
+/// The regions of a track's audio clips whose files load. A clip plays up to where the next
+/// one starts, should it reach further (after a tempo change that made it longer in beats).
 pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> Vec<AudioRegion> {
     if track.kind != TrackKind::Audio {
         return Vec::new();
@@ -65,6 +69,15 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
         let start = frames(clip.start_tick);
         let end = frames(clip.start_tick + clip.length_ticks);
         let length = end - start;
+        let next = track
+            .clips
+            .iter()
+            .map(Clip::start_tick)
+            .filter(|tick| *tick > clip.start_tick)
+            .min();
+        let limit = next.map_or(length, |tick| {
+            frames(tick).saturating_sub(start).min(length)
+        });
         let ticks_per_frame = clip.length_ticks as f64 / length.max(1) as f64;
         // What plays: one stretch of one file per segment of the comp; the whole clip from
         // its own file without takes. Each: (from, to) frames into the clip, the source,
@@ -101,7 +114,9 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
             (crossfade / 2).min(before / 2).min(after / 2)
         };
         for (index, &(from, to, source, at_start)) in pieces.iter().enumerate() {
-            let Some(buffer) = samples.processed(source, clip.stretch, clip.pitch_semitones) else {
+            let Some((buffer, draw_out)) =
+                samples.playable(source, clip.stretch, clip.pitch_semitones)
+            else {
                 continue;
             };
             let (lead, tail) = (half(index), half(index + 1));
@@ -115,7 +130,8 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
                 region_from = delay;
                 crossfade_in = 0;
             }
-            let region_to = to + tail;
+            let cut = to + tail > limit;
+            let region_to = (to + tail).min(limit);
             if region_from >= region_to {
                 continue;
             }
@@ -129,9 +145,12 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
             } else if crossfade_in == 0 {
                 fade_in = edge;
             }
-            if region_to == length {
+            if cut {
+                fade_out = edge;
+            } else if region_to == length {
                 fade_out = ms(clip.fade_out_ms);
-                if offset + (region_to - region_from) < buffer.len() as u64 {
+                let ends = (buffer.len() as f64 * draw_out) as u64;
+                if offset + (region_to - region_from) < ends {
                     fade_out = fade_out.max(edge);
                 }
             }
@@ -145,9 +164,10 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
                 fade_in,
                 fade_out,
                 buffer,
+                draw_out,
                 clip_from: region_from,
                 crossfade_in,
-                crossfade_out: 2 * tail,
+                crossfade_out: if cut { 0 } else { 2 * tail },
             });
         }
     }
@@ -234,11 +254,24 @@ pub fn render_add_where(
         let buffer = &region.buffer;
         for frame in from..to {
             let into_clip = frame - region.start;
-            let at = (into_clip + region.offset) as usize;
-            if at >= buffer.len() {
-                break;
-            }
-            let (value_l, value_r) = buffer.stereo_at(at);
+            let at = into_clip + region.offset;
+            let (value_l, value_r) = if region.draw_out == 1.0 {
+                let at = at as usize;
+                if at >= buffer.len() {
+                    break;
+                }
+                buffer.stereo_at(at)
+            } else {
+                // Between the two frames around the place in the file.
+                let place = at as f64 / region.draw_out;
+                let at = place as usize;
+                if at + 1 >= buffer.len() {
+                    break;
+                }
+                let part = (place - at as f64) as f32;
+                let (a, b) = (buffer.stereo_at(at), buffer.stereo_at(at + 1));
+                (a.0 + (b.0 - a.0) * part, a.1 + (b.1 - a.1) * part)
+            };
             let mut gain = region.gain;
             if !region.points.is_empty() {
                 gain *= justice_core::points_level(
@@ -380,6 +413,7 @@ mod tests {
             fade_in: 0,
             fade_out: 0,
             buffer: Arc::new(SampleBuffer::stereo(vec![1.0; 300], vec![1.0; 300])),
+            draw_out: 1.0,
             clip_from: 0,
             crossfade_in: 0,
             crossfade_out: 0,
@@ -407,6 +441,7 @@ mod tests {
             ticks_per_frame: 1.0,
             fade_in: 0,
             fade_out: 0,
+            draw_out: 1.0,
             buffer: Arc::new(SampleBuffer::stereo(
                 (0..1_000).map(|i| i as f32).collect(),
                 (0..1_000).map(|i| -(i as f32)).collect(),
@@ -422,5 +457,47 @@ mod tests {
         assert_eq!(right[4], -10.0, "each channel keeps its own signal");
         assert_eq!(left[53], 59.0);
         assert_eq!(left[54], 0.0);
+    }
+
+    /// One clip of two ramps laid end to end on a track, and a cache that has their file.
+    fn neighbours(stretch: f64) -> (Project, SampleCache) {
+        let mut project = Project::new(
+            "Two",
+            SampleRate::new(48_000).expect("rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        let mut track = Track::new(TrackId::new(1), "Voice", TrackKind::Audio);
+        for (id, start) in [(2, 0), (3, 480)] {
+            let mut clip = AudioClip::new(ClipId::new(id), "Voice", start, 960, "a.wav");
+            clip.stretch = stretch;
+            track.clips.push(Clip::Audio(clip));
+        }
+        project.tracks.push(Arc::new(track));
+        let mut samples = SampleCache::new(48_000);
+        let ramp: Vec<f32> = (0..48_000).map(|frame| frame as f32 / 48_000.0).collect();
+        samples.insert("a.wav", Arc::new(SampleBuffer::stereo(ramp.clone(), ramp)));
+        (project, samples)
+    }
+
+    #[test]
+    fn a_clip_stops_where_the_next_one_starts() {
+        let (project, mut samples) = neighbours(1.0);
+        let regions = regions(&project.tracks[0], &project, &mut samples);
+        // Tick 480 is frame 12000; the second plays its whole length.
+        assert_eq!((regions[0].start, regions[0].end), (0, 12_000));
+        assert_eq!((regions[1].start, regions[1].end), (12_000, 36_000));
+        assert!(regions[0].fade_out > 0, "the cut does not click");
+    }
+
+    #[test]
+    fn a_clip_keeps_time_while_its_stretched_file_is_made() {
+        let (project, mut samples) = neighbours(2.0);
+        samples.defer_processing();
+        let regions = regions(&project.tracks[0], &project, &mut samples);
+        assert_eq!(samples.take_wanted().len(), 1, "it is asked for");
+        let (mut left, mut right) = (vec![0.0; 8_000], vec![0.0; 8_000]);
+        render_add(&regions, 0, &mut left, &mut right);
+        // Frame 6001 of the stretched clip is halfway between the file's 3000 and 3001.
+        assert!((left[6_001] - 3_000.5 / 48_000.0).abs() < 1.0e-5);
     }
 }

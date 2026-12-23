@@ -1389,6 +1389,12 @@ impl AudioClip {
         }
     }
 
+    /// The files it can play: its own, and its takes'.
+    pub fn sources(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.source.as_str())
+            .chain(self.takes.iter().map(|take| take.source.as_str()))
+    }
+
     /// Whether the file plays as recorded: no stretch and no pitch shift.
     #[must_use]
     pub fn as_recorded(&self) -> bool {
