@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Cut, copy and paste (Ctrl+X, Ctrl+C, Ctrl+V) for clips and for notes, at the playhead; a stopped playhead moves on, so pasting again adds the next copy after it. In text fields they use the desktop's clipboard.
+- Tracks are moved by dragging their header, or their name in the mixer.
+- Track colours: the header's right-click menu. A new track gets a colour its neighbours don't have.
 - Empty audio tracks: "Audio track" beside "Add track" under the headers, Ctrl+Shift+T, and the command palette.
 - Ctrl+A in the arrangement selects every clip. A plain drag below the tracks or on an empty part of an audio track draws a selection box; Shift still draws one anywhere and adds to the selection.
 - The browser lists Filter, Saturation and Chorus, and "+ Add effect" lists the installed plug-in effects.

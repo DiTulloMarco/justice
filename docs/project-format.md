@@ -91,6 +91,7 @@ Migration functions live in `justice-project/src/migrate.rs`. Each migration is 
 | `instrument` | object or null | Tagged by `type`; null on an instrument track that has none yet (Add track), and on audio tracks |
 | `clips` | array | MIDI and audio clips |
 | `sends` | array | Optional, omitted when empty: sends to return tracks, at most one per return |
+| `color` | integer | Optional: the place of its colour among the six track colours, from 0. Without it, `(id - 1) % 6` |
 
 A send:
 

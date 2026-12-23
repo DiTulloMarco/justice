@@ -766,6 +766,7 @@ impl Props for MixerProps {
                             .flex()
                             .items_center()
                             .child("Out"),
+                        None,
                     ))
                     // The loudness readout sits beside the fader, at its foot.
                     .child(
@@ -1875,7 +1876,15 @@ fn strip_frame(t: &Theme, selected: bool) -> Div {
         .border_color(t.border)
 }
 
-fn strip_name(t: &Theme, name: impl Into<SharedString>, pan: Div) -> Div {
+/// The strip of `dragged` is moved among the others by its name.
+fn strip_name(
+    t: &Theme,
+    name: impl Into<SharedString>,
+    pan: Div,
+    dragged: Option<justice_core::TrackId>,
+) -> Div {
+    let (name, theme): (SharedString, _) = (name.into(), t.clone());
+    let label = name.clone();
     div()
         .flex()
         .flex_col()
@@ -1884,6 +1893,7 @@ fn strip_name(t: &Theme, name: impl Into<SharedString>, pan: Div) -> Div {
         .px(px(4.0))
         .child(
             div()
+                .id("strip-name")
                 .text_size(px(12.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text)
@@ -1892,7 +1902,12 @@ fn strip_name(t: &Theme, name: impl Into<SharedString>, pan: Div) -> Div {
                 .whitespace_nowrap()
                 .overflow_hidden()
                 .text_ellipsis()
-                .child(name.into()),
+                .child(name)
+                .when_some(dragged, |field, track| {
+                    field.on_drag(crate::drag::DraggedTrack(track), move |_, _, _, cx| {
+                        crate::drag::track_ghost(&label, &theme, cx)
+                    })
+                }),
         )
         .child(
             div()
@@ -1982,9 +1997,16 @@ fn channel_strip(
         .absolute()
         .inset_0()
     };
+    let drop_tint = widgets::menu_open(t);
     strip_frame(t, selected)
         .id(("strip", index))
         .cursor_pointer()
+        .drag_over::<crate::drag::DraggedTrack>(move |style, _, _, _| style.bg(drop_tint))
+        .on_drop(
+            ws.listener(move |this, dragged: &crate::drag::DraggedTrack, _, cx| {
+                this.drop_track(dragged.0, Some(index), cx);
+            }),
+        )
         .child(div().flex_none().h(px(3.0)).w_full().bg({
             // Out of the mix (muted, or silenced by another track's solo): the colour fades.
             let color = t.track_color(track);
@@ -2017,6 +2039,7 @@ fn channel_strip(
                     Param::TrackPan(track.id),
                     |v| format::pan(v as f32),
                 ))),
+            Some(track.id),
         ))
         // Sends are a mixer job: their one-line row stays. The effect list gives way
         // first when the mixer is short (clipped), so the fader keeps its travel and the

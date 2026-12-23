@@ -72,6 +72,8 @@ pub(crate) enum MenuAction {
     RenameTrack(usize),
     DeleteTrack(usize),
     DuplicateTrack(usize),
+    /// Give a track one of the track colours.
+    TrackColor(usize, u8),
     /// An audio clip's volume back to 0 dB.
     ResetClipGain(justice_core::ClipId),
     /// Split the selected clips at a tick.
@@ -396,35 +398,48 @@ impl Workspace {
                 }
                 items
             }
-            MenuKind::Track(index) => vec![
-                MenuItem {
-                    label: "Rename".into(),
-                    hint: Some("F2".into()),
-                    checked: false,
-                    separated: false,
+            MenuKind::Track(index) => {
+                let slot = self.project.tracks.get(index).map(|t| t.color_slot());
+                let mut items = vec![
+                    MenuItem {
+                        label: "Rename".into(),
+                        hint: Some("F2".into()),
+                        checked: false,
+                        separated: false,
+                        enabled: true,
+                        command: true,
+                        action: MenuAction::RenameTrack(index),
+                    },
+                    MenuItem {
+                        label: "Duplicate track".into(),
+                        hint: Some("Ctrl+Shift+D".into()),
+                        checked: false,
+                        separated: false,
+                        enabled: true,
+                        command: true,
+                        action: MenuAction::DuplicateTrack(index),
+                    },
+                    MenuItem {
+                        label: "Delete track".into(),
+                        hint: Some("Del".into()),
+                        checked: false,
+                        separated: true,
+                        enabled: true,
+                        command: true,
+                        action: MenuAction::DeleteTrack(index),
+                    },
+                ];
+                items.extend((0..justice_core::TRACK_COLORS).map(|color| MenuItem {
+                    label: format!("Colour {}", color + 1).into(),
+                    hint: None,
+                    checked: slot == Some(usize::from(color)),
+                    separated: color == 0,
                     enabled: true,
                     command: true,
-                    action: MenuAction::RenameTrack(index),
-                },
-                MenuItem {
-                    label: "Duplicate track".into(),
-                    hint: Some("Ctrl+Shift+D".into()),
-                    checked: false,
-                    separated: false,
-                    enabled: true,
-                    command: true,
-                    action: MenuAction::DuplicateTrack(index),
-                },
-                MenuItem {
-                    label: "Delete track".into(),
-                    hint: Some("Del".into()),
-                    checked: false,
-                    separated: true,
-                    enabled: true,
-                    command: true,
-                    action: MenuAction::DeleteTrack(index),
-                },
-            ],
+                    action: MenuAction::TrackColor(index, color),
+                }));
+                items
+            }
             MenuKind::ScaleRoot | MenuKind::ScaleMode => {
                 use justice_core::scale::{Mode, ROOT_NAMES, Scale};
                 let current = self.project.scale;
@@ -738,6 +753,7 @@ impl Workspace {
                 self.duplicate_selected_tracks(cx);
             }
             MenuAction::DuplicateTrack(index) => self.duplicate_tracks(&[index], cx),
+            MenuAction::TrackColor(index, color) => self.set_track_color(index, color, cx),
             MenuAction::AddEffect(effect) => {
                 if let Some(index) = self.selected_track {
                     self.add_effect(index, effect, cx);
@@ -877,6 +893,19 @@ impl Workspace {
                                     .text_color(t.accent)
                                     .font_weight(FontWeight::BOLD)
                                     .child(if item.checked { "✓" } else { "" }),
+                            )
+                            .when_some(
+                                match action {
+                                    MenuAction::TrackColor(_, color) => {
+                                        Some(t.clip_color(usize::from(color)))
+                                    }
+                                    _ => None,
+                                },
+                                |row, color| {
+                                    row.child(
+                                        div().flex_none().size(px(10.0)).rounded_full().bg(color),
+                                    )
+                                },
                             )
                             .child(
                                 div()

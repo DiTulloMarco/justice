@@ -82,7 +82,7 @@ pub struct Theme {
     /// Meter: clipping.
     pub meter_clip: Rgba,
     /// Track and clip colours, cycled by track index.
-    pub clips: [Rgba; 6],
+    pub clips: [Rgba; justice_core::TRACK_COLORS as usize],
 }
 
 impl Global for Theme {}
@@ -547,10 +547,9 @@ pub const TRACK_HEADER_WIDTH: Pixels = px(200.0);
 /// Height of a single track lane.
 pub const TRACK_ROW_HEIGHT: Pixels = px(56.0);
 
-/// The palette slot of a track's colour: by id, so it never changes (the demo's first
-/// tracks, ids 1–3, take the first three colours).
+/// The palette slot of a track's colour.
 fn color_slot(track: &justice_core::Track) -> usize {
-    track.id.get().saturating_sub(1) as usize
+    track.color_slot()
 }
 
 #[cfg(test)]

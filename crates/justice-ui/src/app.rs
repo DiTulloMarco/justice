@@ -96,6 +96,10 @@ actions!(
         AddTrack,
         /// Add an audio track.
         AddAudioTrack,
+        /// Cut, copy and paste clips or notes.
+        Cut,
+        Copy,
+        Paste,
         /// Delete the selected track.
         DeleteTrack,
         DuplicateTrack,
@@ -196,6 +200,9 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("backspace", DeleteNotes, Some(CONTEXT)),
         KeyBinding::new("ctrl-a", SelectAllNotes, Some(CONTEXT)),
         KeyBinding::new("ctrl-d", Duplicate, Some(CONTEXT)),
+        KeyBinding::new("ctrl-x", Cut, Some(CONTEXT)),
+        KeyBinding::new("ctrl-c", Copy, Some(CONTEXT)),
+        KeyBinding::new("ctrl-v", Paste, Some(CONTEXT)),
         KeyBinding::new("ctrl-e", SplitClips, Some(CONTEXT)),
         KeyBinding::new("ctrl-shift-r", OpenExport, Some(CONTEXT)),
         KeyBinding::new("alt-1", PointerTool, Some(CONTEXT)),
@@ -548,6 +555,24 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Ctrl+D",
         "Duplicate what is selected: clips, else the selected tracks (notes in the piano roll)",
         Some(Command::Duplicate),
+    ),
+    shortcut(
+        "Arrangement",
+        "Ctrl+X",
+        "Cut the selected clips (notes in the piano roll)",
+        Some(Command::Cut),
+    ),
+    shortcut(
+        "Arrangement",
+        "Ctrl+C",
+        "Copy the selected clips (notes in the piano roll)",
+        Some(Command::Copy),
+    ),
+    shortcut(
+        "Arrangement",
+        "Ctrl+V",
+        "Paste at the playhead",
+        Some(Command::Paste),
     ),
     shortcut(
         "Arrangement",
@@ -1442,6 +1467,8 @@ pub struct Workspace {
     pub(crate) take: Option<crate::recording::Take>,
     /// The played notes being recorded.
     pub(crate) note_take: Option<crate::note_take::NoteTake>,
+    /// The clips or notes cut or copied last.
+    pub(crate) clipboard: crate::clipboard::Clipboard,
     /// The "estimated latency" note was shown in this session.
     pub(crate) estimated_noted: bool,
     /// Recording while looping records pass after pass, each a take (else it records
@@ -1674,6 +1701,7 @@ impl Workspace {
             record_armed: false,
             take: None,
             note_take: None,
+            clipboard: Default::default(),
             estimated_noted: false,
             loop_takes: true,
             measuring: None,
@@ -2302,6 +2330,11 @@ impl Workspace {
                 }
                 _ => {}
             },
+            Command::Cut => self.cut_selected(cx),
+            Command::Copy => {
+                self.copy_selected(cx);
+            }
+            Command::Paste => self.paste(cx),
             Command::Quantize => self.quantize_notes(cx),
             Command::QuantizeLengths => {
                 self.edit_notes(crate::piano_roll::NoteEdit::QuantizeLengths, cx)
@@ -2533,6 +2566,24 @@ impl Workspace {
                 "Split Clips at Playhead".into(),
                 Command::SplitClips,
                 true,
+            ),
+            entry(
+                "Edit",
+                "Cut".into(),
+                Command::Cut,
+                self.has_selected_notes() || !self.clips.selection.is_empty(),
+            ),
+            entry(
+                "Edit",
+                "Copy".into(),
+                Command::Copy,
+                self.has_selected_notes() || !self.clips.selection.is_empty(),
+            ),
+            entry(
+                "Edit",
+                "Paste".into(),
+                Command::Paste,
+                !matches!(self.clipboard, crate::clipboard::Clipboard::Empty),
             ),
             entry(
                 "Edit",
@@ -3287,6 +3338,9 @@ impl Render for Workspace {
             )))
             .on_action(cx.listener(on_command!(DeleteNotes, Command::DeleteNotes)))
             .on_action(cx.listener(on_command!(Duplicate, Command::Duplicate)))
+            .on_action(cx.listener(on_command!(Cut, Command::Cut)))
+            .on_action(cx.listener(on_command!(Copy, Command::Copy)))
+            .on_action(cx.listener(on_command!(Paste, Command::Paste)))
             .on_action(cx.listener(on_command!(SplitClips, Command::SplitClips)))
             .on_action(cx.listener(on_command!(
                 PointerTool,

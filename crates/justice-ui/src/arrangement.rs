@@ -201,7 +201,12 @@ impl ArrangementProps {
                     .min_h(px(0.0))
                     .overflow_hidden()
                     .on_scroll_wheel(ws.listener(Workspace::on_track_scroll))
-                    // Below the last track: a new track.
+                    // Below the last track: the last place, or a new track.
+                    .on_drop(
+                        ws.listener(|this, dragged: &crate::drag::DraggedTrack, _, cx| {
+                            this.drop_track(dragged.0, None, cx);
+                        }),
+                    )
                     .on_drop(ws.listener(|this, dragged: &Dragged, _, cx| {
                         this.drop_on_header(dragged, None, cx);
                     }))
@@ -299,6 +304,16 @@ impl ArrangementProps {
                     window,
                     cx,
                 );
+            }),
+        )
+        .on_drag(crate::drag::DraggedTrack(track.id), {
+            let (theme, name) = (t.clone(), track.name.clone());
+            move |_, _, _, cx| crate::drag::track_ghost(&name, &theme, cx)
+        })
+        .drag_over::<crate::drag::DraggedTrack>(move |style, _, _, _| style.bg(drop_tint))
+        .on_drop(
+            ws.listener(move |this, dragged: &crate::drag::DraggedTrack, _, cx| {
+                this.drop_track(dragged.0, Some(index), cx);
             }),
         )
         .drag_over::<Dragged>(move |style, _, _, _| style.bg(drop_tint))

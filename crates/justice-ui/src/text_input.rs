@@ -290,6 +290,21 @@ impl Workspace {
                 }
                 return true;
             }
+            // The desktop's clipboard, for the whole selected text; never the clips'.
+            key @ ("c" | "x" | "v") if modifiers.control => {
+                if key == "v" {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                        edit.insert(&text);
+                    }
+                } else if edit.selected {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(edit.text.clone()));
+                    if key == "x" {
+                        edit.insert("");
+                    }
+                }
+                cx.notify();
+                return true;
+            }
             key => {
                 if !edit.edit_key(key, modifiers.control)
                     && let Some(typed) = keystroke.key_char.as_deref()

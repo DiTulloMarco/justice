@@ -1097,6 +1097,59 @@ impl Workspace {
         }
     }
 
+    /// Drops a dragged track, and those selected with it, where track `at` is, or after the
+    /// last one. Return tracks stay after the others.
+    pub(crate) fn drop_track(
+        &mut self,
+        dragged: TrackId,
+        at: Option<usize>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let chosen = |id: TrackId| {
+            self.also_selected.contains(&id)
+                || self
+                    .selected_track
+                    .and_then(|index| self.project.tracks.get(index))
+                    .is_some_and(|track| track.id == id)
+        };
+        let mut ids: BTreeSet<TrackId> = BTreeSet::from([dragged]);
+        if chosen(dragged) {
+            ids.extend(
+                self.project
+                    .tracks
+                    .iter()
+                    .map(|t| t.id)
+                    .filter(|&id| chosen(id)),
+            );
+        }
+        let selected = self
+            .selected_track
+            .and_then(|index| self.project.tracks.get(index))
+            .map(|track| track.id);
+        let after = arrange::place_tracks(&self.project.tracks, &ids, at);
+        let label = if ids.len() == 1 {
+            "Move Track"
+        } else {
+            "Move Tracks"
+        };
+        if self.set_tracks(after, label, Coalesce::No, cx) {
+            self.selected_track =
+                selected.and_then(|id| self.project.tracks.iter().position(|t| t.id == id));
+            cx.notify();
+        }
+    }
+
+    /// Gives a track, and those selected with it, a palette colour.
+    pub(crate) fn set_track_color(&mut self, index: usize, color: u8, cx: &mut Context<'_, Self>) {
+        let mut after = self.project.tracks.clone();
+        for (at, slot) in after.iter_mut().enumerate() {
+            if at == index || self.also_selected.contains(&slot.id) {
+                Arc::make_mut(slot).color = Some(color);
+            }
+        }
+        self.set_tracks(after, "Track Colour", Coalesce::No, cx);
+    }
+
     /// The selected tracks when several are (the main one and the Shift-selected ones);
     /// `None` for one or none.
     pub(crate) fn multi_selection(&self) -> Option<BTreeSet<TrackId>> {

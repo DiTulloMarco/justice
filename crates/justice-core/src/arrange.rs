@@ -600,7 +600,60 @@ pub fn insert_track(base: &[Arc<Track>], index: usize, track: Track) -> Vec<Arc<
     } else {
         index.min(returns)
     };
-    tracks.insert(index.min(tracks.len()), Arc::new(track));
+    let index = index.min(tracks.len());
+    let mut track = track;
+    if track.color.is_none() {
+        track.color = Some(new_color(&tracks, index));
+    }
+    tracks.insert(index, Arc::new(track));
+    tracks
+}
+
+/// A colour for a new track at `index`: the least used, not a neighbour's.
+fn new_color(tracks: &[Arc<Track>], index: usize) -> u8 {
+    let beside = |slot: usize| {
+        [index.checked_sub(1), Some(index)]
+            .into_iter()
+            .flatten()
+            .filter_map(|at| tracks.get(at))
+            .any(|track| track.color_slot() == slot)
+    };
+    (0..crate::TRACK_COLORS)
+        .min_by_key(|&color| {
+            let slot = usize::from(color);
+            let used = tracks.iter().filter(|t| t.color_slot() == slot).count();
+            (beside(slot), used)
+        })
+        .unwrap_or(0)
+}
+
+/// Moves the tracks in `ids`, in their order, to where track `at` is: before it when they
+/// come from below, after it from above; `None` puts them last. Return tracks stay after the
+/// others.
+#[must_use]
+pub fn place_tracks(
+    base: &[Arc<Track>],
+    ids: &BTreeSet<TrackId>,
+    at: Option<usize>,
+) -> Vec<Arc<Track>> {
+    let (moved, mut tracks): (Vec<_>, Vec<_>) = base
+        .iter()
+        .cloned()
+        .partition(|track| ids.contains(&track.id));
+    let place = match at.and_then(|at| base.get(at).map(|track| (at, track.id))) {
+        // Dropped on itself.
+        Some((_, target)) if ids.contains(&target) => return base.to_vec(),
+        Some((at, target)) => {
+            let from_above = base[..at].iter().any(|track| ids.contains(&track.id));
+            tracks
+                .iter()
+                .position(|track| track.id == target)
+                .map_or(tracks.len(), |place| place + usize::from(from_above))
+        }
+        None => tracks.len(),
+    };
+    tracks.splice(place..place, moved);
+    returns_last(&mut tracks);
     tracks
 }
 
@@ -632,6 +685,8 @@ pub fn duplicate_track(track: &Track, name: String, mut alloc: impl FnMut() -> u
     let mut copy = track.clone();
     copy.id = crate::TrackId::new(alloc());
     copy.name = name;
+    // One of its own, to tell the two apart.
+    copy.color = None;
     for clip in &mut copy.clips {
         *clip = copy_clip(clip, &mut alloc);
     }
@@ -706,6 +761,43 @@ pub fn remove_track(base: &[Arc<Track>], id: TrackId) -> Vec<Arc<Track>> {
 mod tests {
     use super::*;
     use crate::{AudioClip, Note, TrackKind};
+
+    #[test]
+    fn dropped_tracks_take_the_place_and_returns_stay_last() {
+        let tracks: Vec<Arc<Track>> = [(1, false), (2, false), (3, false), (4, true)]
+            .map(|(id, bus)| {
+                let kind = if bus {
+                    crate::TrackKind::Bus
+                } else {
+                    crate::TrackKind::Audio
+                };
+                Arc::new(Track::new(TrackId::new(id), "T", kind))
+            })
+            .to_vec();
+        let place = |ids: &[u64], at| -> Vec<u64> {
+            let ids = ids.iter().map(|id| TrackId::new(*id)).collect();
+            let after = place_tracks(&tracks, &ids, at);
+            after.iter().map(|track| track.id.get()).collect()
+        };
+        assert_eq!(place(&[1], Some(2)), [2, 3, 1, 4], "down: after it");
+        assert_eq!(place(&[3], Some(0)), [3, 1, 2, 4], "up: before it");
+        assert_eq!(place(&[1, 2], Some(2)), [3, 1, 2, 4]);
+        assert_eq!(place(&[1], None), [2, 3, 1, 4], "returns stay last");
+        assert_eq!(place(&[1, 2], Some(1)), [1, 2, 3, 4], "on itself");
+    }
+
+    #[test]
+    fn new_tracks_look_unlike_their_neighbours() {
+        let mut tracks = Vec::new();
+        // Ids that all fall on one colour.
+        for n in 0..6 {
+            let track = Track::new(TrackId::new(1 + n * 6), "T", crate::TrackKind::Audio);
+            tracks = insert_track(&tracks, tracks.len(), track);
+        }
+        let mut colors: Vec<usize> = tracks.iter().map(|track| track.color_slot()).collect();
+        colors.sort_unstable();
+        assert_eq!(colors, [0, 1, 2, 3, 4, 5]);
+    }
 
     #[test]
     fn returns_come_after_the_other_tracks() {

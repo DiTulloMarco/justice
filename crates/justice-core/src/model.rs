@@ -1586,7 +1586,14 @@ pub struct Track {
     /// track mid-take.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub armed: bool,
+    /// Its colour: a place among the interface's track colours (counted round). Without one
+    /// it follows from the id, as in projects from before colours could be chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u8>,
 }
+
+/// How many track colours the interface has.
+pub const TRACK_COLORS: u8 = 6;
 
 /// When an audio track plays the audio input through itself, on top of its clips.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1694,7 +1701,16 @@ impl Track {
             sends: Vec::new(),
             monitor,
             armed: false,
+            color: None,
         }
+    }
+
+    /// The place of its colour among the interface's track colours.
+    #[must_use]
+    pub fn color_slot(&self) -> usize {
+        self.color
+            .map_or_else(|| self.id.get().saturating_sub(1) as usize, usize::from)
+            % usize::from(TRACK_COLORS)
     }
 
     /// Whether the audio input is heard through this track now.

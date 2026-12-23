@@ -124,6 +124,10 @@ pub enum Command {
     ToggleComputerKeys,
     /// Add an instrument track after the selected one.
     AddTrack,
+    /// Cut, copy and paste clips, or notes in the piano roll.
+    Cut,
+    Copy,
+    Paste,
     /// Add an audio track.
     AddAudioTrack,
     /// Add a return track at the end.

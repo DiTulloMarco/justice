@@ -110,6 +110,19 @@ impl Render for DragGhost {
     }
 }
 
+/// A track dragged by its header or mixer strip, to another place among the tracks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DraggedTrack(pub justice_core::TrackId);
+
+/// The chip for a dragged track: its name.
+pub(crate) fn track_ghost(name: &str, t: &Theme, cx: &mut gpui::App) -> Entity<DragGhost> {
+    let ghost = DragGhost {
+        label: name.to_owned().into(),
+        theme: t.clone(),
+    };
+    cx.new(|_| ghost)
+}
+
 /// Builds the ghost for `on_drag`.
 pub(crate) fn ghost(dragged: &Dragged, t: &Theme, cx: &mut gpui::App) -> Entity<DragGhost> {
     let ghost = DragGhost {

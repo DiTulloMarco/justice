@@ -10,6 +10,7 @@ mod automation;
 mod backups;
 mod browser;
 mod channel;
+mod clipboard;
 mod clips;
 mod computer_keys;
 mod controls;

@@ -29,7 +29,8 @@ pub use model::{
     MAX_FIRST_SLICE_KEY, MAX_SLICES, Master, MidiClip, MidiMapping, Monitor, Note,
     OscillatorSettings, PITCH_RANGE_SEMITONES, PianoSettings, PluginDevice, PluginFormat, Project,
     ReverbSettings, SEND_MAX_DB, SEND_OFF_DB, STRETCH_RANGE, SamplerSettings, SaturationSettings,
-    SliceBy, SubtractiveSettings, Track, TrackKind, TrackSend, Waveform, points_level,
+    SliceBy, SubtractiveSettings, TRACK_COLORS, Track, TrackKind, TrackSend, Waveform,
+    points_level,
 };
 pub use param::{
     DrumParam, EffectParam, MissingParam, Param, PianoParam, SamplerParam, Scale, Spec, SynthParam,
