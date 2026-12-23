@@ -131,7 +131,23 @@ enum Command {
     },
 }
 
+/// Ends quietly when whatever reads the output stops early (`justice info … | head`), where
+/// `println!` would panic.
+fn end_with_the_pipe() {
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let closed = info.payload().downcast_ref::<String>().is_some_and(|text| {
+            text.starts_with("failed printing to stdout") && text.contains("Broken pipe")
+        });
+        if closed {
+            std::process::exit(0);
+        }
+        report(info);
+    }));
+}
+
 fn main() -> Result<()> {
+    end_with_the_pipe();
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()

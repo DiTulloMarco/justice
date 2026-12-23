@@ -249,13 +249,16 @@ pub(crate) fn find_offer(crashed: &[Crashed]) -> Option<Offer> {
 
 /// How long ago, in words: "2 minutes ago".
 pub(crate) fn ago(time: SystemTime) -> String {
-    let minutes = SystemTime::now()
+    let seconds = SystemTime::now()
         .duration_since(time)
         .unwrap_or_default()
-        .as_secs()
-        / 60;
+        .as_secs();
+    let minutes = seconds / 60;
     match minutes {
-        0 => "less than a minute ago".to_owned(),
+        // Counted, so that several within a minute can be told apart.
+        0 if seconds == 0 => "just now".to_owned(),
+        0 if seconds == 1 => "a second ago".to_owned(),
+        0 => format!("{seconds} seconds ago"),
         1 => "a minute ago".to_owned(),
         2..=89 => format!("{minutes} minutes ago"),
         90..=2879 => format!("{} hours ago", (minutes + 30) / 60),

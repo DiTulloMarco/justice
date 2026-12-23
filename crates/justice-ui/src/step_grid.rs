@@ -99,6 +99,8 @@ impl Props for SequencerProps {
 pub(crate) struct StepState {
     /// While the button is down after pressing a step: whether sweeping turns steps on.
     pub paint: Option<bool>,
+    /// The step the sweep was last on: a quick one skips some, which are filled in.
+    pub last: Option<(usize, usize)>,
     /// The last step scrolled, and when: quick scrolls over it are one undo step.
     pub wheel: Option<(usize, usize, Instant)>,
 }
@@ -369,6 +371,19 @@ pub(crate) fn overlay(
     )
 }
 
+/// The steps (pad, step) a sweep crossed on its straight way `from` one `to` another, without
+/// the first.
+fn steps_between(from: (usize, usize), to: (usize, usize)) -> Vec<(usize, usize)> {
+    let far = from.0.abs_diff(to.0).max(from.1.abs_diff(to.1));
+    let along = |a: usize, b: usize, n: usize| {
+        let part = (b as f64 - a as f64) * n as f64 / far as f64;
+        (a as f64 + part).round() as usize
+    };
+    (1..=far)
+        .map(|n| (along(from.0, to.0, n), along(from.1, to.1, n)))
+        .collect()
+}
+
 impl Workspace {
     /// The open clip, its track's index and its drum settings, when it is a drum clip.
     pub(crate) fn step_clip(&self) -> Option<(usize, &MidiClip, &DrumSettings)> {
@@ -503,6 +518,7 @@ impl Workspace {
         };
         let on = in_cell(&clip.notes, pitch, step).next().is_none();
         self.sequencer.steps.paint = Some(on);
+        self.sequencer.steps.last = Some((pad, step));
         self.set_step(pad, step, on, Coalesce::No, cx);
         if on {
             self.audition(Some(pitch));
@@ -511,8 +527,44 @@ impl Workspace {
     }
 
     fn sweep_step(&mut self, pad: usize, step: usize, cx: &mut Context<'_, Self>) {
-        if let Some(on) = self.sequencer.steps.paint {
+        let Some(on) = self.sequencer.steps.paint else {
+            return;
+        };
+        let from = self.sequencer.steps.last.replace((pad, step));
+        for (pad, step) in steps_between(from.unwrap_or((pad, step)), (pad, step)) {
             self.set_step(pad, step, on, Coalesce::WithPrevious, cx);
+        }
+    }
+
+    /// With no pattern open, the sequencer shows the selected drum track's: the clip at the
+    /// playhead, else its first.
+    pub(crate) fn aim_sequencer(&mut self, position: f64) {
+        if !self.panels.is_visible(PanelId::Sequencer) || self.step_clip().is_some() {
+            return;
+        }
+        let Some(track) = self
+            .selected_track
+            .and_then(|at| self.project.tracks.get(at))
+        else {
+            return;
+        };
+        let drums = track.instrument.as_ref().and_then(|i| i.drums());
+        let patterns = || {
+            track
+                .clips
+                .iter()
+                .filter(|clip| matches!(clip, justice_core::Clip::Midi(_)))
+        };
+        let here = |clip: &&justice_core::Clip| {
+            (clip.start_tick() as f64..clip.end_tick() as f64).contains(&position)
+        };
+        if drums.is_some()
+            && let Some(clip) = patterns().find(here).or_else(|| patterns().next())
+        {
+            self.sequencer.target = Some(Target {
+                track: track.id,
+                clip: clip.id(),
+            });
         }
     }
 
@@ -554,6 +606,14 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quick_sweep_fills_in_the_steps_it_skipped() {
+        assert_eq!(steps_between((2, 1), (2, 4)), [(2, 2), (2, 3), (2, 4)]);
+        assert_eq!(steps_between((2, 4), (2, 2)), [(2, 3), (2, 2)]);
+        assert_eq!(steps_between((0, 0), (1, 2)).last(), Some(&(1, 2)));
+        assert!(steps_between((3, 3), (3, 3)).is_empty());
+    }
     use justice_core::{ClipId, DrumSound};
     use std::sync::Arc;
 

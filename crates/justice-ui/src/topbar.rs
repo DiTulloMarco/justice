@@ -34,6 +34,9 @@ const CLOCK_WIDTH: f32 = 136.0;
 /// Props of the top bar region.
 #[derive(Clone, PartialEq)]
 pub(crate) struct TopBarProps {
+    /// The project's name, with a dot while it has unsaved changes.
+    pub name: SharedString,
+    pub unsaved: bool,
     /// The computer keyboard's range and velocity while it plays notes ("C4 · 100").
     pub keyboard: Option<SharedString>,
     pub playing: bool,
@@ -89,7 +92,7 @@ impl Props for TopBarProps {
 
 impl TopBarProps {
     /// Balances the panel section so the transport stays centred. The project's name and
-    /// unsaved state are in the window title; the command palette is Ctrl+P.
+    /// unsaved state are beside the settings; the command palette is Ctrl+P.
     ///
     /// While the computer keyboard plays notes, a chip says so, with its range and velocity.
     /// The scale, as small as it can be: its root and mode ("A min"), each opening its own
@@ -182,6 +185,30 @@ impl TopBarProps {
                     .on_click(ws.listener(|this, event: &ClickEvent, window, cx| {
                         this.toggle_menu(crate::menu::MenuKind::App, event, window, cx);
                     })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .h(px(20.0))
+                    .items_center()
+                    .gap(px(6.0))
+                    .text_size(px(12.0))
+                    .text_color(t.text)
+                    // The dot comes first, where a long name can't push it away.
+                    .when(self.unsaved, |row| {
+                        row.child(
+                            div()
+                                .id("unsaved")
+                                .flex_none()
+                                .size(px(6.0))
+                                .rounded_full()
+                                .bg(t.accent)
+                                .tooltip(widgets::tip("Unsaved changes", Some(Command::Save))),
+                        )
+                    })
+                    .child(widgets::line(self.name.clone())),
             )
             .children(self.keyboard.clone().map(|label| {
                 div()

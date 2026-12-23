@@ -270,6 +270,13 @@ impl Workspace {
                 .get(&param)
                 .cloned()
                 .unwrap_or_else(|| param.name()),
+            // Which return it goes to: "Send A: Reverb".
+            Param::Send(_, to) => crate::sends::returns(&self.project)
+                .find(|(_, track)| track.id == to)
+                .map_or_else(
+                    || param.name(),
+                    |(letter, track)| format!("Send {letter}: {}", track.name),
+                ),
             _ => param.name(),
         }
     }

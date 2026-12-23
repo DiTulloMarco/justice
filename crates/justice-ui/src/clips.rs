@@ -929,6 +929,10 @@ impl Workspace {
         let after = arrange::insert_track(&self.project.tracks, index, track);
         if self.set_tracks(after, "Add Track", Coalesce::No, cx) {
             self.select_track(index, cx);
+            // The sequencer would go on showing another track's steps.
+            if self.panels.is_visible(crate::panels::PanelId::Sequencer) {
+                self.panels.show(crate::panels::PanelId::Devices);
+            }
         }
     }
 

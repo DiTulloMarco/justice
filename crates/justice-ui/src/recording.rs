@@ -196,12 +196,12 @@ pub(crate) fn recordings_dir() -> Option<PathBuf> {
     Some(data.join("justice").join("recordings"))
 }
 
-/// What the clip on `track` is called: the take's number with that track's own name, since
-/// every armed track shares one file, named after the first.
+/// What the clip on `track` is called: after the track alone. The file's name has a take's
+/// number, but every armed track shares it, and a clip may play another of its takes.
 fn clip_name(take: &str, track: &str) -> String {
-    match (take.rsplit_once(" take "), track.trim()) {
-        (Some((_, number)), track) if !track.is_empty() => format!("{track} take {number}"),
-        _ => take.to_owned(),
+    match track.trim() {
+        "" => take.to_owned(),
+        track => track.to_owned(),
     }
 }
 
@@ -1065,8 +1065,8 @@ mod tests {
 
     #[test]
     fn a_clip_is_named_after_its_own_track() {
-        assert_eq!(clip_name("Voice take 3", "Voice"), "Voice take 3");
-        assert_eq!(clip_name("Voice take 3", "Guitar"), "Guitar take 3");
+        assert_eq!(clip_name("Voice take 3", "Voice"), "Voice");
+        assert_eq!(clip_name("Voice take 3", "Guitar"), "Guitar");
         assert_eq!(clip_name("Take take 1", " "), "Take take 1");
     }
 

@@ -2891,6 +2891,8 @@ impl Workspace {
     fn top_bar_props(&self, clock: Entity<Region<ClockProps>>) -> TopBarProps {
         let signature = self.project.time_signature;
         TopBarProps {
+            name: self.project.name.clone().into(),
+            unsaved: self.history.is_dirty(),
             keyboard: self.keys.enabled.then(|| {
                 format!(
                     "{}–{} · {}",
@@ -3321,6 +3323,7 @@ impl Render for Workspace {
             self.window_title = title;
         }
 
+        self.aim_sequencer(position);
         self.sync_regions(position, cx);
         let regions = self.regions();
         let browser = self.panels.get(PanelId::Browser);

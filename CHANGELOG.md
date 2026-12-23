@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- The top bar shows the project's name, with a dot while it has unsaved changes.
+- The sequencer opens the selected drum track's pattern by itself when none is open.
 - Triplet and dotted steps in the grid menus.
 - A track's header names its sound (the preset, instrument or plug-in), and its volume can be dragged, scrolled or typed there.
 - Browser search: Enter or Down goes to the first result; Enter then adds it.
@@ -143,6 +145,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A quick sweep over the step sequencer no longer skips steps.
+- Automation menus say which return a send goes to ("Send A: Reverb").
+- A recorded clip is named after its track, not after a take that may not be the one playing.
+- Adding a synth while the Sequencer tab is open shows the synth's devices.
+- `justice info … | head` no longer ends in an error.
 - Track colours are told apart in themes whose hues are nearly the same.
 - Recorded notes no longer land one device buffer late.
 - A click in the browser no longer replaces the track's instrument: it picks the row, and a double-click, Enter or a drag loads it.
