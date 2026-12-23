@@ -73,10 +73,10 @@ pub(crate) struct Take {
 const PASS_MIN_SHARE: f64 = 0.25;
 
 /// Where each take of a recording `duration` seconds long starts in its file, in seconds,
-/// for a clip whose start is `start` seconds after the recording's first sample (`landing`
-/// to clip start): one pass, or with `period` (the loop's length) one a pass, those that
-/// cover at least [`PASS_MIN_SHARE`] of the clip's `length`. Negative: the take begins
-/// that long after the clip's start.
+/// for a recorded span `length` seconds long that begins `start` seconds after the
+/// recording's first sample: one pass, or with `period` (the loop's length) one a pass,
+/// those that cover at least [`PASS_MIN_SHARE`] of the span. Negative: the take begins that
+/// long after the span's start.
 pub(crate) fn pass_starts(start: f64, length: f64, period: Option<f64>, duration: f64) -> Vec<f64> {
     let covered = |at: f64| ((at + length).min(duration) - at.max(0.0)).max(0.0);
     let Some(period) = period.filter(|period| *period > 0.0) else {
@@ -113,10 +113,10 @@ const PASS_SLACK: f64 = 0.05;
 
 /// Which of the passes at `starts` plays at first: the newest whole one, so stopping
 /// halfway through a pass does not leave the rest of the loop silent; without a whole one,
-/// the one that covers most (the newest of equals). Covering is of the recorded span,
-/// which is `length` seconds from `into` after each start, in a file `duration` long.
-fn playing_pass(starts: &[f64], into: f64, length: f64, duration: f64) -> usize {
-    let covered = |at: f64| ((at + into + length).min(duration) - (at + into).max(0.0)).max(0.0);
+/// the one that covers most (the newest of equals). Each is `length` seconds long, in a
+/// file `duration` long.
+fn playing_pass(starts: &[f64], length: f64, duration: f64) -> usize {
+    let covered = |at: f64| ((at + length).min(duration) - at.max(0.0)).max(0.0);
     starts
         .iter()
         .rposition(|at| covered(*at) >= length - PASS_SLACK)
@@ -597,22 +597,18 @@ impl Workspace {
                 _ => None,
             });
             let clip_start = host.as_ref().map_or(span_from, |host| host.start_tick);
-            let starts = pass_starts(
-                clip_start as f64 / tps - land,
-                (span_to - clip_start) as f64 / tps,
-                period,
-                duration,
-            );
+            // Counted over what was recorded, not all of a longer clip it goes into.
+            let length = (span_to - span_from) as f64 / tps;
+            let mut starts = pass_starts(span_from as f64 / tps - land, length, period, duration);
             if starts.is_empty() {
                 continue;
             }
             passes_placed = passes_placed.max(starts.len());
-            let plays = playing_pass(
-                &starts,
-                (span_from - clip_start) as f64 / tps,
-                (span_to - span_from) as f64 / tps,
-                duration,
-            );
+            let plays = playing_pass(&starts, length, duration);
+            // From here on as the clip has them: where its own start would be in the file.
+            for at in &mut starts {
+                *at -= (span_from - clip_start) as f64 / tps;
+            }
             if let Some(mut host) = host {
                 let first = host.takes.len().max(1) + 1;
                 let range = (span_from - clip_start, span_to - clip_start);
@@ -960,13 +956,15 @@ mod tests {
         // Whole passes at 0.5 and 2.5 s, then half a one.
         let starts = pass_starts(-1.5, 2.0, Some(2.0), 5.5);
         assert_eq!(starts, [-1.5, 0.5, 2.5, 4.5]);
-        assert_eq!(playing_pass(&starts, 0.0, 2.0, 5.5), 2);
+        assert_eq!(playing_pass(&starts, 2.0, 5.5), 2);
         // Stopped as the loop ended: 20 ms short is whole.
-        assert_eq!(playing_pass(&starts, 0.0, 2.0, 6.48), 3);
+        assert_eq!(playing_pass(&starts, 2.0, 6.48), 3);
         // None whole: the one with most of it.
-        assert_eq!(playing_pass(&[-1.2, 0.8], 0.0, 2.0, 2.0), 1);
-        // Over part of a longer clip only that part counts.
-        assert_eq!(playing_pass(&[0.0, 2.0], 0.5, 1.0, 3.5), 1);
+        assert_eq!(playing_pass(&[-1.2, 0.8], 2.0, 2.0), 1);
+        // 44 ms before the loop came round are no take of their own.
+        let starts = pass_starts(-1.956, 2.0, Some(2.0), 4.1);
+        assert_eq!(starts.len(), 2);
+        assert!((starts[0] - 0.044).abs() < 1e-9);
     }
 
     #[test]
