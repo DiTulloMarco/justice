@@ -136,26 +136,127 @@ fn to_24_bit(sample: f32) -> i32 {
 }
 
 fn write_flac(path: &Path, audio: &RenderedAudio) -> Result<(), EngineError> {
-    use flacenc::component::BitRepr;
-    use flacenc::error::Verify;
     let sample_rate = audio.stats.sample_rate;
     if sample_rate == 0 {
         return Err(EngineError::InvalidWavSampleRate(sample_rate));
     }
     let samples: Vec<i32> = audio.samples.iter().map(|s| to_24_bit(*s)).collect();
+    let write = |bytes: &[u8]| {
+        std::fs::write(path, bytes)
+            .map_err(|error| EngineError::Export(format!("{}: {error}", path.display())))
+    };
+    // Decoded and compared before it counts as written: a lossless file must be one.
+    for prediction in [Prediction::Best, Prediction::Fixed, Prediction::None] {
+        let bytes = encode_flac(&samples, sample_rate, prediction)?;
+        if flac_holds(&bytes, &samples) {
+            return write(&bytes);
+        }
+    }
+    Err(EngineError::Export(
+        "FLAC: the encoded file does not decode to the audio; export a WAV instead".into(),
+    ))
+}
+
+/// How the FLAC encoder may predict a block's samples.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Prediction {
+    /// Whatever it finds smallest.
+    Best,
+    /// FLAC's fixed predictors only.
+    Fixed,
+    /// None: plain samples.
+    None,
+}
+
+fn encode_flac(
+    samples: &[i32],
+    sample_rate: u32,
+    prediction: Prediction,
+) -> Result<Vec<u8>, EngineError> {
+    use flacenc::component::{BitRepr, Stream};
+    use flacenc::error::Verify;
+    use flacenc::source::{Fill, FrameBuf, MemSource};
     let failed = |what: String| EngineError::Export(format!("FLAC: {what}"));
-    let config = flacenc::config::Encoder::default()
-        .into_verified()
-        .map_err(|(_, error)| failed(format!("{error:?}")))?;
-    let source = flacenc::source::MemSource::from_samples(&samples, 2, 24, sample_rate as usize);
-    let stream = flacenc::encode_with_fixed_block_size(&config, source, config.block_size)
+    let config = |prediction: Prediction| {
+        let mut config = flacenc::config::Encoder::default();
+        config.subframe_coding.use_lpc = prediction == Prediction::Best;
+        config.subframe_coding.use_fixed = prediction != Prediction::None;
+        config
+            .into_verified()
+            .map_err(|(_, error)| failed(format!("{error:?}")))
+    };
+    let best = config(prediction)?;
+    let block = best.block_size;
+    let source = MemSource::from_samples(samples, 2, 24, sample_rate as usize);
+    let mut stream = flacenc::encode_with_fixed_block_size(&best, source, block)
+        .map_err(|error| failed(format!("{error:?}")))?;
+    // flacenc 0.5.1 estimates a block's size in 32 bits. A predictor gone wild (a loud hit
+    // after near silence) overflows that, and a block of hundreds of megabytes passes for
+    // the smallest. No block needs more than its plain samples, so one that takes more is
+    // encoded again with less prediction.
+    let plain = |frames: usize| frames * 2 * 25 + 1_024;
+    let oversized =
+        |frame: &flacenc::component::Frame| frame.count_bits() > plain(frame.block_size());
+    let count = stream.frame_count();
+    if (0..count).filter_map(|n| stream.frame(n)).any(&oversized) {
+        let error = |error: flacenc::error::VerifyError| failed(format!("{error:?}"));
+        let mut mended = Stream::new(sample_rate as usize, 2, 24).map_err(error)?;
+        for n in 0..count {
+            let Some(frame) = stream.frame(n) else {
+                continue;
+            };
+            let mut frame = frame.clone();
+            for simpler in [Prediction::Fixed, Prediction::None] {
+                if !oversized(&frame) {
+                    break;
+                }
+                let from = n * block * 2;
+                let part = &samples[from..(from + block * 2).min(samples.len())];
+                let mut buffer = FrameBuf::with_size(2, part.len() / 2).map_err(error)?;
+                buffer
+                    .fill_interleaved(part)
+                    .map_err(|error| failed(format!("{error:?}")))?;
+                frame = flacenc::encode_fixed_size_frame(
+                    &config(simpler)?,
+                    &buffer,
+                    n,
+                    stream.stream_info(),
+                )
+                .map_err(|error| failed(format!("{error:?}")))?;
+            }
+            mended.add_frame(frame);
+        }
+        let digest = *stream.stream_info().md5_digest();
+        let info = mended.stream_info_mut();
+        info.set_md5_digest(&digest);
+        info.set_total_samples(samples.len() / 2);
+        stream = mended;
+    }
+    // The last block is shorter, which must not make the stream one of varying block sizes:
+    // players then misread the block numbers when seeking.
+    stream
+        .stream_info_mut()
+        .set_block_sizes(block, block)
         .map_err(|error| failed(format!("{error:?}")))?;
     let mut sink = flacenc::bitsink::ByteSink::new();
     stream
         .write(&mut sink)
         .map_err(|error| failed(format!("{error:?}")))?;
-    std::fs::write(path, sink.as_slice())
-        .map_err(|error| EngineError::Export(format!("{}: {error}", path.display())))
+    Ok(sink.as_slice().to_vec())
+}
+
+/// Whether a FLAC file decodes to exactly `samples`.
+fn flac_holds(bytes: &[u8], samples: &[i32]) -> bool {
+    let Ok(mut reader) = claxon::FlacReader::new(bytes) else {
+        return false;
+    };
+    let mut wanted = samples.iter();
+    for sample in reader.samples() {
+        if sample.ok().as_ref() != wanted.next() {
+            return false;
+        }
+    }
+    wanted.next().is_none()
 }
 
 fn write_mp3(path: &Path, audio: &RenderedAudio) -> Result<(), EngineError> {
@@ -277,6 +378,41 @@ mod tests {
         let read: Vec<i32> = reader.samples().map(Result::unwrap).collect();
         let wanted: Vec<i32> = audio.samples.iter().map(|s| to_24_bit(*s)).collect();
         assert_eq!(read, wanted);
+    }
+
+    #[test]
+    fn flac_stays_small_through_hits_after_near_silence() {
+        // Nearly nothing, then full-scale hits: what made one block hundreds of megabytes.
+        let mut seed = 1_u32;
+        let mut noise = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / 8_388_608.0 - 1.0
+        };
+        let samples: Vec<f32> = (0..96_000)
+            .flat_map(|i| {
+                let into = i % 12_000;
+                let v = if into < 11_000 {
+                    (i as f32 * 0.002).sin() * 2e-6
+                } else {
+                    noise() * 0.99
+                };
+                [v, if i % 24_000 < 12_000 { v } else { -v }]
+            })
+            .collect();
+        let audio = RenderedAudio::measured(samples, 48_000);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("hits.flac");
+        write_audio(&path, &audio, ExportFormat::Flac).expect("write");
+        let size = std::fs::metadata(&path).expect("file").len();
+        assert!(size < 96_000 * 6 + 10_000, "{size} bytes");
+        let wanted: Vec<i32> = audio.samples.iter().map(|s| to_24_bit(*s)).collect();
+        let bytes = std::fs::read(&path).expect("read");
+        assert!(flac_holds(&bytes, &wanted));
+        assert!(!flac_holds(&bytes[..bytes.len() / 2], &wanted));
+        for prediction in [Prediction::Fixed, Prediction::None] {
+            let bytes = encode_flac(&wanted, 48_000, prediction).expect("encode");
+            assert!(flac_holds(&bytes, &wanted), "{prediction:?}");
+        }
     }
 
     #[test]

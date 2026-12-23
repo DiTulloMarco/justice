@@ -126,6 +126,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- FLAC export could write a huge file that no player opens, when a loud hit followed near silence. Every FLAC file is now decoded and compared with the audio before the export counts as done.
 - Playing with audio clips in view made the window slow to draw, the more so the wider it was: every column of a waveform was sorted again for each frame. A waveform is now sorted as one.
 
 - Exports let a moment of sound through at full level when a volume lane starts far below the fader.
