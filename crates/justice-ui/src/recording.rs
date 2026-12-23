@@ -174,6 +174,15 @@ pub(crate) fn recordings_dir() -> Option<PathBuf> {
     Some(data.join("justice").join("recordings"))
 }
 
+/// What the clip on `track` is called: the take's number with that track's own name, since
+/// every armed track shares one file, named after the first.
+fn clip_name(take: &str, track: &str) -> String {
+    match (take.rsplit_once(" take "), track.trim()) {
+        (Some((_, number)), track) if !track.is_empty() => format!("{track} take {number}"),
+        _ => take.to_owned(),
+    }
+}
+
 /// A file name for a take on `track` in `folder` that no file has: "Voice take 3.wav".
 /// Characters a file name cannot hold become spaces.
 fn take_name(folder: &Path, track: &str) -> String {
@@ -597,13 +606,9 @@ impl Workspace {
                 continue;
             }
             let clip_id = ClipId::new(self.alloc_id());
-            let mut clip = AudioClip::new(
-                clip_id,
-                &take.name,
-                span_from,
-                span_to - span_from,
-                &take.source,
-            );
+            let name = clip_name(&take.name, &tracks[index].name);
+            let mut clip =
+                AudioClip::new(clip_id, &name, span_from, span_to - span_from, &take.source);
             if starts.len() == 1 && starts[0] >= 0.0 {
                 clip.offset_frames = frames(starts[0]).max(0) as u64;
             } else {
@@ -929,6 +934,13 @@ mod tests {
         assert_eq!(take_name(&folder, "A/B"), "A B take 1");
         assert_eq!(take_name(&folder, "  "), "Take take 1");
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_clip_is_named_after_its_own_track() {
+        assert_eq!(clip_name("Voice take 3", "Voice"), "Voice take 3");
+        assert_eq!(clip_name("Voice take 3", "Guitar"), "Guitar take 3");
+        assert_eq!(clip_name("Take take 1", " "), "Take take 1");
     }
 
     #[test]
