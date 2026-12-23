@@ -795,6 +795,8 @@ impl Workspace {
             let name = clip_name(&take.name, &tracks[index].name);
             let mut clip =
                 AudioClip::new(clip_id, &name, span_from, span_to - span_from, &take.source);
+            // Played to this tempo: it stays on its beats at another.
+            clip.follow_tempo = true;
             if starts.len() == 1 && starts[0] >= 0.0 {
                 clip.offset_frames = frames(starts[0]).max(0) as u64;
             } else {

@@ -983,6 +983,10 @@ pub struct AudioClip {
     /// stays. 1 plays it as recorded.
     #[serde(default = "unit_stretch", skip_serializing_if = "is_unit_stretch")]
     pub stretch: f64,
+    /// A tempo change stretches it, so it keeps its place among the beats; otherwise it keeps
+    /// its speed, and its length in seconds. Recordings follow, files dropped in do not.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub follow_tempo: bool,
     /// Silent: kept in the arrangement, greyed, but not played.
     #[serde(default, skip_serializing_if = "is_false")]
     pub muted: bool,
@@ -1378,6 +1382,7 @@ impl AudioClip {
             gain_points: Vec::new(),
             pitch_semitones: 0.0,
             stretch: 1.0,
+            follow_tempo: false,
             muted: false,
             takes: Vec::new(),
             comp: Vec::new(),

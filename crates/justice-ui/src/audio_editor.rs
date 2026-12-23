@@ -381,6 +381,7 @@ fn controls(
         )
     });
     let shaped = !audio.gain_points.is_empty();
+    let follows = audio.follow_tempo;
     let id = audio.id;
     div()
         .flex()
@@ -414,6 +415,45 @@ fn controls(
                 .child(clip_knob(t, ws, audio, ClipKnob::Gain))
                 .child(clip_knob(t, ws, audio, ClipKnob::Pitch))
                 .child(clip_knob(t, ws, audio, ClipKnob::Stretch)),
+        )
+        .child(
+            div()
+                .id("audio-follow-tempo")
+                .mt(px(8.0))
+                .px(px(10.0))
+                .py(px(4.0))
+                .rounded(theme::RADIUS)
+                .border_1()
+                .map(|button| {
+                    if follows {
+                        button
+                            .bg(widgets::mix_over(t.canvas, t.accent, 0.2))
+                            .border_color(t.accent)
+                    } else {
+                        let hover = t.elevated;
+                        button
+                            .bg(t.control)
+                            .border_color(t.border)
+                            .hover(move |style| style.bg(hover))
+                    }
+                })
+                .cursor_pointer()
+                .text_size(px(11.0))
+                .text_color(t.text)
+                .child("Follow tempo")
+                .tooltip(widgets::tip(
+                    if follows {
+                        "A tempo change stretches the clip: it stays on its beats"
+                    } else {
+                        "A tempo change leaves the clip's speed and length in seconds"
+                    },
+                    None,
+                ))
+                .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.edit_audio_clip(id, "Follow Tempo", Coalesce::No, cx, |a| {
+                        a.follow_tempo = !a.follow_tempo;
+                    });
+                })),
         )
         .child(
             div()

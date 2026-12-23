@@ -19,8 +19,11 @@ use gpui::{
     MouseMoveEvent, ScrollWheelEvent, SharedString, Stateful, StyleRefinement, Window, canvas, div,
     prelude::*, px,
 };
-use justice_core::{Coalesce, Edit, Tempo, TimeSignature};
-use std::time::{Duration, Instant};
+use justice_core::{Coalesce, Edit, Tempo, TimeSignature, arrange};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 /// Denominators a time signature can have, in order.
 const DENOMINATORS: [u8; 6] = [1, 2, 4, 8, 16, 32];
@@ -788,10 +791,7 @@ impl Workspace {
                 if after == self.project.tempo {
                     return false;
                 }
-                Edit::SetTempo {
-                    before: self.project.tempo,
-                    after,
-                }
+                self.tempo_edit(after, coalesce)
             }
             Field::Numerator | Field::Denominator => {
                 let (numerator, denominator) = if field == Field::Numerator {
@@ -817,6 +817,53 @@ impl Workspace {
         };
         self.commit(edit, coalesce, cx);
         true
+    }
+}
+
+/// Where a tempo gesture began, and the tracks its last step made: while those are still
+/// the project's, its next step starts from the same place, so nothing is rounded twice.
+pub(crate) struct TempoGesture {
+    from: Tempo,
+    base: Vec<Arc<justice_core::Track>>,
+    to: Tempo,
+    made: Vec<Arc<justice_core::Track>>,
+}
+
+impl Workspace {
+    /// The edit to tempo `after`, with what it does to the audio clips.
+    fn tempo_edit(&mut self, after: Tempo, coalesce: Coalesce) -> Edit {
+        let same = |a: &[Arc<justice_core::Track>], b: &[Arc<justice_core::Track>]| {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| Arc::ptr_eq(a, b))
+        };
+        let (before, tracks) = (self.project.tempo, self.project.tracks.clone());
+        let gesture = self.tempo_gesture.take().filter(|gesture| {
+            coalesce == Coalesce::WithPrevious
+                && gesture.to == before
+                && same(&gesture.made, &tracks)
+        });
+        let (from, base) = gesture.map_or_else(
+            || (before, tracks.clone()),
+            |gesture| (gesture.from, gesture.base),
+        );
+        let made = arrange::follow_tempo(&base, from, after);
+        let clips = (!same(&tracks, &made)).then(|| {
+            Box::new(Edit::SetTracks {
+                label: "Set Tempo",
+                before: tracks,
+                after: made.clone(),
+            })
+        });
+        self.tempo_gesture = Some(TempoGesture {
+            from,
+            base,
+            to: after,
+            made,
+        });
+        Edit::SetTempo {
+            before,
+            after,
+            clips,
+        }
     }
 }
 

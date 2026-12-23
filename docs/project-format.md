@@ -216,6 +216,8 @@ Audio clips are part of the schema but not implemented in the first vertical sli
 }
 ```
 
+`follow_tempo` (bool, left out when false): a tempo change stretches the clip so it keeps its place among the beats; without it the clip keeps its speed and its length in seconds. New recordings have it on.
+
 `source` is relative to the project directory and must stay inside it. Path traversal (`..`, absolute paths) is rejected on load.
 
 ## Saving

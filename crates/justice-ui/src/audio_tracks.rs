@@ -232,6 +232,7 @@ impl Workspace {
                 gain_points: Vec::new(),
                 pitch_semitones: 0.0,
                 stretch: 1.0,
+                follow_tempo: false,
                 muted: false,
                 takes: Vec::new(),
                 comp: Vec::new(),

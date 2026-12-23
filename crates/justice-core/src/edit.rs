@@ -17,6 +17,9 @@ pub enum Edit {
         before: Tempo,
         /// Tempo after the edit.
         after: Tempo,
+        /// What it does to the audio clips ([`crate::arrange::follow_tempo`]), as a
+        /// [`Edit::SetTracks`]; `None` when there are none.
+        clips: Option<Box<Edit>>,
     },
     /// Change the project time signature.
     SetTimeSignature {
@@ -157,7 +160,16 @@ impl Edit {
             if forward { after } else { before }
         }
         match *self {
-            Self::SetTempo { before, after } => project.tempo = pick(forward, before, after),
+            Self::SetTempo {
+                before,
+                after,
+                ref clips,
+            } => {
+                if let Some(clips) = clips {
+                    clips.set(project, forward)?;
+                }
+                project.tempo = pick(forward, before, after);
+            }
             Self::SetTimeSignature { before, after } => {
                 project.time_signature = pick(forward, before, after);
             }
@@ -277,8 +289,22 @@ impl Edit {
     /// Returns false, changing nothing, when the edits target different things.
     fn absorb(&mut self, next: &Self) -> bool {
         match (self, next) {
-            (Self::SetTempo { after, .. }, Self::SetTempo { after: next, .. }) => {
+            (
+                Self::SetTempo { after, clips, .. },
+                Self::SetTempo {
+                    after: next,
+                    clips: next_clips,
+                    ..
+                },
+            ) => {
                 *after = *next;
+                match (clips, next_clips) {
+                    (Some(clips), Some(next)) => {
+                        clips.absorb(next);
+                    }
+                    (clips @ None, Some(next)) => *clips = Some(next.clone()),
+                    (_, None) => {}
+                }
                 true
             }
             (Self::SetTimeSignature { after, .. }, Self::SetTimeSignature { after: next, .. }) => {
@@ -345,7 +371,7 @@ impl Edit {
     /// Whether applying the edit changes nothing.
     fn is_noop(&self) -> bool {
         match self {
-            Self::SetTempo { before, after } => before == after,
+            Self::SetTempo { before, after, .. } => before == after,
             Self::SetTimeSignature { before, after } => before == after,
             Self::SetTrackMute { before, after, .. } | Self::SetTrackSolo { before, after, .. } => {
                 before == after
@@ -551,6 +577,7 @@ mod tests {
         Edit::SetTempo {
             before: project.tempo,
             after: tempo(bpm),
+            clips: None,
         }
     }
 
@@ -1023,5 +1050,44 @@ mod tests {
             Err(EditError::MissingClip(crate::ClipId::new(999_999)))
         );
         assert_eq!(project, before);
+    }
+
+    #[test]
+    fn a_tempo_drag_moves_the_audio_clips_in_one_step() {
+        let mut project = project();
+        let clip = crate::AudioClip::new(ClipId::new(900), "Loop", 0, 3_840, "samples/a.wav");
+        Arc::make_mut(&mut project.tracks[0])
+            .clips
+            .push(crate::Clip::Audio(clip));
+        let original = project.clone();
+        let mut history = History::default();
+        for (bpm, coalesce) in [(110.0, Coalesce::No), (90.0, Coalesce::WithPrevious)] {
+            let after = crate::arrange::follow_tempo(&original.tracks, original.tempo, tempo(bpm));
+            let edit = Edit::SetTempo {
+                before: project.tempo,
+                after: tempo(bpm),
+                clips: Some(Box::new(Edit::SetTracks {
+                    label: "Set Tempo",
+                    before: project.tracks.clone(),
+                    after,
+                })),
+            };
+            history
+                .commit(&mut project, edit, coalesce)
+                .expect("commit");
+        }
+        let changed = project.clone();
+        assert_ne!(changed.tracks, original.tracks);
+        assert_eq!(history.undo(&mut project).expect("undo"), Some("Set Tempo"));
+        assert_eq!(
+            (&project.tracks, project.tempo),
+            (&original.tracks, original.tempo)
+        );
+        assert_eq!(history.undo_label(), None);
+        history.redo(&mut project).expect("redo");
+        assert_eq!(
+            (project.tracks, project.tempo),
+            (changed.tracks, changed.tempo)
+        );
     }
 }

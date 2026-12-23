@@ -1491,6 +1491,7 @@ pub struct Workspace {
     pub(crate) time_format: TimeFormat,
     pub(crate) drag: Option<Drag>,
     pub(crate) last_wheel: Option<(Field, Instant)>,
+    pub(crate) tempo_gesture: Option<crate::topbar::TempoGesture>,
     /// Last scrolled parameter control, to make quick successive scrolls one undo step.
     pub(crate) last_param_wheel: Option<(Param, Instant)>,
     /// Process CPU usage in percent of one core, sampled once a second.
@@ -1727,6 +1728,7 @@ impl Workspace {
             time_format: TimeFormat::Clock,
             drag: None,
             last_wheel: None,
+            tempo_gesture: None,
             last_param_wheel: None,
             cpu_percent: None,
             reported_xruns: 0,

@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Audio follows a tempo change: recordings stretch to stay on their beats, at the same pitch; other audio keeps its speed and its length in seconds. "Follow tempo" in the clip editor chooses for each clip.
 - Export warns before it starts when the song may not fit in the free memory.
 - The time shows hundredths of a second, and its display is as wide as its text.
 - Mixer sends alternate left and right, each a little lower; with many returns they scroll and the fader stays usable.

@@ -335,6 +335,68 @@ pub fn stretch_clips(
     tracks
 }
 
+/// The tracks after the tempo goes from `from` to `to`: an audio clip that follows it is
+/// stretched to stay on the same beats (within [`crate::STRETCH_RANGE`]; past that it ends
+/// early or late); any other keeps its speed, so its length in ticks changes. Clips keep
+/// where they start. Tracks without audio clips are shared.
+#[must_use]
+pub fn follow_tempo(base: &[Arc<Track>], from: crate::Tempo, to: crate::Tempo) -> Vec<Arc<Track>> {
+    let mut tracks = base.to_vec();
+    if from == to {
+        return tracks;
+    }
+    // How many more ticks the same seconds are.
+    let faster = to.bpm() / from.bpm();
+    for track in &mut tracks {
+        if !track
+            .clips
+            .iter()
+            .any(|clip| matches!(clip, Clip::Audio(_)))
+        {
+            continue;
+        }
+        for clip in &mut Arc::make_mut(track).clips {
+            let Clip::Audio(audio) = clip else {
+                continue;
+            };
+            let factor = if audio.follow_tempo {
+                let (shortest, longest) = crate::STRETCH_RANGE;
+                let wanted = audio.stretch / faster;
+                let mut stretch = wanted.clamp(shortest, longest);
+                // Back at the tempo it was made at, the file plays as it is.
+                if (stretch - 1.0).abs() < 1e-9 {
+                    stretch = 1.0;
+                }
+                audio.stretch = stretch;
+                stretch / wanted
+            } else {
+                faster
+            };
+            if (factor - 1.0).abs() < 1e-9 {
+                continue;
+            }
+            let scaled = |tick: u64| (tick as f64 * factor).round() as u64;
+            audio.length_ticks = scaled(audio.length_ticks).max(1);
+            for point in &mut audio.gain_points {
+                point.tick = scaled(point.tick);
+            }
+            audio.gain_points.dedup_by_key(|point| point.tick);
+            for segment in &mut audio.comp {
+                segment.from_tick = scaled(segment.from_tick);
+            }
+            // Very short ones may have met: the later one plays.
+            audio.comp.dedup_by(|later, earlier| {
+                let met = later.from_tick == earlier.from_tick;
+                if met {
+                    earlier.take = later.take;
+                }
+                met
+            });
+        }
+    }
+    tracks
+}
+
 /// Copies of clips, in place over their originals: the copies are what a duplicating drag
 /// then moves. Returns the tracks and each original with its copy's id.
 #[must_use]
@@ -921,6 +983,7 @@ mod tests {
             gain_points: Vec::new(),
             pitch_semitones: 0.0,
             stretch: 1.0,
+            follow_tempo: false,
             muted: false,
             takes: Vec::new(),
             comp: Vec::new(),
@@ -1274,5 +1337,43 @@ mod tests {
             panic!("audio clip");
         };
         assert_eq!(clip.length_ticks, 3840);
+    }
+
+    #[test]
+    fn audio_follows_the_tempo_or_keeps_its_seconds() {
+        let tempo = |bpm| crate::Tempo::new(bpm).expect("tempo");
+        let clip = |tracks: &[Arc<Track>]| match &tracks[0].clips[0] {
+            Clip::Audio(clip) => clip.clone(),
+            Clip::Midi(_) => panic!("audio clip"),
+        };
+        let mut base = audio_lane();
+        {
+            let Clip::Audio(clip) = &mut Arc::make_mut(&mut base[0]).clips[0] else {
+                panic!("audio clip");
+            };
+            (clip.stretch, clip.length_ticks) = (1.0, 3_840);
+            clip.gain_points = vec![crate::GainPoint {
+                tick: 960,
+                db: -3.0,
+            }];
+        }
+        // Two bars at 120 last four seconds: at 90 that is a bar and a half.
+        let kept = clip(&follow_tempo(&base, tempo(120.0), tempo(90.0)));
+        assert_eq!((kept.stretch, kept.length_ticks), (1.0, 2_880));
+        assert_eq!(kept.gain_points[0].tick, 720);
+        assert_eq!(kept.start_tick, clip(&base).start_tick);
+        // One that follows stays two bars, its sound a third longer.
+        if let Clip::Audio(clip) = &mut Arc::make_mut(&mut base[0]).clips[0] {
+            clip.follow_tempo = true;
+        }
+        let slower = follow_tempo(&base, tempo(120.0), tempo(90.0));
+        assert_eq!(clip(&slower).length_ticks, 3_840);
+        assert!((clip(&slower).stretch - 4.0 / 3.0).abs() < 1e-9);
+        // And back: the file as recorded.
+        let back = follow_tempo(&slower, tempo(90.0), tempo(120.0));
+        assert_eq!(clip(&back), clip(&base));
+        // Past the longest stretch it ends early.
+        let slow = clip(&follow_tempo(&base, tempo(120.0), tempo(24.0)));
+        assert_eq!((slow.stretch, slow.length_ticks), (4.0, 3_072));
     }
 }
