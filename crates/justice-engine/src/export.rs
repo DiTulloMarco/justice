@@ -93,6 +93,35 @@ fn find_program(name: &str) -> Option<PathBuf> {
     })
 }
 
+/// About how many bytes of memory rendering `frames` frames and writing them as `format`
+/// takes at its peak, on the generous side. The whole song is held at once; FLAC also keeps
+/// the encoded file and decodes it again to compare (measured: 38 bytes a frame).
+#[must_use]
+pub fn export_memory(frames: u64, format: ExportFormat) -> u64 {
+    /// Samples, plug-ins and everything else that does not grow with the length.
+    const FIXED: u64 = 256 << 20;
+    let per_frame = match format {
+        ExportFormat::Flac => 48,
+        ExportFormat::Wav24 | ExportFormat::WavFloat | ExportFormat::Mp3 => 24,
+    };
+    frames.saturating_mul(per_frame).saturating_add(FIXED)
+}
+
+/// Bytes of memory programs can still take without swapping, as Linux counts them; `None`
+/// where that is not known.
+#[must_use]
+pub fn free_memory() -> Option<u64> {
+    available(&std::fs::read_to_string("/proc/meminfo").ok()?)
+}
+
+fn available(meminfo: &str) -> Option<u64> {
+    let line = meminfo
+        .lines()
+        .find_map(|line| line.strip_prefix("MemAvailable:"))?;
+    let kib: u64 = line.trim().strip_suffix("kB")?.trim().parse().ok()?;
+    kib.checked_mul(1024)
+}
+
 /// Writes `audio` to `path` in `format`.
 ///
 /// # Errors
@@ -355,6 +384,21 @@ mod tests {
             })
             .collect();
         RenderedAudio::measured(samples, 48_000)
+    }
+
+    #[test]
+    fn memory_needed_grows_with_the_song_and_free_memory_is_read() {
+        // Ten minutes at 48 kHz took 1.1 GB as FLAC.
+        let ten_minutes = 48_000 * 600;
+        assert!(export_memory(ten_minutes, ExportFormat::Flac) > 1_100_000_000);
+        assert!(
+            export_memory(ten_minutes, ExportFormat::Wav24)
+                < export_memory(ten_minutes, ExportFormat::Flac)
+        );
+        assert_eq!(export_memory(u64::MAX, ExportFormat::Flac), u64::MAX);
+        let meminfo = "MemTotal:       32000000 kB\nMemAvailable:    2048 kB\n";
+        assert_eq!(available(meminfo), Some(2 << 20));
+        assert_eq!(available("MemTotal: 1 kB\n"), None);
     }
 
     #[test]

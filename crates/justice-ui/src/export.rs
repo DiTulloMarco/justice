@@ -68,6 +68,9 @@ pub(crate) struct ExportTo {
     /// The name as typed.
     pub name: Option<String>,
     pub folder: Option<PathBuf>,
+    /// The export asked for may not fit in memory: bytes it needs, and bytes free. Said once;
+    /// exporting again goes ahead.
+    short: Option<(u64, u64)>,
     /// The project it was chosen for: another one starts afresh.
     project: Option<PathBuf>,
 }
@@ -137,6 +140,8 @@ fn run(job: Job) -> Result<Written, String> {
     justice_engine::write_audio(&path, &mix, job.format).map_err(|error| error.to_string())?;
     written.mix = Some(mix.stats);
     written.files.push(path);
+    // Its memory back before the stems are rendered.
+    drop(mix.samples);
     if job.stems {
         let dir = job.out_dir.join(format!("{} stems", job.name));
         let mut names = Vec::new();
@@ -257,6 +262,7 @@ impl Workspace {
                 ..ExportTo::default()
             };
         }
+        self.export_to.short = None;
         self.export_open = true;
         window.focus(&self.palette_focus);
         cx.notify();
@@ -276,6 +282,7 @@ impl Workspace {
     }
 
     fn set_export(&mut self, cx: &mut Context<'_, Self>, change: impl FnOnce(&mut ExportSettings)) {
+        self.export_to.short = None;
         change(&mut self.app_settings.export);
         self.app_settings.save();
         cx.notify();
@@ -385,6 +392,17 @@ impl Workspace {
             (ticks.0 * frames_per_tick) as u64,
             (ticks.1 * frames_per_tick) as u64,
         );
+        let tail_frames = (f64::from(settings.tail_seconds) * project.sample_rate.as_f64()) as u64;
+        // Running out of memory can freeze the whole computer: say so before starting.
+        let song_frames = (project.duration_ticks() as f64 * frames_per_tick) as u64;
+        let needed = justice_engine::export_memory(song_frames.max(range.1 + tail_frames), format);
+        if self.export_to.short.is_none()
+            && let Some(free) = justice_engine::free_memory().filter(|free| *free < needed)
+        {
+            self.export_to.short = Some((needed, free));
+            cx.notify();
+            return;
+        }
         let folder = self.store.as_ref().map(|store| store.root().to_path_buf());
         let out_dir = self.export_folder();
         let mut name = self.export_name();
@@ -392,7 +410,7 @@ impl Workspace {
             name = free_name(&out_dir, &name, format.extension(), settings.stems);
         }
         let job = Job {
-            tail_frames: (f64::from(settings.tail_seconds) * project.sample_rate.as_f64()) as u64,
+            tail_frames,
             catalog: (*self.hosted.catalog).clone(),
             out_dir,
             name,
@@ -675,6 +693,30 @@ impl Workspace {
             .child(name_row)
             .child(folder_row);
 
+        let short = self.export_to.short.map(|(needed, free)| {
+            let gigabytes = |bytes: u64| bytes as f64 / 1e9;
+            let instead = if current == ExportFormat::Flac {
+                "Close other programs, or export a WAV, which needs less."
+            } else {
+                "Close other programs first."
+            };
+            div()
+                .flex_none()
+                .px(px(16.0))
+                .py(px(10.0))
+                .border_t_1()
+                .border_color(t.border)
+                .text_size(px(12.0))
+                .text_color(t.meter_warn)
+                .child(format!(
+                    "Not enough memory: this export needs about {:.1} GB and {:.1} GB is free. \
+                     The computer could freeze. {instead}",
+                    gigabytes(needed),
+                    gigabytes(free),
+                ))
+        });
+        let anyway = self.export_to.short.is_some();
+
         let footer = div()
             .flex()
             .flex_none()
@@ -725,6 +767,8 @@ impl Workspace {
                         "Exporting…".to_owned()
                     } else if exists {
                         format!("Keep both ({})", saved_as[name.len()..].trim())
+                    } else if anyway {
+                        "Export anyway".to_owned()
                     } else {
                         "Export".to_owned()
                     }),
@@ -778,6 +822,7 @@ impl Workspace {
                     .child(palette::keycap(t, "Esc")),
             )
             .child(body)
+            .children(short)
             .child(footer);
 
         Some(

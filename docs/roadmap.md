@@ -129,6 +129,8 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [ ] Record from session into arrangement
 - [ ] Shared clip semantics between views
 - [ ] Global and per-track launch behavior
+- [ ] Song markers (Intro, Verse, Drop) in the arrangement
+- [ ] Tempo and time signature changes along the song
 
 **Exit criterion:** launch a scene, jam over it, record the performance into the arrangement, and export.
 

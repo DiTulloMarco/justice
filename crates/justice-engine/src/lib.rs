@@ -25,7 +25,7 @@ pub mod wav;
 pub use drums::{DrumKit, render_sound};
 pub use error::EngineError;
 pub use event::{EventKind, ScheduledEvent, build_events};
-pub use export::{ExportFormat, mp3_encoder, write_audio};
+pub use export::{ExportFormat, export_memory, free_memory, mp3_encoder, write_audio};
 pub use instrument::{InstrumentPlayer, InstrumentSpec};
 pub use live::{
     EngineHandle, InputFeed, LivePlayer, MasterLoudness, Measurer, Recorder, Telemetry,

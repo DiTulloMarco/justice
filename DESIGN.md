@@ -39,7 +39,7 @@ Views never use colour literals. They read a `Theme` (crate `justice-ui`, `theme
 | `on_accent` | Text on accent or clip colours | higher-contrast of panel / text | `#EBEBFA` |
 | `record` | Playhead, automation dots, errors, wordmark | `red` | `#C82333` |
 | `recording` | Record button, armed tracks, punch, the take being recorded | never the theme's: always a true red | `#E51F2B` |
-| `meter_ok` / `meter_warn` / `meter_clip` | Meters: nominal / headroom / clipping | `green` / `yellow` / `bright_red` | `#3B9E6E` / `#D4A338` / `#FF1E27` |
+| `meter_ok` / `meter_warn` / `meter_clip` | Meters: nominal / headroom / clipping | `green` / `yellow` / always this red | `#3B9E6E` / `#D4A338` / `#FF1E27` |
 | `clips[0..6]` | Track and clip colours, cycled by track | blue, cyan, yellow, magenta, green, orange, each 25% towards `background` | slate blue, muted teal, ochre, plum, olive, rust |
 
 Surfaces are mixed from `background` towards `foreground` rather than read from `lighter_background`, whose meaning differs between dark and light themes. Mute chips use `meter_warn`; solo chips use `accent`.
