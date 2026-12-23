@@ -9,9 +9,10 @@
 //! This module is plain data with no GPUI dependency beyond geometry, so it is unit-tested.
 
 use gpui::{Bounds, Pixels, Point, Size, point, px, size};
+use serde::{Deserialize, Serialize};
 
 /// A panel that can be opened, closed, docked or floated.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PanelId {
     /// Instruments, effects and project contents.
     Browser,
@@ -106,7 +107,7 @@ pub enum DockSlot {
 }
 
 /// Fixed in a slot, or floating over the workspace.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Placement {
     /// In its dock slot.
     Docked,
@@ -115,7 +116,7 @@ pub enum Placement {
 }
 
 /// State of one panel.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PanelState {
     /// Whether the panel is shown.
     pub open: bool,
@@ -134,7 +135,7 @@ pub const MIN_FLOAT_SIZE: Size<Pixels> = Size {
 };
 
 /// The layout of every panel.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Panels {
     states: [PanelState; 6],
     /// Which bottom-docked panel is in front.

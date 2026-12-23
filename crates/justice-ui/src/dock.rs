@@ -338,6 +338,12 @@ impl Workspace {
             .collect()
     }
 
+    /// Where a floating panel is: its own place, inside the window even when that is smaller
+    /// than the one it was put in.
+    fn float_bounds(&self, id: PanelId) -> gpui::Bounds<gpui::Pixels> {
+        crate::panels::clamp_into(self.panels.get(id).float_bounds, self.floating_room)
+    }
+
     /// A panel's header tools, docked or floating: the piano roll's Notes and Grid menus, and
     /// the track the panel shows (the edited clip's, in the piano roll and the sequencer).
     fn panel_tools(&self, id: PanelId, t: &Theme, cx: &Context<'_, Self>) -> Div {
@@ -394,7 +400,7 @@ impl Workspace {
     }
 
     fn floating_panel(&self, id: PanelId, t: &Theme, cx: &Context<'_, Self>) -> Stateful<Div> {
-        let bounds = self.panels.get(id).float_bounds;
+        let bounds = self.float_bounds(id);
         let front = self.panels.floating().last() == Some(&id);
 
         div()
@@ -447,7 +453,7 @@ impl Workspace {
                             this.drag = Some(Drag::MovePanel {
                                 id,
                                 start_mouse: event.position,
-                                start_origin: this.panels.get(id).float_bounds.origin,
+                                start_origin: this.float_bounds(id).origin,
                             });
                             cx.stop_propagation();
                             cx.notify();
@@ -495,7 +501,7 @@ impl Workspace {
                             this.drag = Some(Drag::ResizePanel {
                                 id,
                                 start_mouse: event.position,
-                                start_size: this.panels.get(id).float_bounds.size,
+                                start_size: this.float_bounds(id).size,
                             });
                             cx.stop_propagation();
                             cx.notify();

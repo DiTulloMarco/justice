@@ -1195,7 +1195,7 @@ impl Transport {
     }
 
     /// Loops playback between two ticks, or stops looping.
-    fn set_loop(&mut self, range: Option<(f64, f64)>) {
+    pub(crate) fn set_loop(&mut self, range: Option<(f64, f64)>) {
         self.loop_range = range.filter(|(start, end)| end > start);
         let wrap = self.wrap_range();
         if let Some(audio) = &mut self.audio {
@@ -1561,6 +1561,8 @@ pub struct Workspace {
     pub(crate) dock_heights: std::collections::HashMap<PanelId, f32>,
     /// Window height at the last render.
     pub(crate) viewport_height: f32,
+    /// The room floating panels have, from the last render.
+    pub(crate) floating_room: gpui::Size<Pixels>,
     /// The computer keyboard as a MIDI keyboard.
     pub(crate) keys: crate::computer_keys::ComputerKeys,
     /// Third-party plugins: the installed ones, and those the project runs.
@@ -1767,6 +1769,7 @@ impl Workspace {
             clips: crate::clips::ClipEdit::default(),
             dock_heights: std::collections::HashMap::new(),
             viewport_height: 0.0,
+            floating_room: gpui::Size::default(),
             keys: crate::computer_keys::ComputerKeys::default(),
             hosted: crate::hosted::Hosted::new(plugin_rate),
         };
@@ -1791,8 +1794,12 @@ impl Workspace {
             workspace.hosted.host.set_safe(true);
         }
         workspace.start_plugins(cx);
-        cx.on_app_quit(|_, _| async { crate::recovery::end_session() })
-            .detach();
+        workspace.restore_view();
+        cx.on_app_quit(|this, _| {
+            this.save_view();
+            async { crate::recovery::end_session() }
+        })
+        .detach();
         workspace.start_autosave(cx);
         workspace.refresh_places();
         workspace.remember_project();
@@ -2200,6 +2207,7 @@ impl Workspace {
                         let position = this.transport.position(this.ticks_per_second());
                         this.after_project_change(position, Scope::ALL);
                     }
+                    this.save_view();
                     this.notify_user("Saved", cx);
                 }
                 Err(error) => {
@@ -3270,6 +3278,7 @@ impl Render for Workspace {
         let theme = theme::active(cx).clone();
         let t = &theme;
         self.viewport_height = f32::from(window.viewport_size().height);
+        self.floating_room = self.floating_area(window);
         if !self.processing_busy && !self.processing.is_empty() {
             self.process_next_clip_audio(cx);
         }

@@ -16,6 +16,7 @@ MyProject/
 │   ├── MyProject-2026-12-05T18-30-00.jstc
 │   └── MyProject-2026-12-05T18-35-00.jstc
 └── cache/                  # regenerable data
+    ├── view.json           # loop, zoom, selected track and open panels, to go on where work stopped
     ├── peaks/
     └── analysis/
 ```

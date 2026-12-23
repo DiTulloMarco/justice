@@ -300,6 +300,7 @@ impl Workspace {
 
     /// Does what was asked once unsaved changes are dealt with.
     pub(crate) fn go_on(&mut self, opening: Opening, cx: &mut Context<'_, Self>) {
+        self.save_view();
         match opening {
             Opening::Project(_) | Opening::New | Opening::Unsaved(_) | Opening::Recover(_) => {
                 self.reopen_on(&opening, cx);
@@ -342,6 +343,7 @@ impl Workspace {
     /// Returns whether it may close now.
     pub(crate) fn request_quit(&mut self, cx: &mut Context<'_, Self>) -> bool {
         if !self.history.is_dirty() {
+            self.save_view();
             cx.quit();
             return true;
         }
