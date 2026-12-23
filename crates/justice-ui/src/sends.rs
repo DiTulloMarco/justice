@@ -5,7 +5,10 @@
 use crate::app::Workspace;
 use crate::region::WorkspaceHandle;
 use crate::theme::{self, Theme};
-use gpui::{ClickEvent, Context, Div, FontWeight, MouseButton, SharedString, div, prelude::*, px};
+use gpui::{
+    ClickEvent, Context, Div, FontWeight, MouseButton, ScrollWheelEvent, SharedString, Window,
+    canvas, div, prelude::*, px,
+};
 use justice_core::{
     Coalesce, Param, Project, SEND_OFF_DB, Track, TrackId, TrackKind, TrackSend, arrange,
 };
@@ -195,6 +198,51 @@ fn send_control(
         )
 }
 
+/// How far the mixer's sends are scrolled when a strip is too short for them. One position
+/// for all strips, so a row is the same return on each.
+#[derive(Clone, Default)]
+pub(crate) struct SendsScroll {
+    offset: f32,
+    /// The height the strips gave their sends at the last layout, shared with it; 0 before.
+    view: std::rc::Rc<std::cell::Cell<f32>>,
+}
+
+impl PartialEq for SendsScroll {
+    fn eq(&self, other: &Self) -> bool {
+        self.offset == other.offset
+    }
+}
+
+/// The scroll position nearest to `offset` that `count` sends allow in `view` pixels.
+fn scrolled(offset: f32, count: usize, view: f32) -> f32 {
+    offset.clamp(0.0, (sends_height(count) - view).max(0.0))
+}
+
+impl Workspace {
+    /// The wheel over a strip's sends, between the knobs: scrolls them when they do not fit.
+    fn scroll_sends(
+        &mut self,
+        event: &ScrollWheelEvent,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let count = returns(&self.project).count();
+        let view = self.sends_scroll.view.get();
+        let delta = f32::from(event.delta.pixel_delta(window.line_height()).y);
+        if delta == 0.0 || sends_height(count) <= view {
+            return;
+        }
+        // Not the strips sideways as well.
+        cx.stop_propagation();
+        let from = scrolled(self.sends_scroll.offset, count, view);
+        let to = scrolled(from - delta, count, view);
+        if to != self.sends_scroll.offset {
+            self.sends_scroll.offset = to;
+            cx.notify();
+        }
+    }
+}
+
 /// A mixer strip's sends, one small knob per return (their empty room on a return); none
 /// without returns. Several alternate left and right, each a little lower. When the strip is
 /// too short for them all they scroll, so the fader keeps its room.
@@ -203,7 +251,8 @@ pub(crate) fn strip_sends(
     ws: &WorkspaceHandle,
     project: &Project,
     track: &Track,
-) -> Option<gpui::Stateful<Div>> {
+    scroll: &SendsScroll,
+) -> Option<Div> {
     // A return has no sends, but keeps their room: its fader lines up with the others.
     let hidden = track.kind == TrackKind::Bus;
     let count = returns(project).count();
@@ -211,6 +260,8 @@ pub(crate) fn strip_sends(
         return None;
     }
     let height = sends_height(count);
+    let view = scroll.view.clone();
+    let offset = scrolled(scroll.offset, count, view.get());
     let controls = returns(project).enumerate().map(|(index, (letter, to))| {
         let place = match (count, index % 2) {
             (1, _) => SendPlace::Middle,
@@ -220,7 +271,7 @@ pub(crate) fn strip_sends(
         let control = send_control(t, ws, project, track, letter, to, place);
         div()
             .absolute()
-            .top(px(index as f32 * SEND_STEP))
+            .top(px(index as f32 * SEND_STEP - offset))
             .map(|spot| match place {
                 SendPlace::Left => spot.left(px(6.0)),
                 SendPlace::Right => spot.right(px(6.0)),
@@ -229,20 +280,28 @@ pub(crate) fn strip_sends(
             .child(control)
     });
     let mut sends = div()
-        .id("strip-sends")
+        .relative()
         .w_full()
         .h(px(height))
         .min_h(px(crate::widgets::PAN_KNOB_SIZE))
-        .overflow_y_scroll()
+        .overflow_hidden()
         .when(hidden, Styled::invisible)
+        .on_scroll_wheel(ws.listener(Workspace::scroll_sends))
         .child(
-            div()
-                .relative()
-                .flex_none()
-                .w_full()
-                .h(px(height))
-                .children(controls),
-        );
+            canvas(
+                move |bounds, window, _| {
+                    let height = f32::from(bounds.size.height);
+                    // Taller or shorter than thought: the position may not fit any more.
+                    if view.replace(height) != height && offset > 0.0 {
+                        window.request_animation_frame();
+                    }
+                },
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .children(controls);
     // They give way before the fader does.
     sends.style().flex_shrink = Some(crate::dock::GIVES_WAY);
     Some(sends)
@@ -289,6 +348,18 @@ pub(crate) fn sends_card(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sends_scroll_to_the_last_and_no_further() {
+        let knob = crate::widgets::PAN_KNOB_SIZE;
+        // Six in a room for about four: the end shows the last knob whole.
+        let end = scrolled(1_000.0, 6, 65.0);
+        assert_eq!(end, sends_height(6) - 65.0);
+        assert_eq!(5.0 * SEND_STEP - end + knob, 65.0);
+        assert_eq!(scrolled(-20.0, 6, 65.0), 0.0);
+        // They all fit: nothing to scroll.
+        assert_eq!(scrolled(30.0, 2, 65.0), 0.0);
+    }
 
     #[test]
     fn several_sends_take_less_room_than_a_row_each() {

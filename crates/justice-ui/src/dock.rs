@@ -578,6 +578,7 @@ pub(crate) struct MixerProps {
     pub scroll: ScrollHandle,
     /// Room each strip had for its effect rows at the last layout.
     pub room: StripRoom,
+    pub sends_scroll: crate::sends::SendsScroll,
 }
 
 /// By track, the height a strip's effect list had and how far its fader was over its
@@ -688,6 +689,7 @@ impl PartialEq for MixerProps {
             && self.also_selected == other.also_selected
             && self.meters == other.meters
             && self.room == other.room
+            && self.sends_scroll == other.sends_scroll
     }
 }
 
@@ -752,6 +754,7 @@ impl Props for MixerProps {
                 selected,
                 &self.meters,
                 &self.room,
+                &self.sends_scroll,
             )
             .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
                 if event.click_count() >= 2 {
@@ -827,7 +830,7 @@ impl Props for MixerProps {
                     // The room the strips give their sends and effects, so that its fader
                     // lines up with theirs.
                     .children(self.project.tracks.get(tracks).and_then(|track| {
-                        crate::sends::strip_sends(t, ws, &self.project, track)
+                        crate::sends::strip_sends(t, ws, &self.project, track, &self.sends_scroll)
                             .map(|sends| sends.w(px(STRIP_WIDTH)))
                     }))
                     .child({
@@ -2059,6 +2062,7 @@ fn channel_strip(
     selected: bool,
     meters: &MeterSlots,
     room: &StripRoom,
+    sends_scroll: &crate::sends::SendsScroll,
 ) -> gpui::Stateful<Div> {
     let (cap, most) = effect_limits(project);
     let count = track.effects.len();
@@ -2140,7 +2144,13 @@ fn channel_strip(
         // Sends are a mixer job: their one-line row stays. The effect list gives way
         // first when the mixer is short (clipped), so the fader keeps its travel and the
         // M/S buttons stay on the strip.
-        .children(crate::sends::strip_sends(t, ws, project, track))
+        .children(crate::sends::strip_sends(
+            t,
+            ws,
+            project,
+            track,
+            sends_scroll,
+        ))
         // Only whole rows: as many as the measured room fits (none on a short strip).
         .child(
             gives_way(div())

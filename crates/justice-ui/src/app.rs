@@ -1371,6 +1371,8 @@ pub struct Workspace {
     pub(crate) plugin_params: crate::plugin_params::PluginParams,
     /// Room the mixer strips had for effect rows (`dock.rs`).
     pub(crate) strip_room: crate::dock::StripRoom,
+    /// How far the strips' sends are scrolled (`sends.rs`).
+    pub(crate) sends_scroll: crate::sends::SendsScroll,
     /// Where the sampler card's waveform is, and the part of it in view.
     pub(crate) sample_wave: crate::dock::WaveSlot,
     /// The Export sheet is open.
@@ -1664,6 +1666,7 @@ impl Workspace {
             plugin_manager_open: false,
             plugin_params: crate::plugin_params::PluginParams::default(),
             strip_room: crate::dock::StripRoom::default(),
+            sends_scroll: crate::sends::SendsScroll::default(),
             sample_wave: crate::dock::WaveSlot::default(),
             export_open: false,
             export_to: Default::default(),
@@ -3045,6 +3048,7 @@ impl Workspace {
             meters: self.meter_slots.clone(),
             scroll: self.mixer_scroll.clone(),
             room: self.strip_room.clone(),
+            sends_scroll: self.sends_scroll.clone(),
         };
         let piano = self.piano_props(self.project_ref(self.revisions.piano));
         let sequencer = crate::step_grid::SequencerProps {

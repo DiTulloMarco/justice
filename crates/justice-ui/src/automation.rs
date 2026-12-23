@@ -28,6 +28,8 @@ use std::{collections::HashMap, sync::Arc};
 
 /// How close, in pixels, a press must be to a point to take it.
 const POINT_GRAB: f32 = 7.0;
+/// The label of an edit that puts a point.
+const PUT: &str = "Automate";
 /// Pixels of drag that bend a segment from straight to its steepest curve.
 const BEND_DRAG: f32 = 60.0;
 /// The value area's inset from the lane's top and bottom.
@@ -367,7 +369,8 @@ impl Workspace {
         Some(f32::from(bounds.origin.y + theme::STRIP_HEIGHT) + self.rows().top(lane_index))
     }
 
-    /// Changes a track's lane for `param`, creating it if needed, as one edit.
+    /// Changes a track's lane for `param`, creating it if needed, as one edit. False when
+    /// that changed nothing.
     fn edit_lane(
         &mut self,
         lane_index: usize,
@@ -376,7 +379,7 @@ impl Workspace {
         coalesce: Coalesce,
         cx: &mut Context<'_, Self>,
         change: impl FnOnce(&mut AutomationLane),
-    ) {
+    ) -> bool {
         fn change_in(
             lanes: &mut Vec<AutomationLane>,
             param: Param,
@@ -398,6 +401,9 @@ impl Workspace {
             let before = self.project.master_automation.clone();
             let mut after = before.clone();
             change_in(&mut after, param, change);
+            if after == before {
+                return false;
+            }
             self.commit(
                 justice_core::Edit::SetMasterAutomation {
                     label,
@@ -407,14 +413,14 @@ impl Workspace {
                 coalesce,
                 cx,
             );
-            return;
+            return true;
         }
         let mut after = self.project.tracks.clone();
         let Some(track) = after.get_mut(lane_index) else {
-            return;
+            return false;
         };
         change_in(&mut Arc::make_mut(track).automation, param, change);
-        self.set_tracks(after, label, coalesce, cx);
+        self.set_tracks(after, label, coalesce, cx)
     }
 
     /// A press in a lane in the automation view. `x` is from the timeline's left; `y` is the
@@ -480,14 +486,14 @@ impl Workspace {
             None => {
                 let tick = self.snap_tick(self.timeline.x_to_tick(x), free) as u64;
                 let value = y_to_value(param, y, top, row);
-                self.edit_lane(lane_index, param, "Automate", Coalesce::No, cx, |lane| {
-                    lane.put(tick, value)
+                let put = self.edit_lane(lane_index, param, PUT, Coalesce::No, cx, |lane| {
+                    lane.put(tick, value);
                 });
                 self.drag = Some(Drag::Automation {
                     lane: lane_index,
                     param,
                     tick,
-                    committed: true,
+                    committed: put,
                 });
             }
         }
@@ -536,17 +542,15 @@ impl Workspace {
         } else {
             Coalesce::No
         };
-        self.edit_lane(
-            lane_index,
-            param,
-            "Move Automation Point",
-            coalesce,
-            cx,
-            |lane| {
-                let moved = lane.points.remove(index);
-                lane.put_curved(to, value, Some(moved.curve));
-            },
-        );
+        // A point just put is dragged on in the same undo step, so under the same label.
+        let label = match self.history.undo_label() {
+            Some(PUT) if committed => PUT,
+            _ => "Move Automation Point",
+        };
+        self.edit_lane(lane_index, param, label, coalesce, cx, |lane| {
+            let moved = lane.points.remove(index);
+            lane.put_curved(to, value, Some(moved.curve));
+        });
         self.drag = Some(Drag::Automation {
             lane: lane_index,
             param,
@@ -675,7 +679,7 @@ impl Workspace {
             (Some((written, last)), Coalesce::WithPrevious) if written == param => Some(last),
             _ => None,
         };
-        self.edit_lane(lane_index, param, "Automate", coalesce, cx, |lane| {
+        self.edit_lane(lane_index, param, PUT, coalesce, cx, |lane| {
             if let Some(from) = from {
                 lane.clear_between(from, tick);
             }

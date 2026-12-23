@@ -155,6 +155,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Putting an automation point and dragging it on is one undo step.
 - Clipping is a clear red in every theme.
 - Automation lines are smooth.
 - Soloing or muting while stopped no longer lets the silenced audio tracks through for a moment when playback starts.

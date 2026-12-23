@@ -376,7 +376,7 @@ Playback goes through the live engine, which drives the playhead through telemet
 - **Typed values:** a double-click on a control's number opens a field over it; the text is read the way the control writes it ("-6", "1.2k", "25L", "C3", "off"). A number without a unit takes the one on screen when that is in range. A double-click on the control itself resets it.
 - **Icon buttons** have a tooltip with what they do and their shortcut (`widgets::tip`).
 - **One axis:** a strip's name, pan knob, a single send's knob, fader cap, value and M/S share the strip's middle. The dB marks left of the fader (6, 0, 12, 24, 36, 48; fewer when short) hold for the fader and the meter, whose wells are as long as the cap's travel.
-- **Sends on a strip:** one stands in the middle; several alternate left and right, each 16 px lower than the last (`sends.rs`). On a strip too short for them all they scroll, and the fader keeps its room.
+- **Sends on a strip:** one stands in the middle; several alternate left and right, each 16 px lower than the last (`sends.rs`). On a strip too short for them all they scroll, on every strip together, and the fader keeps its room.
 - **Faders line up:** every mixer strip, the returns and the master included, keeps the room the longest effect list and the sends need.
 - **Editing (M4):** B draw tool, Delete, Ctrl+D linked duplicate, Alt+D unique duplicate.
 - **Vertical zoom (M4):** Alt+Scroll; lane height becomes adjustable.
