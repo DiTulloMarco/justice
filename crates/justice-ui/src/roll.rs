@@ -28,6 +28,8 @@ pub(crate) struct RollPanel {
     target: Target,
     /// The clip's notes when the panel opened, and the notes it rolls.
     base: Arc<Vec<Note>>,
+    /// The clip's notes as the panel left them: anything else was edited meanwhile.
+    left: Arc<Vec<Note>>,
     chosen: BTreeSet<NoteId>,
     pub(crate) repeats: u32,
     /// The panel has changed the notes: later changes join its undo step.
@@ -47,6 +49,7 @@ impl Workspace {
         self.roll = Some(RollPanel {
             target,
             base: Arc::clone(&clip.notes),
+            left: Arc::clone(&clip.notes),
             chosen: (*self.piano.selection).clone(),
             repeats: 1,
             committed: false,
@@ -75,7 +78,9 @@ impl Workspace {
     /// Splits the chosen notes into `repeats` (1 puts them back), from their state when the
     /// panel opened. All the changes of one panel are one undo step.
     pub(crate) fn set_roll_repeats(&mut self, repeats: u32, cx: &mut Context<'_, Self>) {
+        self.end_stale_roll();
         let Some(panel) = self.roll.clone() else {
+            cx.notify();
             return;
         };
         let repeats = repeats.clamp(1, MAX_REPEATS);
@@ -99,15 +104,35 @@ impl Workspace {
         } else {
             Coalesce::No
         };
+        // Out of the way meanwhile: the panel's own change is not someone else's.
+        self.roll = None;
         let changed = self.set_piano_notes(after, "Roll Notes", coalesce, cx);
         if changed {
             self.piano.selection = Arc::new(pieces);
         }
-        if let Some(open) = &mut self.roll {
-            open.repeats = repeats;
-            open.committed |= changed;
-        }
+        let left = self.piano_clip().map_or_else(
+            || Arc::clone(&panel.left),
+            |(_, clip)| Arc::clone(&clip.notes),
+        );
+        self.roll = Some(RollPanel {
+            repeats,
+            left,
+            committed: panel.committed || changed,
+            ..panel
+        });
         cx.notify();
+    }
+
+    /// Closes the panel once its notes were changed by anything else (an undo, another
+    /// command): it would put them back to how they were when it opened.
+    pub(crate) fn end_stale_roll(&mut self) {
+        let Some(panel) = &self.roll else {
+            return;
+        };
+        let current = self.piano_clip().map(|(_, clip)| &clip.notes);
+        if current.is_none_or(|notes| *notes != panel.left) {
+            self.roll = None;
+        }
     }
 
     /// The knob's drag: up for more repeats, down for fewer.

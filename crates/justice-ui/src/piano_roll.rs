@@ -1494,9 +1494,24 @@ impl Workspace {
         let Some((_, clip)) = self.piano_clip() else {
             return;
         };
+        let before = clip.notes.len();
         let after = notes::quantize(&clip.notes, &self.piano.selection, self.piano_step());
         if !self.set_piano_notes(after, "Quantize Notes", Coalesce::No, cx) {
             self.notify_user("Already on the grid", cx);
+            return;
+        }
+        let kept = self
+            .piano_clip()
+            .map_or(before, |(_, clip)| clip.notes.len());
+        match before.saturating_sub(kept) {
+            0 => {}
+            1 => self.notify_user("1 note merged with one at the same place", cx),
+            merged => {
+                self.notify_user(
+                    format!("{merged} notes merged with ones at the same place"),
+                    cx,
+                );
+            }
         }
     }
 

@@ -1612,6 +1612,10 @@ impl Workspace {
                 .update(cx, |this, cx| {
                     if this.text_key(&keystroke, cx) {
                         cx.stop_propagation();
+                    } else if this.roll.is_some() && keystroke.key == "enter" {
+                        // Its highlighted Done.
+                        this.close_roll_panel(cx);
+                        cx.stop_propagation();
                     }
                 })
                 .ok();
@@ -2009,6 +2013,7 @@ impl Workspace {
         self.hosted.invalidate();
         self.transport.project_changed(&self.project, position);
         self.collect_wanted_processing();
+        self.end_stale_roll();
         if self
             .selected_track
             .is_some_and(|index| index >= self.project.tracks.len())
