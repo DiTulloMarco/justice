@@ -45,6 +45,11 @@ impl Workspace {
                     .min_h(px(0.0))
                     .child(region::cached(&regions.channel, style()))
                     .child(self.spectrum_overlay(t))
+                    .child(
+                        meters::overlay(t, &self.channel_meter, &self.levels)
+                            .absolute()
+                            .inset_0(),
+                    )
                     .into_any_element(),
             },
             // The sampler's playhead moves every frame: painted over the cached devices.
@@ -2207,7 +2212,7 @@ fn strip_name(
         )
 }
 
-fn strip_fader(
+pub(crate) fn strip_fader(
     t: &Theme,
     ws: &WorkspaceHandle,
     project: &Project,

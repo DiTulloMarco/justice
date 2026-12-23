@@ -1503,6 +1503,7 @@ pub struct Workspace {
     reported_xruns: u64,
     /// Where the mixer laid out its meters, and the levels they show.
     pub(crate) meter_slots: MeterSlots,
+    pub(crate) channel_meter: MeterSlots,
     mixer_scroll: ScrollHandle,
     pub(crate) new_device: crate::dock::NewDevice,
     /// Last title given to the window: project name, unsaved mark.
@@ -1740,6 +1741,7 @@ impl Workspace {
             device_watch: crate::audio_sheet::DeviceWatch::default(),
             waveforms: crate::waveform::Waveforms::default(),
             meter_slots: MeterSlots::default(),
+            channel_meter: MeterSlots::default(),
             mixer_scroll: ScrollHandle::new(),
             new_device: Default::default(),
             window_title: String::new(),

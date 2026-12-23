@@ -1,6 +1,6 @@
 //! The Channel panel: the selected track's effects in the browser's place, as Logic's
 //! inspector. Its EQ is a curve with a handle per band; under it is the effect chain, each
-//! effect opening on its knobs. Two tabs switch the panel between the browser and this.
+//! effect opening on its knobs, then its sends, pan and fader. Two tabs switch the panel between the browser and this.
 
 use crate::help::Help as _;
 use crate::{
@@ -10,6 +10,7 @@ use crate::{
     effects::{DeviceKey, EffectType},
     format,
     icons::{self, Icon},
+    meters::{self, MeterSlots},
     region::{ProjectRef, Props, WorkspaceHandle},
     theme::{self, Theme},
     widgets,
@@ -217,6 +218,8 @@ pub(crate) struct ChannelProps {
     /// Where the curve is painted, and the band whose values are under it.
     pub curve: BoundsCell,
     pub band: Band,
+    /// Where the track's meter is laid out.
+    pub meter: MeterSlots,
 }
 
 impl Props for ChannelProps {
@@ -229,7 +232,7 @@ impl Props for ChannelProps {
                 .p(px(12.0))
                 .text_size(px(11.0))
                 .text_color(t.text_muted)
-                .child("Select a track to see its EQ and effects.")
+                .child("Select a track to see its EQ, effects and fader.")
                 .into_any_element();
         };
         div()
@@ -258,11 +261,71 @@ impl Props for ChannelProps {
                     )
                     .child(add_effect(t, ws, self.adding, self.button.clone())),
             )
+            // At the panel's foot when there is room, as a mixer strip's fader.
+            .child(div().flex_1())
+            .child(self.mix(t, ws, index, track))
             .into_any_element()
     }
 }
 
+/// Height of the fader and its number.
+const MIX_HEIGHT: f32 = 170.0;
+
 impl ChannelProps {
+    /// The track's strip: its sends, pan, mute and solo, and its fader with the meter.
+    fn mix(&self, t: &Theme, ws: &WorkspaceHandle, index: usize, track: &Track) -> Div {
+        self.meter.keep(|shown| shown == index);
+        let pan = Param::TrackPan(track.id);
+        let sends = crate::sends::named_sends(t, ws, &self.project, track);
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(8.0))
+            .pt(px(8.0))
+            .border_t_1()
+            .border_color(t.border)
+            .when(!sends.is_empty(), |mix| {
+                mix.child(heading(t, "SENDS"))
+                    .child(div().flex().flex_wrap().gap(px(10.0)).children(sends))
+            })
+            .child(heading(t, "MIX"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(16.0))
+                    .h(px(MIX_HEIGHT))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(8.0))
+                            .w(px(56.0))
+                            .child(controls::pan_knob(t, ws, &self.project, pan))
+                            .child(div().text_size(px(10.0)).text_color(t.text_muted).child(
+                                controls::value_text(ws, &self.project, pan, |v| {
+                                    format::pan(v as f32)
+                                }),
+                            ))
+                            .child(crate::dock::mute_solo(index, track, t, ws)),
+                    )
+                    .child(
+                        crate::dock::strip_fader(
+                            t,
+                            ws,
+                            &self.project,
+                            Param::TrackVolume(track.id),
+                            meters::slot(&self.meter, index),
+                        )
+                        .flex_none()
+                        .h_full(),
+                    ),
+            )
+    }
+
     /// The curve and its bands' values, or an empty curve that adds an EQ.
     fn eq(&self, t: &Theme, ws: &WorkspaceHandle, index: usize, track: &Track) -> Div {
         let found = first_eq(track);
@@ -660,6 +723,7 @@ impl Workspace {
             button: self.effect_buttons.channel.clone(),
             curve: self.eq_curve.clone(),
             band: self.eq_band,
+            meter: self.channel_meter.clone(),
         }
     }
 

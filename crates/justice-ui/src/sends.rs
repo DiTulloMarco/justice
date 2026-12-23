@@ -320,6 +320,21 @@ pub(crate) fn strip_sends(
     Some(sends)
 }
 
+/// A knob for each return the track can send to, with the return's name. A return has none.
+pub(crate) fn named_sends(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    track: &Track,
+) -> Vec<Div> {
+    if track.kind == TrackKind::Bus {
+        return Vec::new();
+    }
+    returns(project)
+        .map(|(letter, to)| send_control(t, ws, project, track, letter, to, SendPlace::Named))
+        .collect()
+}
+
 /// The selected track's sends in its device panel: a knob per return, named.
 pub(crate) fn sends_card(
     t: &Theme,
@@ -330,9 +345,7 @@ pub(crate) fn sends_card(
     if track.kind == TrackKind::Bus {
         return None;
     }
-    let controls: Vec<Div> = returns(project)
-        .map(|(letter, to)| send_control(t, ws, project, track, letter, to, SendPlace::Named))
-        .collect();
+    let controls = named_sends(t, ws, project, track);
     if controls.is_empty() {
         return None;
     }
