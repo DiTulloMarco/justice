@@ -98,16 +98,13 @@ pub(crate) struct PianoRoll {
     pub select_only_on_release: Option<NoteId>,
     /// Ctrl is held while a note moves or resizes: it snaps to half the grid step.
     pub fine: bool,
-    /// The clip's length when the current gesture started: it grows to fit the notes and
-    /// shrinks back, within the gesture, to no less than this.
-    pub base_length: Option<u64>,
     /// The step grid's gesture state, when the clip is a drum clip.
     /// When Alt+Up/Down last changed velocities: steps in quick succession are one undo step.
     pub velocity_nudge: Option<std::time::Instant>,
 }
 
-/// No end for note edits: a clip grows to fit its notes.
-const NO_END: u64 = u64::MAX / 4;
+/// Note edits may go past the clip's end: the clip keeps its length and does not play them.
+const NO_END: u64 = justice_core::MAX_NOTE_END;
 
 /// A selection box, between two corners in ticks and pitches.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -154,7 +151,6 @@ impl Default for PianoRoll {
             deselect_on_release: None,
             select_only_on_release: None,
             fine: false,
-            base_length: None,
             velocity_nudge: None,
         }
     }
@@ -499,22 +495,6 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                     ));
                 }
             }
-            // After the clip's end: shaded. Drawing there lengthens the clip.
-            if clip_end < g.width {
-                window.paint_quad(fill(
-                    rect(
-                        o,
-                        clip_end.max(KEYS_WIDTH),
-                        RULER_HEIGHT,
-                        g.width,
-                        g.grid_height(),
-                    ),
-                    Rgba {
-                        a: 0.35,
-                        ..t.canvas
-                    },
-                ));
-            }
             // Time grid: bars strongest, beats, the grid step, then a faint finer layer.
             let fine = lines.fine.unwrap_or(step);
             let mut tick = (first_tick as u64 / fine) * fine;
@@ -630,6 +610,29 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                     outline,
                     gpui::BorderStyle::default(),
                 ));
+            }
+
+            // What the clip does not play: everything after its end, notes included, dimmed.
+            if clip_end < g.width {
+                window.paint_quad(fill(
+                    rect(
+                        o,
+                        clip_end.max(KEYS_WIDTH),
+                        RULER_HEIGHT,
+                        g.width,
+                        g.grid_height(),
+                    ),
+                    Rgba {
+                        a: 0.55,
+                        ..t.canvas
+                    },
+                ));
+                if clip_end >= KEYS_WIDTH {
+                    window.paint_quad(fill(
+                        rect(o, clip_end.floor(), RULER_HEIGHT, 1.0, g.grid_height()),
+                        scene.color,
+                    ));
+                }
             }
 
             if let Some(marquee) = scene.marquee {
@@ -841,7 +844,33 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                     gpui::BorderStyle::default(),
                 ));
             }
+            if clip_end < g.width {
+                window.paint_quad(fill(
+                    rect(
+                        o,
+                        clip_end.max(KEYS_WIDTH),
+                        g.grid_bottom() + 1.0,
+                        g.width,
+                        VELOCITY_HEIGHT,
+                    ),
+                    Rgba { a: 0.55, ..t.panel },
+                ));
+            }
         });
+        // The part it plays, along the bottom of the ruler, in the clip's colour.
+        if clip_end > KEYS_WIDTH {
+            let from = g.x_of(0.0).max(KEYS_WIDTH);
+            window.paint_quad(fill(
+                rect(
+                    o,
+                    from,
+                    RULER_HEIGHT - 3.0,
+                    clip_end.min(g.width) - from,
+                    3.0,
+                ),
+                scene.color,
+            ));
+        }
     });
 }
 
@@ -967,8 +996,8 @@ impl Workspace {
         if width <= 0.0 || g.grid_height() <= 0.0 {
             return;
         }
-        // The clip and a quarter of its length after it (a beat at least): drawing there
-        // lengthens the clip, so that space must be reachable without scrolling.
+        // The clip and a quarter of its length after it (a beat at least), so its end shows
+        // and there is room to put notes aside after it.
         let clip_ticks = clip.length_ticks.max(1);
         let length = (clip_ticks + (clip_ticks / 4).max(self.ticks_per_beat())) as f32;
         let mut view = Timeline::new(DEFAULT_PX_PER_QUARTER, TICKS_PER_QUARTER);
@@ -1052,29 +1081,21 @@ impl Workspace {
         coalesce: Coalesce,
         cx: &mut Context<'_, Self>,
     ) -> bool {
-        let (Some(target), Some((_, clip))) = (self.piano.target, self.piano_clip()) else {
+        let Some(target) = self.piano.target else {
             return false;
         };
-        // During a drag the clip grows from its length when the drag began.
-        let current = clip.length_ticks;
-        let start_length = self
-            .piano
-            .base
-            .is_some()
-            .then(|| *self.piano.base_length.get_or_insert(current));
-        self.set_clip_notes(target, after, label, coalesce, start_length, cx)
+        self.set_clip_notes(target, after, label, coalesce, cx)
     }
 
-    /// Replaces a clip's notes as one edit, growing the clip to the bar that holds its last
-    /// note (from `start_length`, else its length) but not over the next clip; false when
-    /// nothing changed.
+    /// Replaces a clip's notes as one edit; false when nothing changed. The clip keeps its
+    /// length whatever the notes: those past its end stay, shaded, and are not played until
+    /// the clip is made longer in the arrangement.
     pub(crate) fn set_clip_notes(
         &mut self,
         target: Target,
         after: Vec<Note>,
         label: &'static str,
         coalesce: Coalesce,
-        start_length: Option<u64>,
         cx: &mut Context<'_, Self>,
     ) -> bool {
         let Some(clip) = self.project.midi_clip(target.track, target.clip).cloned() else {
@@ -1091,51 +1112,7 @@ impl Workspace {
         if *clip.notes == after {
             return false;
         }
-        // The clip grows to the bar that holds its last note, as an FL pattern does.
-        let (current, before) = (clip.length_ticks, Arc::clone(&clip.notes));
-        let clip_start = clip.start_tick;
-        let start_length = start_length.unwrap_or(current);
-        let bar = self.ticks_per_bar().max(1);
-        let last_end = after
-            .iter()
-            .map(|note| note.start_tick + note.duration_ticks)
-            .max()
-            .unwrap_or(0);
-        // ...but not over the next clip on its track: clips never overlap.
-        let room = self
-            .project
-            .tracks
-            .iter()
-            .find(|track| track.id == target.track)
-            .and_then(|track| {
-                track
-                    .clips
-                    .iter()
-                    .map(justice_core::Clip::start_tick)
-                    .filter(|start| *start > clip_start)
-                    .min()
-            })
-            .map_or(u64::MAX, |next| next - clip_start);
-        let length = start_length
-            .max(last_end.div_ceil(bar) * bar)
-            .min(room.max(start_length));
-        // A clip holds its notes: where the next clip leaves no room, notes past the end are
-        // left out and notes across it end there.
-        let (after, cut) = notes::fit(after, length);
-        if cut {
-            if self.piano.base.is_some() {
-                // A drag: the notes stop at the clip's end, where they last fitted, instead
-                // of vanishing past it.
-                return false;
-            }
-            self.notify_user(
-                "Notes past the end of the clip were left out: the next clip starts there.",
-                cx,
-            );
-        }
-        if *clip.notes == after {
-            return false;
-        }
+        let (length, before) = (clip.length_ticks, Arc::clone(&clip.notes));
         self.commit(
             Edit::SetNotes {
                 track: target.track,
@@ -1143,7 +1120,7 @@ impl Workspace {
                 label,
                 before,
                 after: Arc::new(after),
-                length: (current, length),
+                length: (length, length),
             },
             coalesce,
             cx,
@@ -1603,7 +1580,6 @@ impl Workspace {
             self.piano.selection = Arc::default();
         }
         self.piano.base = None;
-        self.piano.base_length = None;
         self.piano.marquee = None;
         self.piano.copies.clear();
         self.audition(None);
@@ -1619,7 +1595,7 @@ impl Workspace {
             && let Some(clip) = self.project.midi_clip(target.track, target.clip)
         {
             let notes = clip.notes.to_vec();
-            self.set_clip_notes(target, notes, label, Coalesce::WithPrevious, None, cx);
+            self.set_clip_notes(target, notes, label, Coalesce::WithPrevious, cx);
         }
     }
 

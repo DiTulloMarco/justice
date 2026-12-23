@@ -282,27 +282,6 @@ pub fn roll(
     (sorted(all), repeats)
 }
 
-/// Keeps notes inside a clip `length` ticks long: notes starting at or past the end are
-/// dropped, notes crossing it end there. Returns the notes and whether any changed.
-#[must_use]
-pub fn fit(notes: Vec<Note>, length: u64) -> (Vec<Note>, bool) {
-    if notes
-        .iter()
-        .all(|note| note.start_tick + note.duration_ticks <= length)
-    {
-        return (notes, false);
-    }
-    let kept = notes
-        .into_iter()
-        .filter(|note| note.start_tick < length)
-        .map(|note| Note {
-            duration_ticks: note.duration_ticks.min(length - note.start_tick),
-            ..note
-        })
-        .collect();
-    (kept, true)
-}
-
 /// `notes` without exact copies: of notes with the same pitch, start and length one is
 /// kept (the first `prefer` accepts, else the first). The rest of the order is kept.
 #[must_use]
@@ -355,7 +334,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn duplicating_at_a_clip_end_then_fitting_keeps_the_project_valid() {
+    fn duplicating_past_a_clip_end_keeps_the_notes_and_a_valid_project() {
         use crate::{Clip, ClipId, Instrument, MidiClip, Project, SampleRate, Tempo, Track};
         use crate::{TrackId, TrackKind};
         let mut project = Project::new(
@@ -379,21 +358,16 @@ mod tests {
             next += 1;
             next
         });
-        // No room to grow (the next clip starts at the end): fit to the clip.
-        let (fitted, cut) = fit(copied, 7_680);
-        assert!(cut);
-        assert_eq!(fitted, notes);
+        // The copies land past the clip's end: kept there, and the project still saves.
+        assert_eq!(copied.len(), notes.len() * 2);
         if let Some(Clip::Midi(clip)) = std::sync::Arc::make_mut(&mut project.tracks[0])
             .clips
             .first_mut()
         {
-            clip.notes = std::sync::Arc::new(fitted);
+            clip.notes = std::sync::Arc::new(copied);
         }
+        project.next_id = next + 1;
         assert_eq!(project.validate(), Ok(()));
-        // A note across the end is shortened to it.
-        let (crossing, cut) = fit(vec![Note::new(NoteId::new(1), 60, 90, 7_000, 960)], 7_680);
-        assert!(cut);
-        assert_eq!(crossing[0].duration_ticks, 680);
     }
 
     #[test]

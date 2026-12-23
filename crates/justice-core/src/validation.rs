@@ -161,14 +161,9 @@ pub enum ValidationError {
     /// A note has zero duration.
     #[error("note {0} has zero duration")]
     ZeroLengthNote(NoteId),
-    /// A note extends beyond its clip.
-    #[error("note {note} extends beyond clip {clip}")]
-    NoteOutsideClip {
-        /// Note identifier.
-        note: NoteId,
-        /// Clip identifier.
-        clip: ClipId,
-    },
+    /// A note ends later than [`MAX_NOTE_END`].
+    #[error("note {0} is too far into its clip")]
+    NoteTooFar(NoteId),
     /// An audio clip has an empty source path.
     #[error("audio clip {0} has an empty source path")]
     EmptyAudioSource(ClipId),
@@ -740,6 +735,9 @@ fn validate_instrument_value(
     Ok(())
 }
 
+/// The latest tick a note may end at: far beyond any song, and safe to calculate with.
+pub const MAX_NOTE_END: u64 = u64::MAX / 4;
+
 fn validate_midi_clip(
     clip: &MidiClip,
     note_ids: &mut HashSet<NoteId>,
@@ -768,11 +766,9 @@ fn validate_midi_clip(
         if note.duration_ticks == 0 {
             return Err(ValidationError::ZeroLengthNote(note.id));
         }
-        if note.start_tick.saturating_add(note.duration_ticks) > clip.length_ticks {
-            return Err(ValidationError::NoteOutsideClip {
-                note: note.id,
-                clip: clip.id,
-            });
+        // Notes past the clip's end are fine: they are kept, and not played.
+        if note.start_tick.saturating_add(note.duration_ticks) > MAX_NOTE_END {
+            return Err(ValidationError::NoteTooFar(note.id));
         }
     }
 
@@ -1066,7 +1062,7 @@ mod tests {
     }
 
     #[test]
-    fn note_outside_clip_is_rejected() {
+    fn notes_past_the_clip_end_are_kept_but_not_absurdly_far() {
         let mut project = base_project();
         let mut track = valid_instrument_track();
         if let Some(Clip::Midi(clip)) = track.clips.first_mut() {
@@ -1080,12 +1076,17 @@ mod tests {
         }
         project.tracks.push(track.into());
         project.next_id = 4;
+        assert_eq!(project.validate(), Ok(()));
+        if let Some(Clip::Midi(clip)) = std::sync::Arc::make_mut(&mut project.tracks[0])
+            .clips
+            .first_mut()
+        {
+            let notes = std::sync::Arc::make_mut(&mut clip.notes);
+            notes.last_mut().expect("a note").start_tick = u64::MAX;
+        }
         assert_eq!(
             project.validate(),
-            Err(ValidationError::NoteOutsideClip {
-                note: NoteId::new(3),
-                clip: ClipId::new(2),
-            })
+            Err(ValidationError::NoteTooFar(NoteId::new(3)))
         );
     }
 

@@ -451,7 +451,7 @@ impl Workspace {
         let Some(target) = self.sequencer.target else {
             return false;
         };
-        self.set_clip_notes(target, notes, label, coalesce, None, cx)
+        self.set_clip_notes(target, notes, label, coalesce, cx)
     }
 
     /// Sets a step on or off; false if it already was.

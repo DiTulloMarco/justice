@@ -121,7 +121,7 @@ A hosted plug-in's parameter is automated with a lane whose parameter is `{"plug
 
 - `start_tick` is absolute in the arrangement.
 - Note `start_tick` is relative to the clip start.
-- Notes must fit inside `length_ticks` (a note may end exactly at the clip end).
+- Notes may lie past `length_ticks`: they are kept but not played, and a note that crosses the end stops there.
 - `pitch` is 0–127, `velocity` is 1–127.
 - 960 ticks per quarter note.
 

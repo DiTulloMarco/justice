@@ -289,7 +289,13 @@ impl Workspace {
                 let width = (f32::from(area.right()) - left).max(1.0);
                 let view = self.piano.view;
                 let end = view.scroll_tick + f64::from(width / view.px_per_tick);
-                let length = self.piano_clip()?.1.length_ticks as f64;
+                // Notes may lie past the clip's end: they must be reachable too.
+                let clip = self.piano_clip()?.1;
+                let length = clip
+                    .notes
+                    .iter()
+                    .map(|note| note.start_tick + note.duration_ticks)
+                    .fold(clip.length_ticks, u64::max) as f64;
                 Some(Frame {
                     view,
                     view_width: width,

@@ -1592,10 +1592,16 @@ fn paint_clip(
 
     // Note preview, scaled to the clip's own pitch range.
     let Some(notes) = clip.notes() else { return };
-    if notes.is_empty() || clip.length_ticks() == 0 {
+    // Only what the clip plays: notes past its end are the piano roll's business.
+    let played = || {
+        notes
+            .iter()
+            .filter(|note| note.start_tick < clip.length_ticks())
+    };
+    if played().next().is_none() {
         return;
     }
-    let (low, high) = notes.iter().fold((u8::MAX, u8::MIN), |(lo, hi), note| {
+    let (low, high) = played().fold((u8::MAX, u8::MIN), |(lo, hi), note| {
         (lo.min(note.pitch), hi.max(note.pitch))
     });
     let span = f32::from(high - low) + 1.0;
@@ -1607,7 +1613,7 @@ fn paint_clip(
 
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
         let visible = window.content_mask().bounds;
-        for note in notes.iter() {
+        for note in played() {
             let y = (f32::from(high - note.pitch) / span) * (body_height - note_height).max(0.0);
             let x = note.start_tick as f32 * x_scale;
             let w = (note.duration_ticks as f32 * x_scale - 1.0).max(1.0);
