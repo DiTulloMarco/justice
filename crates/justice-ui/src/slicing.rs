@@ -1,6 +1,6 @@
 //! The Sampler's slice mode: cutting its sample at transients or into equal parts, and
 //! moving, adding and removing the markers on the device's waveform. Slice `i` plays on
-//! key C3 + `i` (`justice_engine::sampler`).
+//! key C4 + `i` (`justice_engine::sampler`).
 
 use crate::app::Workspace;
 use gpui::Context;
@@ -16,9 +16,9 @@ const MIN_SLICE: f32 = 0.002;
 /// How near a marker a press must be to grab or remove it, in pixels.
 pub(crate) const GRAB_PX: f32 = 5.0;
 
-/// The key a slice plays on, as a name ("C3").
-pub(crate) fn slice_key(slice: usize) -> String {
-    crate::computer_keys::pitch_name(FIRST_SLICE_KEY.saturating_add(slice as u8))
+/// The key a slice plays on, as a name ("C4"); `first` is slice 0's.
+pub(crate) fn slice_key(first: u8, slice: usize) -> String {
+    crate::computer_keys::pitch_name(first.saturating_add(slice as u8))
 }
 
 /// The marker within `grab` (a fraction of the sample) of `at`, if any: the nearest.
@@ -157,13 +157,16 @@ impl Workspace {
             sampler.slice = on;
             if let Some(slices) = slices {
                 sampler.slices = slices;
+                // Nothing plays these slices yet, so they can start where the keyboard does.
+                sampler.slice_key = Some(FIRST_SLICE_KEY);
             }
         });
         if on && let Some(sampler) = self.sampler_at(index) {
             let count = sampler.slices.len();
-            let last = slice_key(count.saturating_sub(1));
+            let first = slice_key(sampler.first_slice_key(), 0);
+            let last = slice_key(sampler.first_slice_key(), count.saturating_sub(1));
             self.notify_device(
-                format!("Sliced into {count}: C3 to {last} each play one slice. Drag a marker to move it; double-click to add or remove one."),
+                format!("Sliced into {count}: {first} to {last} each play one slice. Drag a marker to move it; double-click to add or remove one."),
                 cx,
             );
         }
@@ -250,7 +253,7 @@ mod tests {
         let slices = [0.0, 0.3, 0.32, 0.8];
         assert_eq!(marker_near(&slices, 0.315, 0.02), Some(2));
         assert_eq!(marker_near(&slices, 0.5, 0.02), None);
-        assert_eq!(slice_key(0), "C3");
-        assert_eq!(slice_key(13), "C#4");
+        assert_eq!(slice_key(FIRST_SLICE_KEY, 0), "C4");
+        assert_eq!(slice_key(48, 13), "C#4");
     }
 }

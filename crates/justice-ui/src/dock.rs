@@ -1472,7 +1472,7 @@ fn sampler_card(
                         .left(px(marker * 300.0 + 3.0))
                         .text_size(px(8.0))
                         .text_color(t.text_muted)
-                        .child(crate::slicing::slice_key(slice))
+                        .child(crate::slicing::slice_key(sampler.first_slice_key(), slice))
                 })
             }))
         })

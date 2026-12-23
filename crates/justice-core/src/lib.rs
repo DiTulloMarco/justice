@@ -25,11 +25,11 @@ pub use model::{
     AudioClip, AudioTake, ChorusSettings, Clip, CompSegment, CompressorSettings, DelaySettings,
     DeviceSlot, DrumPad, DrumSettings, DrumSound, Effect, EffectKind, EnvelopeSettings, EqSettings,
     FIRST_SLICE_KEY, FilterEffectSettings, FilterKind, FilterSettings, GAIN_POINT_CEILING_DB,
-    GAIN_POINT_FLOOR_DB, GainPoint, Instrument, MAX_DRUM_PADS, MAX_SLICES, Master, MidiClip,
-    MidiMapping, Monitor, Note, OscillatorSettings, PITCH_RANGE_SEMITONES, PianoSettings,
-    PluginDevice, PluginFormat, Project, ReverbSettings, SEND_MAX_DB, SEND_OFF_DB, STRETCH_RANGE,
-    SamplerSettings, SaturationSettings, SliceBy, SubtractiveSettings, Track, TrackKind, TrackSend,
-    Waveform, points_level,
+    GAIN_POINT_FLOOR_DB, GainPoint, Instrument, MAX_DRUM_PADS, MAX_FIRST_SLICE_KEY, MAX_SLICES,
+    Master, MidiClip, MidiMapping, Monitor, Note, OscillatorSettings, PITCH_RANGE_SEMITONES,
+    PianoSettings, PluginDevice, PluginFormat, Project, ReverbSettings, SEND_MAX_DB, SEND_OFF_DB,
+    STRETCH_RANGE, SamplerSettings, SaturationSettings, SliceBy, SubtractiveSettings, Track,
+    TrackKind, TrackSend, Waveform, points_level,
 };
 pub use param::{
     DrumParam, EffectParam, MissingParam, Param, PianoParam, SamplerParam, Scale, Spec, SynthParam,

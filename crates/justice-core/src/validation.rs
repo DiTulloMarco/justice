@@ -557,6 +557,13 @@ fn validate_instrument(
             }
             validate_instrument_value(
                 track,
+                "slice_key",
+                f64::from(sampler.first_slice_key()),
+                0.0,
+                f64::from(crate::MAX_FIRST_SLICE_KEY),
+            )?;
+            validate_instrument_value(
+                track,
                 "slice_sensitivity",
                 f64::from(sampler.slice_sensitivity),
                 0.0,

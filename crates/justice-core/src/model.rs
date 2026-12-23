@@ -319,10 +319,15 @@ pub struct SamplerSettings {
     /// The highest note that plays the sample (not in slice mode); at least `low_key`.
     #[serde(default = "highest_key", skip_serializing_if = "is_highest_key")]
     pub high_key: u8,
-    /// Slice mode: the sample is cut at `slices`, and C3 and the keys up from it each play
-    /// one slice, at its own pitch, to the next marker.
+    /// Slice mode: the sample is cut at `slices`, and [`Self::first_slice_key`] and the keys
+    /// up from it each play one slice, at its own pitch, to the next marker.
     #[serde(default, skip_serializing_if = "is_false")]
     pub slice: bool,
+    /// The key the first slice plays on, at most [`MAX_FIRST_SLICE_KEY`]: set when the sample
+    /// is first sliced. Without it the sample was sliced when that was always C3, and its
+    /// notes go on playing the slices they did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slice_key: Option<u8>,
     /// Where the slices start, as fractions of the sample's length: rising, at most
     /// [`MAX_SLICES`]. The last slice ends at `end`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -338,11 +343,17 @@ pub struct SamplerSettings {
     pub slice_count: u8,
 }
 
-/// The most slices a sampler holds (C3 up to D#8).
+/// The most slices a sampler holds (C4 up to D#9).
 pub const MAX_SLICES: usize = 64;
 
-/// The key slice 0 plays on: C3.
-pub const FIRST_SLICE_KEY: u8 = 48;
+/// The key slice 0 plays on when a sample is sliced: C4, where the computer keyboard starts.
+pub const FIRST_SLICE_KEY: u8 = 60;
+
+/// The highest key slice 0 may play on, so that every slice has a key.
+pub const MAX_FIRST_SLICE_KEY: u8 = 128 - MAX_SLICES as u8;
+
+/// The key slice 0 played on before [`SamplerSettings::slice_key`]: C3.
+const OLD_SLICE_KEY: u8 = 48;
 
 /// How a sampler's slices are made.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -410,11 +421,18 @@ impl SamplerSettings {
             low_key: 0,
             high_key: 127,
             slice: false,
+            slice_key: None,
             slices: Vec::new(),
             slice_by: SliceBy::Transients,
             slice_sensitivity: 0.5,
             slice_count: 8,
         }
+    }
+
+    /// The key slice 0 plays on.
+    #[must_use]
+    pub fn first_slice_key(&self) -> u8 {
+        self.slice_key.unwrap_or(OLD_SLICE_KEY)
     }
 
     /// Slice `index`'s span, as fractions of the sample: from its marker to the next (the
@@ -2050,6 +2068,15 @@ mod tests {
 
     #[test]
     fn snapshots_share_tracks_and_edits_copy_only_what_they_change() {
+        // Sliced before slices started on C4: its notes still find their slices.
+        assert_eq!(back.first_slice_key(), 48);
+        let new = SamplerSettings {
+            slice_key: Some(FIRST_SLICE_KEY),
+            ..sliced
+        };
+        let back: SamplerSettings =
+            serde_json::from_value(serde_json::to_value(&new).expect("saves")).expect("loads");
+        assert_eq!(back.first_slice_key(), 60);
         let mut project = crate::demo::demo_project(
             "Shared",
             SampleRate::new(48_000).unwrap(),

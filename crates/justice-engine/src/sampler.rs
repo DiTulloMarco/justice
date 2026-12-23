@@ -4,12 +4,12 @@
 //! faster or slower. A note sounds until the sample ends or the note is released, with the
 //! attack and release fades the settings give. Voices are allocated up front.
 //!
-//! Only notes in the key range play. In slice mode the keys from C3 up each play one slice
+//! Only notes in the key range play. In slice mode the keys from C4 up each play one slice
 //! instead, at its own pitch (with the fine tuning), from its marker to the next: it fades
 //! out over 2 ms just before the next marker, so it never plays into the next slice.
 
 use crate::sample::SampleBuffer;
-use justice_core::{FIRST_SLICE_KEY, MAX_SLICES, NoteId, SamplerSettings};
+use justice_core::{MAX_SLICES, NoteId, SamplerSettings};
 use justice_dsp::math::db_to_linear;
 use std::sync::Arc;
 
@@ -55,6 +55,8 @@ pub struct Sampler {
     keys: (u8, u8),
     /// Slice mode, and the slices' starts (the first `slice_count`).
     slice: bool,
+    /// The key the first slice plays on.
+    slice_key: u8,
     /// Boxed (built in `new`, off the audio thread), so the instrument stays small.
     slices: Box<[f32; MAX_SLICES]>,
     slice_count: usize,
@@ -88,6 +90,7 @@ impl Sampler {
             end: 1.0,
             keys: (0, 127),
             slice: false,
+            slice_key: 0,
             slices: Box::new([0.0; MAX_SLICES]),
             slice_count: 0,
         };
@@ -112,6 +115,7 @@ impl Sampler {
         self.end = settings.end.clamp(self.start, 1.0);
         self.keys = (settings.low_key, settings.high_key.max(settings.low_key));
         self.slice = settings.slice;
+        self.slice_key = settings.first_slice_key();
         self.slice_count = settings.slices.len().min(MAX_SLICES);
         self.slices[..self.slice_count].copy_from_slice(&settings.slices[..self.slice_count]);
         self.gain.set(db_to_linear(settings.gain_db));
@@ -131,7 +135,7 @@ impl Sampler {
         // slice ends.
         let (from, semitones, stop) = if self.slice {
             let Some(slice) = pitch
-                .checked_sub(FIRST_SLICE_KEY)
+                .checked_sub(self.slice_key)
                 .map(usize::from)
                 .filter(|&slice| slice < self.slice_count)
             else {
@@ -310,6 +314,7 @@ impl Sampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use justice_core::FIRST_SLICE_KEY;
 
     fn ramp() -> Arc<SampleBuffer> {
         Arc::new(SampleBuffer::mono(
@@ -387,16 +392,17 @@ mod tests {
     }
 
     #[test]
-    fn slices_play_on_keys_from_c3_at_their_own_pitch_and_stop_at_the_next_marker() {
+    fn slices_play_on_keys_from_the_first_at_their_own_pitch_and_stop_at_the_next_marker() {
         let settings = SamplerSettings {
             slice: true,
+            slice_key: Some(FIRST_SLICE_KEY),
             slices: vec![0.0, 0.25, 0.5],
             end: 0.9,
             root: 72,
             ..SamplerSettings::new("x.wav")
         };
         let mut sampler = Sampler::new(48_000.0, &settings, Some(ramp()));
-        // D3 is the second slice: from 0.25, as recorded (the root does not matter).
+        // The next key is the second slice: from 0.25, as recorded (the root does not matter).
         sampler.note_on(NoteId::new(1), FIRST_SLICE_KEY + 1, 127);
         let mut out = vec![0.0; 1_000];
         sampler.render_add(&mut out);
@@ -411,7 +417,7 @@ mod tests {
         assert!(out[240] < out[150] * 0.2, "fading: {}", out[240]);
         assert!(out[250..].iter().all(|s| *s == 0.0), "stops at the marker");
         assert_eq!(sampler.active_voice_count(), 0);
-        // The last slice ends at the end point; keys below C3 or past the slices are silent.
+        // The last slice ends at the end point; keys below the first or past the slices are silent.
         sampler.note_on(NoteId::new(2), FIRST_SLICE_KEY + 2, 127);
         sampler.note_on(NoteId::new(3), FIRST_SLICE_KEY - 1, 127);
         sampler.note_on(NoteId::new(4), FIRST_SLICE_KEY + 3, 127);
