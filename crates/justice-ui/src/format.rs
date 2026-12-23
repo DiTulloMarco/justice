@@ -90,6 +90,16 @@ pub fn grid_step(ticks: u64, ticks_per_bar: u64) -> String {
         };
     }
     let whole = TICKS_PER_QUARTER * 4;
+    // Triplets ("1/8T": three in the time of two) and dotted steps ("1/8D").
+    for (times, of, mark) in [(2, 3, 'T'), (3, 2, 'D')] {
+        if ticks > 0 && (whole * times).is_multiple_of(ticks * of) {
+            let note = whole * times / (ticks * of);
+            let plain = whole.is_multiple_of(ticks) && (whole / ticks).is_power_of_two();
+            if note.is_power_of_two() && !plain {
+                return format!("1/{note}{mark}");
+            }
+        }
+    }
     if ticks > 0 && whole.is_multiple_of(ticks) {
         format!("1/{}", whole / ticks)
     } else {

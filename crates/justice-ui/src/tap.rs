@@ -186,7 +186,7 @@ impl Workspace {
             .child(
                 div()
                     .text_size(px(10.0))
-                    .text_color(t.text_disabled)
+                    .text_color(t.text_muted)
                     .child(match taps {
                         0 => "tap in time".to_owned(),
                         1 => "1 tap".to_owned(),

@@ -27,16 +27,28 @@ pub enum Division {
     Eighth,
     Sixteenth,
     ThirtySecond,
+    QuarterTriplet,
+    EighthTriplet,
+    SixteenthTriplet,
+    DottedQuarter,
+    DottedEighth,
+    DottedSixteenth,
 }
 
 impl Division {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 12] = [
         Self::Bar,
         Self::Half,
         Self::Quarter,
         Self::Eighth,
         Self::Sixteenth,
         Self::ThirtySecond,
+        Self::QuarterTriplet,
+        Self::EighthTriplet,
+        Self::SixteenthTriplet,
+        Self::DottedQuarter,
+        Self::DottedEighth,
+        Self::DottedSixteenth,
     ];
 
     #[must_use]
@@ -49,6 +61,13 @@ impl Division {
             Self::Eighth => whole / 8,
             Self::Sixteenth => whole / 16,
             Self::ThirtySecond => whole / 32,
+            // Three in the time of two; and half as long again.
+            Self::QuarterTriplet => whole / 6,
+            Self::EighthTriplet => whole / 12,
+            Self::SixteenthTriplet => whole / 24,
+            Self::DottedQuarter => whole * 3 / 8,
+            Self::DottedEighth => whole * 3 / 16,
+            Self::DottedSixteenth => whole * 3 / 32,
         }
     }
 
@@ -61,7 +80,19 @@ impl Division {
             Self::Eighth => "1/8",
             Self::Sixteenth => "1/16",
             Self::ThirtySecond => "1/32",
+            Self::QuarterTriplet => "1/4 triplet",
+            Self::EighthTriplet => "1/8 triplet",
+            Self::SixteenthTriplet => "1/16 triplet",
+            Self::DottedQuarter => "1/4 dotted",
+            Self::DottedEighth => "1/8 dotted",
+            Self::DottedSixteenth => "1/16 dotted",
         }
+    }
+
+    /// Whether the menu draws a line above it: the triplets and the dotted ones apart.
+    #[must_use]
+    pub fn starts_group(self) -> bool {
+        matches!(self, Self::QuarterTriplet | Self::DottedQuarter)
     }
 }
 
@@ -154,6 +185,16 @@ mod tests {
 
     const BEAT: u64 = TICKS_PER_QUARTER;
     const BAR: u64 = 4 * TICKS_PER_QUARTER;
+
+    #[test]
+    fn triplets_and_dotted_steps_are_named_and_divide_the_beat() {
+        assert_eq!(Division::EighthTriplet.ticks(BAR) * 3, BEAT);
+        assert_eq!(Division::DottedEighth.ticks(BAR) * 4, BEAT * 3);
+        let name = |division: Division| crate::format::grid_step(division.ticks(BAR), BAR);
+        assert_eq!(name(Division::SixteenthTriplet), "1/16T");
+        assert_eq!(name(Division::DottedQuarter), "1/4D");
+        assert_eq!(name(Division::Sixteenth), "1/16");
+    }
 
     fn view(px_per_quarter: f32) -> Timeline {
         Timeline::new(px_per_quarter, TICKS_PER_QUARTER)

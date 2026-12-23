@@ -441,7 +441,7 @@ fn controls(
                 })),
         )
         .child(div().flex_1())
-        .child(div().text_size(px(10.0)).text_color(t.text_disabled).child(
+        .child(div().text_size(px(10.0)).text_color(t.text_muted).child(
             "Drag the markers to choose the part that plays. On the line: press to \
                      add a point, drag to move it, double-click to remove it.",
         ))
@@ -742,7 +742,7 @@ fn take_list(t: &Theme, ws: &WorkspaceHandle, audio: &AudioClip) -> impl IntoEle
                 )
         }))
         .child(div().flex_1())
-        .child(div().text_size(px(10.0)).text_color(t.text_disabled).child(
+        .child(div().text_size(px(10.0)).text_color(t.text_muted).child(
             "Click a take's lane to play it there, or drag across it to play it over \
              that range. Click a take here to play it throughout.",
         ))

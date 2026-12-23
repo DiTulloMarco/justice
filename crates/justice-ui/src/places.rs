@@ -338,6 +338,28 @@ impl Workspace {
         }
     }
 
+    /// From the search field to the list: picks the first result, and gives the list the
+    /// keys, so Enter adds it and the arrows go on.
+    pub(crate) fn browser_results(&mut self, cx: &mut Context<'_, Self>) {
+        use crate::browser::NavItem;
+        let entries = self.browser_props().nav_entries();
+        let first = entries
+            .iter()
+            .find(|entry| matches!(entry.item, NavItem::Plugin(_) | NavItem::Sample(_)));
+        if let Some(entry) = first {
+            self.browser_focused = true;
+            self.browser_cursor = Some(entry.id.clone());
+            self.browser_selected = match &entry.item {
+                NavItem::Sample(sample) => Some(sample.path.clone()),
+                _ => None,
+            };
+            if let Some(&row) = self.browser_rows.0.borrow().get(&entry.id) {
+                self.browser_scroll.0.scroll_to_item(row);
+            }
+        }
+        cx.notify();
+    }
+
     /// An arrow key or Enter while the browser has the keyboard. Up and Down move through
     /// every entry (landing on a sample plays it); Left closes an open folder or group, or
     /// goes to the one holding the entry; Right opens a closed one, goes into an open one, or plays a sample; Enter

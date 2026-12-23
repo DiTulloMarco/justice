@@ -119,7 +119,7 @@ impl Theme {
             control: rgb(0x2e323c),
             border: rgb(0x323642),
             text: with_alpha(text, 0.87),
-            text_muted: with_alpha(text, 0.60),
+            text_muted: with_alpha(text, 0.68),
             text_disabled: with_alpha(text, 0.38),
             accent: rgb(0xc82333),
             on_accent: rgb(0xebebfa),
@@ -183,7 +183,7 @@ impl Theme {
             control: surface(0.10),
             border: surface(0.16),
             text: foreground,
-            text_muted: with_alpha(foreground, 0.62),
+            text_muted: with_alpha(foreground, 0.70),
             text_disabled: with_alpha(foreground, 0.38),
             accent,
             on_accent: readable_on(accent, background, foreground),
@@ -192,14 +192,14 @@ impl Theme {
             meter_ok: colors.get("green").unwrap_or(builtin.meter_ok),
             meter_warn: colors.get("yellow").unwrap_or(builtin.meter_warn),
             meter_clip: colors.get("bright_red").unwrap_or(red),
-            clips: [
+            clips: apart([
                 matte("blue", builtin.clips[0]),
                 matte("cyan", builtin.clips[1]),
                 matte("yellow", builtin.clips[2]),
                 matte("magenta", builtin.clips[3]),
                 matte("green", builtin.clips[4]),
                 matte("orange", red),
-            ],
+            ]),
         })
     }
 
@@ -547,6 +547,49 @@ pub const TRACK_HEADER_WIDTH: Pixels = px(200.0);
 /// Height of a single track lane.
 pub const TRACK_ROW_HEIGHT: Pixels = px(56.0);
 
+/// How far apart (red, green and blue as a distance) two track colours are at least.
+const APART: f32 = 0.2;
+
+/// Track colours with none too like an earlier one: some themes' yellow and orange are nearly
+/// the same. Such a colour goes round the colour wheel, by as little as sets it apart.
+fn apart<const N: usize>(mut colors: [Rgba; N]) -> [Rgba; N] {
+    let distance =
+        |a: Rgba, b: Rgba| ((a.r - b.r).powi(2) + (a.g - b.g).powi(2) + (a.b - b.b).powi(2)).sqrt();
+    for index in 1..N {
+        let (before, rest) = colors.split_at_mut(index);
+        let nearest = |color: Rgba| {
+            before
+                .iter()
+                .map(|&other| distance(color, other))
+                .fold(f32::INFINITY, f32::min)
+        };
+        if nearest(rest[0]) >= APART {
+            continue;
+        }
+        let from = gpui::Hsla::from(rest[0]);
+        let turned = |turn: f32| {
+            Rgba::from(gpui::Hsla {
+                h: (from.h + turn).rem_euclid(1.0),
+                // A grey theme has no hue to turn.
+                s: from.s.max(0.3),
+                ..from
+            })
+        };
+        let turns = (1..=12).flat_map(|n| [n as f32 / 24.0, -(n as f32) / 24.0]);
+        let mut best = rest[0];
+        for color in turns.map(turned) {
+            if nearest(color) > nearest(best) {
+                best = color;
+            }
+            if nearest(best) >= APART {
+                break;
+            }
+        }
+        rest[0] = best;
+    }
+    colors
+}
+
 /// The palette slot of a track's colour.
 fn color_slot(track: &justice_core::Track) -> usize {
     track.color_slot()
@@ -555,6 +598,28 @@ fn color_slot(track: &justice_core::Track) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn track_colours_that_look_alike_are_set_apart() {
+        let distance = |a: Rgba, b: Rgba| {
+            ((a.r - b.r).powi(2) + (a.g - b.g).powi(2) + (a.b - b.b).powi(2)).sqrt()
+        };
+        let colors = apart([
+            rgb(0x7daea3),
+            rgb(0xe0a050),
+            rgb(0xe09a48),
+            rgb(0xd89c50),
+            rgb(0x808080),
+            rgb(0x828282),
+        ]);
+        assert_eq!(colors[0], rgb(0x7daea3), "one that is apart stays");
+        assert_eq!(colors[1], rgb(0xe0a050));
+        for (index, a) in colors.iter().enumerate() {
+            for b in &colors[..index] {
+                assert!(distance(*a, *b) >= APART * 0.95, "{a:?} {b:?}");
+            }
+        }
+    }
 
     const GRUVBOX: &str = r##"mode = "dark"
 

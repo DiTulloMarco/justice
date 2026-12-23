@@ -239,7 +239,7 @@ impl Workspace {
                                         .child(
                                             div()
                                                 .text_size(px(10.0))
-                                                .text_color(t.text_disabled)
+                                                .text_color(t.text_muted)
                                                 .child(if row.automatic {
                                                     "automatic"
                                                 } else {

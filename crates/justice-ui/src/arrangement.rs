@@ -272,6 +272,13 @@ impl ArrangementProps {
             name,
             crate::monitoring::header_chips(index, track, t, ws),
             subtitle,
+            crate::controls::value_text(
+                ws,
+                project,
+                justice_core::Param::TrackVolume(track.id),
+                |v| format::decibels(v as f32),
+            )
+            .flex_none(),
         )
         .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
             // Picking a track sets clips and notes aside:
@@ -1135,13 +1142,15 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
         .child(
             div()
                 .text_size(px(10.0))
-                .text_color(t.text_disabled)
+                .text_color(t.text_muted)
                 .child("Ctrl+T"),
         )
         .child(
             div()
                 .id("add-audio-track")
                 .ml_auto()
+                .mr(px(-4.0))
+                .flex_none()
                 .px(px(6.0))
                 .py(px(3.0))
                 .rounded(theme::RADIUS_SMALL)
@@ -1246,6 +1255,28 @@ fn rename_field(t: &Theme, typed: &crate::text_input::Typed, bounds: &BoundsCell
         .into_any_element()
 }
 
+/// The most room a header gives the name of the track's sound.
+const SOUND_WIDTH: f32 = 72.0;
+
+/// What a track plays, for its header: the preset or the instrument.
+fn sound_name(track: &Track) -> SharedString {
+    use justice_core::Instrument;
+    match (track.kind, &track.instrument) {
+        (TrackKind::Audio, _) => "Audio".into(),
+        (TrackKind::Bus, _) => "Return".into(),
+        (_, Some(Instrument::Subtractive(settings))) => justice_core::presets::presets()
+            .into_iter()
+            .find(|preset| preset.settings == *settings)
+            .map_or("Subtractive", |preset| preset.name)
+            .into(),
+        (_, Some(Instrument::Drums(_))) => "Drums".into(),
+        (_, Some(Instrument::Sampler(_))) => "Sampler".into(),
+        (_, Some(Instrument::Piano(_))) => "Piano".into(),
+        (_, Some(Instrument::Plugin(plugin))) => plugin.name.clone().into(),
+        (_, None) => "No instrument".into(),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn track_header(
     t: &Theme,
@@ -1257,12 +1288,8 @@ fn track_header(
     name: AnyElement,
     chips: Div,
     subtitle: Option<AnyElement>,
+    volume: Div,
 ) -> gpui::Stateful<Div> {
-    let kind = match track.kind {
-        TrackKind::Instrument => "Instrument",
-        TrackKind::Audio => "Audio",
-        TrackKind::Bus => "Return",
-    };
     let color = t.track_color(track);
     let dimmed = silenced;
 
@@ -1320,9 +1347,20 @@ fn track_header(
                             .gap(px(6.0))
                             .text_size(px(11.0))
                             .text_color(t.text_muted)
-                            .child(kind)
-                            .child(div().size(px(3.0)).rounded(px(2.0)).bg(t.text_disabled))
-                            .child(format::decibels(track.volume_db)),
+                            .child(
+                                div()
+                                    .max_w(px(SOUND_WIDTH))
+                                    .truncate()
+                                    .child(sound_name(track)),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .size(px(3.0))
+                                    .rounded(px(2.0))
+                                    .bg(t.text_disabled),
+                            )
+                            .child(volume),
                     }
                 })),
         )

@@ -654,19 +654,19 @@ impl BrowserProps {
         }
         let hint = match (section, &self.target) {
             (Section::Instruments, Some(track)) if !self.target_plays => {
-                format!("{track} takes effects, not instruments.  Click: on a new track.")
+                format!("{track} takes effects, not instruments.  Double-click: on a new track.")
             }
             (Section::Instruments, Some(track)) => {
-                format!("Click: load on {track}.  +: on a new track.  Or drag onto a track.")
+                format!("Double-click: load on {track}.  +: on a new track.  Or drag onto a track.")
             }
             (Section::Instruments, None) => {
-                "Click to add a track playing it, or drag onto a track.".to_owned()
+                "Double-click to add a track playing it, or drag onto a track.".to_owned()
             }
             (Section::Effects, Some(track)) => {
-                format!("Click: add to {track}'s devices.  Or drag onto a track.")
+                format!("Double-click: add to {track}'s devices.  Or drag onto a track.")
             }
             (Section::Effects, None) => {
-                "Select a track, then click to add it; or drag onto a track.".to_owned()
+                "Select a track, then double-click to add it; or drag onto a track.".to_owned()
             }
         };
         out.push(note(t, hint));
@@ -695,8 +695,11 @@ impl BrowserProps {
                     .on_drag(Dragged::Plugin(kind), move |dragged, _, _, cx| {
                         crate::drag::ghost(dragged, &theme, cx)
                     })
-                    .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
-                        if effect {
+                    .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
+                        // One click only picks the row: loading replaces an instrument.
+                        if event.click_count() != 2 {
+                            cx.notify();
+                        } else if effect {
                             this.add_plugin_track(kind, cx);
                         } else {
                             match this.selected_track {
@@ -716,8 +719,11 @@ impl BrowserProps {
                 base.on_drag(Dragged::Hosted(info), move |dragged, _, _, cx| {
                     crate::drag::ghost(dragged, &theme, cx)
                 })
-                .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.load_hosted(&loaded, this.selected_track, cx);
+                .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
+                    if event.click_count() == 2 {
+                        this.load_hosted(&loaded, this.selected_track, cx);
+                    }
+                    cx.notify();
                 }))
             }
         }
@@ -898,12 +904,7 @@ impl BrowserProps {
                     .text_color(if playing { t.accent } else { t.text })
                     .child(sample.name.clone()),
             )
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(t.text_disabled)
-                    .child(extension),
-            )
+            .child(div().flex_none().text_color(t.text_muted).child(extension))
             .when(searched, |name| {
                 name.child(
                     div()
@@ -1439,7 +1440,7 @@ fn search_field(
                         .child(crate::widgets::edited_text(t, typed, 14.0))
                 })
                 .when(empty && !focused, |row| {
-                    row.text_color(t.text_disabled).child("Search")
+                    row.text_color(t.text_muted).child("Search")
                 }),
         )
         .when(focused, |field| {
@@ -1585,7 +1586,7 @@ fn category(
             div()
                 .text_size(px(10.0))
                 .font_weight(FontWeight::NORMAL)
-                .text_color(t.text_disabled)
+                .text_color(t.text_muted)
                 .child(count.to_string())
         }))
         .child(div().flex_1().h(px(1.0)).ml(px(4.0)).bg(t.border))
@@ -1597,7 +1598,7 @@ fn note(t: &Theme, text: impl Into<SharedString>) -> Div {
         .px(theme::PADDING)
         .pt(px(6.0))
         .text_size(px(10.0))
-        .text_color(t.text_disabled)
+        .text_color(t.text_muted)
         .child(text.into())
 }
 
@@ -1616,12 +1617,5 @@ fn item(t: &Theme, size: RowSize, label: impl Into<SharedString>) -> Div {
         .hover(move |style| style.bg(hover))
         .text_size(px(size.text()))
         .text_color(t.text)
-        .child(
-            div()
-                .flex_1()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .child(label.into()),
-        )
+        .child(crate::widgets::line(label))
 }

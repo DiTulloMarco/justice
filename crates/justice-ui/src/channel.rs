@@ -417,12 +417,13 @@ impl ChannelProps {
             )
             .child(
                 div()
+                    .flex()
                     .flex_1()
                     .min_w(px(0.0))
-                    .truncate()
+                    .h_full()
                     .text_size(px(12.0))
                     .text_color(if on { t.text } else { t.text_muted })
-                    .child(SharedString::from(effect.kind.name().to_owned())),
+                    .child(widgets::line(effect.kind.name().to_owned())),
             )
             .child(
                 button("earlier", Icon::ArrowUp, t.text_muted, "Move earlier").on_click(

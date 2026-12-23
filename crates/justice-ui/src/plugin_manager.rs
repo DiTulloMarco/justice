@@ -261,7 +261,7 @@ impl Workspace {
                                 .min_w(px(0.0))
                                 .truncate()
                                 .text_size(px(10.0))
-                                .text_color(t.text_disabled)
+                                .text_color(t.text_muted)
                                 .child(format!("Also: {}", standard.join(", "))),
                         )
                         .child(
@@ -628,7 +628,7 @@ fn plugin_row(
                         .truncate()
                         .text_size(px(10.0))
                         .font_family(theme::mono_font())
-                        .text_color(t.text_disabled)
+                        .text_color(t.text_muted)
                         .child(info.path.display().to_string()),
                 )
                 .when(!uses.is_empty(), |column| {

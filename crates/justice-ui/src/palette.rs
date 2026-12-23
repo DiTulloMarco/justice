@@ -358,7 +358,7 @@ impl Workspace {
             Mode::Shortcuts => ("SHORTCUTS", "Search shortcuts by key or action"),
         };
         let query = if palette.query.is_empty() {
-            div().text_color(t.text_disabled).child(placeholder)
+            div().text_color(t.text_muted).child(placeholder)
         } else {
             div()
                 .text_color(t.text)
@@ -482,7 +482,7 @@ impl Workspace {
                     .child(
                         div()
                             .font_family(theme::mono_font())
-                            .text_color(t.text_disabled)
+                            .text_color(t.text_muted)
                             .child(concat!("Justice ", env!("CARGO_PKG_VERSION"))),
                     ),
             );
@@ -568,7 +568,7 @@ fn entry_row(
         div()
             .flex_none()
             .text_size(px(11.0))
-            .text_color(t.text_disabled)
+            .text_color(t.text_muted)
             .child(entry.group)
     });
 

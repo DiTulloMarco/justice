@@ -281,6 +281,13 @@ impl Workspace {
                 _ => {}
             }
         }
+        if edit.target == TextTarget::BrowserSearch
+            && matches!(keystroke.key.as_str(), "down" | "enter")
+        {
+            self.finish_text(true, cx);
+            self.browser_results(cx);
+            return true;
+        }
         let before = edit.text.clone();
         match keystroke.key.as_str() {
             "enter" => {

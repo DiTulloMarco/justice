@@ -283,6 +283,38 @@ fn shortened(text: &str, fits: impl Fn(&str) -> bool) -> String {
     String::new()
 }
 
+/// One line of text in the room it gets, in the style around it, ending in "…" when it is
+/// longer. (GPUI's own ellipsis needs a fixed width; in a row that stretches it cuts the
+/// text in the middle of a letter.)
+pub(crate) fn line(text: impl Into<SharedString>) -> gpui::Canvas<()> {
+    use gpui::Styled;
+    let text = text.into();
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, cx| {
+            let style = window.text_style();
+            let size = style.font_size.to_pixels(window.rem_size());
+            let shape = |text: &str, window: &Window| {
+                let run = style.to_run(text.len());
+                window
+                    .text_system()
+                    .shape_line(text.to_owned().into(), size, &[run], None)
+            };
+            let room = bounds.size.width;
+            let shown = shortened(&text, |text| shape(text, window).width <= room);
+            let height = size * 1.4;
+            let at = point(
+                bounds.left(),
+                bounds.top() + (bounds.size.height - height) / 2.0,
+            );
+            shape(&shown, window).paint(at, height, window, cx).ok();
+        },
+    )
+    .flex_1()
+    .min_w(px(0.0))
+    .h_full()
+}
+
 /// A filled circle as a quad: corner radii make it round, and GPUI antialiases its edge.
 fn disc(center: gpui::Point<Pixels>, radius: f32, color: Rgba) -> PaintQuad {
     rect(

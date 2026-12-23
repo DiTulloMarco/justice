@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Triplet and dotted steps in the grid menus.
+- A track's header names its sound (the preset, instrument or plug-in), and its volume can be dragged, scrolled or typed there.
+- Browser search: Enter or Down goes to the first result; Enter then adds it.
 - Double-click the number of a knob, fader or strip to type its value ("-6", "1.2k", "25L", "off"); a double-click on the control itself still resets it. The number under a fader can be dragged.
 - Icon buttons say what they do, with their shortcut, when the pointer rests on them.
 - The plug-in manager lists the files that could not be loaded and why (a Windows plug-in needs a bridge such as yabridge), and a scan says how many there are.
@@ -140,6 +143,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Track colours are told apart in themes whose hues are nearly the same.
+- Recorded notes no longer land one device buffer late.
+- A click in the browser no longer replaces the track's instrument: it picks the row, and a double-click, Enter or a drag loads it.
+- Hints, shortcuts and other small text are easier to read, and long names end in "…" instead of in the middle of a letter.
 - Mixer faders line up: every strip keeps the same room for sends and effects, so equal volumes are at the same height.
 - The Roll panel no longer undoes edits made while it is open: it closes on them. Enter presses Done.
 - An empty project shows "Add track" in the track list.

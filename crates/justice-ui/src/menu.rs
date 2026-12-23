@@ -202,7 +202,7 @@ impl Workspace {
                     label: division.label().into(),
                     hint: None,
                     checked: current == GridMode::Fixed(division),
-                    separated: false,
+                    separated: division.starts_group(),
                     enabled: true,
                     command: false,
                     action: MenuAction::Grid(kind, GridMode::Fixed(division)),
@@ -407,7 +407,7 @@ impl Workspace {
                     },
                     MenuItem {
                         label: "Delete track".into(),
-                        hint: Some("Del".into()),
+                        hint: Some("Ctrl+Del".into()),
                         checked: false,
                         separated: true,
                         enabled: true,
@@ -872,7 +872,7 @@ impl Workspace {
                                     .max_w(px(WIDTH * 0.45))
                                     .truncate()
                                     .text_size(px(10.0))
-                                    .text_color(t.text_disabled)
+                                    .text_color(t.text_muted)
                                     .child(hint)
                             }))
                             .when(opens_recent, |row| {
@@ -935,7 +935,7 @@ impl Workspace {
                     header.mt(px(4.0)).border_t_1().border_color(t.border)
                 })
                 .text_size(px(10.0))
-                .text_color(t.text_disabled)
+                .text_color(t.text_muted)
                 .child("UNSAVED SESSIONS")
                 .into_any_element(),
         ];
@@ -964,7 +964,7 @@ impl Workspace {
                     div()
                         .flex_none()
                         .text_size(px(10.0))
-                        .text_color(t.text_disabled)
+                        .text_color(t.text_muted)
                         .child(crate::recovery::ago(*written)),
                 )
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -1042,7 +1042,7 @@ impl Workspace {
                                     .max_w(px(RECENT_WIDTH * 0.45))
                                     .truncate()
                                     .text_size(px(10.0))
-                                    .text_color(t.text_disabled)
+                                    .text_color(t.text_muted)
                                     .child(crate::projects::project_place(document)),
                             )
                             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
