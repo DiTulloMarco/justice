@@ -490,6 +490,9 @@ fn row_view(
             let hover = t.control;
             div()
                 .id(("effect-choice", index))
+                // The list's width inside its border: a row of a list is only as wide as its
+                // content, which would leave the name no room.
+                .w(px(WIDTH - 2.0))
                 .flex()
                 .items_center()
                 .gap(px(8.0))
