@@ -648,7 +648,17 @@ impl Props for MixerProps {
         // Only the strips in view are built; spacers stand in for the rest, so a cached replay
         // of the region costs the same with 20 tracks or 2000. The width is known once the
         // strips have been laid out: until then build none, and render again next frame.
-        let count = self.project.tracks.len();
+        // The returns come last in the project: they stay beside the master while the tracks
+        // scroll, unless they would take too much of the window; then they scroll as well.
+        let tracks = justice_core::arrange::first_return(&self.project.tracks);
+        let returns = self.project.tracks.len() - tracks;
+        let window_width = f32::from(window.viewport_size().width);
+        let pinned = returns as f32 * STRIP_WIDTH <= window_width / 3.0;
+        let count = if pinned {
+            tracks
+        } else {
+            self.project.tracks.len()
+        };
         let view = self.scroll.bounds().size.width;
         let visible = if view > px(0.0) {
             let left = f32::from(-self.scroll.offset().x).max(0.0);
@@ -663,6 +673,29 @@ impl Props for MixerProps {
         let spacer = |strips: usize| div().flex_none().w(px(strips as f32 * STRIP_WIDTH));
         // Strips that are not built report no meter position.
         self.meters.clear();
+        let strip = |index: usize| {
+            let track = &self.project.tracks[index];
+            let selected = self.selected == Some(index) || self.also_selected.contains(&track.id);
+            channel_strip(
+                t,
+                ws,
+                &self.project,
+                index,
+                track,
+                selected,
+                &self.meters,
+                &self.room,
+            )
+            .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
+                if event.click_count() >= 2 {
+                    this.open_track_devices(index, cx);
+                } else if event.modifiers().shift {
+                    this.toggle_track_selection(index, cx);
+                } else {
+                    this.select_track(index, cx);
+                }
+            }))
+        };
         // Track strips scroll; the master stays pinned on the right, as in Ableton and FL.
         div()
             .flex()
@@ -694,41 +727,21 @@ impl Props for MixerProps {
                         .inset_0(),
                     )
                     .child(spacer(visible.start))
-                    .children(
-                        self.project
-                            .tracks
-                            .iter()
-                            .enumerate()
-                            .skip(visible.start)
-                            .take(visible.len())
-                            .map(|(index, track)| {
-                                let selected = self.selected == Some(index)
-                                    || self.also_selected.contains(&track.id);
-                                channel_strip(
-                                    t,
-                                    ws,
-                                    &self.project,
-                                    index,
-                                    track,
-                                    selected,
-                                    &self.meters,
-                                    &self.room,
-                                )
-                                .on_click(ws.listener(
-                                    move |this, event: &ClickEvent, _, cx| {
-                                        if event.click_count() >= 2 {
-                                            this.open_track_devices(index, cx);
-                                        } else if event.modifiers().shift {
-                                            this.toggle_track_selection(index, cx);
-                                        } else {
-                                            this.select_track(index, cx);
-                                        }
-                                    },
-                                ))
-                            }),
-                    )
+                    .children(visible.clone().map(&strip))
                     .child(spacer(count - visible.end)),
             )
+            .when(pinned && returns > 0, |row| {
+                row.child(
+                    div()
+                        .id("mixer-returns")
+                        .flex()
+                        .flex_none()
+                        .h_full()
+                        .border_l_1()
+                        .border_color(t.border)
+                        .children((tracks..tracks + returns).map(&strip)),
+                )
+            })
             .child(
                 strip_frame(t, false)
                     .w(px(MASTER_WIDTH))

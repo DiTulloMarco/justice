@@ -192,18 +192,14 @@ impl Workspace {
     pub(crate) fn arrangement_cut(
         &self,
     ) -> impl Fn(Point<Pixels>) -> Option<(f32, f32, f32)> + 'static {
-        let (timeline, scroll) = (self.timeline, self.track_scroll);
-        let (lanes, step) = (
-            self.project.tracks.len(),
-            self.snap.then(|| self.grid_step()),
-        );
+        let (timeline, rows) = (self.timeline, self.rows());
+        let step = self.snap.then(|| self.grid_step());
         move |at| {
-            let row = f32::from(theme::TRACK_ROW_HEIGHT);
-            let top = f32::from(theme::STRIP_HEIGHT);
-            let lane = ((f32::from(at.y) - top + scroll) / row).floor();
-            if lane < 0.0 || lane as usize >= lanes {
-                return None;
-            }
+            let ruler = f32::from(theme::STRIP_HEIGHT);
+            // Returns hold no clips to cut.
+            let lane = rows
+                .at(f32::from(at.y) - ruler)
+                .filter(|lane| *lane < rows.tracks)?;
             let tick = timeline.x_to_tick(f32::from(at.x)).max(0.0);
             let tick = step.map_or(tick, |step| {
                 let step = step.max(1) as f64;
@@ -211,8 +207,8 @@ impl Workspace {
             });
             Some((
                 timeline.tick_to_x(tick),
-                top + lane * row - scroll + 3.0,
-                row - 6.0,
+                ruler + rows.top(lane) + 3.0,
+                rows.row_height(lane) - 6.0,
             ))
         }
     }

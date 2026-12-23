@@ -752,7 +752,12 @@ impl Workspace {
             return None;
         }
         let timeline = self.timeline;
-        let scroll = self.track_scroll;
+        let view = self.rows().tracks_view();
+        let places: Vec<(f32, f32)> = band
+            .iter()
+            .flat_map(|(rows, _)| rows)
+            .map(|&row| (self.rows().top(row), self.rows().row_height(row)))
+            .collect();
         let bounds = self.timeline_bounds.clone();
         let color = t.record;
         Some(
@@ -762,8 +767,8 @@ impl Workspace {
                     if let Some(punch) = punch {
                         paint_punch(window, &bounds, timeline, punch, color);
                     }
-                    if let Some((rows, range)) = &band {
-                        paint_take(window, &bounds, timeline, scroll, rows, *range, color);
+                    if let Some((_, range)) = &band {
+                        paint_take(window, &bounds, timeline, &places, view, *range, color);
                     }
                 },
             )
@@ -822,13 +827,15 @@ fn paint_punch(
     });
 }
 
-/// Paints the take's bands: on each row in `rows`, over the tick range `range`.
+/// Paints the take's bands: on each row in `rows` (top and height), in the top `view` px of
+/// the lanes, over the tick range `range`.
+#[allow(clippy::too_many_arguments)]
 fn paint_take(
     window: &mut Window,
     cell: &BoundsCell,
     timeline: crate::timeline::Timeline,
-    scroll: f32,
-    rows: &[usize],
+    rows: &[(f32, f32)],
+    view: f32,
     (start, end): (f64, f64),
     color: Rgba,
 ) {
@@ -841,11 +848,15 @@ fn paint_take(
     if x1 <= x0 {
         return;
     }
-    let row = f32::from(theme::TRACK_ROW_HEIGHT);
     let ruler = f32::from(theme::STRIP_HEIGHT);
-    window.with_content_mask(Some(ContentMask { bounds }), |window| {
-        for &index in rows {
-            let top = ruler + index as f32 * row - scroll + 4.0;
+    // A pinned foot (the returns) covers the tracks under it.
+    let tracks = Bounds::new(
+        point(bounds.origin.x, bounds.origin.y + px(ruler)),
+        size(bounds.size.width, px(view)),
+    );
+    window.with_content_mask(Some(ContentMask { bounds: tracks }), |window| {
+        for &(top, row) in rows {
+            let top = ruler + top + 4.0;
             window.paint_quad(gpui::quad(
                 Bounds::new(
                     point(bounds.origin.x + px(x0), bounds.origin.y + px(top)),

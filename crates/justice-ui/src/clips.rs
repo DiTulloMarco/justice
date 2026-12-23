@@ -207,11 +207,13 @@ impl Workspace {
     /// Commits a new track list; false if nothing changed.
     pub(crate) fn set_tracks(
         &mut self,
-        after: Vec<Arc<Track>>,
+        mut after: Vec<Arc<Track>>,
         label: &'static str,
         coalesce: Coalesce,
         cx: &mut Context<'_, Self>,
     ) -> bool {
+        // Returns stay after the other tracks, whatever was moved.
+        arrange::returns_last(&mut after);
         let before = &self.project.tracks;
         if before.len() == after.len()
             && before
@@ -240,10 +242,14 @@ impl Workspace {
 
     /// The lane under a y in timeline pixels (below the ruler), clamped to the tracks.
     pub(crate) fn lane_at(&self, y: Pixels) -> usize {
-        let row = f32::from(crate::theme::TRACK_ROW_HEIGHT);
-        let lane = ((f32::from(y - crate::theme::STRIP_HEIGHT) + self.track_scroll) / row)
-            .floor()
-            .max(0.0) as usize;
+        let rows = self.rows();
+        let y = f32::from(y - crate::theme::STRIP_HEIGHT).max(0.0);
+        // Between the last track and the returns, or under them all: the nearest above.
+        let lane = rows.at(y).unwrap_or(if y >= rows.foot_top() {
+            rows.count()
+        } else {
+            rows.tracks.saturating_sub(1)
+        });
         lane.min(self.project.tracks.len().saturating_sub(1))
     }
 
@@ -251,12 +257,9 @@ impl Workspace {
     pub(crate) fn lane_under(&self, y: Pixels) -> Option<usize> {
         let bounds = self.timeline_bounds.0.get()?;
         let y = f32::from(y - bounds.origin.y - crate::theme::STRIP_HEIGHT);
-        if y < 0.0 {
-            return None;
-        }
-        let row = f32::from(crate::theme::TRACK_ROW_HEIGHT);
-        let lane = ((y + self.track_scroll) / row).floor() as usize;
-        (lane < self.project.tracks.len()).then_some(lane)
+        self.rows()
+            .at(y)
+            .filter(|lane| *lane < self.project.tracks.len())
     }
 
     /// Snaps a tick to the visible grid unless `free`.
@@ -668,7 +671,9 @@ impl Workspace {
             return;
         };
         let x = f32::from(event.position.x - bounds.origin.x);
-        let y = f32::from(event.position.y - bounds.origin.y - crate::theme::STRIP_HEIGHT);
+        // Not under the returns, where tracks are out of sight.
+        let y = f32::from(event.position.y - bounds.origin.y - crate::theme::STRIP_HEIGHT)
+            .min(self.rows().tracks_view());
         let to = (self.timeline.x_to_tick(x).max(0.0), y + self.track_scroll);
         let (t0, t1) = (from.0.min(to.0), from.0.max(to.0));
         let (y0, y1) = (from.1.min(to.1), from.1.max(to.1));
@@ -817,7 +822,7 @@ impl Workspace {
     /// Adds an empty instrument track at the end ("Track 2"): no devices until an
     /// instrument is loaded from the browser, but it takes patterns already.
     pub(crate) fn add_track(&mut self, cx: &mut Context<'_, Self>) {
-        let index = self.project.tracks.len();
+        let index = arrange::first_return(&self.project.tracks);
         let name = self.free_track_name("Track");
         let track = Track::new(TrackId::new(self.alloc_id()), name, TrackKind::Instrument);
         let after = arrange::insert_track(&self.project.tracks, index, track);
@@ -846,7 +851,7 @@ impl Workspace {
         length: u64,
         cx: &mut Context<'_, Self>,
     ) -> Option<(TrackId, ClipId)> {
-        let index = self.project.tracks.len();
+        let index = arrange::first_return(&self.project.tracks);
         let id = TrackId::new(self.alloc_id());
         let clip = ClipId::new(self.alloc_id());
         let mut track = Track::instrument(id, name, instrument);
@@ -868,7 +873,7 @@ impl Workspace {
         instrument: Instrument,
         cx: &mut Context<'_, Self>,
     ) {
-        let index = self.project.tracks.len();
+        let index = arrange::first_return(&self.project.tracks);
         let name = self.free_track_name(base);
         let id = TrackId::new(self.alloc_id());
         let track = Track::instrument(id, name, instrument);

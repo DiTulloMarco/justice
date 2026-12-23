@@ -1553,6 +1553,9 @@ impl Workspace {
             .map_or(project.sample_rate.as_f64(), |audio| {
                 audio.engine.sample_rate().as_f64()
             });
+        // Returns are shown after the other tracks: older projects may have them between.
+        let mut project = project;
+        justice_core::arrange::returns_last(&mut project.tracks);
         let mut workspace = Self {
             project: Arc::new(project),
             revisions: Revisions::default(),

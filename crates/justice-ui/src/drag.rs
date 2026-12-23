@@ -198,7 +198,8 @@ impl Workspace {
 
     /// Adds a track playing a plug-in after the last track.
     fn add_plugin_track_last(&mut self, kind: PluginKind, cx: &mut Context<'_, Self>) {
-        if let Some(last) = self.project.tracks.len().checked_sub(1) {
+        if let Some(last) = justice_core::arrange::first_return(&self.project.tracks).checked_sub(1)
+        {
             self.select_track(last, cx);
         }
         self.add_plugin_track(kind, cx);

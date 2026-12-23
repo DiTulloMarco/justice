@@ -11,6 +11,7 @@ use crate::{
     grid::GridMode,
     menu::MenuKind,
     region::{ProjectRef, Props, WorkspaceHandle},
+    rows::Rows,
     theme::{self, Theme},
     timeline::Timeline,
     widgets::{self, Align, paint_text},
@@ -21,7 +22,7 @@ use gpui::{
     Pixels, Rgba, ScrollWheelEvent, SharedString, Window, canvas, div, fill, point, prelude::*, px,
     quad, size,
 };
-use justice_core::{Clip, ClipId, Project, TICKS_PER_QUARTER, Track, TrackKind};
+use justice_core::{Clip, ClipId, Project, TICKS_PER_QUARTER, Track, TrackKind, arrange};
 use std::{cell::Cell, collections::BTreeSet, ops::Range, rc::Rc, sync::Arc};
 
 /// Props of the arrangement region. The playhead is not one of them: it moves on every frame
@@ -76,37 +77,71 @@ impl Props for ArrangementProps {
         window: &mut Window,
         _: &mut App,
     ) -> AnyElement {
-        // Rows that can be on screen: enough to cover the window. Using the window and not the
-        // region keeps this right on the frame a resize happens, before the region is measured.
-        // In the automation view the master's lane is a row after the last track.
-        let rows = visible_rows(
-            self.track_scroll,
-            f32::from(window.viewport_size().height),
-            self.project.tracks.len() + usize::from(self.automation.is_some()),
-        );
+        let rows = self.rows();
+        // Tracks that can be on screen: enough to cover the window. Using the window and not
+        // the region keeps this right on the frame a resize happens, before the region is
+        // measured.
+        let visible = rows.visible_tracks(f32::from(window.viewport_size().height));
         div()
             .flex()
             .size_full()
             .overflow_hidden()
-            .child(self.track_headers(t, ws, rows))
+            .child(self.track_headers(t, ws, rows, visible))
             .child(self.timeline_view(t, ws))
             .into_any_element()
     }
 }
 
 impl ArrangementProps {
-    /// Headers for the rows in `rows` only: a project with hundreds of tracks builds the
+    /// Where the rows are, in the lanes as last laid out.
+    fn rows(&self) -> Rows {
+        let returns = self.project.tracks.len() - arrange::first_return(&self.project.tracks);
+        Rows {
+            tracks: self.project.tracks.len() - returns,
+            returns,
+            automation: self.automation.is_some(),
+            scroll: self.track_scroll,
+            height: self.bounds.0.get().map_or(0.0, |bounds| {
+                f32::from(bounds.size.height - theme::STRIP_HEIGHT)
+            }),
+        }
+    }
+
+    /// Headers for the tracks in `visible` and the returns only: a project with hundreds of tracks builds the
     /// dozen that can be seen (`docs/gpui.md` rule 6).
-    fn track_headers(&self, t: &Theme, ws: &WorkspaceHandle, rows: Range<usize>) -> Div {
-        let row = f32::from(theme::TRACK_ROW_HEIGHT);
-        let offset = rows.start as f32 * row - self.track_scroll;
+    fn track_headers(
+        &self,
+        t: &Theme,
+        ws: &WorkspaceHandle,
+        rows: Rows,
+        visible: Range<usize>,
+    ) -> Div {
+        let offset = rows.top(visible.start);
         let project = &self.project;
         let (beat, bar) = (project.ticks_per_beat(), project.ticks_per_bar());
-        let rows_end = rows.end;
-        // The master's row (automation view) is drawn after the tracks.
-        let master_row = rows_end > project.tracks.len();
-        let rows = rows.start.min(project.tracks.len())..rows.end.min(project.tracks.len());
-        let drop_tint = widgets::mix_over(t.panel, t.accent, 0.22);
+        let add_track = visible.end >= rows.tracks;
+        // The foot: the returns, the master's lane (automation view), and the button that
+        // adds a return. It stays put, or follows the tracks when it is too tall for that.
+        let foot = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .border_t_1()
+            .border_color(t.border)
+            .mt(px(-1.0))
+            .children(
+                (rows.tracks..project.tracks.len())
+                    .map(|index| self.header_row(t, ws, index, rows.row_height(index))),
+            )
+            .when(rows.automation, |column| {
+                column.child(self.master_lane_header(t, ws))
+            })
+            .child(add_return_row(t, ws));
+        let (pinned, flowing) = if rows.pinned() {
+            (Some(foot), None)
+        } else {
+            (None, Some(foot))
+        };
         div()
             .flex()
             .flex_col()
@@ -174,112 +209,101 @@ impl ArrangementProps {
                             .flex_col()
                             .flex_none()
                             .mt(px(offset))
-                            .children(project.tracks[rows.clone()].iter().zip(rows).map(
-                                |(track, index)| {
-                                    let renaming =
-                                        self.renaming.as_ref().filter(|(id, _)| *id == track.id);
-                                    let name = match renaming {
-                                        Some((_, typed)) => {
-                                            rename_field(t, typed, &self.field_bounds)
-                                        }
-                                        None => track_name(
-                                            t,
-                                            ws,
-                                            index,
-                                            track,
-                                            silenced(project, track),
-                                        ),
-                                    };
-                                    let subtitle = self.automation.as_ref().and_then(|shown| {
-                                        let param = *shown.get(index)?;
-                                        Some(automation_chip(
-                                            t,
-                                            ws,
-                                            index,
-                                            self.param_names
-                                                .get(&param)
-                                                .cloned()
-                                                .unwrap_or_else(|| param.name()),
-                                            crate::automation::lane_of(track, param)
-                                                .is_some_and(|lane| !lane.points.is_empty()),
-                                            self.open_menu
-                                                == Some(crate::menu::MenuKind::Automation(index)),
-                                        ))
-                                    });
-                                    track_header(
-                                        t,
-                                        index,
-                                        track,
-                                        self.selected == Some(index)
-                                            || self.also_selected.contains(&track.id),
-                                        silenced(project, track),
-                                        name,
-                                        crate::monitoring::header_chips(index, track, t, ws),
-                                        subtitle,
-                                    )
-                                    .on_click(ws.listener(
-                                        move |this, event: &ClickEvent, _, cx| {
-                                            // Picking a track sets clips and notes aside:
-                                            // Delete and Ctrl+D then act on the track, not
-                                            // on what was chosen before.
-                                            this.clips.selection = Default::default();
-                                            this.piano.selection = Default::default();
-                                            this.pane = crate::app::Pane::Arrangement;
-                                            if event.click_count() >= 2 {
-                                                this.open_track_devices(index, cx);
-                                            } else if event.modifiers().shift {
-                                                this.toggle_track_selection(index, cx);
-                                            } else {
-                                                this.select_track(index, cx);
-                                            }
-                                        },
-                                    ))
-                                    .on_mouse_down(
-                                        MouseButton::Right,
-                                        ws.listener(
-                                            move |this, event: &MouseDownEvent, window, cx| {
-                                                cx.stop_propagation();
-                                                // Keep a multiple selection when the menu is
-                                                // opened on one of its tracks.
-                                                let id = this.project.tracks[index].id;
-                                                if !this.also_selected.contains(&id) {
-                                                    this.select_track(index, cx);
-                                                }
-                                                this.open_menu_at(
-                                                    crate::menu::MenuKind::Track(index),
-                                                    event.position,
-                                                    window,
-                                                    cx,
-                                                );
-                                            },
-                                        ),
-                                    )
-                                    .drag_over::<Dragged>(move |style, _, _, _| style.bg(drop_tint))
-                                    .drag_over::<ExternalPaths>(move |style, _, _, _| {
-                                        style.bg(drop_tint)
-                                    })
-                                    .on_drop(ws.listener(move |this, dragged: &Dragged, _, cx| {
-                                        this.drop_on_header(dragged, Some(index), cx);
-                                    }))
-                                    .on_drop(ws.listener(
-                                        move |this, paths: &ExternalPaths, _, cx| {
-                                            this.drop_paths_on_header(
-                                                paths.paths(),
-                                                Some(index),
-                                                cx,
-                                            );
-                                        },
-                                    ))
-                                },
-                            ))
-                            .when(master_row, |column| {
-                                column.child(self.master_lane_header(t, ws))
-                            })
-                            .when(rows_end >= project.tracks.len(), |column| {
-                                column.child(add_track_row(t, ws))
-                            }),
+                            .children(
+                                visible.map(|index| {
+                                    self.header_row(t, ws, index, rows.row_height(index))
+                                }),
+                            )
+                            .when(add_track, |column| column.child(add_track_row(t, ws)))
+                            .children(flowing),
                     ),
             )
+            .children(pinned)
+    }
+
+    /// The header of track `index`, `height` tall.
+    fn header_row(
+        &self,
+        t: &Theme,
+        ws: &WorkspaceHandle,
+        index: usize,
+        height: f32,
+    ) -> gpui::Stateful<Div> {
+        let project = &self.project;
+        let track = &project.tracks[index];
+        let drop_tint = widgets::mix_over(t.panel, t.accent, 0.22);
+        let renaming = self.renaming.as_ref().filter(|(id, _)| *id == track.id);
+        let name = match renaming {
+            Some((_, typed)) => rename_field(t, typed, &self.field_bounds),
+            None => track_name(t, ws, index, track, silenced(project, track)),
+        };
+        let subtitle = self.automation.as_ref().and_then(|shown| {
+            let param = *shown.get(index)?;
+            Some(automation_chip(
+                t,
+                ws,
+                index,
+                self.param_names
+                    .get(&param)
+                    .cloned()
+                    .unwrap_or_else(|| param.name()),
+                crate::automation::lane_of(track, param)
+                    .is_some_and(|lane| !lane.points.is_empty()),
+                self.open_menu == Some(crate::menu::MenuKind::Automation(index)),
+            ))
+        });
+        track_header(
+            t,
+            index,
+            track,
+            self.selected == Some(index) || self.also_selected.contains(&track.id),
+            silenced(project, track),
+            height,
+            name,
+            crate::monitoring::header_chips(index, track, t, ws),
+            subtitle,
+        )
+        .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
+            // Picking a track sets clips and notes aside:
+            // Delete and Ctrl+D then act on the track, not
+            // on what was chosen before.
+            this.clips.selection = Default::default();
+            this.piano.selection = Default::default();
+            this.pane = crate::app::Pane::Arrangement;
+            if event.click_count() >= 2 {
+                this.open_track_devices(index, cx);
+            } else if event.modifiers().shift {
+                this.toggle_track_selection(index, cx);
+            } else {
+                this.select_track(index, cx);
+            }
+        }))
+        .on_mouse_down(
+            MouseButton::Right,
+            ws.listener(move |this, event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                // Keep a multiple selection when the menu is
+                // opened on one of its tracks.
+                let id = this.project.tracks[index].id;
+                if !this.also_selected.contains(&id) {
+                    this.select_track(index, cx);
+                }
+                this.open_menu_at(
+                    crate::menu::MenuKind::Track(index),
+                    event.position,
+                    window,
+                    cx,
+                );
+            }),
+        )
+        .drag_over::<Dragged>(move |style, _, _, _| style.bg(drop_tint))
+        .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(drop_tint))
+        .on_drop(ws.listener(move |this, dragged: &Dragged, _, cx| {
+            this.drop_on_header(dragged, Some(index), cx);
+        }))
+        .on_drop(ws.listener(move |this, paths: &ExternalPaths, _, cx| {
+            this.drop_paths_on_header(paths.paths(), Some(index), cx);
+        }))
     }
 
     /// The automation view's last row: the master's lane, its name and the chip that picks
@@ -333,7 +357,7 @@ impl ArrangementProps {
         let scene = Scene {
             project: self.project.project.clone(),
             timeline: self.timeline,
-            track_scroll: self.track_scroll,
+            rows: self.rows(),
             selected: self.selected,
             selected_clips: self.selected_clips.clone(),
             grid: self.grid,
@@ -398,7 +422,11 @@ impl ArrangementProps {
             .child(
                 canvas(
                     move |bounds, window, _| {
-                        bounds_cell.set(Some(bounds));
+                        // The rows were placed for the last height: once more for this one.
+                        let before = bounds_cell.replace(Some(bounds));
+                        if before.is_none_or(|before| before.size.height != bounds.size.height) {
+                            window.request_animation_frame();
+                        }
                         clip_edge_hitboxes(&hit_scene, bounds, window)
                     },
                     move |bounds, edges, window, cx| {
@@ -415,7 +443,7 @@ impl ArrangementProps {
 struct Scene {
     project: Arc<Project>,
     timeline: Timeline,
-    track_scroll: f32,
+    rows: Rows,
     selected: Option<usize>,
     selected_clips: Arc<BTreeSet<ClipId>>,
     grid: GridMode,
@@ -430,20 +458,18 @@ struct Scene {
 fn clip_edge_hitboxes(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window) -> Vec<Hitbox> {
     let ruler = theme::STRIP_HEIGHT;
     let row = theme::TRACK_ROW_HEIGHT;
-    let lanes = Bounds::from_corners(
-        point(bounds.origin.x, bounds.origin.y + ruler),
-        bounds.bottom_right(),
+    let rows = scene.rows.in_lanes(bounds);
+    let top = bounds.origin.y + ruler;
+    // Only the tracks have clips, and a pinned foot covers those under it.
+    let lanes = Bounds::new(
+        point(bounds.origin.x, top),
+        size(bounds.size.width, px(rows.tracks_view())),
     );
-    let rows = visible_rows(
-        scene.track_scroll,
-        f32::from(bounds.size.height - ruler),
-        scene.project.tracks.len(),
-    );
+    let visible = rows.visible_tracks(rows.tracks_view());
     window.with_content_mask(Some(ContentMask { bounds: lanes }), |window| {
         let mut edges = Vec::new();
-        for (track, index) in scene.project.tracks[rows.clone()].iter().zip(rows) {
-            let top =
-                bounds.origin.y + ruler + px(index as f32 * f32::from(row) - scene.track_scroll);
+        for (track, index) in scene.project.tracks[visible.clone()].iter().zip(visible) {
+            let top = top + px(rows.top(index));
             for clip in &track.clips {
                 let x0 = scene.timeline.tick_to_x(clip.start_tick() as f64);
                 let x1 = scene.timeline.tick_to_x(clip.end_tick() as f64);
@@ -481,15 +507,6 @@ fn clip_edge_hitboxes(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window
         }
         edges
     })
-}
-
-/// Indices of the tracks whose rows intersect a lane area `height` pixels tall, scrolled by
-/// `scroll` pixels.
-pub(crate) fn visible_rows(scroll: f32, height: f32, tracks: usize) -> Range<usize> {
-    let row = f32::from(theme::TRACK_ROW_HEIGHT);
-    let first = ((scroll / row).floor().max(0.0) as usize).min(tracks);
-    let last = (((scroll + height) / row).ceil().max(0.0) as usize).min(tracks);
-    first..last.max(first)
 }
 
 /// The time selection, the loop and the playhead, painted over the cached arrangement where
@@ -735,22 +752,24 @@ impl Workspace {
 
     /// Scrolls the track lanes, keeping the last track at the bottom at most.
     pub(crate) fn scroll_tracks(&mut self, by: f32) {
-        let rows = self.project.tracks.len() + usize::from(self.automation.view);
-        let content = rows as f32 * f32::from(theme::TRACK_ROW_HEIGHT);
-        let max = (content - self.lanes_height()).max(0.0);
-        self.track_scroll = (self.track_scroll + by).clamp(0.0, max);
+        self.track_scroll = (self.track_scroll + by).clamp(0.0, self.rows().max_scroll());
+    }
+
+    /// Where the arrangement's rows are.
+    pub(crate) fn rows(&self) -> Rows {
+        let tracks = arrange::first_return(&self.project.tracks);
+        Rows {
+            tracks,
+            returns: self.project.tracks.len() - tracks,
+            automation: self.automation.view,
+            scroll: self.track_scroll,
+            height: self.lanes_height(),
+        }
     }
 
     /// Scrolls so that a track's row is fully visible.
     pub(crate) fn reveal_track(&mut self, index: usize) {
-        let row = f32::from(theme::TRACK_ROW_HEIGHT);
-        let (top, bottom) = (index as f32 * row, (index + 1) as f32 * row);
-        let height = self.lanes_height();
-        if top < self.track_scroll {
-            self.track_scroll = top;
-        } else if height > 0.0 && bottom > self.track_scroll + height {
-            self.track_scroll = bottom - height;
-        }
+        self.track_scroll = self.rows().scroll_to(index);
     }
 
     /// Right-click on a clip: select it (keeping a selection it is part of) and open its
@@ -795,11 +814,8 @@ impl Workspace {
         let y = event.position.y - bounds.origin.y;
         let free = event.modifiers.alt;
         let lane = (y >= theme::STRIP_HEIGHT)
-            .then(|| {
-                (f32::from(y - theme::STRIP_HEIGHT) + self.track_scroll)
-                    / f32::from(theme::TRACK_ROW_HEIGHT)
-            })
-            .map(|lane| lane as usize);
+            .then(|| self.rows().at(f32::from(y - theme::STRIP_HEIGHT)))
+            .flatten();
         // The master's lane, after the last track in the automation view.
         if self.automation.view
             && lane == Some(self.project.tracks.len())
@@ -918,8 +934,7 @@ impl Workspace {
             && !self.press_clip(
                 lane,
                 x,
-                f32::from(y - theme::STRIP_HEIGHT) + self.track_scroll
-                    - lane as f32 * f32::from(theme::TRACK_ROW_HEIGHT),
+                f32::from(y - theme::STRIP_HEIGHT) - self.rows().top(lane),
                 event.modifiers.shift,
                 event.modifiers.control,
                 cx,
@@ -1069,7 +1084,7 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
         .flex_none()
         .items_center()
         .gap(px(8.0))
-        .h(px(36.0))
+        .h(px(crate::rows::ADD_TRACK))
         .px(px(12.0))
         .text_size(px(12.0))
         .text_color(t.text_muted)
@@ -1087,29 +1102,6 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
                 .text_color(t.text_disabled)
                 .child("Ctrl+T"),
         )
-        .child(
-            div()
-                .id("add-return")
-                .ml_auto()
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .px(px(6.0))
-                .py(px(2.0))
-                .rounded(crate::theme::RADIUS_SMALL)
-                .text_size(px(11.0))
-                .hover(|style| style.bg(t.control).text_color(t.text))
-                .child(crate::icons::icon(
-                    crate::icons::Icon::Plus,
-                    12.0,
-                    t.text_muted,
-                ))
-                .child("Return")
-                .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
-                    cx.stop_propagation();
-                    this.add_return_track(cx);
-                })),
-        )
         .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.add_track(cx)))
         .on_drop(ws.listener(|this, dragged: &Dragged, _, cx| {
             this.drop_on_header(dragged, None, cx);
@@ -1117,6 +1109,30 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
         .on_drop(ws.listener(|this, paths: &ExternalPaths, _, cx| {
             this.drop_paths_on_header(paths.paths(), None, cx);
         }))
+}
+
+/// Under the returns: the button that adds one.
+fn add_return_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
+    div()
+        .id("add-return")
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(8.0))
+        .h(px(crate::rows::ADD_RETURN))
+        .px(px(12.0))
+        .text_size(px(11.0))
+        .text_color(t.text_muted)
+        .bg(t.panel)
+        .cursor_pointer()
+        .hover(|style| style.bg(t.elevated).text_color(t.text))
+        .child(crate::icons::icon(
+            crate::icons::Icon::Plus,
+            12.0,
+            t.text_muted,
+        ))
+        .child("Add return")
+        .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.add_return_track(cx)))
 }
 
 /// Whether a track is out of the mix: muted, or another track is soloed and it is not.
@@ -1186,6 +1202,7 @@ fn track_header(
     track: &Track,
     selected: bool,
     silenced: bool,
+    height: f32,
     name: AnyElement,
     chips: Div,
     subtitle: Option<AnyElement>,
@@ -1204,7 +1221,7 @@ fn track_header(
         .flex_none()
         .items_center()
         .gap(px(10.0))
-        .h(theme::TRACK_ROW_HEIGHT)
+        .h(px(height))
         .pl(px(8.0))
         .pr(theme::PADDING)
         .border_b_1()
@@ -1226,7 +1243,7 @@ fn track_header(
             div()
                 .flex_none()
                 .w(px(4.0))
-                .h(px(36.0))
+                .h(px(height - 20.0).max(px(16.0)))
                 .rounded(px(2.0))
                 .bg(if dimmed {
                     widgets::mix_over(t.panel, color, 0.35)
@@ -1242,18 +1259,21 @@ fn track_header(
                 .min_w(px(0.0))
                 .gap(px(3.0))
                 .child(name)
-                .child(match subtitle {
-                    Some(subtitle) => div().flex().child(subtitle),
-                    None => div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .text_size(px(11.0))
-                        .text_color(t.text_muted)
-                        .child(kind)
-                        .child(div().size(px(3.0)).rounded(px(2.0)).bg(t.text_disabled))
-                        .child(format::decibels(track.volume_db)),
-                }),
+                // A half-height row has room for the name alone.
+                .children((height >= f32::from(theme::TRACK_ROW_HEIGHT)).then(|| {
+                    match subtitle {
+                        Some(subtitle) => div().flex().child(subtitle),
+                        None => div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .text_size(px(11.0))
+                            .text_color(t.text_muted)
+                            .child(kind)
+                            .child(div().size(px(3.0)).rounded(px(2.0)).bg(t.text_disabled))
+                            .child(format::decibels(track.volume_db)),
+                    }
+                })),
         )
         .child(chips)
 }
@@ -1276,22 +1296,19 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
         window.paint_quad(fill(bounds, t.canvas));
 
-        // Only the rows on screen are painted: lanes, then their clips. In the automation
-        // view the master's lane is one more row.
-        let lane_rows = visible_rows(
-            scene.track_scroll,
-            f32::from(height - ruler),
-            scene.project.tracks.len() + usize::from(scene.automation.is_some()),
+        // Only the rows on screen are painted: lanes, then their clips. The foot (the returns
+        // and the master's lane) stays in view, and the tracks stop above it.
+        let rows = scene.rows.in_lanes(bounds);
+        let visible = rows.visible_tracks(rows.tracks_view());
+        let lane_top = |index: usize| origin.y + ruler + px(rows.top(index));
+        let tracks_area = Bounds::new(
+            point(origin.x, origin.y + ruler),
+            size(bounds.size.width, px(rows.tracks_view())),
         );
-        let rows = lane_rows.start.min(scene.project.tracks.len())
-            ..lane_rows.end.min(scene.project.tracks.len());
-        let lane_top = |index: usize| {
-            origin.y + ruler + px(index as f32 * f32::from(row) - scene.track_scroll)
-        };
 
         // Lanes.
-        for index in lane_rows.clone() {
-            let top = lane_top(index);
+        let paint_lane = |index: usize, window: &mut Window| {
+            let (top, row) = (lane_top(index), px(rows.row_height(index)));
             let lane = Bounds::new(point(origin.x, top), size(bounds.size.width, row));
             let shade = if scene.selected == Some(index) {
                 widgets::mix_over(t.canvas, t.accent, 0.07)
@@ -1312,7 +1329,28 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                 ),
                 t.border,
             ));
+        };
+        window.with_content_mask(
+            Some(ContentMask {
+                bounds: tracks_area,
+            }),
+            |window| {
+                for index in visible.clone() {
+                    paint_lane(index, window);
+                }
+            },
+        );
+        for index in rows.foot() {
+            paint_lane(index, window);
         }
+        // The foot's top edge.
+        window.paint_quad(fill(
+            Bounds::new(
+                point(origin.x, origin.y + ruler + px(rows.foot_top() - 1.0)),
+                size(bounds.size.width, px(1.0)),
+            ),
+            t.border,
+        ));
 
         // Region after the end of the arrangement.
         let end_x = timeline.tick_to_x(scene.project.duration_ticks() as f64);
@@ -1370,79 +1408,98 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
             / (scene.project.tempo.bpm() * justice_core::TICKS_PER_QUARTER as f64);
         let ticks_per_ms =
             scene.project.tempo.bpm() * justice_core::TICKS_PER_QUARTER as f64 / 60_000.0;
-        for (track, index) in scene.project.tracks[rows.clone()].iter().zip(rows.clone()) {
-            let top = lane_top(index);
-            for clip in &track.clips {
-                let x0 = timeline.tick_to_x(clip.start_tick() as f64);
-                let x1 = timeline.tick_to_x(clip.end_tick() as f64);
-                if x1 < 0.0 || x0 > width {
-                    continue;
+        window.with_content_mask(
+            Some(ContentMask {
+                bounds: tracks_area,
+            }),
+            |window| {
+                for (track, index) in scene.project.tracks[visible.clone()]
+                    .iter()
+                    .zip(visible.clone())
+                {
+                    let top = lane_top(index);
+                    for clip in &track.clips {
+                        let x0 = timeline.tick_to_x(clip.start_tick() as f64);
+                        let x1 = timeline.tick_to_x(clip.end_tick() as f64);
+                        if x1 < 0.0 || x0 > width {
+                            continue;
+                        }
+                        paint_clip(
+                            window,
+                            cx,
+                            t,
+                            &ui_font,
+                            clip,
+                            track,
+                            Bounds::from_corners(
+                                point(origin.x + px(x0 + 1.0), top + px(4.0)),
+                                point(origin.x + px(x1 - 1.0), top + row - px(5.0)),
+                            ),
+                            scene.selected_clips.contains(&clip.id()),
+                            &scene.waveforms,
+                            frames_per_tick,
+                        );
+                        if let Clip::Audio(audio) = clip {
+                            paint_fades(
+                                window,
+                                t,
+                                audio,
+                                track,
+                                &timeline,
+                                origin.x,
+                                top,
+                                ticks_per_ms,
+                            );
+                        }
+                        // A muted clip: faded under a wash of the canvas, its name struck through.
+                        if clip.muted() {
+                            let clip_bounds = Bounds::from_corners(
+                                point(origin.x + px(x0 + 1.0), top + px(4.0)),
+                                point(origin.x + px(x1 - 1.0), top + row - px(5.0)),
+                            );
+                            window.paint_quad(quad(
+                                clip_bounds,
+                                theme::RADIUS,
+                                Rgba {
+                                    a: 0.62,
+                                    ..t.canvas
+                                },
+                                px(1.0),
+                                Rgba {
+                                    a: 0.5,
+                                    ..t.text_muted
+                                },
+                                gpui::BorderStyle::default(),
+                            ));
+                        }
+                    }
                 }
-                paint_clip(
-                    window,
-                    cx,
-                    t,
-                    &ui_font,
-                    clip,
-                    track,
-                    Bounds::from_corners(
-                        point(origin.x + px(x0 + 1.0), top + px(4.0)),
-                        point(origin.x + px(x1 - 1.0), top + row - px(5.0)),
-                    ),
-                    scene.selected_clips.contains(&clip.id()),
-                    &scene.waveforms,
-                    frames_per_tick,
-                );
-                if let Clip::Audio(audio) = clip {
-                    paint_fades(
-                        window,
-                        t,
-                        audio,
-                        track,
-                        &timeline,
-                        origin.x,
-                        top,
-                        ticks_per_ms,
-                    );
-                }
-                // A muted clip: faded under a wash of the canvas, its name struck through.
-                if clip.muted() {
-                    let clip_bounds = Bounds::from_corners(
-                        point(origin.x + px(x0 + 1.0), top + px(4.0)),
-                        point(origin.x + px(x1 - 1.0), top + row - px(5.0)),
-                    );
-                    window.paint_quad(quad(
-                        clip_bounds,
-                        theme::RADIUS,
-                        Rgba {
-                            a: 0.62,
-                            ..t.canvas
-                        },
-                        px(1.0),
-                        Rgba {
-                            a: 0.5,
-                            ..t.text_muted
-                        },
-                        gpui::BorderStyle::default(),
-                    ));
-                }
-            }
-        }
+            },
+        );
 
         // The automation view: each track's lane over its clips.
         if let Some(shown) = &scene.automation {
-            crate::automation::paint_lanes(
-                t,
-                &scene.project,
-                shown,
-                &timeline,
-                lane_rows.clone(),
-                &lane_top,
-                origin.x,
-                width,
-                window,
-                cx,
+            let mut paint = |lanes: Range<usize>, window: &mut Window| {
+                crate::automation::paint_lanes(
+                    t,
+                    &scene.project,
+                    shown,
+                    &timeline,
+                    lanes,
+                    &lane_top,
+                    origin.x,
+                    width,
+                    window,
+                    cx,
+                );
+            };
+            window.with_content_mask(
+                Some(ContentMask {
+                    bounds: tracks_area,
+                }),
+                |window| paint(visible.clone(), window),
             );
+            paint(rows.foot(), window);
         }
 
         // Ruler.
@@ -1792,36 +1849,5 @@ fn paint_fades(
             Rgba { a: 0.6, ..t.canvas },
             gpui::BorderStyle::default(),
         ));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::visible_rows;
-    use crate::theme;
-
-    const ROW: f32 = 56.0;
-
-    #[test]
-    fn row_height_matches_the_theme() {
-        assert_eq!(f32::from(theme::TRACK_ROW_HEIGHT), ROW);
-    }
-
-    #[test]
-    fn only_rows_in_view_are_visible() {
-        // 200 tracks, 560 px of lanes: ten rows, from the top.
-        assert_eq!(visible_rows(0.0, 560.0, 200), 0..10);
-        // Scrolled by half a row: the first and an eleventh are partly visible.
-        assert_eq!(visible_rows(ROW / 2.0, 560.0, 200), 0..11);
-        assert_eq!(visible_rows(ROW * 50.0, 560.0, 200), 50..60);
-    }
-
-    #[test]
-    fn visible_rows_stay_in_bounds() {
-        assert_eq!(visible_rows(0.0, 560.0, 3), 0..3);
-        assert_eq!(visible_rows(ROW * 500.0, 560.0, 3), 3..3);
-        assert_eq!(visible_rows(-20.0, 560.0, 3), 0..3);
-        assert_eq!(visible_rows(0.0, 0.0, 3), 0..0);
-        assert_eq!(visible_rows(0.0, 560.0, 0), 0..0);
     }
 }

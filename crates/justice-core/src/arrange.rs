@@ -594,8 +594,34 @@ pub fn clear_under(
 #[must_use]
 pub fn insert_track(base: &[Arc<Track>], index: usize, track: Track) -> Vec<Arc<Track>> {
     let mut tracks = base.to_vec();
+    let returns = first_return(&tracks);
+    let index = if track.kind == crate::TrackKind::Bus {
+        index.max(returns)
+    } else {
+        index.min(returns)
+    };
     tracks.insert(index.min(tracks.len()), Arc::new(track));
     tracks
+}
+
+/// Where the return tracks start: they come after the others ([`returns_last`]).
+#[must_use]
+pub fn first_return(tracks: &[Arc<Track>]) -> usize {
+    tracks
+        .iter()
+        .position(|track| track.kind == crate::TrackKind::Bus)
+        .unwrap_or(tracks.len())
+}
+
+/// Puts the return tracks after the others, each group in its order. Returns whether any
+/// track moved.
+pub fn returns_last(tracks: &mut [Arc<Track>]) -> bool {
+    let is_return = |track: &Arc<Track>| track.kind == crate::TrackKind::Bus;
+    if tracks.is_sorted_by_key(is_return) {
+        return false;
+    }
+    tracks.sort_by_key(is_return);
+    true
 }
 
 /// A copy of `track` with fresh ids from `alloc` (the track, its clips and its effects),
@@ -684,6 +710,27 @@ pub fn remove_track(base: &[Arc<Track>], id: TrackId) -> Vec<Arc<Track>> {
 mod tests {
     use super::*;
     use crate::{AudioClip, Note, TrackKind};
+
+    #[test]
+    fn returns_come_after_the_other_tracks() {
+        let track = |id, kind| Track::new(TrackId::new(id), "t", kind);
+        let ids = |tracks: &[Arc<Track>]| tracks.iter().map(|t| t.id.get()).collect::<Vec<_>>();
+        let mut tracks = vec![
+            Arc::new(track(1, TrackKind::Bus)),
+            Arc::new(track(2, TrackKind::Audio)),
+            Arc::new(track(3, TrackKind::Bus)),
+            Arc::new(track(4, TrackKind::Instrument)),
+        ];
+        assert!(returns_last(&mut tracks));
+        assert_eq!(ids(&tracks), [2, 4, 1, 3]);
+        assert!(!returns_last(&mut tracks));
+        assert_eq!(first_return(&tracks), 2);
+        // Wherever a track is asked to go, it stays in its group.
+        let after = insert_track(&tracks, 4, track(5, TrackKind::Audio));
+        assert_eq!(ids(&after), [2, 4, 5, 1, 3]);
+        let after = insert_track(&after, 0, track(6, TrackKind::Bus));
+        assert_eq!(ids(&after), [2, 4, 5, 6, 1, 3]);
+    }
 
     #[test]
     fn removing_a_return_removes_the_sends_to_it() {

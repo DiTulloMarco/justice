@@ -243,7 +243,7 @@ impl Workspace {
                     placed.push((clip_id, index));
                 }
                 None => {
-                    let index = tracks.len();
+                    let index = arrange::first_return(&tracks);
                     let mut track = Track::new(
                         TrackId::new(self.alloc_id()),
                         crate::clips::unique_track_name_in(&tracks, &sample.name),
@@ -278,7 +278,8 @@ impl Workspace {
         after: Option<usize>,
         cx: &mut Context<'_, Self>,
     ) {
-        let first = after.map_or(self.project.tracks.len(), |index| index + 1);
+        let last = arrange::first_return(&self.project.tracks);
+        let first = after.map_or(last, |index| (index + 1).min(last));
         let mut tracks = self.project.tracks.clone();
         for (offset, sample) in samples.iter().enumerate() {
             let source = self.import_sample(sample, cx);

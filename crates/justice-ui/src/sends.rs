@@ -34,7 +34,7 @@ pub(crate) fn letter(project: &Project, id: TrackId) -> Option<&'static str> {
 }
 
 impl Workspace {
-    /// Adds a return track at the end, selected: effects go on it, and tracks send to it.
+    /// Adds a return track after the others, selected: effects go on it, and tracks send to it.
     pub(crate) fn add_return_track(&mut self, cx: &mut Context<'_, Self>) {
         let index = self.project.tracks.len();
         let name = self.free_track_name("Return");

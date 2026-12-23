@@ -38,6 +38,7 @@ mod recording;
 mod recovery;
 mod region;
 mod roll;
+mod rows;
 mod sample_files;
 mod samples;
 mod save_panel;
