@@ -739,36 +739,19 @@ impl Workspace {
         drag.pointer = event.position;
         drag.at.0 += f32::from(moved.x) / f32::from(bounds.size.width).max(1.0) / speed;
         drag.at.1 += f32::from(moved.y) / f32::from(bounds.size.height).max(1.0) / speed;
-        let targets: Vec<(Param, f32)> = std::iter::once((drag.band.freq(), hz_at(drag.at.0)))
+        let values: Vec<(Param, f64)> = std::iter::once((drag.band.freq(), hz_at(drag.at.0)))
             .chain(drag.band.gain().map(|gain| (gain, db_at(drag.at.1))))
-            .map(|(param, value)| (Param::Effect(drag.track, drag.effect, param), value))
+            .map(|(param, value)| {
+                let param = Param::Effect(drag.track, drag.effect, param);
+                (param, f64::from(value))
+            })
             .collect();
         let coalesce = if drag.committed {
             Coalesce::WithPrevious
         } else {
             Coalesce::No
         };
-        let automated = targets
-            .iter()
-            .any(|(param, _)| crate::automation::is_automated(&self.project, *param));
-        let changed = if automated {
-            // An automated one writes its lane at the playhead: each by itself.
-            let mut changed = false;
-            for (param, value) in targets {
-                changed |= self.set_param(param, f64::from(value), coalesce, cx);
-            }
-            changed
-        } else {
-            let mut project = (*self.project).clone();
-            for (param, value) in targets {
-                let value = param.spec().quantize(f64::from(value));
-                if param.set(&mut project, value).is_err() {
-                    return;
-                }
-            }
-            self.set_tracks(project.tracks, "Set EQ Band", coalesce, cx)
-        };
-        drag.committed |= changed;
+        drag.committed |= self.set_params(&values, "Set EQ Band", coalesce, cx);
         self.drag = Some(Drag::EqBand(drag));
     }
 }

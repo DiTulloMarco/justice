@@ -103,6 +103,37 @@ pub(crate) fn is_automated(project: &Project, param: Param) -> bool {
     project_lane(project, param).is_some_and(|lane| !lane.points.is_empty())
 }
 
+/// Sets track parameters in `project`: an automated one gets a point at `tick`, replacing
+/// those passed since `from`, any other its own value. False when one is not there.
+fn write_values(
+    project: &mut Project,
+    values: &[(Param, f64)],
+    tick: u64,
+    from: Option<u64>,
+) -> bool {
+    values.iter().all(|&(param, value)| {
+        let lane = project
+            .tracks
+            .iter_mut()
+            .filter(|track| Some(track.id) == param.track())
+            .filter(|track| lane_of(track, param).is_some_and(|lane| !lane.points.is_empty()))
+            .find_map(|track| {
+                let lanes = &mut Arc::make_mut(track).automation;
+                lanes.iter_mut().find(|lane| lane.param == param)
+            });
+        match lane {
+            Some(lane) => {
+                if let Some(from) = from {
+                    lane.clear_between(from, tick);
+                }
+                lane.put(tick, value);
+                true
+            }
+            None => param.set(project, param.spec().quantize(value)).is_ok(),
+        }
+    })
+}
+
 /// What a lane shows at `tick`: its automation, or the parameter's own value.
 fn shown_value(project: &Project, lanes: &[AutomationLane], param: Param, tick: f64) -> f64 {
     find_lane(lanes, param)
@@ -675,6 +706,37 @@ impl Workspace {
         true
     }
 
+    /// Turns several parameters of a track at once, as one edit: each as
+    /// [`Self::write_automation`] when it is automated, its own value when not. True when
+    /// something changed.
+    pub(crate) fn set_params(
+        &mut self,
+        values: &[(Param, f64)],
+        label: &'static str,
+        coalesce: Coalesce,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        let Some(&(first, _)) = values.first() else {
+            return false;
+        };
+        let tick = self
+            .transport
+            .position(self.ticks_per_second())
+            .max(0.0)
+            .round() as u64;
+        // The first stands for them all: they are always turned together.
+        let from = match (self.automation.writing, coalesce) {
+            (Some((written, last)), Coalesce::WithPrevious) if written == first => Some(last),
+            _ => None,
+        };
+        let mut project = (*self.project).clone();
+        if !write_values(&mut project, values, tick, from) {
+            return false;
+        }
+        self.automation.writing = Some((first, tick));
+        self.set_tracks(project.tracks, label, coalesce, cx)
+    }
+
     /// The value a control shows for `param`: its automation at the playhead if it has any.
     pub(crate) fn param_value(&self, param: Param) -> Option<f64> {
         let tick = self.transport.position(self.ticks_per_second()).max(0.0);
@@ -754,6 +816,54 @@ mod tests {
         assert_eq!(segment_at(&lane, 150.0), Some(0));
         assert_eq!(segment_at(&lane, 50.0), None);
         assert_eq!(segment_at(&lane, 250.0), None);
+    }
+
+    #[test]
+    fn values_turned_together_are_one_undo_step_automated_or_not() {
+        let mut project = justice_core::demo_project(
+            "Together",
+            justice_core::SampleRate::new(48_000).expect("rate"),
+            justice_core::Tempo::new(120.0).expect("tempo"),
+        );
+        let track = project.tracks[0].id;
+        let (volume, pan) = (Param::TrackVolume(track), Param::TrackPan(track));
+        let mut lane = AutomationLane::new(volume);
+        for tick in [0, 150, 900] {
+            lane.put(tick, -6.0);
+        }
+        Arc::make_mut(&mut project.tracks[0]).automation = vec![lane];
+        let original = project.clone();
+        let mut history = justice_core::History::default();
+        for (step, from) in [(1_u64, None), (2, Some(100)), (3, Some(200))] {
+            let mut after = project.clone();
+            let values = [(pan, step as f64 / 10.0), (volume, -(step as f64))];
+            assert!(write_values(&mut after, &values, step * 100, from));
+            let edit = justice_core::Edit::SetTracks {
+                label: "Together",
+                before: project.tracks.clone(),
+                after: after.tracks,
+            };
+            let coalesce = if from.is_some() {
+                Coalesce::WithPrevious
+            } else {
+                Coalesce::No
+            };
+            history.commit(&mut project, edit, coalesce).expect("edit");
+        }
+        assert!((pan.get(&project).expect("pan") - 0.3).abs() < 1e-6);
+        let ticks: Vec<u64> = project_lane(&project, volume)
+            .expect("lane")
+            .points
+            .iter()
+            .map(|p| p.tick)
+            .collect();
+        assert_eq!(
+            ticks,
+            [0, 100, 200, 300, 900],
+            "the point passed at 150 goes"
+        );
+        history.undo(&mut project).expect("undo");
+        assert_eq!(project, original, "one step takes it all back");
     }
 
     #[test]
