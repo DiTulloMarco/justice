@@ -1138,15 +1138,16 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
             14.0,
             t.text_muted,
         ))
-        .child(div().child("Add track"))
+        .child(div().flex_none().child("Add track"))
         .tooltip(widgets::tip(
             "Add an instrument track",
             Some(crate::palette::Command::AddTrack),
         ))
+        // A spacer, not an auto margin: with one, the row's gaps are lost.
+        .child(div().flex_1())
         .child(
             div()
                 .id("add-audio-track")
-                .ml_auto()
                 .flex_none()
                 .px(px(6.0))
                 .py(px(3.0))

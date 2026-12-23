@@ -139,6 +139,7 @@ fn run(job: Job) -> Result<Written, String> {
     written.files.push(path);
     if job.stems {
         let dir = job.out_dir.join(format!("{} stems", job.name));
+        let mut names = Vec::new();
         std::fs::create_dir_all(&dir)
             .map_err(|error| format!("could not create {}: {error}", dir.display()))?;
         // Each track alone, as the mixer has it (so the stems add up to the mix), but
@@ -160,13 +161,35 @@ fn run(job: Job) -> Result<Written, String> {
             }
             let (audio, _) = render(&job, &alone)?;
             let track_name = sanitize(&job.project.tracks[index].name);
-            let path = dir.join(format!("{:02} {track_name}.{extension}", number + 1));
+            let name = format!("{:02} {track_name}.{extension}", number + 1);
+            let path = dir.join(&name);
+            names.push(name);
             justice_engine::write_audio(&path, &audio, job.format)
                 .map_err(|error| error.to_string())?;
             written.files.push(path);
         }
+        clear_old_stems(&dir, &names);
     }
     Ok(written)
+}
+
+/// The stems the last export wrote into a folder, one name a line.
+const STEM_LIST: &str = ".justice-stems";
+
+/// Removes the stems an earlier export left in `dir` that this one (`names`) did not write
+/// again: a track deleted since would still be there. Only files on the list of what Justice
+/// wrote go; anything else in the folder stays.
+fn clear_old_stems(dir: &Path, names: &[String]) {
+    let list = dir.join(STEM_LIST);
+    let old = std::fs::read_to_string(&list).unwrap_or_default();
+    for name in old.lines() {
+        // A plain name only: the list may not reach outside the folder.
+        let plain = Path::new(name).file_name().is_some_and(|file| file == name);
+        if plain && !names.iter().any(|kept| kept == name) {
+            std::fs::remove_file(dir.join(name)).ok();
+        }
+    }
+    std::fs::write(list, names.join("\n")).ok();
 }
 
 /// A name safe as a file name.
@@ -632,7 +655,7 @@ impl Workspace {
             .flex_col()
             .flex_1()
             .min_h(px(0.0))
-            .pb(px(6.0))
+            .pb(px(14.0))
             .overflow_y_scroll()
             .child(palette::group_heading(t, "Format"))
             .child(choice_row().children(formats))
@@ -721,7 +744,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .w(px(560.0))
-            .max_h(px(600.0))
+            .max_h(px(700.0))
             .mt(px(56.0))
             .rounded(theme::RADIUS_LARGE)
             .overflow_hidden()
@@ -794,6 +817,31 @@ mod tests {
         assert_eq!(typed_name("é", "flac").as_deref(), Some("é"));
         assert_eq!(typed_name(".wav", "wav"), None);
         assert_eq!(typed_name("  ", "wav"), None);
+    }
+
+    #[test]
+    fn only_old_stems_of_ours_are_cleared() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let stems = dir.path().join("Song stems");
+        std::fs::create_dir(&stems).expect("made");
+        let outside = dir.path().join("keep.wav");
+        for path in [
+            stems.join("01 Lead.wav"),
+            stems.join("02 Pad.wav"),
+            stems.join("mine.wav"),
+            outside.clone(),
+        ] {
+            std::fs::write(path, "").expect("written");
+        }
+        // Nothing is known to be ours yet.
+        clear_old_stems(&stems, &["01 Lead.wav".into(), "02 Pad.wav".into()]);
+        assert!(stems.join("mine.wav").exists());
+        let list = "01 Lead.wav\n02 Pad.wav\n../keep.wav";
+        std::fs::write(stems.join(STEM_LIST), list).expect("written");
+        clear_old_stems(&stems, &["01 Lead.wav".into()]);
+        assert!(stems.join("01 Lead.wav").exists());
+        assert!(!stems.join("02 Pad.wav").exists());
+        assert!(stems.join("mine.wav").exists() && outside.exists());
     }
 
     #[test]

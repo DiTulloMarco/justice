@@ -137,7 +137,7 @@ impl TopBarProps {
             Some(scale) => row
                 .child(part(
                     "scale-root",
-                    justice_core::scale::ROOT_NAMES[usize::from(scale.root % 12)].to_owned(),
+                    scale.note_name(scale.root).to_owned(),
                     MenuKind::ScaleRoot,
                     false,
                 ))
@@ -589,24 +589,32 @@ impl Props for ClockProps {
         div()
             .id("time-display")
             .flex()
-            .items_baseline()
-            .gap(px(6.0))
+            .items_center()
             .size_full()
             .px(px(8.0))
-            .pt(px(3.0))
             .rounded(theme::RADIUS)
             .cursor_pointer()
             .hover(|style| style.bg(t.panel))
             .on_click(ws.listener(|this, _, window, cx| {
                 this.run_command(Command::ToggleTimeFormat, window, cx);
             }))
-            .child(unit(t, self.caption))
+            // As the tempo and its "bpm": the number, then its unit on the same baseline.
             .child(
                 div()
-                    .text_size(px(17.0))
-                    .font_family(theme::mono_font())
-                    .text_color(if self.playing { t.accent } else { t.text })
-                    .child(self.time.clone()),
+                    .flex()
+                    .items_baseline()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .h(px(26.0))
+                            .text_size(px(16.0))
+                            .font_family(theme::mono_font())
+                            .text_color(if self.playing { t.accent } else { t.text })
+                            .child(self.time.clone()),
+                    )
+                    .child(unit(t, self.caption)),
             )
             .into_any_element()
     }

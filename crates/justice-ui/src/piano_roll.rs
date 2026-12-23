@@ -590,7 +590,7 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                     paint_text(
                         window,
                         cx,
-                        &crate::computer_keys::pitch_name(note.pitch),
+                        &crate::computer_keys::pitch_name_in(scene.scale, note.pitch),
                         &mono,
                         px(9.0),
                         widgets::mix_over(t.canvas, scene.color, 0.15),

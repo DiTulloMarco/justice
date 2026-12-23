@@ -1195,7 +1195,7 @@ impl Transport {
     }
 
     /// Loops playback between two ticks, or stops looping.
-    pub(crate) fn set_loop(&mut self, range: Option<(f64, f64)>) {
+    fn set_loop(&mut self, range: Option<(f64, f64)>) {
         self.loop_range = range.filter(|(start, end)| end > start);
         let wrap = self.wrap_range();
         if let Some(audio) = &mut self.audio {
@@ -1513,7 +1513,7 @@ pub struct Workspace {
     /// Whether playback loops the selection.
     pub(crate) looping: bool,
     /// The loop button chose the time selection itself (from the clips, or the song).
-    loop_picked_range: bool,
+    pub(crate) loop_picked_range: bool,
     pub(crate) levels: meters::Levels,
     pub(crate) toast: Option<SharedString>,
     toast_generation: u64,
@@ -3340,7 +3340,13 @@ impl Render for Workspace {
 
         self.aim_sequencer(position);
         crate::widgets::NO_TIPS.store(
-            self.menu.is_some() || self.effect_picker.is_some(),
+            self.menu.is_some()
+                || self.effect_picker.is_some()
+                || self.plugin_manager_open
+                || self.preferences_open
+                || self.export_open
+                || self.audio_sheet.is_some()
+                || self.palette.is_some(),
             std::sync::atomic::Ordering::Relaxed,
         );
         self.sync_regions(position, cx);

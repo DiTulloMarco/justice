@@ -120,6 +120,14 @@ pub(crate) fn key_offset(key: &str) -> Option<u8> {
     })
 }
 
+/// [`pitch_name`], written as the project's key writes it.
+pub(crate) fn pitch_name_in(scale: Option<justice_core::scale::Scale>, pitch: u8) -> String {
+    match scale {
+        Some(scale) => format!("{}{}", scale.note_name(pitch), i32::from(pitch / 12) - 1),
+        None => pitch_name(pitch),
+    }
+}
+
 /// Name of a pitch, C4 being middle C (MIDI 60).
 #[must_use]
 pub(crate) fn pitch_name(pitch: u8) -> String {

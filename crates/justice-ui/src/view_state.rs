@@ -14,8 +14,11 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct ViewState {
-    /// The loop, in ticks.
-    loop_range: Option<(f64, f64)>,
+    /// The time range on the ruler, in ticks.
+    selection: Option<(f64, f64)>,
+    /// Playback loops it; the loop button chose it.
+    looping: bool,
+    picked_range: bool,
     /// Pixels per tick and the tick at the left edge; `None` while the whole song is fitted.
     timeline: Option<(f32, f64)>,
     track: Option<TrackId>,
@@ -50,10 +53,12 @@ impl ViewState {
     /// Drops what makes no sense in `project`: the file may be older than the document, or
     /// come from edits that were not saved.
     fn checked(mut self, project: &Project) -> Self {
-        self.loop_range = self
-            .loop_range
+        self.selection = self
+            .selection
             .filter(|(start, end)| start.is_finite() && end.is_finite() && *start >= 0.0)
             .filter(|(start, end)| end > start);
+        self.looping &= self.selection.is_some();
+        self.picked_range &= self.looping;
         let quarter = TICKS_PER_QUARTER as f32;
         self.timeline = self
             .timeline
@@ -103,7 +108,9 @@ impl Workspace {
             .collect();
         heights.sort_by_key(|(id, _)| *id as usize);
         ViewState {
-            loop_range: self.transport.loop_range,
+            selection: self.selection,
+            looping: self.looping,
+            picked_range: self.loop_picked_range,
             timeline: (!self.auto_fit)
                 .then_some((self.timeline.px_per_tick, self.timeline.scroll_tick)),
             track: self
@@ -138,7 +145,10 @@ impl Workspace {
             return;
         };
         let state = state.checked(&self.project);
-        self.transport.set_loop(state.loop_range);
+        // As the loop button does it: the button, the ruler and playback agree.
+        self.looping = state.looping;
+        self.set_selection(state.selection);
+        self.loop_picked_range = state.picked_range;
         if let Some((zoom, scroll)) = state.timeline {
             self.auto_fit = false;
             self.timeline.px_per_tick = zoom;
@@ -175,7 +185,8 @@ mod tests {
         panels.show(PanelId::Mixer);
         panels.toggle_placement(PanelId::Mixer);
         let state = ViewState {
-            loop_range: Some((960.0, 3840.0)),
+            selection: Some((960.0, 3840.0)),
+            looping: true,
             timeline: Some((0.05, 480.0)),
             channel: true,
             panels: Some(panels),
@@ -201,7 +212,8 @@ mod tests {
         panels.show(PanelId::PianoRoll);
         let gone = (TrackId::new(9_999), ClipId::new(9_998));
         let state = ViewState {
-            loop_range: Some((960.0, 960.0)),
+            selection: Some((960.0, 960.0)),
+            looping: true,
             timeline: Some((1_000.0, -5.0)),
             track: Some(gone.0),
             panels: Some(panels),
@@ -213,7 +225,8 @@ mod tests {
             justice_core::SampleRate::new(48_000).expect("rate"),
             justice_core::Tempo::new(120.0).expect("tempo"),
         ));
-        assert_eq!(state.loop_range, None);
+        assert_eq!(state.selection, None);
+        assert!(!state.looping);
         assert_eq!(state.track, None);
         assert_eq!(state.piano_roll, None);
         assert_eq!(

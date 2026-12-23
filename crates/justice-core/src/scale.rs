@@ -108,7 +108,36 @@ pub const ROOT_NAMES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
 ];
 
+/// The same with flats.
+const FLAT_NAMES: [&str; 12] = [
+    "C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B",
+];
+
 impl Scale {
+    /// The name of a pitch class (or a MIDI pitch) as this key writes it: E flat, not
+    /// D sharp, in C minor.
+    #[must_use]
+    pub fn note_name(self, pitch: u8) -> &'static str {
+        // The major key with the same notes decides; minor-like scales go by their minor.
+        let up = match self.mode {
+            Mode::Major | Mode::MajorPentatonic => 0,
+            Mode::Dorian => 10,
+            Mode::Phrygian => 8,
+            Mode::Lydian => 7,
+            Mode::Mixolydian => 5,
+            Mode::Locrian => 1,
+            Mode::Minor
+            | Mode::HarmonicMinor
+            | Mode::MelodicMinor
+            | Mode::MinorPentatonic
+            | Mode::Blues => 3,
+        };
+        // F, Bb, Eb, Ab and Db major have flats.
+        let flats = matches!((self.root % 12 + up) % 12, 5 | 10 | 3 | 8 | 1);
+        let names = if flats { FLAT_NAMES } else { ROOT_NAMES };
+        names[usize::from(pitch % 12)]
+    }
+
     /// Whether a MIDI pitch belongs to the scale.
     #[must_use]
     pub fn contains(self, pitch: u8) -> bool {
@@ -125,17 +154,27 @@ impl Scale {
     /// "A min", for the top bar.
     #[must_use]
     pub fn short_name(self) -> String {
-        format!(
-            "{} {}",
-            ROOT_NAMES[usize::from(self.root % 12)],
-            self.mode.short()
-        )
+        format!("{} {}", self.note_name(self.root), self.mode.short())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notes_are_named_after_the_key() {
+        let name = |root, mode, pitch| Scale { root, mode }.note_name(pitch);
+        assert_eq!(name(0, Mode::Minor, 63), "Eb");
+        assert_eq!(name(0, Mode::Blues, 66), "Gb");
+        assert_eq!(name(9, Mode::Minor, 61), "C#");
+        assert_eq!(name(2, Mode::Major, 66), "F#");
+        assert_eq!(name(5, Mode::Major, 70), "Bb");
+        assert_eq!(name(2, Mode::Dorian, 70), "A#");
+        assert_eq!(name(7, Mode::Dorian, 70), "Bb");
+        assert_eq!(name(4, Mode::Phrygian, 66), "F#");
+        assert_eq!(name(1, Mode::Minor, 61), "C#");
+    }
 
     #[test]
     fn a_minor_has_the_white_keys() {

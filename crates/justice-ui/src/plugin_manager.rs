@@ -586,6 +586,8 @@ impl Workspace {
 fn row(t: &Theme) -> Div {
     div()
         .flex()
+        // Never squeezed: the list scrolls.
+        .flex_none()
         .items_center()
         .gap(px(10.0))
         .min_h(px(32.0))

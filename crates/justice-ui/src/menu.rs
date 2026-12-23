@@ -443,7 +443,7 @@ impl Workspace {
                 items
             }
             MenuKind::ScaleRoot | MenuKind::ScaleMode => {
-                use justice_core::scale::{Mode, ROOT_NAMES, Scale};
+                use justice_core::scale::{Mode, Scale};
                 let current = self.project.scale;
                 let item = |label: String, checked: bool, separated: bool, scale| MenuItem {
                     label: SharedString::from(label),
@@ -459,7 +459,7 @@ impl Workspace {
                     (0..12_u8)
                         .map(|root| {
                             item(
-                                ROOT_NAMES[usize::from(root)].to_owned(),
+                                Scale { root, mode }.note_name(root).to_owned(),
                                 current.is_some_and(|scale| scale.root == root),
                                 false,
                                 Some(Scale { root, mode }),
