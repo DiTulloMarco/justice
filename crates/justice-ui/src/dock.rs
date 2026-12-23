@@ -835,10 +835,11 @@ impl Props for MixerProps {
                     }))
                     .child({
                         let (cap, most) = effect_limits(&self.project);
-                        let room = self
-                            .project
-                            .tracks
-                            .iter()
+                        // From a strip in view: one scrolled away kept the room it had when
+                        // it was last laid out.
+                        let shown = visible.clone().chain(count..self.project.tracks.len());
+                        let room = shown
+                            .filter_map(|index| self.project.tracks.get(index))
                             .find_map(|track| self.room.room(track.id));
                         gives_way(div()).h(px(effects_area(room, most, cap)))
                     })
