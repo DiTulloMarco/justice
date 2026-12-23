@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Recording: arm audio tracks and press record; the input goes into a new clip on each, named after its track and placed where you heard it. Measure latency, in Audio settings, plays a few chirps through your interface to learn its round trip. Run it again if you measured with an earlier build.
+
+- Punch and takes: PUNCH keeps only a range of the recording, with a bar of pre-roll. Recording over a loop makes a take of each pass, and the newest whole one plays; recording over a clip adds a take to it.
+
+- Comping: the clip editor shows a clip's takes in lanes. Click a lane to play that take, or drag over it to play it for a range; the joins crossfade.
+
+- Piano roll: Slice and Mute tools, as in the arrangement (Alt+2, Alt+3).
+
+- The Sampler shows where it is in its sample while it plays, with the part already played darker; with slices, only within the slice that plays.
+
+- Text fields have a caret: the arrow keys and clicks move through the text.
+
+- Shift+click on a bottom panel's × closes all of them.
+
 - Channel panel: a tab beside Browser shows the selected track's EQ and effects, as Logic's inspector. The EQ is a curve with a handle per band: drag one for frequency and gain, scroll for a bell's width, double-click for 0 dB. The track's live spectrum moves behind it.
 
 - The EQ has eight bands: a low cut, a low shelf, four bells, a high shelf and a high cut. Existing projects sound the same.
@@ -94,6 +108,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Notes can be placed past a clip's end, where they are dimmed and do not play; the clip no longer grows on its own, and lengthening it takes them in.
+- Sampler slices start on C4, where the computer keyboard does.
+- The Roll panel can be moved by its title.
+- Bottom panels are at least as high as the step sequencer needs.
+- The time box shows minutes and seconds only.
+- The template's example in Preferences is always the same one, not made from the open project.
 - Piano roll selection: clicking a note of a larger selection selects it alone (when it is not dragged); Shift-drag on empty grid now replaces the selection like a plain box, and Ctrl+Shift-drag adds to it.
 - "Add track" (Ctrl+T) adds an empty instrument track, with no devices, instead of a Subtractive synth; patterns can be drawn on it before an instrument is loaded.
 - Projects keep fewer backups: the newest 5 from saving (was 20) and the newest 3 automatic ones (was 10). Older ones are removed at the next save or automatic backup.
@@ -101,6 +121,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The volume line is no longer drawn or edited on the arrangement's clips; it lives in the audio clip editor.
 
 ### Fixed
+
+- Playing with audio clips in view made the window slow to draw, the more so the wider it was: every column of a waveform was sorted again for each frame. A waveform is now sorted as one.
+
+- Exports let a moment of sound through at full level when a volume lane starts far below the fader.
+
+- The metronome's on/off setting is kept across restarts.
+
+- Save as on a project named by the template no longer applies the template again.
+
+- Recording is shown in a true red in every theme.
 
 - After duplicating a track with notes the project could not be saved ("duplicate note id"), and its automatic backups would not open. Copied notes get their own ids now, and such backups open again.
 
@@ -120,7 +150,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The Sampler and drum pads sound clean far from a sample's own pitch: a band-limited (windowed-sinc) reader replaces linear interpolation. A pitched tone's spurious energy drops from -35 dB to -100 dB, and pitching up no longer aliases (-3 dB of alias before, -92 dB now).
 
-- Piano roll: Ctrl+D (or a move, Roll, octave shift…) at the end of a clip followed right away by another clip put notes past the clip's end, and the project could no longer be saved ("note extends beyond clip"). Notes past the end are now left out, notes across it end there, and a notice says so.
+- Piano roll: Ctrl+D (or a move, Roll, octave shift…) at the end of a clip followed right away by another put notes past the clip's end, and the project could no longer be saved ("note extends beyond clip").
 
 - A project with an empty track (from Add track) could not be saved ("instrument track has no instrument"), so the save failed and the work stayed unsaved.
 - Save as onto an existing project's name failed instead of saving.
