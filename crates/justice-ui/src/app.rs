@@ -2903,7 +2903,9 @@ impl Workspace {
 
     fn top_bar_props(&self, clock: Entity<Region<ClockProps>>) -> TopBarProps {
         let signature = self.project.time_signature;
+        let shown = self.clock_props(self.transport.position(self.ticks_per_second()));
         TopBarProps {
+            clock_text: (shown.time.chars().count(), shown.caption),
             name: self.project.name.clone().into(),
             unsaved: self.history.is_dirty(),
             keyboard: self.keys.enabled.then(|| {

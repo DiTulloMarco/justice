@@ -602,8 +602,27 @@ const EFFECT_ROW: f32 = 16.0;
 const EFFECT_GAP: f32 = 2.0;
 /// Height of the "+N more" line, with its gap.
 const MORE_LINE: f32 = 14.0;
-/// The fader's least height on a strip: the effect rows give way before it.
-const FADER_LEAST: f32 = 64.0;
+/// The height a strip's fader keeps while its sends and effect rows can give way.
+const FADER_LEAST: f32 = 84.0;
+/// The least it shrinks to on a very short strip.
+const FADER_SHORTEST: f32 = 64.0;
+/// How much more readily the sends and effects shrink than the fader.
+pub(crate) const GIVES_WAY: f32 = 1_000.0;
+
+/// `part`, holding a strip's fader, takes the height that is left; it shrinks below
+/// [`FADER_LEAST`] only once the sends and effects have given all they can.
+fn fader_height(mut part: Div) -> Div {
+    let style = part.style();
+    style.flex_grow = Some(1.0);
+    style.flex_shrink = Some(1.0);
+    part.flex_basis(px(FADER_LEAST)).min_h(px(FADER_SHORTEST))
+}
+
+/// `part`, holding a strip's effects, gives way before the fader.
+fn gives_way(mut part: Div) -> Div {
+    part.style().flex_shrink = Some(GIVES_WAY);
+    part.min_h(px(0.0))
+}
 
 /// How many of `count` effects fit whole in `room` px (at most `cap`); `None` (not
 /// measured yet) shows `cap`.
@@ -818,14 +837,12 @@ impl Props for MixerProps {
                             .tracks
                             .iter()
                             .find_map(|track| self.room.room(track.id));
-                        div().flex_shrink().h(px(effects_area(room, most, cap)))
+                        gives_way(div()).h(px(effects_area(room, most, cap)))
                     })
                     // The loudness readout sits beside the fader, at its foot.
                     .child(
-                        div()
+                        fader_height(div())
                             .flex()
-                            .flex_1()
-                            .min_h(px(0.0))
                             .w_full()
                             .child(strip_fader(
                                 t,
@@ -2010,8 +2027,7 @@ fn strip_fader(
         .flex()
         .flex_col()
         .flex_1()
-        // Never less than a usable travel: the sends and effects above give way first.
-        .min_h(px(FADER_LEAST))
+        .min_h(px(FADER_SHORTEST))
         .items_center()
         .gap(px(4.0))
         .child(
@@ -2127,13 +2143,11 @@ fn channel_strip(
         .children(crate::sends::strip_sends(t, ws, project, track))
         // Only whole rows: as many as the measured room fits (none on a short strip).
         .child(
-            div()
+            gives_way(div())
                 .relative()
                 .flex()
                 .flex_col()
-                .flex_shrink()
                 .h(px(area))
-                .min_h(px(0.0))
                 .overflow_hidden()
                 .w_full()
                 .when(most > 0, |extras| extras.child(measure(0)))
@@ -2156,13 +2170,13 @@ fn channel_strip(
                 }),
         )
         .child(
-            strip_fader(
+            fader_height(strip_fader(
                 t,
                 ws,
                 project,
                 Param::TrackVolume(track.id),
                 meters::slot(meters, index),
-            )
+            ))
             .relative()
             .when(most > 0, |fader| fader.child(measure(1))),
         )

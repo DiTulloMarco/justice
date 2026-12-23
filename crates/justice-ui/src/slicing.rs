@@ -93,7 +93,8 @@ impl Workspace {
                 Some(Note::new(
                     NoteId::new(self.alloc_id()),
                     pitch,
-                    100,
+                    // As loud as the sample itself.
+                    127,
                     at,
                     length,
                 ))

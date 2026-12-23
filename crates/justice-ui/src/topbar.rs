@@ -28,8 +28,29 @@ const DENOMINATORS: [u8; 6] = [1, 2, 4, 8, 16, 32];
 const WHEEL_GESTURE: Duration = Duration::from_millis(700);
 /// Width of the left and right sections, so the transport stays centred.
 const SIDE_WIDTH: f32 = 330.0;
-/// Width of the time display: fits `M:SS.mmm` and `BBB.B.SS` with the caption.
-const CLOCK_WIDTH: f32 = 136.0;
+
+/// How wide the time display has to be for `letters` characters and its caption: the text,
+/// the gap between the two and the room at the sides.
+fn clock_width(window: &Window, letters: usize, caption: &'static str) -> gpui::Pixels {
+    let measure = |text: String, font: gpui::Font, size: f32| {
+        let run = gpui::TextRun {
+            len: text.len(),
+            font,
+            color: gpui::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = window
+            .text_system()
+            .shape_line(text.into(), px(size), &[run], None);
+        line.width
+    };
+    // Every character of the mono font is as wide as a zero.
+    let time = measure("0".repeat(letters), gpui::font(theme::mono_font()), 16.0);
+    let caption = measure(caption.to_owned(), window.text_style().font(), 10.0);
+    (time + caption + px(4.0 + 2.0 * 8.0 + 1.0)).ceil()
+}
 
 /// Props of the top bar region.
 #[derive(Clone, PartialEq)]
@@ -70,10 +91,20 @@ pub(crate) struct TopBarProps {
     pub cpu: Option<u32>,
     /// The time display, a region of its own: it changes on every frame during playback.
     pub clock: Entity<Region<ClockProps>>,
+    /// How long its text is, and its caption: it is as wide as they need.
+    pub clock_text: (usize, &'static str),
 }
 
 impl Props for TopBarProps {
-    fn render(&self, t: &Theme, ws: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
+    fn render(
+        &self,
+        t: &Theme,
+        ws: &WorkspaceHandle,
+        window: &mut Window,
+        _: &mut App,
+    ) -> AnyElement {
+        let (letters, caption) = self.clock_text;
+        let clock = clock_width(window, letters, caption);
         div()
             .flex()
             .items_center()
@@ -84,7 +115,7 @@ impl Props for TopBarProps {
             .border_b_1()
             .border_color(t.border)
             .child(self.left_section(t, ws))
-            .child(self.transport_section(t, ws))
+            .child(self.transport_section(t, ws, clock))
             .child(self.panel_section(t, ws))
             .into_any_element()
     }
@@ -238,7 +269,7 @@ impl TopBarProps {
             }))
     }
 
-    fn transport_section(&self, t: &Theme, ws: &WorkspaceHandle) -> Div {
+    fn transport_section(&self, t: &Theme, ws: &WorkspaceHandle, clock: gpui::Pixels) -> Div {
         let divider = || div().w(px(1.0)).h(px(18.0)).bg(t.border);
         // `lit` is the colour of an engaged button: accent for play, record red for record.
         let transport_button =
@@ -405,11 +436,8 @@ impl TopBarProps {
             .child(divider())
             .child(region::cached(
                 &self.clock,
-                // Fixed width: a cached region is sized by its parent, never by its content.
-                StyleRefinement::default()
-                    .flex_none()
-                    .w(px(CLOCK_WIDTH))
-                    .h(px(28.0)),
+                // A cached region is sized by its parent, never by its content.
+                StyleRefinement::default().flex_none().w(clock).h(px(28.0)),
             ))
     }
 

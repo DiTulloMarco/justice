@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- The time shows hundredths of a second, and its display is as wide as its text.
+- Mixer sends alternate left and right, each a little lower; with many returns they scroll and the fader stays usable.
 - The sound coming in is drawn in the red band while recording, red where it clips.
 - Sampler: "Make clip" writes a clip that plays the slices in order, in the sample's own time.
 - Effects can be dragged into another order in the Channel panel.
@@ -152,6 +154,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Automation lines are smooth.
 - Soloing or muting while stopped no longer lets the silenced audio tracks through for a moment when playback starts.
 - Notes and keys are named after the project's key: Eb and not D# in C minor.
 - Replacing an export with stems removes the stems of tracks that are gone; files of your own in that folder stay.

@@ -16,13 +16,14 @@ pub fn bar_beat_sixteenth(ticks: u64, signature: TimeSignature) -> String {
     format!("{bar}.{beat}.{sixteenth}")
 }
 
-/// Wall-clock time as `M:SS`.
+/// Wall-clock time as `M:SS.cc`, hundredths last.
 #[must_use]
 pub fn clock(seconds: f64) -> String {
-    // Whole seconds that have passed, as a clock counts them. The small push is for a position
-    // that is a hair under a second only because of rounding.
-    let whole = (seconds.max(0.0) + 1e-6) as u64;
-    format!("{}:{:02}", whole / 60, whole % 60)
+    // Whole hundredths that have passed, as a clock counts them. The small push is for a
+    // position that is a hair under one only because of rounding.
+    let passed = ((seconds.max(0.0) + 1e-6) * 100.0) as u64;
+    let whole = passed / 100;
+    format!("{}:{:02}.{:02}", whole / 60, whole % 60, passed % 100)
 }
 
 /// Gain in decibels, with `-inf` at the bottom of the range.
@@ -134,9 +135,10 @@ mod tests {
 
     #[test]
     fn clock_formats_minutes_and_seconds() {
-        assert_eq!(clock(0.0), "0:00");
-        assert_eq!(clock(61.9), "1:01");
-        assert_eq!(clock(-3.0), "0:00");
+        assert_eq!(clock(0.0), "0:00.00");
+        assert_eq!(clock(61.9), "1:01.90");
+        assert_eq!(clock(59.999), "0:59.99");
+        assert_eq!(clock(-3.0), "0:00.00");
     }
 
     #[test]

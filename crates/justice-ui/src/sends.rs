@@ -79,6 +79,28 @@ fn send_text(level: f64) -> String {
     }
 }
 
+/// How a send's knob and label are laid out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SendPlace {
+    /// In the device panel: the label under the knob, with the return's name.
+    Named,
+    /// Alone on a strip: the knob in the middle, as the pan knob and the fader, the label
+    /// hanging beside it.
+    Middle,
+    /// One of several on a strip: the knob at that side, its label towards the middle.
+    Left,
+    Right,
+}
+
+/// How far each send on a strip is below the one before it, on the other side: less than a
+/// knob's height, as in Ableton, so several take little of the fader's room.
+const SEND_STEP: f32 = 16.0;
+
+/// Height of a strip's `count` sends.
+fn sends_height(count: usize) -> f32 {
+    crate::widgets::PAN_KNOB_SIZE + count.saturating_sub(1) as f32 * SEND_STEP
+}
+
 /// One send: the knob over the return's letter, which says "pre" when before the fader and
 /// switches it on a click.
 fn send_control(
@@ -88,8 +110,10 @@ fn send_control(
     track: &Track,
     letter: &'static str,
     to: &Track,
-    name: bool,
+    place: SendPlace,
 ) -> Div {
+    let name = place == SendPlace::Named;
+    let middle = place == SendPlace::Middle;
     let pre = track.send_to(to.id).is_some_and(|send| send.pre_fader);
     let level = track.send_level(to.id);
     let (from, bus) = (track.id, to.id);
@@ -105,14 +129,15 @@ fn send_control(
     // On a strip the label sits beside the knob: one short row, so the fader keeps its room.
     div()
         .flex()
-        // The knob in the middle of the strip, as the pan knob and the fader; the label hangs
-        // beside it.
-        .when(!name, |control| {
+        .when(place == SendPlace::Right, |control| {
+            control.flex_row_reverse()
+        })
+        .when(middle, |control| {
             control.relative().w_full().justify_center()
         })
         .when(name, |control| control.flex_col())
         .items_center()
-        .gap(px(if name { 1.0 } else { 3.0 }))
+        .gap(px(1.0))
         .child(crate::controls::send_knob(
             t,
             ws,
@@ -146,7 +171,7 @@ fn send_control(
                     from.get(),
                     bus.get()
                 )))
-                .when(!name, |label| {
+                .when(middle, |label| {
                     label
                         .absolute()
                         .left(gpui::relative(0.5))
@@ -171,30 +196,56 @@ fn send_control(
 }
 
 /// A mixer strip's sends, one small knob per return (their empty room on a return); none
-/// without returns.
+/// without returns. Several alternate left and right, each a little lower. When the strip is
+/// too short for them all they scroll, so the fader keeps its room.
 pub(crate) fn strip_sends(
     t: &Theme,
     ws: &WorkspaceHandle,
     project: &Project,
     track: &Track,
-) -> Option<Div> {
+) -> Option<gpui::Stateful<Div>> {
     // A return has no sends, but keeps their room: its fader lines up with the others.
     let hidden = track.kind == TrackKind::Bus;
-    let controls: Vec<Div> = returns(project)
-        .map(|(letter, to)| send_control(t, ws, project, track, letter, to, false))
-        .collect();
-    (!controls.is_empty()).then(|| {
+    let count = returns(project).count();
+    if count == 0 {
+        return None;
+    }
+    let height = sends_height(count);
+    let controls = returns(project).enumerate().map(|(index, (letter, to))| {
+        let place = match (count, index % 2) {
+            (1, _) => SendPlace::Middle,
+            (_, 0) => SendPlace::Left,
+            _ => SendPlace::Right,
+        };
+        let control = send_control(t, ws, project, track, letter, to, place);
         div()
-            .flex()
-            .flex_wrap()
-            .flex_none()
-            .justify_center()
-            .gap(px(4.0))
-            .w_full()
-            .px(px(4.0))
-            .when(hidden, Styled::invisible)
-            .children(controls)
-    })
+            .absolute()
+            .top(px(index as f32 * SEND_STEP))
+            .map(|spot| match place {
+                SendPlace::Left => spot.left(px(6.0)),
+                SendPlace::Right => spot.right(px(6.0)),
+                SendPlace::Middle | SendPlace::Named => spot.left_0().right_0(),
+            })
+            .child(control)
+    });
+    let mut sends = div()
+        .id("strip-sends")
+        .w_full()
+        .h(px(height))
+        .min_h(px(crate::widgets::PAN_KNOB_SIZE))
+        .overflow_y_scroll()
+        .when(hidden, Styled::invisible)
+        .child(
+            div()
+                .relative()
+                .flex_none()
+                .w_full()
+                .h(px(height))
+                .children(controls),
+        );
+    // They give way before the fader does.
+    sends.style().flex_shrink = Some(crate::dock::GIVES_WAY);
+    Some(sends)
 }
 
 /// The selected track's sends in its device panel: a knob per return, named.
@@ -208,7 +259,7 @@ pub(crate) fn sends_card(
         return None;
     }
     let controls: Vec<Div> = returns(project)
-        .map(|(letter, to)| send_control(t, ws, project, track, letter, to, true))
+        .map(|(letter, to)| send_control(t, ws, project, track, letter, to, SendPlace::Named))
         .collect();
     if controls.is_empty() {
         return None;
@@ -233,4 +284,19 @@ pub(crate) fn sends_card(
             )
             .child(div().flex().flex_wrap().gap(px(10.0)).children(controls)),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn several_sends_take_less_room_than_a_row_each() {
+        let knob = crate::widgets::PAN_KNOB_SIZE;
+        assert_eq!(sends_height(1), knob);
+        assert_eq!(sends_height(2), knob + SEND_STEP);
+        assert!(sends_height(5) < 5.0 * knob);
+        // Knobs on the same side, two steps apart, never touch.
+        assert!(2.0 * SEND_STEP > knob);
+    }
 }

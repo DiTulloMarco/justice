@@ -162,7 +162,7 @@ fn bent_curve(start: f64, rise: f64, up: f32) -> f64 {
 }
 
 /// Paints the shown lanes over the clips: a wash dims the clips, then each track's line with
-/// a faint fill under it and its points. One quad per pixel column (no paths: `DESIGN.md`).
+/// a faint fill under it and its points. The lines are smooth curves (`curve.rs`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_lanes(
     t: &Theme,
@@ -204,37 +204,16 @@ pub(crate) fn paint_lanes(
                 ..t.text_muted
             }
         };
-        let under = Rgba { a: 0.16, ..color };
-        let bottom = top + row - INSET;
-        let mut previous: Option<f32> = None;
-        let columns = width.ceil() as i32;
-        for column in 0..columns {
-            let x = column as f32;
-            let tick = timeline.x_to_tick(x + 0.5).max(0.0);
-            let value = shown_value(project, lanes, param, tick);
-            let y = value_to_y(param, value, top, row);
-            if lane.is_some() {
-                window.paint_quad(fill(
-                    Bounds::new(
-                        point(origin_x + px(x), px(y)),
-                        size(px(1.0), px((bottom - y).max(0.0))),
-                    ),
-                    under,
-                ));
-            }
-            let (from, to) = match previous {
-                Some(before) => (before.min(y), before.max(y)),
-                None => (y, y),
-            };
-            window.paint_quad(fill(
-                Bounds::new(
-                    point(origin_x + px(x), px(from - 0.75)),
-                    size(px(1.0), px(to - from + 1.5)),
-                ),
-                line,
-            ));
-            previous = Some(y);
+        let area = Bounds::new(point(origin_x, px(top)), size(px(width), px(row)));
+        let ys = crate::curve::sample(window, area, |across| {
+            let tick = timeline.x_to_tick(across * width).max(0.0);
+            value_to_y(param, shown_value(project, lanes, param, tick), 0.0, row) / row
+        });
+        if lane.is_some() {
+            let under = Rgba { a: 0.16, ..color };
+            crate::curve::fill_to(window, area, &ys, (row - INSET) / row, under);
         }
+        crate::curve::line(window, area, &ys, 1.5, line);
         let Some(lane) = lane else {
             continue;
         };
