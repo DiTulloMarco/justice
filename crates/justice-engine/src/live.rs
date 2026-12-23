@@ -70,9 +70,65 @@ pub struct Telemetry {
     /// Frames from the engine rendering a playhead position to it leaving for the device:
     /// the plug-ins' delay compensation and the master limiter's look-ahead.
     output_delay: AtomicU64,
+    /// Which frame each callback began with.
+    clock: PlayheadClock,
     /// Over a latency measurement: the summed input lag and the blocks it sums.
     measure_lag: [AtomicU64; 2],
     tap: TrackTap,
+}
+
+/// The song frame the last device callback began with, and when that was: from the two, the
+/// playhead at any moment nearby, exactly. The position alone moves a block at a time.
+/// Written without locks: `turn` is odd while the pair is being changed.
+#[derive(Debug)]
+struct PlayheadClock {
+    epoch: Instant,
+    turn: AtomicU64,
+    /// An `i64`: at the very start of the song the callback may begin with a few frames
+    /// rendered before the position moved there.
+    frame: AtomicU64,
+    /// Nanoseconds after `epoch`.
+    at: AtomicU64,
+}
+
+impl Default for PlayheadClock {
+    fn default() -> Self {
+        Self {
+            epoch: Instant::now(),
+            turn: AtomicU64::new(0),
+            frame: AtomicU64::new(0),
+            at: AtomicU64::new(0),
+        }
+    }
+}
+
+impl PlayheadClock {
+    /// Notes that a callback that started at `at` begins with `frame`. Real-time safe; only
+    /// the audio thread calls it.
+    fn set(&self, frame: i64, at: Instant) {
+        let nanos = at.saturating_duration_since(self.epoch).as_nanos() as u64;
+        self.turn.fetch_add(1, Ordering::SeqCst);
+        self.frame.store(frame as u64, Ordering::SeqCst);
+        self.at.store(nanos, Ordering::SeqCst);
+        self.turn.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// The last callback's first frame and its start; `None` before any.
+    fn get(&self) -> Option<(i64, Instant)> {
+        for _ in 0..1_000 {
+            let turn = self.turn.load(Ordering::SeqCst);
+            let frame = self.frame.load(Ordering::SeqCst) as i64;
+            let nanos = self.at.load(Ordering::SeqCst);
+            if turn == 0 {
+                return None;
+            }
+            if turn.is_multiple_of(2) && self.turn.load(Ordering::SeqCst) == turn {
+                return Some((frame, self.epoch + std::time::Duration::from_nanos(nanos)));
+            }
+            std::hint::spin_loop();
+        }
+        None
+    }
 }
 
 /// The latest samples of the one track the UI looks at, after its effects and before its
@@ -1036,6 +1092,23 @@ impl EngineHandle {
         frames as f64 / self.frames_per_tick
     }
 
+    /// The tick that was being sent to the device at `at`, a moment near now, not rounded to
+    /// a block; what is heard then left a device buffer and the output delay earlier. Not
+    /// wrapped round a loop. `None` before the audio thread applied the last play or stop.
+    #[must_use]
+    pub fn playhead_at(&self, at: Instant) -> Option<f64> {
+        if !self.is_caught_up() {
+            return None;
+        }
+        let (frame, began) = self.telemetry.clock.get()?;
+        let since = match at.checked_duration_since(began) {
+            Some(after) => after.as_secs_f64(),
+            None => -began.duration_since(at).as_secs_f64(),
+        };
+        let frames = frame as f64 + since * self.sample_rate.as_f64();
+        Some(frames / self.frames_per_tick)
+    }
+
     /// Whether the audio thread has applied the last play or stop.
     #[must_use]
     pub fn is_caught_up(&self) -> bool {
@@ -1453,6 +1526,11 @@ impl LivePlayer {
         let channels = channels.max(1);
         let frames = out.len() / channels;
         self.handle_commands(started, frames);
+        // What is left of the last block goes out first.
+        let left_over = (INTERNAL_BLOCK_FRAMES - self.read) as i64;
+        self.telemetry
+            .clock
+            .set(self.position as i64 - left_over, started);
         if let Some(input) = self.input.as_deref_mut() {
             input.start_callback(INTERNAL_BLOCK_FRAMES - self.read);
         }
@@ -3484,6 +3562,41 @@ mod tests {
         player.process(&mut out, 2);
         let [left, right] = handle.meters().take(0);
         assert!(left.max(right) < 1.0e-4, "released: {left} {right}");
+    }
+
+    #[test]
+    fn the_playhead_is_known_between_and_inside_buffers() {
+        use std::time::Duration;
+        let project = demo();
+        let rate = project.sample_rate.as_f64();
+        for buffer in [64_usize, 100, 512, 2_048] {
+            let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+            handle.set_project(&project);
+            let start = Instant::now();
+            let at = |frame: f64| start + Duration::from_secs_f64(frame / rate);
+            let mut out = vec![0.0_f32; buffer * 2];
+            player.process_at(&mut out, 2, at(0.0));
+            handle.play(0.0);
+            assert_eq!(handle.playhead_at(at(0.0)), None, "not playing yet");
+            let mut first = None;
+            for callback in 1..40_u32 {
+                let began = f64::from(callback) * buffer as f64;
+                player.process_at(&mut out, 2, at(began));
+                for into in [-0.5, 0.0, 0.7] {
+                    let when = began + into * buffer as f64;
+                    let frame =
+                        handle.playhead_at(at(when)).expect("playing") * handle.frames_per_tick();
+                    // The song moves on with the clock, whatever the buffer or the block.
+                    let origin = *first.get_or_insert(when - frame);
+                    assert!((when - frame - origin).abs() < 0.01, "{buffer}: {frame}");
+                    // Playing began with the first callback after it, a block later at most.
+                    assert!(
+                        (-0.01..=INTERNAL_BLOCK_FRAMES as f64 + 0.01)
+                            .contains(&(origin - buffer as f64))
+                    );
+                }
+            }
+        }
     }
 
     /// Plays 16 notes arriving at spread-out moments between 256-frame callbacks and returns

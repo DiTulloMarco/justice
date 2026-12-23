@@ -66,6 +66,9 @@ pub(crate) struct Take {
     looped: Option<(f64, f64)>,
     /// The punch range when it began, ticks.
     punch: Option<(u64, u64)>,
+    /// The tracks as the notes recorded with it left them: unless something changed since,
+    /// its clips join the notes' undo step.
+    notes_placed: Option<Vec<Arc<justice_core::Track>>>,
 }
 
 /// The shortest share of the span a loop pass must cover to become a take: a pass cut
@@ -406,6 +409,7 @@ impl Workspace {
             ending: false,
             looped,
             punch,
+            notes_placed: None,
         });
         true
     }
@@ -413,10 +417,14 @@ impl Workspace {
     /// Ends the take: the audio thread lets go of it, and the writer finishes the file.
     fn end_take(&mut self, cx: &mut Context<'_, Self>) {
         self.record_armed = false;
-        self.end_note_take(cx);
+        let placed_notes = self.end_note_take(cx);
+        let tracks = placed_notes.then(|| self.project.tracks.clone());
         let Some(take) = self.take.as_mut() else {
             return;
         };
+        if tracks.is_some() {
+            take.notes_placed = tracks;
+        }
         if take.ending {
             return;
         }
@@ -690,7 +698,19 @@ impl Workspace {
             return;
         }
         self.waveforms = crate::waveform::Waveforms(Arc::new(waveforms));
-        if self.set_tracks(tracks, "Record", Coalesce::No, cx) {
+        let untouched = take.notes_placed.as_ref().is_some_and(|then| {
+            then.len() == self.project.tracks.len()
+                && then
+                    .iter()
+                    .zip(&self.project.tracks)
+                    .all(|(a, b)| Arc::ptr_eq(a, b))
+        });
+        let (label, coalesce) = if untouched {
+            (crate::note_take::RECORD_NOTES, Coalesce::WithPrevious)
+        } else {
+            ("Record", Coalesce::No)
+        };
+        if self.set_tracks(tracks, label, coalesce, cx) {
             self.clips.selection = Arc::new(placed);
         }
         if passes_placed > 1 {

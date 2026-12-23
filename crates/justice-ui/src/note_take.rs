@@ -13,6 +13,8 @@ use std::{sync::Arc, time::Instant};
 /// A note played this shortly before the loop comes round and held into it was meant for
 /// its first beat, seconds.
 const EARLY: f64 = 0.06;
+/// The undo step of recorded notes; audio recorded with them joins it.
+pub(crate) const RECORD_NOTES: &str = "Record Notes";
 /// The shortest note recorded, ticks.
 const SHORTEST: u64 = 10;
 
@@ -51,11 +53,14 @@ struct Recorded {
     length: u64,
 }
 
-/// Where in the song a key pressed `lag` seconds of ticks behind the playhead was heard.
+/// Where in the song a key was pressed: `lag` ticks behind the playhead at that moment, for
+/// what is heard left the engine that much earlier.
 /// `ran` is how far the take has played on from `start`, in ticks.
 fn heard(playhead: f64, lag: f64, start: f64, ran: f64, looped: Option<(f64, f64)>) -> f64 {
     let tick = playhead - lag;
     match looped {
+        // Counted on past the loop's end: round again.
+        Some((from, to)) if start < to && tick >= to => from + (tick - from) % (to - from),
         // The playhead is round again, and the key belongs to the end of the last pass.
         Some((from, to)) if tick < from && start + ran >= to => tick + (to - from),
         _ => tick.max(start.min(playhead)),
@@ -166,6 +171,26 @@ fn with_notes(
                 }
             }
         };
+        // A new clip holds its notes whole, to the bar line after each; a clip that was
+        // there keeps its length.
+        let (from, end) = (
+            track.clips[index].start_tick(),
+            track.clips[index].end_tick(),
+        );
+        let next = track
+            .clips
+            .iter()
+            .map(Clip::start_tick)
+            .filter(|start| *start > from)
+            .min()
+            .unwrap_or(u64::MAX);
+        if let Clip::Midi(midi) = &mut track.clips[index]
+            && midi.id.get() == u64::MAX
+            && span.is_none()
+        {
+            let needs = (note.start + note.length).div_ceil(bar) * bar;
+            midi.length_ticks = end.max(needs.min(next)) - from;
+        }
         if let Clip::Midi(midi) = &mut track.clips[index] {
             let mut added = Note::new(
                 NoteId::new(alloc()),
@@ -242,7 +267,13 @@ impl Workspace {
         }
         let tps = self.ticks_per_second();
         let playing = self.transport.is_playing();
-        let playhead = self.transport.position(tps);
+        // Exactly, at the moment of the press: the playhead on screen may be off by most of a
+        // buffer, for a whole take.
+        let playhead = self
+            .transport
+            .audio()
+            .and_then(|audio| audio.engine.playhead_at(at))
+            .unwrap_or_else(|| self.transport.position(tps) - at.elapsed().as_secs_f64() * tps);
         // The playhead is what the engine renders; it is heard after the plug-ins' and the
         // limiter's delay and a device buffer.
         let output = self.transport.audio().map_or(0.0, |audio| {
@@ -267,8 +298,8 @@ impl Workspace {
         if velocity == 0 || !playing || !take.tracks.contains(&id) {
             return;
         }
-        let lag = (at.elapsed().as_secs_f64() + output) * tps;
-        let ran = take.begun.elapsed().as_secs_f64() * tps;
+        let lag = output * tps;
+        let ran = at.saturating_duration_since(take.begun).as_secs_f64() * tps;
         take.notes.push(Played {
             track: id,
             pitch,
@@ -279,10 +310,11 @@ impl Workspace {
         });
     }
 
-    /// Ends the take: its notes go into their tracks' clips, as one undo step.
-    pub(crate) fn end_note_take(&mut self, cx: &mut Context<'_, Self>) {
+    /// Ends the take: its notes go into their tracks' clips, as one undo step. Returns
+    /// whether there were any.
+    pub(crate) fn end_note_take(&mut self, cx: &mut Context<'_, Self>) -> bool {
         let Some(take) = self.note_take.take() else {
-            return;
+            return false;
         };
         self.transport.play_straight(false);
         let now = Instant::now();
@@ -333,9 +365,10 @@ impl Workspace {
         }
         if count > 0 {
             arrange::returns_last(&mut tracks);
-            self.set_tracks(tracks, "Record Notes", Coalesce::No, cx);
+            self.set_tracks(tracks, RECORD_NOTES, Coalesce::No, cx);
         }
         cx.notify();
+        count > 0
     }
 }
 
@@ -394,6 +427,7 @@ mod tests {
         let looped = Some((960.0, 1_920.0));
         assert_eq!(heard(970.0, 40.0, 960.0, 970.0, looped), 1_890.0);
         assert_eq!(heard(970.0, 40.0, 960.0, 10.0, looped), 960.0);
+        assert_eq!(heard(1_990.0, 40.0, 960.0, 1_030.0, looped), 990.0);
     }
 
     #[test]
@@ -424,6 +458,10 @@ mod tests {
         let notes = [note(4_000, 200, 60), note(7_700, 200, 62)];
         let track = with_notes(&empty_track(), &notes, 3_840, None, &mut alloc);
         assert_eq!(spans(&track), [(3_840, 11_520, 2)]);
+        // A long note after a short one in the same bar is not cut at the bar line.
+        let held = [note(100, 100, 60), note(1_639, 3_867, 62)];
+        let whole = with_notes(&empty_track(), &held, 3_840, None, &mut alloc);
+        assert_eq!(spans(&whole), [(0, 7_680, 2)]);
         // Again over it, and past its end: the clip keeps its length.
         let more = [note(5_000, 100, 64), note(12_000, 100, 65)];
         let track = with_notes(&track, &more, 3_840, None, &mut alloc);
