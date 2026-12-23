@@ -624,8 +624,8 @@ pub fn returns_last(tracks: &mut [Arc<Track>]) -> bool {
     true
 }
 
-/// A copy of `track` with fresh ids from `alloc` (the track, its clips and its effects),
-/// named `name`, with its automation on the copy. Plugin states are copied as the model
+/// A copy of `track` with fresh ids from `alloc` (the track, its clips, their notes and its
+/// effects), named `name`, with its automation on the copy. Plugin states are copied as the model
 /// holds them.
 #[must_use]
 pub fn duplicate_track(track: &Track, name: String, mut alloc: impl FnMut() -> u64) -> Track {
@@ -633,11 +633,7 @@ pub fn duplicate_track(track: &Track, name: String, mut alloc: impl FnMut() -> u
     copy.id = crate::TrackId::new(alloc());
     copy.name = name;
     for clip in &mut copy.clips {
-        let id = crate::ClipId::new(alloc());
-        match clip {
-            Clip::Midi(midi) => midi.id = id,
-            Clip::Audio(audio) => audio.id = id,
-        }
+        *clip = copy_clip(clip, &mut alloc);
     }
     let mut renumbered = std::collections::HashMap::new();
     for effect in &mut copy.effects {
@@ -1035,18 +1031,27 @@ mod tests {
         });
         assert_eq!(copy.name, "a 2");
         assert_eq!(copy.id, TrackId::new(101));
-        let clips: Vec<u64> = copy.clips.iter().map(|clip| clip.id().get()).collect();
-        assert_eq!(clips, [102, 103]);
-        assert_eq!(copy.effects[0].id, crate::EffectId::new(104));
+        let effect = copy.effects[0].id;
+        assert!(effect.get() > 100);
         assert_eq!(
             copy.automation[0].param,
-            crate::Param::Effect(
-                TrackId::new(101),
-                crate::EffectId::new(104),
-                crate::EffectParam::Enabled
-            )
+            crate::Param::Effect(TrackId::new(101), effect, crate::EffectParam::Enabled)
         );
         assert_eq!(copy.clips[0].start_tick(), track.clips[0].start_tick());
+    }
+
+    #[test]
+    fn a_project_with_every_track_duplicated_is_valid() {
+        let mut project = crate::demo_project(
+            "Copies",
+            crate::SampleRate::new(48_000).expect("rate"),
+            crate::Tempo::new(120.0).expect("tempo"),
+        );
+        for track in project.tracks.clone() {
+            let copy = duplicate_track(&track, "copy".into(), || project.alloc_id());
+            project.tracks.push(Arc::new(copy));
+        }
+        assert_eq!(project.validate(), Ok(()));
     }
 
     #[test]

@@ -83,7 +83,9 @@ impl ProjectFile {
         let schema = u32::try_from(schema).unwrap_or(u32::MAX);
 
         let value = migrate(value, schema)?;
-        let file: Self = serde_json::from_value(value)?;
+        let mut file: Self = serde_json::from_value(value)?;
+        // Backups made after duplicating a track, before that gave its notes new ids.
+        file.project.renumber_repeated_notes();
         file.validate()?;
         Ok(file)
     }
@@ -127,6 +129,36 @@ mod tests {
         let json = file.to_json_pretty().expect("serialize");
         let decoded = ProjectFile::from_json(&json).expect("deserialize");
         assert_eq!(decoded, file);
+    }
+
+    #[test]
+    fn a_backup_with_repeated_note_ids_opens_whole() {
+        let mut project = demo();
+        let mut copy = project.tracks[1].as_ref().clone();
+        copy.id = justice_core::TrackId::new(project.alloc_id());
+        for clip in &mut copy.clips {
+            if let justice_core::Clip::Midi(midi) = clip {
+                midi.id = justice_core::ClipId::new(project.alloc_id());
+            }
+        }
+        project.tracks.push(std::sync::Arc::new(copy));
+        assert!(project.validate().is_err());
+        let notes = |project: &Project| -> Vec<(u8, u64)> {
+            let clips = project.tracks.iter().flat_map(|track| &track.clips);
+            clips
+                .filter_map(|clip| match clip {
+                    justice_core::Clip::Midi(midi) => Some(midi.notes.iter()),
+                    justice_core::Clip::Audio(_) => None,
+                })
+                .flatten()
+                .map(|note| (note.pitch, note.start_tick))
+                .collect()
+        };
+        let json = ProjectFile::new(project.clone())
+            .to_json_pretty()
+            .expect("serialize");
+        let opened = ProjectFile::from_json(&json).expect("opens").project;
+        assert_eq!(notes(&opened), notes(&project));
     }
 
     #[test]

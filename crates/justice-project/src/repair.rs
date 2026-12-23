@@ -88,6 +88,7 @@ pub fn rescue(path: &Path) -> Result<Rescued, ProjectError> {
             let mut trial = project.clone();
             trial.tracks.push(Arc::new(track.clone()));
             trial.next_id = trial.next_id.max(highest_id(&trial) + 1);
+            trial.renumber_repeated_notes();
             match trial.validate() {
                 Ok(()) => project = trial,
                 Err(error) => left_out.push(format!("track \"{}\" ({error})", track.name)),

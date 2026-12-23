@@ -1845,6 +1845,31 @@ impl Project {
         id
     }
 
+    /// Gives notes whose id another note already has a new one, and returns how many. Nothing
+    /// refers to a note by its id across edits, so the song is the same.
+    pub fn renumber_repeated_notes(&mut self) -> usize {
+        let mut seen = std::collections::HashSet::new();
+        let mut repeated = Vec::new();
+        for (t, track) in self.tracks.iter().enumerate() {
+            for (c, clip) in track.clips.iter().enumerate() {
+                if let Clip::Midi(midi) = clip {
+                    for (n, note) in midi.notes.iter().enumerate() {
+                        if !seen.insert(note.id) {
+                            repeated.push((t, c, n));
+                        }
+                    }
+                }
+            }
+        }
+        for &(t, c, n) in &repeated {
+            let id = NoteId::new(self.alloc_id());
+            if let Clip::Midi(midi) = &mut Arc::make_mut(&mut self.tracks[t]).clips[c] {
+                Arc::make_mut(&mut midi.notes)[n].id = id;
+            }
+        }
+        repeated.len()
+    }
+
     /// Returns the total length of the arrangement in ticks.
     #[must_use]
     pub fn duration_ticks(&self) -> u64 {

@@ -75,7 +75,7 @@ Migration functions live in `justice-project/src/migrate.rs`. Each migration is 
 | `tempo` | float | 20–999 BPM |
 | `time_signature` | object | numerator 1–32, denominator power of two |
 | `master` | object | volume in dB, limiter flag |
-| `next_id` | integer | ID allocator; IDs are unique within the project |
+| `next_id` | integer | ID allocator; IDs are unique within the project (a note repeating another's id gets a new one on opening) |
 | `tracks` | array | Ordered; index is the track order |
 
 ### Track

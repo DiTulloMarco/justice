@@ -102,6 +102,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- After duplicating a track with notes the project could not be saved ("duplicate note id"), and its automatic backups would not open. Copied notes get their own ids now, and such backups open again.
+
 - `make install` no longer claims Justice is the default app for `.jstc` projects when setting it failed (a missing config folder); it creates the folder first.
 
 - The Sampler plays a sample exactly as recorded at its root note (the band-limited reader no longer dulls the top of the band when nothing is pitched), and in Equal slice mode moving Start or End cuts the slices again.
