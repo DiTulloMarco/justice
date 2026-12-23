@@ -68,11 +68,47 @@ pub(crate) struct ExportTo {
     /// The name as typed.
     pub name: Option<String>,
     pub folder: Option<PathBuf>,
-    /// The export asked for may not fit in memory: bytes it needs, and bytes free. Said once;
-    /// exporting again goes ahead.
-    short: Option<(u64, u64)>,
+    /// The export asked for may not fit in memory. It goes ahead only with a click on the
+    /// button that says so.
+    short: Option<Short>,
     /// The project it was chosen for: another one starts afresh.
     project: Option<PathBuf>,
+}
+
+/// An export that needs more memory than is free, in bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Short {
+    needed: u64,
+    free: u64,
+    /// The same as a WAV would fit.
+    wav_fits: bool,
+}
+
+impl Short {
+    /// `None` when `frames` frames as `format` fit in `free` bytes.
+    fn of(frames: u64, format: ExportFormat, free: u64) -> Option<Self> {
+        let needed = justice_engine::export_memory(frames, format);
+        (needed > free).then(|| Self {
+            needed,
+            free,
+            wav_fits: justice_engine::export_memory(frames, ExportFormat::Wav24) <= free,
+        })
+    }
+
+    fn message(self) -> String {
+        let gigabytes = |bytes: u64| bytes as f64 / 1e9;
+        let instead = if self.wav_fits {
+            "Close other programs, or export a WAV, which needs less."
+        } else {
+            "Close other programs first."
+        };
+        format!(
+            "Not enough memory: this export needs about {:.1} GB and {:.1} GB is free. \
+             The computer could freeze. {instead}",
+            gigabytes(self.needed),
+            gigabytes(self.free),
+        )
+    }
 }
 
 /// One export: everything the background thread needs.
@@ -360,8 +396,15 @@ impl Workspace {
     }
 
     /// Starts the export with the sheet's settings. A file of that name is written over only
-    /// when `replace` says so; otherwise the new one gets a number.
-    fn start_export(&mut self, replace: bool, window: &mut Window, cx: &mut Context<'_, Self>) {
+    /// when `replace` says so; otherwise the new one gets a number. One that may not fit in
+    /// memory starts only with `anyway`.
+    fn start_export(
+        &mut self,
+        replace: bool,
+        anyway: bool,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         if self.export_busy {
             return;
         }
@@ -395,13 +438,14 @@ impl Workspace {
         let tail_frames = (f64::from(settings.tail_seconds) * project.sample_rate.as_f64()) as u64;
         // Running out of memory can freeze the whole computer: say so before starting.
         let song_frames = (project.duration_ticks() as f64 * frames_per_tick) as u64;
-        let needed = justice_engine::export_memory(song_frames.max(range.1 + tail_frames), format);
-        if self.export_to.short.is_none()
-            && let Some(free) = justice_engine::free_memory().filter(|free| *free < needed)
-        {
-            self.export_to.short = Some((needed, free));
-            cx.notify();
-            return;
+        let frames = song_frames.max(range.1 + tail_frames);
+        if !anyway {
+            self.export_to.short =
+                justice_engine::free_memory().and_then(|free| Short::of(frames, format, free));
+            if self.export_to.short.is_some() {
+                cx.notify();
+                return;
+            }
         }
         let folder = self.store.as_ref().map(|store| store.root().to_path_buf());
         let out_dir = self.export_folder();
@@ -693,13 +737,7 @@ impl Workspace {
             .child(name_row)
             .child(folder_row);
 
-        let short = self.export_to.short.map(|(needed, free)| {
-            let gigabytes = |bytes: u64| bytes as f64 / 1e9;
-            let instead = if current == ExportFormat::Flac {
-                "Close other programs, or export a WAV, which needs less."
-            } else {
-                "Close other programs first."
-            };
+        let short = self.export_to.short.map(|short| {
             div()
                 .flex_none()
                 .px(px(16.0))
@@ -708,14 +746,12 @@ impl Workspace {
                 .border_color(t.border)
                 .text_size(px(12.0))
                 .text_color(t.meter_warn)
-                .child(format!(
-                    "Not enough memory: this export needs about {:.1} GB and {:.1} GB is free. \
-                     The computer could freeze. {instead}",
-                    gigabytes(needed),
-                    gigabytes(free),
-                ))
+                .child(short.message())
         });
+        // The buttons then say "anyway". The second click of a double-click is not that
+        // choice: it was aimed at the button before the warning.
         let anyway = self.export_to.short.is_some();
+        let sure = move |event: &gpui::ClickEvent| anyway && event.click_count() < 2;
 
         let footer = div()
             .flex()
@@ -738,9 +774,17 @@ impl Workspace {
                             .child("An export of this name is already there."),
                     )
                     .when(!busy, |footer| {
-                        footer.child(quiet_button("export-replace", "Replace").on_click(
-                            cx.listener(|this, _, window, cx| this.start_export(true, window, cx)),
-                        ))
+                        footer.child(
+                            quiet_button(
+                                "export-replace",
+                                if anyway { "Replace anyway" } else { "Replace" },
+                            )
+                            .on_click(cx.listener(
+                                move |this, event, window, cx| {
+                                    this.start_export(true, sure(event), window, cx)
+                                },
+                            )),
+                        )
                     })
             })
             .child(
@@ -759,12 +803,14 @@ impl Workspace {
                         button
                             .cursor_pointer()
                             .hover(move |style| style.bg(hover))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.start_export(false, window, cx);
+                            .on_click(cx.listener(move |this, event, window, cx| {
+                                this.start_export(false, sure(event), window, cx);
                             }))
                     })
                     .child(if busy {
                         "Exporting…".to_owned()
+                    } else if exists && anyway {
+                        "Keep both anyway".to_owned()
                     } else if exists {
                         format!("Keep both ({})", saved_as[name.len()..].trim())
                     } else if anyway {
@@ -782,7 +828,8 @@ impl Workspace {
                 this.close_export(window, cx);
             }))
             .on_action(cx.listener(|this, _: &palette::Confirm, window, cx| {
-                this.start_export(false, window, cx);
+                // Never past the memory warning: that takes a click.
+                this.start_export(false, false, window, cx);
             }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .flex()
@@ -848,6 +895,18 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_export_short_of_memory_suggests_only_what_fits() {
+        let hour = 48_000 * 3_600;
+        assert_eq!(Short::of(48_000, ExportFormat::Flac, 1 << 30), None);
+        let flac = Short::of(hour, ExportFormat::Flac, 6_000_000_000).expect("short");
+        assert!(flac.wav_fits && flac.message().contains("export a WAV"));
+        let long = Short::of(6 * hour, ExportFormat::Flac, 10_700_000_000).expect("short");
+        assert!(!long.wav_fits && !long.message().contains("WAV"));
+        let wav = Short::of(6 * hour, ExportFormat::Wav24, 10_700_000_000).expect("short");
+        assert!(!wav.wav_fits);
+    }
 
     #[test]
     fn track_names_become_safe_file_names() {
