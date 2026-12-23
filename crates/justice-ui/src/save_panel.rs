@@ -543,6 +543,7 @@ impl Workspace {
             match target {
                 TextTarget::SaveInput(index) => self.edit_save_input(index, cx),
                 TextTarget::NameTemplate => self.edit_name_template(cx),
+                TextTarget::ExportName => self.edit_export_name(cx),
                 _ => return,
             }
         }
@@ -567,7 +568,7 @@ impl Workspace {
     /// A one-line text field: the value, or what is being typed with a caret, lit while typed
     /// in. A press puts the caret there; text longer than the field follows the caret. It
     /// reports its bounds while typed in, so a click outside ends the typing.
-    fn text_field(
+    pub(crate) fn text_field(
         &self,
         t: &Theme,
         id: SharedString,

@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- The Export sheet has a name and a folder. An export of the same name is kept, and the new one numbered, unless you choose Replace.
 - A new effect is scrolled into view in the Devices strip and outlined for a moment.
 - The top bar shows the project's name, with a dot while it has unsaved changes.
 - The sequencer opens the selected drum track's pattern by itself when none is open.

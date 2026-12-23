@@ -24,6 +24,8 @@ pub(crate) enum TextTarget {
     SaveInput(usize),
     /// Preferences → Project name.
     NameTemplate,
+    /// The file name in the Export sheet.
+    ExportName,
 }
 
 /// A field being edited.
@@ -239,6 +241,11 @@ impl Workspace {
             TextTarget::NameTemplate => {
                 if keep {
                     self.set_name_template(&edit.text, cx);
+                }
+            }
+            TextTarget::ExportName => {
+                if keep {
+                    self.export_to.name = Some(edit.text);
                 }
             }
             TextTarget::TrackName(id) => {

@@ -3,15 +3,17 @@
 //!
 //! It renders offline, exactly as `justice render` does, on a background thread with its own
 //! copies of the plug-ins, so playback and editing carry on meanwhile. Files go to the
-//! project's `renders` folder, or `<music>/Justice/Exports` for a project not saved yet.
+//! project's `renders` folder, or `<music>/Justice/Exports` for a project not saved yet,
+//! unless the sheet names another place. A file already there is replaced only on request.
 
+use crate::text_input::{TextEdit, TextTarget};
 use crate::{
     app::Workspace,
     audio_sheet::{choice, choice_row, note},
     palette::{self, Dismiss},
     theme::{self, Theme},
 };
-use gpui::{Context, Div, FontWeight, MouseButton, Window, div, prelude::*, px};
+use gpui::{Context, Div, FontWeight, MouseButton, PathPromptOptions, Window, div, prelude::*, px};
 use justice_core::Project;
 use justice_engine::{ExportFormat, RenderedAudio};
 use serde::{Deserialize, Serialize};
@@ -58,6 +60,16 @@ fn format_key(format: ExportFormat) -> &'static str {
         ExportFormat::Flac => "flac",
         ExportFormat::Mp3 => "mp3",
     }
+}
+
+/// Where the sheet was told to export to; what is not chosen follows the project.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ExportTo {
+    /// The name as typed.
+    pub name: Option<String>,
+    pub folder: Option<PathBuf>,
+    /// The project it was chosen for: another one starts afresh.
+    project: Option<PathBuf>,
 }
 
 /// One export: everything the background thread needs.
@@ -171,6 +183,35 @@ fn sanitize(name: &str) -> String {
     }
 }
 
+/// The file name for what was typed: without the format's extension, which is added; `None`
+/// when nothing is left.
+fn typed_name(typed: &str, extension: &str) -> Option<String> {
+    let typed = typed.trim();
+    let split = typed.len().saturating_sub(extension.len() + 1);
+    let name = match (typed.get(..split), typed.get(split..)) {
+        (Some(name), Some(end)) if end.eq_ignore_ascii_case(&format!(".{extension}")) => name,
+        _ => typed,
+    };
+    (!name.trim().is_empty()).then(|| sanitize(name))
+}
+
+/// Whether exporting under `name` would write over something.
+fn taken(dir: &Path, name: &str, extension: &str, stems: bool) -> bool {
+    dir.join(format!("{name}.{extension}")).exists()
+        || (stems && dir.join(format!("{name} stems")).exists())
+}
+
+/// `name`, or with the first number that makes it free: "Song 2".
+fn free_name(dir: &Path, name: &str, extension: &str, stems: bool) -> String {
+    if !taken(dir, name, extension, stems) {
+        return name.to_owned();
+    }
+    (2_u32..)
+        .map(|number| format!("{name} {number}"))
+        .find(|name| !taken(dir, name, extension, stems))
+        .unwrap_or_else(|| name.to_owned())
+}
+
 /// Where exports go: the project's `renders`, else `<music>/Justice/Exports`.
 fn out_dir(store: Option<&Path>) -> PathBuf {
     match store {
@@ -186,12 +227,26 @@ impl Workspace {
         self.palette = None;
         self.audio_sheet = None;
         self.preferences_open = false;
+        let project = self.store.as_ref().map(|store| store.root().to_path_buf());
+        if self.export_to.project != project {
+            self.export_to = ExportTo {
+                project,
+                ..ExportTo::default()
+            };
+        }
         self.export_open = true;
         window.focus(&self.palette_focus);
         cx.notify();
     }
 
     fn close_export(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self
+            .text_edit
+            .as_ref()
+            .is_some_and(|edit| edit.target == TextTarget::ExportName)
+        {
+            self.finish_text(true, cx);
+        }
         self.export_open = false;
         window.focus(&self.focus);
         cx.notify();
@@ -203,8 +258,63 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The name of the file: the project's.
+    /// Starts typing the file's name.
+    pub(crate) fn edit_export_name(&mut self, cx: &mut Context<'_, Self>) {
+        let name = self.export_name();
+        self.finish_text(true, cx);
+        self.text_edit = Some(TextEdit::new(TextTarget::ExportName, name, true));
+        cx.notify();
+    }
+
+    fn pick_export_folder(&mut self, cx: &mut Context<'_, Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = picked.await;
+            this.update(cx, |this, cx| match result {
+                Ok(Ok(Some(mut folders))) => {
+                    if let Some(folder) = folders.pop() {
+                        this.export_to.folder = Some(folder);
+                        cx.notify();
+                    }
+                }
+                Ok(Ok(None)) | Err(_) => {}
+                Ok(Err(error)) => {
+                    this.notify_user(format!("Could not open the folder chooser: {error}"), cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The folder exports go to.
+    fn export_folder(&self) -> PathBuf {
+        self.export_to
+            .folder
+            .clone()
+            .unwrap_or_else(|| out_dir(self.store.as_ref().map(|store| store.root())))
+    }
+
+    /// The name of the file: what is typed or was chosen, else the project's.
     fn export_name(&self) -> String {
+        let typing = self
+            .text_edit
+            .as_ref()
+            .filter(|edit| edit.target == TextTarget::ExportName)
+            .map(|edit| edit.text.as_str());
+        let extension = self.app_settings.export.format().extension();
+        typing
+            .or(self.export_to.name.as_deref())
+            .and_then(|typed| typed_name(typed, extension))
+            .unwrap_or_else(|| self.project_file_name())
+    }
+
+    fn project_file_name(&self) -> String {
         let name = self
             .store
             .as_ref()
@@ -219,8 +329,9 @@ impl Workspace {
         sanitize(&name)
     }
 
-    /// Starts the export with the sheet's settings.
-    fn start_export(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+    /// Starts the export with the sheet's settings. A file of that name is written over only
+    /// when `replace` says so; otherwise the new one gets a number.
+    fn start_export(&mut self, replace: bool, window: &mut Window, cx: &mut Context<'_, Self>) {
         if self.export_busy {
             return;
         }
@@ -252,11 +363,16 @@ impl Workspace {
             (ticks.1 * frames_per_tick) as u64,
         );
         let folder = self.store.as_ref().map(|store| store.root().to_path_buf());
+        let out_dir = self.export_folder();
+        let mut name = self.export_name();
+        if !replace {
+            name = free_name(&out_dir, &name, format.extension(), settings.stems);
+        }
         let job = Job {
             tail_frames: (f64::from(settings.tail_seconds) * project.sample_rate.as_f64()) as u64,
             catalog: (*self.hosted.catalog).clone(),
-            out_dir: out_dir(folder.as_deref()),
-            name: self.export_name(),
+            out_dir,
+            name,
             project,
             folder,
             format,
@@ -420,11 +536,91 @@ impl Workspace {
             })
             .into_any_element()
         });
-        let destination = out_dir(self.store.as_ref().map(|store| store.root())).join(format!(
-            "{}.{}",
-            self.export_name(),
-            current.extension()
-        ));
+        let folder = self.export_folder();
+        let name = self.export_name();
+        let extension = current.extension();
+        let exists = taken(&folder, &name, extension, settings.stems);
+        let saved_as = if exists {
+            free_name(&folder, &name, extension, settings.stems)
+        } else {
+            name.clone()
+        };
+        let typing = self
+            .text_edit
+            .as_ref()
+            .filter(|edit| edit.target == TextTarget::ExportName);
+        let quiet_button = |id: &'static str, label: &'static str| {
+            div()
+                .id(id)
+                .flex_none()
+                .px(px(10.0))
+                .py(px(5.0))
+                .rounded(theme::RADIUS)
+                .bg(t.control)
+                .text_size(px(12.0))
+                .text_color(t.text)
+                .cursor_pointer()
+                .hover(|style| style.bg(t.border))
+                .child(label)
+        };
+        let row = |label: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .px(px(16.0))
+                .py(px(3.0))
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(48.0))
+                        .text_size(px(12.0))
+                        .text_color(t.text_muted)
+                        .child(label),
+                )
+        };
+        let name_row = row("Name")
+            .child(
+                self.text_field(
+                    t,
+                    "export-name".into(),
+                    TextTarget::ExportName,
+                    &name,
+                    typing,
+                )
+                .flex_1(),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(12.0))
+                    .text_color(t.text_muted)
+                    .child(format!(".{extension}")),
+            );
+        let folder_row =
+            row("Folder")
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .h(px(16.0))
+                        .text_size(px(12.0))
+                        .text_color(t.text)
+                        .child(crate::widgets::line(folder.display().to_string())),
+                )
+                .when(self.export_to.folder.is_some(), |row| {
+                    row.child(quiet_button("export-folder-default", "Default").on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.export_to.folder = None;
+                            cx.notify();
+                        }),
+                    ))
+                })
+                .child(
+                    quiet_button("export-folder", "Change…")
+                        .on_click(cx.listener(|this, _, _, cx| this.pick_export_folder(cx))),
+                );
         let busy = self.export_busy;
         let accent = t.accent;
         let on_accent = t.canvas;
@@ -452,20 +648,40 @@ impl Workspace {
                  without the master limiter, so together they add up to the mix."
                     .to_owned(),
             ))
-            .child(note(t, format!("Saved as {}", destination.display())));
+            .child(palette::group_heading(t, "Save as"))
+            .child(name_row)
+            .child(folder_row);
 
         let footer = div()
             .flex()
             .flex_none()
+            .items_center()
             .justify_end()
             .gap(px(8.0))
             .px(px(16.0))
             .py(px(12.0))
             .border_t_1()
             .border_color(t.border)
+            .when(exists, |footer| {
+                footer
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_size(px(11.0))
+                            .text_color(t.meter_warn)
+                            .child("An export of this name is already there."),
+                    )
+                    .when(!busy, |footer| {
+                        footer.child(quiet_button("export-replace", "Replace").on_click(
+                            cx.listener(|this, _, window, cx| this.start_export(true, window, cx)),
+                        ))
+                    })
+            })
             .child(
                 div()
                     .id("export-go")
+                    .flex_none()
                     .px(px(16.0))
                     .py(px(6.0))
                     .rounded(theme::RADIUS)
@@ -479,10 +695,16 @@ impl Workspace {
                             .cursor_pointer()
                             .hover(move |style| style.bg(hover))
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.start_export(window, cx);
+                                this.start_export(false, window, cx);
                             }))
                     })
-                    .child(if busy { "Exporting…" } else { "Export" }),
+                    .child(if busy {
+                        "Exporting…".to_owned()
+                    } else if exists {
+                        format!("Keep both ({})", saved_as[name.len()..].trim())
+                    } else {
+                        "Export".to_owned()
+                    }),
             );
 
         let panel = div()
@@ -493,7 +715,7 @@ impl Workspace {
                 this.close_export(window, cx);
             }))
             .on_action(cx.listener(|this, _: &palette::Confirm, window, cx| {
-                this.start_export(window, cx);
+                this.start_export(false, window, cx);
             }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .flex()
@@ -563,6 +785,27 @@ mod tests {
     fn track_names_become_safe_file_names() {
         assert_eq!(sanitize("Lead/Pad"), "Lead-Pad");
         assert_eq!(sanitize("   "), "Track");
+    }
+
+    #[test]
+    fn a_typed_name_loses_its_extension() {
+        assert_eq!(typed_name("Mix.WAV", "wav").as_deref(), Some("Mix"));
+        assert_eq!(typed_name(" v1.2 ", "wav").as_deref(), Some("v1.2"));
+        assert_eq!(typed_name("é", "flac").as_deref(), Some("é"));
+        assert_eq!(typed_name(".wav", "wav"), None);
+        assert_eq!(typed_name("  ", "wav"), None);
+    }
+
+    #[test]
+    fn a_second_export_gets_a_number() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let free = |stems| free_name(dir.path(), "Song", "wav", stems);
+        assert_eq!(free(true), "Song");
+        std::fs::write(dir.path().join("Song.wav"), "").expect("written");
+        assert_eq!(free(false), "Song 2");
+        std::fs::create_dir(dir.path().join("Song 2 stems")).expect("made");
+        assert_eq!(free(false), "Song 2");
+        assert_eq!(free(true), "Song 3");
     }
 
     #[test]

@@ -1375,6 +1375,8 @@ pub struct Workspace {
     pub(crate) sample_wave: crate::dock::WaveSlot,
     /// The Export sheet is open.
     pub(crate) export_open: bool,
+    /// The name and folder chosen in it.
+    pub(crate) export_to: crate::export::ExportTo,
     /// An export is running.
     pub(crate) export_busy: bool,
     /// A project to open once unsaved changes are answered for.
@@ -1662,6 +1664,7 @@ impl Workspace {
             strip_room: crate::dock::StripRoom::default(),
             sample_wave: crate::dock::WaveSlot::default(),
             export_open: false,
+            export_to: Default::default(),
             export_busy: false,
             pending_open: None,
             after_save: None,
