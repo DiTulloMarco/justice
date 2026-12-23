@@ -59,6 +59,11 @@ pub(crate) enum MenuAction {
     Grid(MenuKind, GridMode),
     ToggleSnap,
     LoadPreset(usize),
+    /// The user's own presets, by their place in the list.
+    LoadOwnPreset(usize),
+    DeletePreset(usize),
+    /// Type a name to save the selected track's sound under.
+    SavePreset,
     Notes(NoteCommand),
     LearnMidi(justice_core::Param),
     /// Show a parameter's automation lane.
@@ -642,8 +647,12 @@ impl Workspace {
                 items
             }
             MenuKind::Presets => {
-                let current = self.selected_preset();
-                justice_core::presets::presets()
+                // The user's own come before the factory's: a saved sound shows its own name.
+                let own = self
+                    .selected_synth()
+                    .and_then(|settings| self.user_presets.matching(settings));
+                let current = self.selected_preset().filter(|_| own.is_none());
+                let mut items: Vec<MenuItem> = justice_core::presets::presets()
                     .into_iter()
                     .enumerate()
                     .map(|(index, preset)| MenuItem {
@@ -655,7 +664,33 @@ impl Workspace {
                         command: false,
                         action: MenuAction::LoadPreset(index),
                     })
-                    .collect()
+                    .collect();
+                let presets = self.user_presets.all();
+                items.extend(presets.iter().enumerate().map(|(index, preset)| MenuItem {
+                    label: preset.name.clone().into(),
+                    hint: Some("yours".into()),
+                    checked: own == Some(index),
+                    separated: index == 0,
+                    enabled: true,
+                    command: false,
+                    action: MenuAction::LoadOwnPreset(index),
+                }));
+                let command = |label: SharedString, separated, action| MenuItem {
+                    label,
+                    hint: None,
+                    checked: false,
+                    separated,
+                    enabled: true,
+                    command: true,
+                    action,
+                };
+                items.push(command("Save preset…".into(), true, MenuAction::SavePreset));
+                // Only the one that is loaded: a slip can be undone by saving it again.
+                if let Some((index, preset)) = own.and_then(|i| Some((i, presets.get(i)?))) {
+                    let label = format!("Delete “{}”", preset.name).into();
+                    items.push(command(label, false, MenuAction::DeletePreset(index)));
+                }
+                items
             }
         }
     }
@@ -708,6 +743,9 @@ impl Workspace {
             MenuAction::Grid(_, mode) => self.arrangement_grid = mode,
             MenuAction::ToggleSnap => self.toggle_snap(cx),
             MenuAction::LoadPreset(index) => self.load_preset(index, false, cx),
+            MenuAction::LoadOwnPreset(index) => self.load_own_preset(index, cx),
+            MenuAction::DeletePreset(index) => self.delete_preset(index, cx),
+            MenuAction::SavePreset => self.name_preset(cx),
             MenuAction::LearnMidi(param) => self.learn_midi(param, cx),
             MenuAction::RenameTrack(index) => self.rename_track(index, cx),
             MenuAction::ResetClipGain(id) => self.reset_volume_line(id, cx),

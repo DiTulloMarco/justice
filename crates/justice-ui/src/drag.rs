@@ -261,7 +261,7 @@ impl Workspace {
         }
         let track = Arc::make_mut(track);
         track.instrument = Some(kind.instrument());
-        if crate::clips::is_automatic_name(&track.name) {
+        if crate::clips::is_automatic_name(&track.name, &self.user_presets) {
             track.name = self.free_track_name(kind.track_name());
         }
         let label = match kind {

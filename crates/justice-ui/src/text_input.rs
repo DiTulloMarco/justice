@@ -18,6 +18,8 @@ pub(crate) enum TextTarget {
     /// A control's value, typed over its number.
     Value,
     TrackName(TrackId),
+    /// A name for the sound of a track's synth, saved as a preset.
+    PresetName(TrackId),
     /// Tempo or a time-signature digit, typed instead of dragged.
     Field(crate::app::Field),
     /// A field of the save panel (by its place).
@@ -246,6 +248,11 @@ impl Workspace {
             TextTarget::ExportName => {
                 if keep {
                     self.export_to.name = Some(edit.text);
+                }
+            }
+            TextTarget::PresetName(id) => {
+                if keep {
+                    self.save_preset(id, &edit.text, cx);
                 }
             }
             TextTarget::TrackName(id) => {

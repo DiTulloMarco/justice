@@ -1480,6 +1480,7 @@ pub struct Workspace {
     /// The open "Add effect" list, the effects added last, and where its button is.
     pub(crate) effect_picker: Option<crate::effect_picker::EffectPicker>,
     pub(crate) recent_effects: crate::effect_picker::RecentEffects,
+    pub(crate) user_presets: crate::user_presets::UserPresets,
     pub(crate) effect_buttons: crate::effect_picker::AddButtons,
     /// The control whose value is being typed.
     pub(crate) typed_value: Option<crate::typed_value::TypedValue>,
@@ -1725,6 +1726,7 @@ impl Workspace {
             clipboard: Default::default(),
             effect_picker: None,
             recent_effects: crate::effect_picker::RecentEffects::load(),
+            user_presets: crate::user_presets::UserPresets::load(),
             effect_buttons: Default::default(),
             typed_value: None,
             estimated_noted: false,
@@ -2978,6 +2980,7 @@ impl Workspace {
         ArrangementProps {
             edge_cursor: self.edge_cursor.clone(),
             lane_pictures: self.lane_pictures.clone(),
+            presets: self.user_presets.clone(),
             moving_volumes: self.moving_volumes.clone(),
             tool: self.tool,
             automation: self.shown_lanes(),
@@ -3056,6 +3059,7 @@ impl Workspace {
             open_menu: self.menu.map(|menu| menu.kind),
             adding: self.adding_from(crate::effect_picker::AddButton::Devices),
             add_button: self.effect_buttons.devices.clone(),
+            presets: self.preset_slot(),
             new: self.new_device.clone(),
         };
         let mixer = MixerProps {

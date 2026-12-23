@@ -612,7 +612,7 @@ impl Workspace {
                 let mut after = self.project.tracks.clone();
                 let track = Arc::make_mut(&mut after[index]);
                 track.instrument = Some(Instrument::Plugin(device));
-                if crate::clips::is_automatic_name(&track.name) {
+                if crate::clips::is_automatic_name(&track.name, &self.user_presets) {
                     track.name = self.free_track_name(&info.name);
                 }
                 if self.set_tracks(after, "Load Plugin", Coalesce::No, cx) {

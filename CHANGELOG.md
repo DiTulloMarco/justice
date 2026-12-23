@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Your own synth presets: "Save preset…" in the device's preset menu, which lists them after the built-in ones.
 - The Channel panel has the track's sends, pan, mute, solo and fader with its meter, so one track can be mixed without the Mixer.
 - A bar at the window's foot says what the control under the pointer is, what it does and how to use it.
 - Tooltips on mute, solo, arm, input monitoring and the limiter.

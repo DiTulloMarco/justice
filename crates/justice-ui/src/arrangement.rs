@@ -45,6 +45,8 @@ pub(crate) struct ArrangementProps {
     /// The menu open, so the button that opened it is lit.
     pub open_menu: Option<MenuKind>,
     pub renaming: Option<(justice_core::TrackId, crate::text_input::Typed)>,
+    /// The user's presets, which name a track's sound.
+    pub presets: crate::user_presets::UserPresets,
     /// Where the rename field is painted, while it is edited.
     pub field_bounds: BoundsCell,
     /// Where the timeline canvas reports its bounds for hit-testing and the playhead.
@@ -419,6 +421,7 @@ impl ArrangementProps {
             silenced(project, track),
             height,
             name,
+            sound_name(track, &self.presets),
             crate::monitoring::header_chips(index, track, t, ws),
             subtitle,
             volume_text,
@@ -1387,7 +1390,11 @@ fn track_name(
 
 /// The name being typed while a track is renamed, with a caret. Enter keeps it, Escape
 /// gives it up.
-fn rename_field(t: &Theme, typed: &crate::text_input::Typed, bounds: &BoundsCell) -> AnyElement {
+pub(crate) fn rename_field(
+    t: &Theme,
+    typed: &crate::text_input::Typed,
+    bounds: &BoundsCell,
+) -> AnyElement {
     let cell = bounds.0.clone();
     div()
         .relative()
@@ -1415,16 +1422,14 @@ fn rename_field(t: &Theme, typed: &crate::text_input::Typed, bounds: &BoundsCell
 }
 
 /// What a track plays, for its header: the preset or the instrument.
-fn sound_name(track: &Track) -> SharedString {
+fn sound_name(track: &Track, presets: &crate::user_presets::UserPresets) -> SharedString {
     use justice_core::Instrument;
     match (track.kind, &track.instrument) {
         (TrackKind::Audio, _) => "Audio".into(),
         (TrackKind::Bus, _) => "Return".into(),
-        (_, Some(Instrument::Subtractive(settings))) => justice_core::presets::presets()
-            .into_iter()
-            .find(|preset| preset.settings == *settings)
-            .map_or("Subtractive", |preset| preset.name)
-            .into(),
+        (_, Some(Instrument::Subtractive(settings))) => presets
+            .name_of(settings)
+            .unwrap_or_else(|| "Subtractive".into()),
         (_, Some(Instrument::Drums(_))) => "Drums".into(),
         (_, Some(Instrument::Sampler(_))) => "Sampler".into(),
         (_, Some(Instrument::Piano(_))) => "Piano".into(),
@@ -1442,6 +1447,7 @@ fn track_header(
     silenced: bool,
     height: f32,
     name: AnyElement,
+    sound: SharedString,
     chips: Div,
     subtitle: Option<AnyElement>,
     volume: Div,
@@ -1509,7 +1515,7 @@ fn track_header(
                             .text_color(t.text_muted)
                             .w_full()
                             .h(px(16.0))
-                            .child(widgets::line(sound_name(track)))
+                            .child(widgets::line(sound))
                             .child(volume),
                     }
                 })),

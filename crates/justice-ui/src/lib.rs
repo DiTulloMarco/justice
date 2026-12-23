@@ -59,6 +59,7 @@ pub mod timeline;
 mod tools;
 mod topbar;
 mod typed_value;
+mod user_presets;
 mod view_state;
 mod waveform;
 mod widgets;

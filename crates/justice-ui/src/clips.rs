@@ -20,7 +20,7 @@ use std::{collections::BTreeSet, sync::Arc};
 
 /// Whether a track name was given automatically ("Synth 2", "Drums 1", "Acid 3"), so
 /// loading something else may rename the track; a name the user chose is kept.
-pub(crate) fn is_automatic_name(name: &str) -> bool {
+pub(crate) fn is_automatic_name(name: &str, own: &crate::user_presets::UserPresets) -> bool {
     name.rsplit_once(' ').is_some_and(|(base, n)| {
         n.parse::<u32>().is_ok()
             && (base == "Synth"
@@ -30,7 +30,8 @@ pub(crate) fn is_automatic_name(name: &str) -> bool {
                 || base == "Sampler"
                 || justice_core::presets::presets()
                     .iter()
-                    .any(|preset| preset.name == base))
+                    .any(|preset| preset.name == base)
+                || own.all().iter().any(|preset| preset.name == base))
     })
 }
 
@@ -949,9 +950,26 @@ impl Workspace {
         let Some(preset) = all.get(index).cloned() else {
             return;
         };
-        let instrument = Instrument::Subtractive(preset.settings);
         // The plain plug-in (Init) names tracks "Synth"; a preset names them after itself.
         let base = if index == 0 { "Synth" } else { preset.name };
+        self.load_sound(base, preset.settings, new_track, cx);
+    }
+
+    /// Loads one of the user's presets onto the selected track.
+    pub(crate) fn load_own_preset(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        if let Some(preset) = self.user_presets.all().get(index).cloned() {
+            self.load_sound(&preset.name, preset.settings, false, cx);
+        }
+    }
+
+    fn load_sound(
+        &mut self,
+        base: &str,
+        settings: justice_core::SubtractiveSettings,
+        new_track: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let instrument = Instrument::Subtractive(settings);
         let Some(selected) = self.selected_track.filter(|_| !new_track) else {
             self.add_track_with(base, instrument, cx);
             return;
@@ -965,7 +983,7 @@ impl Workspace {
         }
         let current = track.name.clone();
         Arc::make_mut(track).instrument = Some(instrument);
-        if is_automatic_name(&current) {
+        if is_automatic_name(&current, &self.user_presets) {
             let taken = |name: &str| self.project.tracks.iter().any(|t| t.name == name);
             if let Some(name) = (1..)
                 .map(|n| format!("{base} {n}"))

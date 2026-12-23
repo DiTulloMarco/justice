@@ -141,7 +141,7 @@ Lists what can be added, never the project's own tracks, which the arrangement a
 - **Effects:** the chain in order. A row has the power button, the name (a click opens its knobs, one effect at a time), move and remove. An effect added while this panel is showing opens here, not in the Devices dock.
 
 ### Device presets
-The device header shows the preset its settings match ("Deep Bass") or "Custom" once a knob moves; a click opens the preset menu (`justice_core::presets`). Choosing one is one undo step.
+The device header shows the preset its settings match ("Deep Bass") or "Custom" once a knob moves; a click opens the preset menu (`justice_core::presets`). Choosing one is one undo step. The user's own follow the factory ones, marked "yours"; **Save preset…** turns the button into a name field (Enter saves, Esc cancels, an existing name of theirs is replaced, and a message says so), and **Delete “name”** is there while that preset is loaded. They are kept in `presets.json` in the settings folder, for every project (`user_presets.rs`).
 
 ### Menus
 Dropdowns (grid, presets, notes, effects, settings) open under the pointer, or above it when the window ends first, and stay inside the window. Escape or a click outside closes them.

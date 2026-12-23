@@ -1410,15 +1410,35 @@ fn text_chip(
         .child(label)
 }
 
-/// The device's preset, as a dropdown: the factory preset its settings match, or "Custom"
-/// once a knob has moved.
+/// The device's preset, as a dropdown: the preset its settings match, or "Custom" once a
+/// knob has moved. While a new one is being named, its field.
 fn preset_button(
     t: &Theme,
     ws: &WorkspaceHandle,
     project: &Project,
     track: TrackId,
     open: bool,
+    presets: &crate::user_presets::PresetSlot,
 ) -> AnyElement {
+    if let Some((_, typed)) = presets.naming.as_ref().filter(|(id, _)| *id == track) {
+        return div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .ml(px(8.0))
+            .child(div().w(px(130.0)).child(crate::arrangement::rename_field(
+                t,
+                typed,
+                &presets.field,
+            )))
+            .child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(t.text_muted)
+                    .child("Name, then Enter"),
+            )
+            .into_any_element();
+    }
     let settings = project
         .tracks
         .iter()
@@ -1428,15 +1448,12 @@ fn preset_button(
             _ => None,
         });
     let name = settings
-        .and_then(|settings| {
-            justice_core::presets::presets()
-                .into_iter()
-                .find(|preset| preset.settings == *settings)
-        })
-        .map_or("Custom", |preset| preset.name);
+        .and_then(|settings| presets.own.name_of(settings))
+        .unwrap_or_else(|| "Custom".into());
     let hover = t.border;
     div()
         .id("preset-button")
+        .help("Preset: click to load a sound, or to save this one as your own")
         .flex()
         .items_center()
         .gap(px(5.0))
@@ -1468,6 +1485,7 @@ fn subtractive_card(
     project: &Project,
     track: TrackId,
     presets_open: bool,
+    presets: &crate::user_presets::PresetSlot,
 ) -> Div {
     let p = |param| Param::Synth(track, param);
     let knob = |param, label, format: fn(f64) -> String| {
@@ -1481,7 +1499,7 @@ fn subtractive_card(
         (track, None),
         "Subtractive",
         "INSTRUMENT",
-        Some(preset_button(t, ws, project, track, presets_open)),
+        Some(preset_button(t, ws, project, track, presets_open, presets)),
     )
     .child(
         div()
@@ -2553,6 +2571,7 @@ pub(crate) struct DevicesProps {
     /// Where its button is painted.
     pub add_button: crate::arrangement::BoundsCell,
     pub sample_wave: WaveSlot,
+    pub presets: crate::user_presets::PresetSlot,
 }
 
 /// Where the sampler's waveform was painted, and the part of it in view: for
@@ -2664,6 +2683,7 @@ impl Props for DevicesProps {
                 &self.add_button,
                 &self.new,
                 &self.sample_wave,
+                &self.presets,
             ))
             .into_any_element()
     }
@@ -2683,6 +2703,7 @@ fn device_chain(
     add_button: &crate::arrangement::BoundsCell,
     new: &NewDevice,
     sample_wave: &WaveSlot,
+    presets: &crate::user_presets::PresetSlot,
 ) -> Stateful<Div> {
     let Some(track) = selected.and_then(|index| project.tracks.get(index)) else {
         return div()
@@ -2711,6 +2732,7 @@ fn device_chain(
                 project,
                 track.id,
                 open_menu == Some(crate::menu::MenuKind::Presets),
+                presets,
             ),
             Some(Instrument::Drums(drums)) => drums_card(t, ws, project, index, track.id, drums),
             Some(Instrument::Sampler(sampler)) => sampler_card(
