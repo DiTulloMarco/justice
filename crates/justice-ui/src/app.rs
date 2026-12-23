@@ -1648,6 +1648,9 @@ impl Workspace {
             hosted: crate::hosted::Hosted::new(plugin_rate),
         };
         workspace.transport.set_song(&workspace.project);
+        workspace
+            .transport
+            .set_metronome(workspace.app_settings.metronome);
         workspace.transport.sample_folder = sample_folder;
         workspace.refresh_waveforms();
         workspace.start_midi(cx);
@@ -2147,6 +2150,8 @@ impl Workspace {
                 let on = !self.transport.metronome;
                 self.transport.set_metronome(on);
                 self.notify_user(if on { "Metronome on" } else { "Metronome off" }, cx);
+                self.app_settings.metronome = on;
+                self.app_settings.save();
             }
             Command::TogglePanel(id) => self.panels.toggle(id),
             Command::TogglePlacement(id) => self.panels.toggle_placement(id),

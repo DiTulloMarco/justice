@@ -49,6 +49,8 @@ pub(crate) struct AppSettings {
     pub save_folder: Option<PathBuf>,
     /// The name Save as suggests (`save_panel`).
     pub name_template: String,
+    /// The metronome clicks while playing.
+    pub metronome: bool,
 }
 
 /// Where a sample double-clicked in the browser goes.
@@ -89,6 +91,7 @@ impl Default for AppSettings {
             sample_double_click: SampleDoubleClick::default(),
             save_folder: None,
             name_template: crate::save_panel::DEFAULT_TEMPLATE.to_owned(),
+            metronome: false,
         }
     }
 }
