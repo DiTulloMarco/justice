@@ -1034,6 +1034,7 @@ impl Props for MixerProps {
                     .min_w(px(0.0))
                     .h_full()
                     .overflow_x_scroll()
+                    .on_scroll_wheel(ws.listener(|this, _, _, _| this.note_panel_scroll()))
                     .track_scroll(&self.scroll)
                     // Culling used last layout's width: if the strips area is now another
                     // width (the panel was resized), render again with the new one.
@@ -2669,6 +2670,7 @@ impl Props for DevicesProps {
             .flex()
             .size_full()
             .overflow_x_scroll()
+            .on_scroll_wheel(ws.listener(|this, _, _, _| this.note_panel_scroll()))
             .track_scroll(&self.new.scroll)
             .child(device_chain(
                 t,

@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Choose the knobs on a plug-in's card: move a control in its editor and the card offers it; right-click a knob to take it off. Kept for that plug-in in every project.
 - Your own synth presets: "Save preset…" in the device's preset menu, which lists them after the built-in ones.
 - The Channel panel has the track's sends, pan, mute, solo and fader with its meter, so one track can be mixed without the Mixer.
 - A bar at the window's foot says what the control under the pointer is, what it does and how to use it.
@@ -163,6 +164,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Scrolling the Channel panel, the devices or the mixer no longer turns the controls that pass under the pointer.
+- In a song with automation, the mixer and the devices were drawn again on every frame.
 - An edit that changes the sound under the playhead (a new tempo, a stretched file now ready) fades over instead of clicking.
 - A comp of takes from several recordings no longer loses the sound of some of them when it is stretched or pitched.
 - Moving the pointer over the mixer, or dragging a fader, costs one strip, not all of them.

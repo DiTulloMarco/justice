@@ -242,6 +242,7 @@ impl Props for ChannelProps {
             .size_full()
             .min_h(px(0.0))
             .overflow_y_scroll()
+            .on_scroll_wheel(ws.listener(|this, _, _, _| this.note_panel_scroll()))
             .p(px(8.0))
             .gap(px(8.0))
             .child(track_title(t, track))
@@ -392,6 +393,9 @@ impl ChannelProps {
             )
             .on_scroll_wheel(
                 ws.listener(move |this, event: &ScrollWheelEvent, window, cx| {
+                    if this.panel_scrolling() {
+                        return;
+                    }
                     cx.stop_propagation();
                     let Some((band, ..)) = this.band_at(id, effect, event.position) else {
                         return;
@@ -715,7 +719,7 @@ impl Workspace {
 
     pub(crate) fn channel_props(&mut self) -> ChannelProps {
         ChannelProps {
-            project: self.devices_project(),
+            project: self.channel_project(),
             selected: self.selected_track,
             open: self.channel_open,
             plugins: self.hosted.views.clone(),

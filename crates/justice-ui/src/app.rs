@@ -884,6 +884,10 @@ struct Revisions {
     mixer: u64,
     devices: u64,
     piano: u64,
+    /// The Channel panel shows a track's devices and its mixer strip.
+    channel: u64,
+    /// Any change of the project.
+    any: u64,
 }
 
 impl Revisions {
@@ -892,6 +896,8 @@ impl Revisions {
         self.mixer += u64::from(scope.mixer);
         self.devices += u64::from(scope.devices);
         self.piano += u64::from(scope.piano);
+        self.channel += u64::from(scope.mixer || scope.devices);
+        self.any += 1;
     }
 }
 
@@ -1498,6 +1504,8 @@ pub struct Workspace {
     pub(crate) tempo_gesture: Option<crate::topbar::TempoGesture>,
     /// Last scrolled parameter control, to make quick successive scrolls one undo step.
     pub(crate) last_param_wheel: Option<(Param, Instant)>,
+    /// When the wheel last scrolled a panel of controls (`controls.rs`).
+    pub(crate) last_panel_scroll: Option<Instant>,
     /// Process CPU usage in percent of one core, sampled once a second.
     pub(crate) cpu_percent: Option<f32>,
     /// Audio dropouts already reported to the user.
@@ -1738,6 +1746,7 @@ impl Workspace {
             last_wheel: None,
             tempo_gesture: None,
             last_param_wheel: None,
+            last_panel_scroll: None,
             cpu_percent: None,
             reported_xruns: 0,
             device_watch: crate::audio_sheet::DeviceWatch::default(),
@@ -3039,7 +3048,12 @@ impl Workspace {
 
     /// The project as the device controls show it (automated values at the playhead).
     pub(crate) fn devices_project(&mut self) -> crate::region::ProjectRef {
-        self.controls_project(self.revisions.devices)
+        self.controls_project(self.revisions.devices, self.revisions.any)
+    }
+
+    /// The project as the Channel panel shows it: the devices and the mixer strip.
+    pub(crate) fn channel_project(&mut self) -> crate::region::ProjectRef {
+        self.controls_project(self.revisions.channel, self.revisions.any)
     }
 
     /// Hands every region its props; each re-renders only if they changed.
@@ -3063,7 +3077,7 @@ impl Workspace {
             new: self.new_device.clone(),
         };
         let mixer = MixerProps {
-            project: self.controls_project(self.revisions.mixer),
+            project: self.controls_project(self.revisions.mixer, self.revisions.any),
             selected,
             also_selected: self.also_selected.clone(),
             meters: self.meter_slots.clone(),

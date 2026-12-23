@@ -820,7 +820,7 @@ impl Workspace {
 
     /// The project the device cards and the mixer show: with automated parameters at their
     /// values at the playhead, so their knobs move as the song plays.
-    pub(crate) fn controls_project(&mut self, revision: u64) -> ProjectRef {
+    pub(crate) fn controls_project(&mut self, revision: u64, any: u64) -> ProjectRef {
         let lanes: Vec<(Param, &AutomationLane)> = self
             .project
             .tracks
@@ -843,19 +843,18 @@ impl Workspace {
             .filter_map(|(param, lane)| Some((*param, lane.value_at(tick)?)))
             .collect();
         let mut key: Vec<u64> = values.iter().map(|(_, value)| value.to_bits()).collect();
-        key.push(revision);
-        let stale = self
-            .automation
-            .controls
-            .as_ref()
-            .is_none_or(|(_, made_for)| *made_for != key);
-        if stale {
+        // One copy serves every panel: made again when the project or a value changes, but
+        // only a value moves the revision of panels that don't show the change.
+        key.push(any);
+        let made_for = self.automation.controls.as_ref().map(|(_, key)| key);
+        if made_for != Some(&key) {
+            let moved = made_for.is_none_or(|was| was[..was.len() - 1] != key[..key.len() - 1]);
             let mut project = (*self.project).clone();
             for (param, value) in values {
                 param.set(&mut project, value).ok();
             }
             self.automation.controls = Some((Arc::new(project), key));
-            self.automation.controls_revision += 1;
+            self.automation.controls_revision += u64::from(moved);
         }
         let (project, _) = self.automation.controls.as_ref().expect("made above");
         ProjectRef {

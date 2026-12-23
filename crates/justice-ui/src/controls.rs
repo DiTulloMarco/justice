@@ -32,6 +32,9 @@ const KNOB_TRAVEL: f32 = 200.0;
 const FINE: f64 = 10.0;
 /// Scroll steps closer together than this are one undo step.
 const WHEEL_GESTURE: Duration = Duration::from_millis(600);
+/// A panel keeps the wheel until it has rested this long, so that controls passing under the
+/// pointer are not turned.
+const PANEL_SCROLL: Duration = Duration::from_millis(400);
 /// Travel of one scroll step, for continuous parameters.
 const WHEEL_STEP: f64 = 0.02;
 
@@ -359,7 +362,18 @@ impl Workspace {
         });
     }
 
-    /// Scrolling over a control steps it.
+    /// The wheel reached a scrolling panel: no control under the pointer took it.
+    pub(crate) fn note_panel_scroll(&mut self) {
+        self.last_panel_scroll = Some(Instant::now());
+    }
+
+    /// Whether the wheel is in the middle of scrolling a panel.
+    pub(crate) fn panel_scrolling(&self) -> bool {
+        self.last_panel_scroll
+            .is_some_and(|at| at.elapsed() < PANEL_SCROLL)
+    }
+
+    /// Scrolling over a control steps it, unless the scroll began on the panel around it.
     pub(crate) fn wheel_param(
         &mut self,
         param: Param,
@@ -367,6 +381,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        if self.panel_scrolling() {
+            return;
+        }
         cx.stop_propagation();
         let delta = event.delta.pixel_delta(window.line_height());
         let amount = f32::from(delta.y - delta.x);
