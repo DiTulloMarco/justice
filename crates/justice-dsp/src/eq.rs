@@ -2,13 +2,19 @@
 //!
 //! Its settings glide (`docs/audio-quality.md` item 1b): frequencies (on a log scale), gains
 //! and widths follow their targets over about 5 ms, and the filters are recomputed every
-//! [`STRIDE`] frames while anything moves, so sweeps and automation do not zipper.
+//! [`STRIDE`] frames while anything moves, so sweeps and automation do not zipper. A cut
+//! shifts the phase even at its edge, so it fades in and out as it is switched on and off,
+//! and biquads jump when moved fast near the top of the band: the cuts are state-variable
+//! filters, with the same response.
 
 use crate::biquad::{Biquad, Coefficients};
+use crate::filter::{FilterMode, StateVariableFilter};
 use crate::smooth::Smoothed;
 
 /// How often moving settings recompute the filters, in frames.
 const STRIDE: usize = 16;
+/// The same for the cuts, which move further.
+const CUT_STRIDE: usize = 4;
 
 /// At or below this a low cut is off; at or above [`HIGH_CUT_OFF`] a high cut is.
 pub const LOW_CUT_OFF: f32 = 20.0;
@@ -16,6 +22,9 @@ pub const HIGH_CUT_OFF: f32 = 20_000.0;
 
 /// The filters it is made of: each cut takes two (24 dB per octave).
 pub const FILTERS: usize = 10;
+/// The bands between the cuts among them, and how many they are.
+const BANDS: std::ops::Range<usize> = 2..8;
+const BAND_COUNT: usize = 6;
 /// The two halves' widths that make a cut a fourth-order Butterworth: flat to its edge.
 const CUT_Q: [f32; 2] = [0.541_196_1, 1.306_563];
 
@@ -42,24 +51,33 @@ pub struct EqSettings {
     pub high_cut_hz: f32,
 }
 
+/// Whether a cut at `hz` does anything: from a little past its end, so a glide that lands
+/// there is off.
+fn low_cut_on(hz: f32) -> bool {
+    hz > LOW_CUT_OFF * 1.001
+}
+
+fn high_cut_on(hz: f32) -> bool {
+    hz < HIGH_CUT_OFF * 0.999
+}
+
 /// The filters `s` settles to: for drawing the response ([`Coefficients::gain_db`]; the
 /// filters' gains in dB add up).
 #[must_use]
 pub fn filters(s: &EqSettings, sample_rate: f32) -> [Coefficients; FILTERS] {
     let peak = |bell: &Bell| Coefficients::peak(sample_rate, bell.hz, bell.q, bell.gain_db);
-    // A little past the edge, so a glide that lands on it is off.
     let low_cut = |q| {
-        if s.low_cut_hz <= LOW_CUT_OFF * 1.001 {
-            Coefficients::IDENTITY
-        } else {
+        if low_cut_on(s.low_cut_hz) {
             Coefficients::cut(sample_rate, s.low_cut_hz, q, true)
+        } else {
+            Coefficients::IDENTITY
         }
     };
     let high_cut = |q| {
-        if s.high_cut_hz >= HIGH_CUT_OFF * 0.999 {
-            Coefficients::IDENTITY
-        } else {
+        if high_cut_on(s.high_cut_hz) {
             Coefficients::cut(sample_rate, s.high_cut_hz, q, false)
+        } else {
+            Coefficients::IDENTITY
         }
     };
     [
@@ -127,16 +145,77 @@ impl EqSettings {
     }
 }
 
+/// A running low or high cut, in stereo.
+#[derive(Clone, Debug)]
+struct Cut {
+    /// The two halves, a side.
+    sides: [[StateVariableFilter; 2]; 2],
+    /// How much of it is heard, 0 (passed over) to 1.
+    amount: Smoothed,
+}
+
+impl Cut {
+    fn new(sample_rate: f32, mode: FilterMode) -> Self {
+        let side = CUT_Q.map(|q| {
+            let mut filter = StateVariableFilter::new(sample_rate);
+            filter.set_mode(mode);
+            filter.set_resonance(q);
+            filter
+        });
+        Self {
+            sides: [side.clone(), side],
+            amount: Smoothed::new(sample_rate),
+        }
+    }
+
+    fn set(&mut self, hz: f32, on: bool) {
+        self.amount.set(if on { 1.0 } else { 0.0 });
+        if !on && self.amount.value() == 0.0 {
+            // Faded out: it starts afresh.
+            self.reset();
+        }
+        for filter in self.sides.iter_mut().flatten() {
+            filter.set_cutoff(hz);
+        }
+    }
+
+    #[inline]
+    fn process(&mut self, dry: (f32, f32)) -> (f32, f32) {
+        let amount = self.amount.value();
+        if amount == 0.0 {
+            return dry;
+        }
+        let [left, right] = &mut self.sides;
+        let l = left.iter_mut().fold(dry.0, |x, half| half.process(x));
+        let r = right.iter_mut().fold(dry.1, |x, half| half.process(x));
+        if amount == 1.0 {
+            return (l, r);
+        }
+        // Eased at both ends, so the fade has no corner where it begins.
+        let amount = amount * amount * (3.0 - 2.0 * amount);
+        (dry.0 + (l - dry.0) * amount, dry.1 + (r - dry.1) * amount)
+    }
+
+    fn reset(&mut self) {
+        let filters = self.sides.iter_mut().flatten();
+        filters.for_each(StateVariableFilter::reset);
+    }
+}
+
 /// A running equaliser.
 #[derive(Clone, Debug)]
 pub struct Eq {
     sample_rate: f32,
     /// [`EqSettings::values`], gliding.
     values: [Smoothed; VALUES],
-    filters: [Coefficients; FILTERS],
-    /// Filters that do something: the rest are passed over.
-    active: [bool; FILTERS],
-    state: [[Biquad; FILTERS]; 2],
+    low_cut: Cut,
+    high_cut: Cut,
+    /// The bands between the cuts: the shelves, the mid bell and the other bells.
+    filters: [Coefficients; BAND_COUNT],
+    /// Those heard: the shelves and the mid bell always, the other bells once they have
+    /// done something.
+    active: [bool; BAND_COUNT],
+    state: [[Biquad; BAND_COUNT]; 2],
     set: bool,
     /// Settings are moving: the filters follow them.
     moving: bool,
@@ -150,8 +229,10 @@ impl Eq {
         Self {
             sample_rate,
             values: [Smoothed::new(sample_rate); VALUES],
-            filters: [Coefficients::IDENTITY; FILTERS],
-            active: [false; FILTERS],
+            low_cut: Cut::new(sample_rate, FilterMode::HighPass),
+            high_cut: Cut::new(sample_rate, FilterMode::LowPass),
+            filters: [Coefficients::IDENTITY; BAND_COUNT],
+            active: std::array::from_fn(|index| index < 3),
             state: Default::default(),
             set: false,
             moving: false,
@@ -167,27 +248,34 @@ impl Eq {
         self.moving = true;
         if !self.set {
             self.set = true;
-            self.update();
+            self.update_cuts();
+            self.update_bands();
         }
     }
 
-    fn update(&mut self) {
-        let now = EqSettings::from_values(&self.values.each_ref().map(Smoothed::value));
-        self.filters = filters(&now, self.sample_rate);
-        for index in 0..FILTERS {
-            let active = self.filters[index] != Coefficients::IDENTITY;
-            if self.active[index] && !active {
-                for side in &mut self.state {
-                    side[index].reset();
-                }
-            }
-            self.active[index] = active;
+    fn now(&self) -> EqSettings {
+        EqSettings::from_values(&self.values.each_ref().map(Smoothed::value))
+    }
+
+    fn update_cuts(&mut self) {
+        let now = self.now();
+        self.low_cut.set(now.low_cut_hz, low_cut_on(now.low_cut_hz));
+        self.high_cut
+            .set(now.high_cut_hz, high_cut_on(now.high_cut_hz));
+    }
+
+    fn update_bands(&mut self) {
+        let all = filters(&self.now(), self.sample_rate);
+        self.filters.copy_from_slice(&all[BANDS]);
+        for (active, filter) in self.active.iter_mut().zip(&self.filters) {
+            *active |= *filter != Coefficients::IDENTITY;
         }
     }
 
     fn settled(&self) -> bool {
         self.values
             .iter()
+            .chain([&self.low_cut.amount, &self.high_cut.amount])
             .all(|value| value.value() == value.target())
     }
 
@@ -198,8 +286,13 @@ impl Eq {
             for value in &mut self.values {
                 value.tick();
             }
+            self.low_cut.amount.tick();
+            self.high_cut.amount.tick();
+            if self.countdown.is_multiple_of(CUT_STRIDE) {
+                self.update_cuts();
+            }
             if self.countdown == 0 {
-                self.update();
+                self.update_bands();
                 self.countdown = STRIDE;
                 if self.settled() {
                     self.moving = false;
@@ -207,14 +300,14 @@ impl Eq {
             }
             self.countdown -= 1;
         }
-        let (mut l, mut r) = (left, right);
+        let (mut l, mut r) = self.low_cut.process((left, right));
         for (index, filter) in self.filters.iter().enumerate() {
             if self.active[index] {
                 l = self.state[0][index].process(filter, l);
                 r = self.state[1][index].process(filter, r);
             }
         }
-        (l, r)
+        self.high_cut.process((l, r))
     }
 
     /// Clears the filters' memory.
@@ -222,6 +315,8 @@ impl Eq {
         for biquad in self.state.iter_mut().flatten() {
             biquad.reset();
         }
+        self.low_cut.reset();
+        self.high_cut.reset();
     }
 }
 
@@ -246,6 +341,50 @@ mod tests {
                 q: 1.0,
                 gain_db: 0.0,
             }),
+        }
+    }
+
+    /// The largest second difference of a 440 Hz tone at full scale through `settings`, one
+    /// for each 0.25 s: a jump in the waveform stands far above the tone's own bend.
+    fn roughest(settings: &[EqSettings]) -> f32 {
+        let mut eq = Eq::new(48_000.0);
+        let mut out = Vec::new();
+        for s in settings {
+            eq.set(s);
+            for _ in 0..12_000 {
+                let phase = (out.len() as f64 * 440.0 / 48_000.0).fract();
+                let x = (std::f64::consts::TAU * phase).sin() as f32;
+                out.push(eq.process(x, x).0);
+            }
+        }
+        // Past the tone's own start.
+        out[4_800..]
+            .windows(3)
+            .map(|w| (w[0] - 2.0 * w[1] + w[2]).abs())
+            .fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn cuts_switch_and_move_without_a_click() {
+        let low = |hz| EqSettings {
+            low_cut_hz: hz,
+            ..flat()
+        };
+        let high = |hz| EqSettings {
+            high_cut_hz: hz,
+            ..flat()
+        };
+        let plain = roughest(&[flat()]);
+        // Off to on and back, then moves without switching, to the ends of the range.
+        for (a, b) in [
+            (low(LOW_CUT_OFF), low(400.0)),
+            (high(HIGH_CUT_OFF), high(500.0)),
+            (low(21.0), low(400.0)),
+            (high(19_900.0), high(500.0)),
+            (high(19_900.0), high(15_000.0)),
+        ] {
+            let moved = roughest(&[a, b, a, b, a]);
+            assert!(moved < plain * 3.0, "{moved} over {plain}: {a:?} {b:?}");
         }
     }
 
