@@ -5,7 +5,7 @@
 use crate::{
     app::{Drag, Workspace},
     arrangement::BoundsCell,
-    controls,
+    controls, curve,
     effects::{DeviceKey, EffectType},
     format,
     icons::{self, Icon},
@@ -560,35 +560,15 @@ fn paint_grid(window: &mut Window, bounds: Bounds<Pixels>, color: Rgba) {
     }
 }
 
-/// The EQ's response: a line with a faint fill to 0 dB, one column per pixel.
+/// The EQ's response: a line with a faint fill to 0 dB.
 fn paint_curve(window: &mut Window, bounds: Bounds<Pixels>, eq: &EqSettings, rate: f32, ink: Rgba) {
     let filters = justice_dsp::eq::filters(&justice_engine::effects::eq_settings(eq), rate);
-    let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-    let y_at = |x: f32| {
-        let hz = hz_at(x / width);
-        let db: f32 = filters.iter().map(|filter| filter.gain_db(rate, hz)).sum();
-        (y_of(db) * height).clamp(0.0, height)
-    };
-    let zero = y_of(0.0) * height;
-    let column = |window: &mut Window, x: f32, from: f32, to: f32, color: Rgba| {
-        window.paint_quad(fill(
-            Bounds::new(
-                point(bounds.left() + px(x), bounds.top() + px(from.min(to))),
-                size(px(1.0), px((to - from).abs())),
-            ),
-            color,
-        ));
-    };
-    let mut last = y_at(0.0);
-    let mut x = 0.0;
-    while x < width {
-        let y = y_at(x);
-        column(window, x, zero, y, Rgba { a: 0.18, ..ink });
-        // As tall as the step from the last column, so a steep curve has no gaps.
-        column(window, x, last.min(y) - 1.0, last.max(y) + 1.0, ink);
-        last = y;
-        x += 1.0;
-    }
+    let ys = curve::sample(window, bounds, |x| {
+        let hz = hz_at(x);
+        y_of(filters.iter().map(|filter| filter.gain_db(rate, hz)).sum())
+    });
+    curve::fill_to(window, bounds, &ys, y_of(0.0), Rgba { a: 0.18, ..ink });
+    curve::line(window, bounds, &ys, 2.0, ink);
 }
 
 /// A band's handle at `x`, `y` (fractions of the curve), whole at the curve's ends.

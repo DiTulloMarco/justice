@@ -13,6 +13,7 @@ mod channel;
 mod clips;
 mod computer_keys;
 mod controls;
+mod curve;
 mod dock;
 mod drag;
 mod edge_cursor;

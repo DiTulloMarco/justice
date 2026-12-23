@@ -2,8 +2,8 @@
 //! its effects, one level per pixel column. The engine keeps the track's latest samples
 //! ([`justice_engine::TrackTap`]) only while the curve is in sight.
 
-use crate::{app::Workspace, arrangement::BoundsCell, channel::hz_at, theme::Theme};
-use gpui::{Bounds, ContentMask, Rgba, canvas, fill, point, prelude::*, px, size};
+use crate::{app::Workspace, arrangement::BoundsCell, channel::hz_at, curve, theme::Theme};
+use gpui::{ContentMask, Rgba, canvas, prelude::*};
 use justice_dsp::spectrum::{BINS, FLOOR_DB, SIZE, Spectrum};
 use std::time::{Duration, Instant};
 
@@ -86,12 +86,30 @@ impl Analyser {
         if filled && now.duration_since(self.changed) < STALE {
             tap.read(&mut self.samples);
             self.spectrum.measure(&self.samples, &mut self.bins);
+            let levels: Vec<f32> = (0..width)
+                .map(|x| level(&self.bins, rate, x as f32 / width as f32, width))
+                .collect();
             for (x, column) in self.columns.iter_mut().enumerate() {
-                *column = column.max(level(&self.bins, rate, x as f32 / width as f32, width));
+                *column = column.max(smooth(&levels, x));
             }
         }
         self.columns.iter().any(|column| *column > 0.0)
     }
+}
+
+/// Column `x` evened out with its neighbours, the nearer the more: a sixth of an octave
+/// or so, as wide as an ear tells apart.
+fn smooth(levels: &[f32], x: usize) -> f32 {
+    const REACH: usize = 3;
+    let from = x.saturating_sub(REACH);
+    let near = &levels[from..(x + REACH + 1).min(levels.len())];
+    let (mut sum, mut weights) = (0.0, 0.0);
+    for (level, at) in near.iter().zip(from..) {
+        let weight = (REACH + 1 - at.abs_diff(x)) as f32;
+        sum += weight * level;
+        weights += weight;
+    }
+    if weights > 0.0 { sum / weights } else { 0.0 }
 }
 
 /// The height (0 to 1) of the column that starts at `x`, a fraction of `width` columns.
@@ -152,29 +170,27 @@ impl Workspace {
     }
 }
 
-fn paint(columns: Vec<f32>, curve: BoundsCell, ink: Rgba) -> impl IntoElement {
+fn paint(columns: Vec<f32>, place: BoundsCell, ink: Rgba) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |panel, (), window, _| {
-            let Some(curve) = curve.0.get() else {
+            let Some(bounds) = place.0.get() else {
                 return;
             };
+            if columns.iter().all(|level| *level <= 0.0) {
+                return;
+            }
             // The panel scrolls under its title.
             window.with_content_mask(Some(ContentMask { bounds: panel }), |window| {
-                for (x, level) in columns
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, level)| **level > 0.0)
-                {
-                    let height = curve.size.height * *level;
-                    window.paint_quad(fill(
-                        Bounds::new(
-                            point(curve.left() + px(x as f32), curve.bottom() - height),
-                            size(px(1.0), height),
-                        ),
-                        ink,
-                    ));
-                }
+                let last = columns.len().saturating_sub(1);
+                let ys = curve::sample(window, bounds, |x| {
+                    let at = x * last as f32;
+                    let (low, part) = (at as usize, at.fract());
+                    let from = columns.get(low).copied().unwrap_or(0.0);
+                    let to = columns.get(low + 1).copied().unwrap_or(from);
+                    1.0 - (from + (to - from) * part)
+                });
+                curve::area(window, bounds, &ys, ink);
             });
         },
     )
