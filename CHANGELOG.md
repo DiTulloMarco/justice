@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Sampler: "Make clip" writes a clip that plays the slices in order, in the sample's own time.
+- Effects can be dragged into another order in the Channel panel.
 - dB marks beside every mixer fader, one scale for the fader and its meter; pan, sends and fader stand in the middle of the strip.
 - A project reopens as you left it: loop, zoom, selected track, open panels and the clip in each editor (kept in `cache/view.json`).
 - The Export sheet has a name and a folder. An export of the same name is kept, and the new one numbered, unless you choose Replace.

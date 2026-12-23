@@ -147,6 +147,24 @@ impl Workspace {
         });
     }
 
+    /// An effect dropped on another of its chain takes that one's place; the ones between
+    /// move over.
+    pub(crate) fn drop_effect(
+        &mut self,
+        dragged: crate::drag::DraggedEffect,
+        onto: EffectId,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let crate::drag::DraggedEffect(track, id) = dragged;
+        self.edit_chain(track, "Move Effect", cx, |effects| {
+            let place = |id| effects.iter().position(|effect| effect.id == id);
+            if let (Some(from), Some(to)) = (place(id), place(onto)) {
+                let effect = effects.remove(from);
+                effects.insert(to, effect);
+            }
+        });
+    }
+
     fn edit_chain(
         &mut self,
         track: TrackId,

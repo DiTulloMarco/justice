@@ -5,8 +5,8 @@
 use crate::app::Workspace;
 use gpui::Context;
 use justice_core::{
-    Coalesce, FIRST_SLICE_KEY, Instrument, MAX_SLICES, Param, SamplerParam, SamplerSettings,
-    SliceBy,
+    Clip, ClipId, Coalesce, FIRST_SLICE_KEY, Instrument, MAX_SLICES, MidiClip, Note, NoteId, Param,
+    SamplerParam, SamplerSettings, SliceBy,
 };
 use std::sync::Arc;
 
@@ -32,7 +32,90 @@ pub(crate) fn marker_near(slices: &[f32], at: f32, grab: f32) -> Option<usize> {
         .map(|(index, _)| index)
 }
 
+/// Notes that play the slices one after another as the sample has them: each slice's start
+/// and length in ticks. `ticks` is how long the whole sample lasts.
+fn slice_times(slices: &[f32], end: f32, ticks: f64) -> Vec<(u64, u64)> {
+    let first = slices.first().copied().unwrap_or(0.0);
+    let at = |marker: f32| (f64::from((marker - first).max(0.0)) * ticks).round() as u64;
+    slices
+        .iter()
+        .enumerate()
+        .map(|(slice, &marker)| {
+            let next = slices.get(slice + 1).copied().unwrap_or(end.max(marker));
+            let start = at(marker);
+            (start, at(next).saturating_sub(start).max(1))
+        })
+        .collect()
+}
+
 impl Workspace {
+    /// A clip that plays track `index`'s slices in order, in the sample's own time: at the
+    /// playhead's bar, or after the track's clips when that place is taken.
+    pub(crate) fn clip_from_slices(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        let Some(sampler) = self.sampler_at(index).cloned() else {
+            return;
+        };
+        let Some(seconds) = self
+            .waveforms
+            .get(&sampler.sample)
+            .map(|peaks| peaks.frames as f64 / f64::from(peaks.rate.max(1)))
+        else {
+            self.notify_device("The sample is still being read: try again in a moment.", cx);
+            return;
+        };
+        // Tuned up, a slice plays faster and is over sooner.
+        let speed = 2.0_f64.powf(f64::from(sampler.tune) / 12.0);
+        let ticks = seconds * self.ticks_per_second() / speed;
+        let times = slice_times(&sampler.slices, sampler.end, ticks);
+        let Some(end) = times.iter().map(|(start, length)| start + length).max() else {
+            return;
+        };
+        let bar = self.ticks_per_bar().max(1);
+        let length = end.div_ceil(bar).max(1) * bar;
+        let position = self.transport.position(self.ticks_per_second()).max(0.0) as u64;
+        let mut start = position / bar * bar;
+        let clips = &self.project.tracks[index].clips;
+        if clips
+            .iter()
+            .any(|clip| clip.start_tick() < start + length && start < clip.end_tick())
+        {
+            let last = clips.iter().map(Clip::end_tick).max().unwrap_or(0);
+            start = last.div_ceil(bar) * bar;
+        }
+        let first = sampler.first_slice_key();
+        let notes: Vec<Note> = times
+            .into_iter()
+            .enumerate()
+            .filter_map(|(slice, (at, length))| {
+                let pitch = u8::try_from(usize::from(first) + slice)
+                    .ok()
+                    .filter(|pitch| *pitch <= 127)?;
+                Some(Note::new(
+                    NoteId::new(self.alloc_id()),
+                    pitch,
+                    100,
+                    at,
+                    length,
+                ))
+            })
+            .collect();
+        let id = ClipId::new(self.alloc_id());
+        let track = self.project.tracks[index].id;
+        let clip = Clip::Midi(MidiClip {
+            id,
+            name: self.project.tracks[index].name.clone(),
+            start_tick: start,
+            length_ticks: length,
+            notes: Arc::new(notes),
+            muted: false,
+        });
+        let after = justice_core::arrange::add_clip(&self.project.tracks, index, clip);
+        if self.set_tracks(after, "Clip from Slices", Coalesce::No, cx) {
+            self.clips.selection = Arc::new(std::collections::BTreeSet::from([id]));
+            self.open_clip(track, id, cx);
+        }
+    }
+
     fn sampler_at(&self, index: usize) -> Option<&SamplerSettings> {
         match self.project.tracks.get(index)?.instrument.as_ref()? {
             Instrument::Sampler(sampler) => Some(sampler),
@@ -247,6 +330,19 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slices_play_one_after_another_in_the_samples_time() {
+        // Two bars of 4/4 (7,680 ticks) cut in four, the first marker after a short silence.
+        let times = slice_times(&[0.1, 0.35, 0.6, 0.85], 1.0, 7_680.0);
+        assert_eq!(
+            times,
+            [(0, 1_920), (1_920, 1_920), (3_840, 1_920), (5_760, 1_152)]
+        );
+        assert!(slice_times(&[], 1.0, 7_680.0).is_empty());
+        // A marker at the end still gives a note that can be stored.
+        assert_eq!(slice_times(&[0.0, 1.0], 1.0, 960.0)[1], (960, 1));
+    }
 
     #[test]
     fn the_nearest_marker_within_reach_is_grabbed() {

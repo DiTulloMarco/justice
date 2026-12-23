@@ -1675,6 +1675,21 @@ fn sampler_card(
                             .child(pick("Equal", justice_core::SliceBy::Equal))
                             .into_any_element(),
                         amount,
+                        div()
+                            .flex()
+                            .flex_col()
+                            .justify_center()
+                            .child(
+                                text_chip(t, ("slices-to-clip", index), "Make clip", false)
+                                    .tooltip(widgets::tip(
+                                        "A clip that plays the slices in order",
+                                        None,
+                                    ))
+                                    .on_click(ws.listener(move |this, _, _, cx| {
+                                        this.clip_from_slices(index, cx);
+                                    })),
+                            )
+                            .into_any_element(),
                     ],
                 ))
             })

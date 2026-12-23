@@ -399,8 +399,13 @@ impl ChannelProps {
             .plugins
             .get(&(track, Some(id)))
             .is_some_and(|view| view.editor);
+        let drop_tint = widgets::menu_open(t);
+        let (name, theme) = (effect.kind.name().to_owned(), t.clone());
         let row = div()
             .id(key("effect"))
+            .on_drag(crate::drag::DraggedEffect(track, id), move |_, _, _, cx| {
+                crate::drag::track_ghost(&name, &theme, cx)
+            })
             .flex()
             .items_center()
             .gap(px(4.0))
@@ -471,6 +476,21 @@ impl ChannelProps {
             .rounded(theme::RADIUS_SMALL)
             .overflow_hidden()
             .bg(t.control)
+            .drag_over::<crate::drag::DraggedEffect>(move |style, dragged, _, _| {
+                // Only within its own chain.
+                if dragged.0 == track && dragged.1 != id {
+                    style.bg(drop_tint)
+                } else {
+                    style
+                }
+            })
+            .on_drop(
+                ws.listener(move |this, dragged: &crate::drag::DraggedEffect, _, cx| {
+                    if dragged.0 == track && dragged.1 != id {
+                        this.drop_effect(*dragged, id, cx);
+                    }
+                }),
+            )
             .child(row)
             .when(open, |card| {
                 let key = (track, Some(id));

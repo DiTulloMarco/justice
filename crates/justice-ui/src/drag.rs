@@ -114,7 +114,11 @@ impl Render for DragGhost {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DraggedTrack(pub justice_core::TrackId);
 
-/// The chip for a dragged track: its name.
+/// An effect dragged by its row in the Channel panel, to another place in its chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DraggedEffect(pub justice_core::TrackId, pub justice_core::EffectId);
+
+/// The chip for a dragged track or effect: its name.
 pub(crate) fn track_ghost(name: &str, t: &Theme, cx: &mut gpui::App) -> Entity<DragGhost> {
     let ghost = DragGhost {
         label: name.to_owned().into(),
