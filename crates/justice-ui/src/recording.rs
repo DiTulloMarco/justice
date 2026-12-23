@@ -31,8 +31,8 @@ use justice_core::{
 use std::collections::BTreeSet;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -47,8 +47,77 @@ const LET_GO_TIMEOUT: Duration = Duration::from_secs(2);
 /// Frames an input delivers at a time when it does not say (PipeWire's usual quantum).
 const INPUT_BURST_GUESS: f64 = 1_024.0;
 
+/// Frames in each bin of [`LivePeaks`].
+const LIVE_BIN: usize = 256;
+/// Bins in each of its coarse ones.
+const LIVE_COARSE: usize = 64;
+
+/// The peaks of a take as it is written, for the waveform in its band. The writer thread
+/// fills it and the window reads it; the audio thread never sees it.
+#[derive(Default)]
+struct LivePeaks {
+    fine: Vec<f32>,
+    /// One for every [`LIVE_COARSE`] fine ones, so a long take zoomed out stays cheap.
+    coarse: Vec<f32>,
+    /// The bin being filled: its peak so far, and the samples in it.
+    open: f32,
+    count: usize,
+}
+
+impl LivePeaks {
+    /// Adds interleaved samples of `width` channels.
+    fn push(&mut self, samples: &[f32], width: usize) {
+        for sample in samples {
+            self.open = self.open.max(sample.abs());
+            self.count += 1;
+            if self.count == LIVE_BIN * width.max(1) {
+                let index = self.fine.len() / LIVE_COARSE;
+                match self.coarse.get_mut(index) {
+                    Some(coarse) => *coarse = coarse.max(self.open),
+                    None => self.coarse.push(self.open),
+                }
+                self.fine.push(self.open);
+                (self.open, self.count) = (0.0, 0);
+            }
+        }
+    }
+
+    /// Frames in finished bins.
+    fn frames(&self) -> f64 {
+        (self.fine.len() * LIVE_BIN) as f64
+    }
+
+    /// The highest peak from frame `from` to frame `to`; `None` where nothing is written.
+    fn peak(&self, from: f64, to: f64) -> Option<f32> {
+        if to <= 0.0 || from >= self.frames() {
+            return None;
+        }
+        let first = (from.max(0.0) as usize) / LIVE_BIN;
+        let last = ((to.max(0.0) as usize) / LIVE_BIN).clamp(first, self.fine.len() - 1);
+        let bins = if last - first >= 2 * LIVE_COARSE {
+            &self.coarse[first / LIVE_COARSE..=last / LIVE_COARSE]
+        } else {
+            &self.fine[first..=last]
+        };
+        bins.iter().copied().reduce(f32::max)
+    }
+}
+
+/// The frame of the recording heard at the start of the pass being played: 0 on the first,
+/// which began at `start` ticks. Later ones begin at the loop's start, `lead` frames after
+/// the recording did and then every `length`; `played` is how far into the pass the playhead
+/// is and `written` what the file holds, which tells the passes apart.
+fn pass_frame(lead: f64, length: f64, played: f64, written: f64) -> f64 {
+    let passes = ((written - lead - played) / length.max(1.0))
+        .round()
+        .max(0.0);
+    lead + passes * length
+}
+
 /// A take being recorded.
 pub(crate) struct Take {
+    /// What it sounds like so far.
+    peaks: Arc<Mutex<LivePeaks>>,
     /// The armed tracks it records onto.
     tracks: Vec<TrackId>,
     /// The file, and the path the clips store for it.
@@ -233,6 +302,7 @@ fn write_take(
     mut wav: hound::WavWriter<BufWriter<std::fs::File>>,
     stop: &AtomicBool,
     width: usize,
+    peaks: &Mutex<LivePeaks>,
 ) -> Result<u64, String> {
     let mut samples = 0_u64;
     let mut flushed = Instant::now();
@@ -246,6 +316,11 @@ fn write_take(
             for &sample in first.iter().chain(second) {
                 wav.write_sample(sample)
                     .map_err(|error| error.to_string())?;
+            }
+            {
+                let mut peaks = peaks.lock().unwrap_or_else(PoisonError::into_inner);
+                peaks.push(first, width);
+                peaks.push(second, width);
             }
             chunk.commit_all();
             samples += waiting as u64;
@@ -375,9 +450,11 @@ impl Workspace {
         let (producer, consumer) = rtrb::RingBuffer::new(rate as usize * RING_SECONDS * width);
         let stop = Arc::new(AtomicBool::new(false));
         let writer_stop = stop.clone();
+        let peaks = Arc::new(Mutex::new(LivePeaks::default()));
+        let writer_peaks = peaks.clone();
         let writer = std::thread::Builder::new()
             .name("justice-recorder".to_owned())
-            .spawn(move || write_take(consumer, wav, &writer_stop, width));
+            .spawn(move || write_take(consumer, wav, &writer_stop, width, &writer_peaks));
         let writer = match writer {
             Ok(writer) => writer,
             Err(error) => {
@@ -400,6 +477,7 @@ impl Workspace {
             audio.engine.record(Some(recorder));
         }
         self.take = Some(Take {
+            peaks,
             tracks: armed.iter().map(|(id, _)| *id).collect(),
             path,
             source,
@@ -804,13 +882,34 @@ impl Workspace {
                 let audio = self.transport.audio()?;
                 let record_start = audio.engine.telemetry().record_start()?;
                 let rate = f64::from(audio.stream.config.sample_rate.get());
-                let mut start = record_start as f64 / rate * self.ticks_per_second();
-                if let Some((from, _)) = take.looped
-                    && playhead < start
-                {
-                    // Round again: the pass from the loop's start.
-                    start = from;
+                let per_tick = rate / self.ticks_per_second();
+                let mut start = record_start as f64 / per_tick;
+                let mut first_frame = 0.0;
+                if let Some((from, to)) = take.looped {
+                    let written = take
+                        .peaks
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .frames();
+                    let lead = (to - start) * per_tick;
+                    // Round again: the pass from the loop's start. (Past the recording's own
+                    // start, only the length of the file tells.)
+                    if playhead < start || written > lead + rate {
+                        first_frame = pass_frame(
+                            lead,
+                            (to - from) * per_tick,
+                            (playhead - from) * per_tick,
+                            written,
+                        );
+                        start = from;
+                    }
                 }
+                let wave = Wave {
+                    peaks: take.peaks.clone(),
+                    start,
+                    first_frame,
+                    per_tick,
+                };
                 let mut range = (start, playhead);
                 if let Some((from, to)) = take.punch.map(|(f, t)| (f as f64, t as f64)) {
                     range = (range.0.max(from), range.1.min(to));
@@ -820,8 +919,17 @@ impl Workspace {
                     .iter()
                     .filter_map(|id| self.project.tracks.iter().position(|track| track.id == *id))
                     .collect();
-                Some((rows, range))
+                Some((rows, range, wave))
             });
+        let waves: Vec<(f32, f32)> = band
+            .iter()
+            .flat_map(|(rows, ..)| rows)
+            .map(|&row| (self.rows().top(row), self.rows().row_height(row)))
+            .collect();
+        let (band, wave) = match band {
+            Some((rows, range, wave)) => (Some((rows, range)), Some(wave)),
+            None => (None, None),
+        };
         // Played notes: the same band, on the tracks they go to.
         let notes = self.note_take.as_ref().map(|take| {
             let mut start = take.start;
@@ -860,6 +968,7 @@ impl Workspace {
             .collect();
         let bounds = self.timeline_bounds.clone();
         let color = t.recording;
+        let (ink, clipped) = (Rgba { a: 0.75, ..t.text }, t.meter_clip);
         Some(
             canvas(
                 |_, _, _| {},
@@ -869,6 +978,10 @@ impl Workspace {
                     }
                     if let Some((_, range)) = &band {
                         paint_take(window, &bounds, timeline, &places, view, *range, color);
+                        if let Some(wave) = &wave {
+                            let inks = [ink, clipped];
+                            paint_wave(window, &bounds, timeline, &waves, view, *range, wave, inks);
+                        }
                     }
                 },
             )
@@ -876,6 +989,15 @@ impl Workspace {
             .inset_0(),
         )
     }
+}
+
+/// The waveform of the take being recorded: `first_frame` of the recording is at tick
+/// `start`, with `per_tick` frames to the tick.
+struct Wave {
+    peaks: Arc<Mutex<LivePeaks>>,
+    start: f64,
+    first_frame: f64,
+    per_tick: f64,
 }
 
 /// A time range in ticks as a punch range, if it is not empty.
@@ -972,9 +1094,106 @@ fn paint_take(
     });
 }
 
+/// Pixels between the columns of the live waveform.
+const WAVE_STEP: f32 = 2.0;
+
+/// Paints the sound coming in over the take's band, on the rows it records: a column every
+/// [`WAVE_STEP`] px, as high as its peak in dB on the meters' scale, so a quiet input shows
+/// too. One that clips fills the row in the meters' red.
+#[allow(clippy::too_many_arguments)]
+fn paint_wave(
+    window: &mut Window,
+    cell: &BoundsCell,
+    timeline: crate::timeline::Timeline,
+    rows: &[(f32, f32)],
+    view: f32,
+    (start, end): (f64, f64),
+    wave: &Wave,
+    [ink, clipped]: [Rgba; 2],
+) {
+    let Some(bounds) = cell.0.get() else {
+        return;
+    };
+    let width = f32::from(bounds.size.width);
+    let x0 = timeline.tick_to_x(start).clamp(0.0, width);
+    let x1 = timeline.tick_to_x(end).clamp(0.0, width);
+    let frame_at = |x: f32| wave.first_frame + (timeline.x_to_tick(x) - wave.start) * wave.per_tick;
+    let mut columns = Vec::new();
+    {
+        let peaks = wave.peaks.lock().unwrap_or_else(PoisonError::into_inner);
+        // On a fixed raster, so columns do not shimmer as the band grows.
+        let mut x = (x0 / WAVE_STEP).ceil() * WAVE_STEP;
+        while x < x1 {
+            if let Some(peak) = peaks.peak(frame_at(x), frame_at(x + WAVE_STEP)) {
+                columns.push((x, peak));
+            }
+            x += WAVE_STEP;
+        }
+    }
+    let ruler = f32::from(theme::STRIP_HEIGHT);
+    let tracks = Bounds::new(
+        point(bounds.origin.x, bounds.origin.y + px(ruler)),
+        size(bounds.size.width, px(view)),
+    );
+    window.with_content_mask(Some(ContentMask { bounds: tracks }), |window| {
+        for &(top, row) in rows {
+            let (middle, room) = (ruler + top + row / 2.0, (row - 12.0).max(1.0));
+            for &(x, peak) in &columns {
+                let over = peak >= 1.0;
+                let level = crate::widgets::fader_position(20.0 * peak.max(1e-6).log10());
+                let high = if over { room } else { (level * room).max(1.0) };
+                window.paint_quad(gpui::fill(
+                    Bounds::new(
+                        point(
+                            bounds.origin.x + px(x),
+                            bounds.origin.y + px(middle - high / 2.0),
+                        ),
+                        size(px(1.0), px(high)),
+                    ),
+                    if over { clipped } else { ink },
+                ));
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_peaks_follow_the_input() {
+        let mut peaks = LivePeaks::default();
+        assert_eq!(peaks.peak(0.0, 100.0), None);
+        // Stereo, in odd pieces: a loud sample on the right in the second bin.
+        let mut samples = vec![0.1_f32; LIVE_BIN * 2 * 3];
+        samples[LIVE_BIN * 2 + 11] = -0.9;
+        for piece in samples.chunks(77) {
+            peaks.push(piece, 2);
+        }
+        let bin = LIVE_BIN as f64;
+        assert_eq!(peaks.frames(), bin * 3.0);
+        assert_eq!(peaks.peak(0.0, bin - 1.0), Some(0.1));
+        assert_eq!(peaks.peak(bin, bin + 1.0), Some(0.9));
+        assert_eq!(peaks.peak(bin * 2.0, bin * 9.0), Some(0.1));
+        assert_eq!(peaks.peak(bin * 3.0, bin * 4.0), None);
+        assert_eq!(peaks.peak(-50.0, -1.0), None);
+        // Long ranges read the coarse bins, the last unfinished one too.
+        peaks.push(&vec![0.2; LIVE_BIN * 2 * 1_000], 2);
+        assert_eq!(peaks.peak(0.0, bin * 1_003.0), Some(0.9));
+        assert_eq!(peaks.peak(bin * 200.0, bin * 1_003.0), Some(0.2));
+    }
+
+    #[test]
+    fn the_pass_being_recorded_is_told_by_the_file() {
+        // The recording began 1,000 frames before the loop's end; the loop is 4,000 long.
+        // The file runs a little behind the playhead.
+        assert_eq!(pass_frame(1_000.0, 4_000.0, 500.0, 1_450.0), 1_000.0);
+        assert_eq!(pass_frame(1_000.0, 4_000.0, 3_900.0, 4_800.0), 1_000.0);
+        assert_eq!(pass_frame(1_000.0, 4_000.0, 100.0, 5_000.0), 5_000.0);
+        // Just round, nothing of the new pass written yet.
+        assert_eq!(pass_frame(1_000.0, 4_000.0, 10.0, 900.0), 1_000.0);
+    }
 
     fn timing() -> Timing {
         Timing {
@@ -1086,7 +1305,9 @@ mod tests {
         let (mut producer, consumer) = rtrb::RingBuffer::new(4_096);
         let stop = Arc::new(AtomicBool::new(false));
         let writer_stop = stop.clone();
-        let writer = std::thread::spawn(move || write_take(consumer, wav, &writer_stop, 2));
+        let writer = std::thread::spawn(move || {
+            write_take(consumer, wav, &writer_stop, 2, &Mutex::default())
+        });
         for frame in 0..10_000 {
             for sample in [frame as f32, -(frame as f32)] {
                 while producer.push(sample).is_err() {

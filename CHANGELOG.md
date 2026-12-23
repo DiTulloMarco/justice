@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- The sound coming in is drawn in the red band while recording, red where it clips.
 - Sampler: "Make clip" writes a clip that plays the slices in order, in the sample's own time.
 - Effects can be dragged into another order in the Channel panel.
 - dB marks beside every mixer fader, one scale for the fader and its meter; pan, sends and fader stand in the middle of the strip.
