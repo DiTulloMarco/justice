@@ -533,6 +533,54 @@ pub(crate) fn edited_text(
     }
 }
 
+/// What a button does, and its shortcut, shown when the pointer rests on it: for an element's
+/// `tooltip`.
+pub(crate) fn tip(
+    text: impl Into<SharedString>,
+    command: Option<crate::palette::Command>,
+) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView {
+    use gpui::AppContext;
+    let text = text.into();
+    let keys = command.and_then(crate::app::shortcut_for);
+    move |_, cx| {
+        let text = text.clone();
+        cx.new(|_| Tip { text, keys }).into()
+    }
+}
+
+struct Tip {
+    text: SharedString,
+    keys: Option<&'static str>,
+}
+
+impl gpui::Render for Tip {
+    fn render(
+        &mut self,
+        _: &mut Window,
+        cx: &mut gpui::Context<'_, Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement, Styled, div, px};
+        let t = theme::active(cx);
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(8.0))
+            .py(px(4.0))
+            .rounded(theme::RADIUS_SMALL)
+            .bg(t.elevated)
+            .border_1()
+            .border_color(t.border)
+            .text_size(px(11.0))
+            .text_color(t.text)
+            .child(self.text.clone())
+            .children(
+                self.keys
+                    .map(|keys| div().text_color(t.text_muted).child(keys)),
+            )
+    }
+}
+
 /// The background of a button whose menu is open: the accent, softly.
 pub(crate) fn menu_open(t: &Theme) -> gpui::Rgba {
     mix_over(t.panel, t.accent, 0.24)

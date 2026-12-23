@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Double-click the number of a knob, fader or strip to type its value ("-6", "1.2k", "25L", "off"); a double-click on the control itself still resets it. The number under a fader can be dragged.
+- Icon buttons say what they do, with their shortcut, when the pointer rests on them.
 - The plug-in manager lists the files that could not be loaded and why (a Windows plug-in needs a bridge such as yabridge), and a scan says how many there are.
 - Quantize says how many notes it merged.
 - "Add effect" opens a list with a search field: recently added effects first, then built-in and installed ones by type. Type part of a name, type or maker; the arrows and Enter pick.
@@ -138,6 +140,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Mixer faders line up: every strip keeps the same room for sends and effects, so equal volumes are at the same height.
 - The Roll panel no longer undoes edits made while it is open: it closes on them. Enter presses Done.
 - An empty project shows "Add track" in the track list.
 - Drawing a clip leftwards from the press works, instead of leaving a stray short clip.

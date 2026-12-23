@@ -149,16 +149,16 @@ fn send_control(
         )
 }
 
-/// A mixer strip's sends, one small knob per return; none on a return or without returns.
+/// A mixer strip's sends, one small knob per return (their empty room on a return); none
+/// without returns.
 pub(crate) fn strip_sends(
     t: &Theme,
     ws: &WorkspaceHandle,
     project: &Project,
     track: &Track,
 ) -> Option<Div> {
-    if track.kind == TrackKind::Bus {
-        return None;
-    }
+    // A return has no sends, but keeps their room: its fader lines up with the others.
+    let hidden = track.kind == TrackKind::Bus;
     let controls: Vec<Div> = returns(project)
         .map(|(letter, to)| send_control(t, ws, project, track, letter, to, false))
         .collect();
@@ -171,6 +171,7 @@ pub(crate) fn strip_sends(
             .gap(px(4.0))
             .w_full()
             .px(px(4.0))
+            .when(hidden, Styled::invisible)
             .children(controls)
     })
 }

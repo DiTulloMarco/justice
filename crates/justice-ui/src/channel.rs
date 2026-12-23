@@ -382,7 +382,7 @@ impl ChannelProps {
         let enabled = Param::Effect(track, id, EffectParam::Enabled);
         let hover = widgets::mix_over(t.control, t.text, 0.08);
         let key = |what: &str| SharedString::from(format!("channel-{what}-{}", id.get()));
-        let button = |what: &str, icon, ink: Rgba| {
+        let button = |what: &str, icon, ink: Rgba, tip: &'static str| {
             div()
                 .id(key(what))
                 .flex()
@@ -393,6 +393,7 @@ impl ChannelProps {
                 .rounded(theme::RADIUS_SMALL)
                 .hover(move |style| style.bg(hover))
                 .child(icons::icon(icon, 10.0, ink))
+                .tooltip(widgets::tip(tip, None))
         };
         let row = div()
             .id(key("effect"))
@@ -407,6 +408,7 @@ impl ChannelProps {
                     "power",
                     Icon::Power,
                     if on { t.accent } else { t.text_disabled },
+                    if on { "Turn off" } else { "Turn on" },
                 )
                 .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
@@ -423,15 +425,15 @@ impl ChannelProps {
                     .child(SharedString::from(effect.kind.name().to_owned())),
             )
             .child(
-                button("earlier", Icon::ArrowUp, t.text_muted).on_click(ws.listener(
-                    move |this, _: &ClickEvent, _, cx| {
+                button("earlier", Icon::ArrowUp, t.text_muted, "Move earlier").on_click(
+                    ws.listener(move |this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         this.move_effect(track, id, -1, cx);
-                    },
-                )),
+                    }),
+                ),
             )
             .child(
-                button("later", Icon::ArrowDown, t.text_muted).on_click(ws.listener(
+                button("later", Icon::ArrowDown, t.text_muted, "Move later").on_click(ws.listener(
                     move |this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         this.move_effect(track, id, 1, cx);
@@ -439,7 +441,7 @@ impl ChannelProps {
                 )),
             )
             .child(
-                button("remove", Icon::Close, t.text_muted).on_click(ws.listener(
+                button("remove", Icon::Close, t.text_muted, "Remove").on_click(ws.listener(
                     move |this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         this.remove_effect(track, id, cx);

@@ -786,7 +786,7 @@ fn grouped(shortcuts: &[Shortcut]) -> Vec<&Shortcut> {
 }
 
 /// The first key shortcut for a command, for keycaps in the palette.
-fn shortcut_for(command: Command) -> Option<&'static str> {
+pub(crate) fn shortcut_for(command: Command) -> Option<&'static str> {
     SHORTCUTS
         .iter()
         .find(|shortcut| shortcut.command == Some(command))
@@ -1473,6 +1473,8 @@ pub struct Workspace {
     pub(crate) effect_picker: Option<crate::effect_picker::EffectPicker>,
     pub(crate) recent_effects: crate::effect_picker::RecentEffects,
     pub(crate) effect_button: crate::arrangement::BoundsCell,
+    /// The control whose value is being typed.
+    pub(crate) typed_value: Option<crate::typed_value::TypedValue>,
     /// The "estimated latency" note was shown in this session.
     pub(crate) estimated_noted: bool,
     /// Recording while looping records pass after pass, each a take (else it records
@@ -1713,6 +1715,7 @@ impl Workspace {
             effect_picker: None,
             recent_effects: crate::effect_picker::RecentEffects::load(),
             effect_button: Default::default(),
+            typed_value: None,
             estimated_noted: false,
             loop_takes: true,
             measuring: None,
@@ -3606,6 +3609,7 @@ impl Render for Workspace {
             .children(self.open_question_view(t, cx))
             .children(self.menu_view(t, cx))
             .children(self.effect_picker_view(t, cx))
+            .children(self.typed_value_view(t))
             .children(self.tap_panel_view(t, cx))
             .children(self.roll_panel_view(t, window, cx))
             // The slice and mute tools' cursors over the lanes.

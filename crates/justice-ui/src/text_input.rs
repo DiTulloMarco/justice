@@ -15,6 +15,8 @@ pub(crate) enum TextTarget {
     BrowserSearch,
     /// The search field of the "Add effect" list.
     EffectSearch,
+    /// A control's value, typed over its number.
+    Value,
     TrackName(TrackId),
     /// Tempo or a time-signature digit, typed instead of dragged.
     Field(crate::app::Field),
@@ -220,6 +222,7 @@ impl Workspace {
                 }
             }
             TextTarget::EffectSearch => self.effect_picker = None,
+            TextTarget::Value => self.finish_value(keep.then_some(edit.text.as_str()), cx),
             TextTarget::Field(field) => {
                 if keep {
                     self.type_field(field, edit.text.trim(), cx);

@@ -172,6 +172,11 @@ impl Workspace {
                         t,
                         SharedString::from(format!("place-{}", id.title())),
                         if floating { Icon::Dock } else { Icon::Float },
+                        if floating {
+                            "Dock"
+                        } else {
+                            "Float over the window"
+                        },
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.run_command(Command::TogglePlacement(id), window, cx);
@@ -183,6 +188,7 @@ impl Workspace {
                     t,
                     SharedString::from(format!("close-{}", id.title())),
                     Icon::Close,
+                    "Close",
                 )
                 .on_click(cx.listener(
                     move |this, event: &ClickEvent, window, cx| {
@@ -618,6 +624,31 @@ fn effect_rows(room: Option<f32>, count: usize, cap: usize) -> usize {
         .unwrap_or(0)
 }
 
+/// Height kept for the effect rows on every strip: what the longest list of them, `most`
+/// effects, needs. The same on all, so equal volumes line up.
+fn effects_area(room: Option<f32>, most: usize, cap: usize) -> f32 {
+    let rows = effect_rows(room, most, cap);
+    if rows > 0 {
+        let more = if rows < most { MORE_LINE } else { 0.0 };
+        rows as f32 * (EFFECT_ROW + EFFECT_GAP) - EFFECT_GAP + more
+    } else if effect_hint(room, most, rows) {
+        MORE_LINE
+    } else {
+        0.0
+    }
+}
+
+/// How many effect rows a strip shows at most, and the most effects a track has.
+fn effect_limits(project: &Project) -> (usize, usize) {
+    let cap = if crate::sends::returns(project).next().is_some() {
+        STRIP_EFFECTS - 1
+    } else {
+        STRIP_EFFECTS
+    };
+    let most = project.tracks.iter().map(|track| track.effects.len()).max();
+    (cap, most.unwrap_or(0))
+}
+
 /// Whether a strip that shows none of its `count` effects (`rows` is 0) has room for a
 /// line saying how many it has, so a short strip still hints at them.
 fn effect_hint(room: Option<f32>, count: usize, rows: usize) -> bool {
@@ -768,6 +799,21 @@ impl Props for MixerProps {
                             .child("Out"),
                         None,
                     ))
+                    // The room the strips give their sends and effects, so that its fader
+                    // lines up with theirs.
+                    .children(self.project.tracks.get(tracks).and_then(|track| {
+                        crate::sends::strip_sends(t, ws, &self.project, track)
+                            .map(|sends| sends.w(px(STRIP_WIDTH)))
+                    }))
+                    .child({
+                        let (cap, most) = effect_limits(&self.project);
+                        let room = self
+                            .project
+                            .tracks
+                            .iter()
+                            .find_map(|track| self.room.room(track.id));
+                        div().flex_shrink().h(px(effects_area(room, most, cap)))
+                    })
                     // The loudness readout sits beside the fader, at its foot.
                     .child(
                         div()
@@ -808,7 +854,7 @@ impl Props for MixerProps {
     }
 }
 
-fn frame_button(t: &Theme, id: SharedString, icon: Icon) -> Stateful<Div> {
+fn frame_button(t: &Theme, id: SharedString, icon: Icon, tip: &'static str) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -819,6 +865,7 @@ fn frame_button(t: &Theme, id: SharedString, icon: Icon) -> Stateful<Div> {
         .cursor_pointer()
         .hover(|style| style.bg(t.elevated))
         .child(icons::icon(icon, 12.0, t.text_muted))
+        .tooltip(widgets::tip(tip, None))
 }
 
 fn track_badge(t: &Theme, track: &Track) -> Div {
@@ -862,10 +909,9 @@ fn title_button(
     id: (&'static str, u64),
     icon: Icon,
     color: gpui::Rgba,
-    tooltip_hint: &'static str,
+    tip: &'static str,
 ) -> Stateful<Div> {
     let hover = t.border;
-    let _ = tooltip_hint;
     div()
         .id(gpui::ElementId::NamedInteger(id.0.into(), id.1))
         .flex()
@@ -877,6 +923,7 @@ fn title_button(
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
         .child(crate::icons::icon(icon, 11.0, color))
+        .tooltip(widgets::tip(tip, None))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
@@ -904,7 +951,7 @@ fn power_button(t: &Theme, ws: &WorkspaceHandle, project: &Project, key: DeviceK
         ("device-power", device_number(key)),
         Icon::Power,
         if on { t.accent } else { t.text_disabled },
-        "",
+        if on { "Turn off" } else { "Turn on" },
     )
     .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
         cx.stop_propagation();
@@ -965,7 +1012,7 @@ fn device_card(
                 ("device-fold", number),
                 Icon::ChevronDown,
                 t.text_muted,
-                "",
+                "Fold",
             )
             .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
@@ -1007,7 +1054,7 @@ fn device_card(
                     ("effect-left", number),
                     Icon::ArrowLeft,
                     t.text_muted,
-                    "",
+                    "Move earlier",
                 )
                 .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
@@ -1020,7 +1067,7 @@ fn device_card(
                     ("effect-right", number),
                     Icon::ArrowRight,
                     t.text_muted,
-                    "",
+                    "Move later",
                 )
                 .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
@@ -1028,12 +1075,17 @@ fn device_card(
                 })),
             )
             .child(
-                title_button(t, ("effect-remove", number), Icon::Close, t.text_muted, "").on_click(
-                    ws.listener(move |this, _: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        this.remove_effect(track, effect, cx);
-                    }),
-                ),
+                title_button(
+                    t,
+                    ("effect-remove", number),
+                    Icon::Close,
+                    t.text_muted,
+                    "Remove",
+                )
+                .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.remove_effect(track, effect, cx);
+                })),
             );
     }
     div()
@@ -1924,7 +1976,6 @@ fn strip_fader(
     param: Param,
     meter: impl IntoElement,
 ) -> Div {
-    let volume = param.get(project).unwrap_or(param.spec().default);
     // The fader takes whatever height the strip has left, so it grows with the mixer.
     div()
         .flex()
@@ -1947,7 +1998,9 @@ fn strip_fader(
                 .text_size(px(10.0))
                 .font_family(theme::mono_font())
                 .text_color(t.text)
-                .child(format::decibels(volume as f32)),
+                .child(controls::value_text(ws, project, param, |v| {
+                    format::decibels(v as f32)
+                })),
         )
 }
 
@@ -1962,14 +2015,11 @@ fn channel_strip(
     meters: &MeterSlots,
     room: &StripRoom,
 ) -> gpui::Stateful<Div> {
-    let cap = if crate::sends::returns(project).next().is_some() {
-        STRIP_EFFECTS - 1
-    } else {
-        STRIP_EFFECTS
-    };
+    let (cap, most) = effect_limits(project);
     let count = track.effects.len();
-    let rows = effect_rows(room.room(track.id), count, cap);
-    let hint = effect_hint(room.room(track.id), count, rows);
+    let area = effects_area(room.room(track.id), most, cap);
+    let rows = effect_rows(Some(area), count, cap);
+    let hint = effect_hint(Some(area), count, rows);
     // Measures, after layout, the room the effect rows had; renders again when that
     // fits another number of rows.
     let measure = |part: usize| {
@@ -1987,8 +2037,7 @@ fn channel_strip(
                 }
                 let now = entry.0 + entry.1.max(0.0);
                 drop(cells);
-                let fits = effect_rows(Some(now), count, cap);
-                if fits != rows || effect_hint(Some(now), count, fits) != hint {
+                if effects_area(Some(now), most, cap) != area {
                     window.request_animation_frame();
                 }
             },
@@ -2052,10 +2101,11 @@ fn channel_strip(
                 .flex()
                 .flex_col()
                 .flex_shrink()
+                .h(px(area))
                 .min_h(px(0.0))
                 .overflow_hidden()
                 .w_full()
-                .when(count > 0, |extras| extras.child(measure(0)))
+                .when(most > 0, |extras| extras.child(measure(0)))
                 .when(rows > 0, |extras| {
                     extras.child(strip_effects(t, ws, track, rows))
                 })
@@ -2083,7 +2133,7 @@ fn channel_strip(
                 meters::slot(meters, index),
             )
             .relative()
-            .when(count > 0, |fader| fader.child(measure(1))),
+            .when(most > 0, |fader| fader.child(measure(1))),
         )
         .child(mute_solo(index, track, t, ws))
 }
@@ -2438,6 +2488,10 @@ fn notes_button(
         ))
         // How many notes the commands act on, when not all of them.
         .when(selected > 0, |button| button.child(selected.to_string()))
+        .tooltip(widgets::tip(
+            "Edit the notes: quantize, legato, roll…",
+            None,
+        ))
         .on_click(
             ws.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 this.toggle_menu(crate::menu::MenuKind::Notes, event, window, cx);
@@ -2447,7 +2501,33 @@ fn notes_button(
 
 #[cfg(test)]
 mod tests {
-    use super::{effect_hint, effect_rows, played_from};
+    use super::{effect_hint, effect_rows, effects_area, played_from};
+
+    #[test]
+    fn every_strip_keeps_the_same_room_for_effects() {
+        for room in [
+            None,
+            Some(0.0),
+            Some(13.0),
+            Some(20.0),
+            Some(33.0),
+            Some(60.0),
+        ] {
+            for most in 0..6 {
+                let area = effects_area(room, most, 3);
+                assert!(
+                    room.is_none_or(|room| area <= room + 0.5),
+                    "{room:?} {most}"
+                );
+                // The strip with the most effects shows what it did alone.
+                assert_eq!(
+                    effect_rows(Some(area), most, 3),
+                    effect_rows(room, most, 3),
+                    "{room:?} {most}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn only_the_slice_playing_is_dark() {

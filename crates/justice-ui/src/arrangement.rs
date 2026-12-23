@@ -1105,6 +1105,7 @@ pub(crate) fn grid_button(
         .text_color(label)
         .child(crate::icons::icon(crate::icons::Icon::Magnet, 13.0, magnet))
         .child(if snap { step } else { format!("{step} · off") })
+        .tooltip(widgets::tip("Grid and snapping", None))
         .on_click(ws.listener(move |this, event: &ClickEvent, window, cx| {
             this.toggle_menu(kind, event, window, cx);
         }))
@@ -1777,6 +1778,10 @@ fn automation_button(t: &Theme, ws: &WorkspaceHandle, on: bool) -> impl IntoElem
             crate::icons::Icon::Automation,
             14.0,
             if on { t.accent } else { t.text_muted },
+        ))
+        .tooltip(widgets::tip(
+            "Automation",
+            Some(crate::palette::Command::ToggleAutomation),
         ))
         .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.toggle_automation_view(cx)))
 }

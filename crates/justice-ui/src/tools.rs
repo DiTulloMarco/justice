@@ -44,6 +44,14 @@ impl Tool {
             Self::Mute => Icon::Mute,
         }
     }
+
+    fn tip(self) -> &'static str {
+        match self {
+            Self::Pointer => "Pointer: select, move, draw",
+            Self::Slice => "Slice",
+            Self::Mute => "Mute",
+        }
+    }
 }
 
 /// The tool buttons of a header (`place` names it): the current one lit, `pick` on a press.
@@ -76,6 +84,10 @@ pub(crate) fn picker(
                 .when(on, |button| button.bg(widgets::menu_open(t)))
                 .when(!on, |button| button.hover(move |style| style.bg(hover)))
                 .child(crate::icons::icon(tool.icon(), 14.0, ink))
+                .tooltip(widgets::tip(
+                    tool.tip(),
+                    Some(crate::palette::Command::SetTool(tool)),
+                ))
                 .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
                     pick(this, tool, cx);
                 }))

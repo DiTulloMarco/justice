@@ -178,6 +178,7 @@ impl TopBarProps {
                         15.0,
                         if open { t.accent } else { t.text_muted },
                     ))
+                    .tooltip(widgets::tip("Menu and settings", None))
                     .on_click(ws.listener(|this, event: &ClickEvent, window, cx| {
                         this.toggle_menu(crate::menu::MenuKind::App, event, window, cx);
                     })),
@@ -213,19 +214,24 @@ impl TopBarProps {
     fn transport_section(&self, t: &Theme, ws: &WorkspaceHandle) -> Div {
         let divider = || div().w(px(1.0)).h(px(18.0)).bg(t.border);
         // `lit` is the colour of an engaged button: accent for play, record red for record.
-        let transport_button = |id: &'static str, glyph: Icon, lit: Option<gpui::Rgba>| {
-            div()
-                .id(id)
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(28.0))
-                .rounded(theme::RADIUS)
-                .bg(lit.map_or(t.canvas, |color| widgets::mix_over(t.canvas, color, 0.22)))
-                .hover(|style| style.bg(t.control))
-                .cursor_pointer()
-                .child(crate::icons::icon(glyph, 14.0, lit.unwrap_or(t.text_muted)))
-        };
+        let transport_button =
+            |id: &'static str,
+             glyph: Icon,
+             lit: Option<gpui::Rgba>,
+             (tip, command): (&'static str, Command)| {
+                div()
+                    .id(id)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(28.0))
+                    .rounded(theme::RADIUS)
+                    .bg(lit.map_or(t.canvas, |color| widgets::mix_over(t.canvas, color, 0.22)))
+                    .hover(|style| style.bg(t.control))
+                    .cursor_pointer()
+                    .child(crate::icons::icon(glyph, 14.0, lit.unwrap_or(t.text_muted)))
+                    .tooltip(widgets::tip(tip, Some(command)))
+            };
 
         // One display unit, like a hardware transport: buttons, tempo, metre and position.
         div()
@@ -244,28 +250,38 @@ impl TopBarProps {
                     .flex()
                     .gap(px(2.0))
                     .child(
-                        transport_button("stop", Icon::Stop, None).on_click(ws.listener(
-                            |this, _, window, cx| {
-                                let command = if this.transport.is_playing() {
-                                    Command::PlayStop
-                                } else {
-                                    Command::ReturnToStart
-                                };
-                                this.run_command(command, window, cx);
-                            },
-                        )),
+                        transport_button(
+                            "stop",
+                            Icon::Stop,
+                            None,
+                            ("Stop; again: back to the start", Command::ReturnToStart),
+                        )
+                        .on_click(ws.listener(|this, _, window, cx| {
+                            let command = if this.transport.is_playing() {
+                                Command::PlayStop
+                            } else {
+                                Command::ReturnToStart
+                            };
+                            this.run_command(command, window, cx);
+                        })),
                     )
                     .child(
-                        transport_button("play", Icon::Play, self.playing.then_some(t.accent))
-                            .on_click(ws.listener(|this, _, window, cx| {
-                                this.run_command(Command::PlayStop, window, cx);
-                            })),
+                        transport_button(
+                            "play",
+                            Icon::Play,
+                            self.playing.then_some(t.accent),
+                            ("Play or stop", Command::PlayStop),
+                        )
+                        .on_click(ws.listener(|this, _, window, cx| {
+                            this.run_command(Command::PlayStop, window, cx);
+                        })),
                     )
                     .child(
                         transport_button(
                             "record",
                             Icon::Record,
                             self.record_armed.then_some(t.recording),
+                            ("Record", Command::ToggleRecord),
                         )
                         .on_click(ws.listener(|this, _, window, cx| {
                             this.run_command(Command::ToggleRecord, window, cx);
@@ -289,21 +305,31 @@ impl TopBarProps {
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(lit.unwrap_or(t.text_muted))
                             .child("PUNCH")
+                            .tooltip(widgets::tip(
+                                "Record only inside the loop range",
+                                Some(Command::TogglePunch),
+                            ))
                             .on_click(ws.listener(|this, _, window, cx| {
                                 this.run_command(Command::TogglePunch, window, cx);
                             }))
                     })
                     .child(
-                        transport_button("loop", Icon::Loop, self.looping.then_some(t.accent))
-                            .on_click(ws.listener(|this, _, window, cx| {
-                                this.run_command(Command::ToggleLoop, window, cx);
-                            })),
+                        transport_button(
+                            "loop",
+                            Icon::Loop,
+                            self.looping.then_some(t.accent),
+                            ("Loop", Command::ToggleLoop),
+                        )
+                        .on_click(ws.listener(|this, _, window, cx| {
+                            this.run_command(Command::ToggleLoop, window, cx);
+                        })),
                     )
                     .child(
                         transport_button(
                             "metronome",
                             Icon::Metronome,
                             self.metronome.then_some(t.accent),
+                            ("Metronome", Command::ToggleMetronome),
                         )
                         .on_click(ws.listener(|this, _, window, cx| {
                             this.run_command(Command::ToggleMetronome, window, cx);
@@ -757,6 +783,7 @@ fn panel_button(t: &Theme, id: PanelId, icon: Icon, visible: bool) -> Stateful<D
             17.0,
             if visible { t.accent } else { t.text_muted },
         ))
+        .tooltip(widgets::tip(id.title(), Some(Command::TogglePanel(id))))
 }
 
 fn cpu_meter(t: &Theme, percent: Option<u32>) -> Div {

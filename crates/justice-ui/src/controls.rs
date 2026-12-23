@@ -10,6 +10,7 @@
 //! linear pan respond to the pointer the same way. Drags are followed by the workspace's
 //! window-wide listener (`docs/gpui.md` rule 10), not by the control itself.
 
+use crate::typed_value::Format;
 use crate::{
     app::{Drag, Workspace},
     region::WorkspaceHandle,
@@ -40,7 +41,7 @@ pub(crate) fn knob(
     project: &Project,
     param: Param,
     label: &'static str,
-    format: impl Fn(f64) -> String,
+    format: Format,
 ) -> AnyElement {
     let spec = param.spec();
     let value = param.get(project).unwrap_or(spec.default);
@@ -56,6 +57,7 @@ pub(crate) fn knob(
         param,
         || KNOB_TRAVEL,
         marker(t, project, param),
+        Some((format, Some(KNOB_NUMBER))),
     )
 }
 
@@ -90,6 +92,7 @@ pub(crate) fn pan_knob(
         param,
         || KNOB_TRAVEL,
         marker(t, project, param),
+        None,
     )
 }
 
@@ -116,6 +119,7 @@ pub(crate) fn send_knob(
         // Most of a send's range is quiet: a shorter travel brings it in sooner.
         || SEND_TRAVEL,
         marker(t, project, param),
+        None,
     )
 }
 
@@ -201,32 +205,49 @@ pub(crate) fn fader(
         param,
         move || travel.get(),
         marker(t, project, param),
+        None,
     )
 }
 
-/// A dragged text value, such as a strip's pan.
+/// A dragged text value, such as a strip's pan; a double-click types it.
 pub(crate) fn value_text(
     ws: &WorkspaceHandle,
     project: &Project,
     param: Param,
-    format: impl Fn(f64) -> String,
+    format: Format,
 ) -> Div {
     let value = param.get(project).unwrap_or(param.spec().default);
-    let element = bind(div().child(format(value)), ws, param, || KNOB_TRAVEL, None);
+    let element = bind(
+        div().child(format(value)),
+        ws,
+        param,
+        || KNOB_TRAVEL,
+        None,
+        Some((format, None)),
+    );
     div().child(element)
 }
 
+/// Height of the number at a knob's foot.
+const KNOB_NUMBER: f32 = 15.0;
+
 /// Makes `element` a control for `param`: drag, scroll, double-click reset, and a right-click
-/// menu (MIDI Learn).
+/// menu (MIDI Learn). `number` is how it writes its value and how much of its foot the number
+/// takes (`None`: all of it is the number): a double-click there types a value instead.
 fn bind(
     element: Div,
     ws: &WorkspaceHandle,
     param: Param,
     travel: impl Fn() -> f32 + 'static,
     marker: Option<gpui::Rgba>,
+    number: Option<(Format, Option<f32>)>,
 ) -> AnyElement {
+    let place = crate::arrangement::BoundsCell::default();
     element
         .relative()
+        .when(number.is_some(), |element| {
+            element.child(crate::effect_picker::report_bounds(place.clone()))
+        })
         .when_some(marker, |element, color| {
             element.child(
                 div()
@@ -255,7 +276,19 @@ fn bind(
             ws.listener(move |this, event: &MouseDownEvent, _, cx| {
                 // The strip or panel behind the control must not react to it.
                 cx.stop_propagation();
-                if event.click_count >= 2 {
+                let number = number.and_then(|(format, foot)| {
+                    let mut at = place.0.get()?;
+                    if let Some(foot) = foot {
+                        at.origin.y = at.bottom() - gpui::px(foot);
+                        at.size.height = gpui::px(foot);
+                    }
+                    (event.position.y >= at.top()).then_some((format, at))
+                });
+                if event.click_count >= 2
+                    && let Some((format, at)) = number
+                {
+                    this.type_value(param, format, at, cx);
+                } else if event.click_count >= 2 {
                     this.reset_param(param, cx);
                 } else {
                     this.start_param_drag(param, event.position.y, travel());
