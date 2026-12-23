@@ -432,9 +432,24 @@ impl Workspace {
                 let Some(picker) = &this.effect_picker else {
                     return Vec::new();
                 };
+                // Those of a group stand under its name; the recent ones come before any.
+                let first_group = picker
+                    .rows
+                    .iter()
+                    .position(|row| matches!(row, Row::Group { .. }))
+                    .unwrap_or(usize::MAX);
                 range
                     .filter_map(|index| Some((index, picker.rows.get(index)?)))
-                    .map(|(index, row)| row_view(&theme, index, row, picker.selected == index, cx))
+                    .map(|(index, row)| {
+                        row_view(
+                            &theme,
+                            index,
+                            row,
+                            picker.selected == index,
+                            index > first_group,
+                            cx,
+                        )
+                    })
                     .collect()
             }),
         )
@@ -552,6 +567,7 @@ fn row_view(
     index: usize,
     row: &Row,
     selected: bool,
+    indented: bool,
     cx: &Context<'_, Workspace>,
 ) -> AnyElement {
     match row {
@@ -614,6 +630,7 @@ fn row_view(
                 .gap(px(8.0))
                 .h(px(ROW))
                 .px(px(10.0))
+                .when(indented, |row| row.pl(px(26.0)))
                 .cursor_pointer()
                 .when(selected, |row| row.bg(widgets::menu_open(t)))
                 .when(!selected, |row| row.hover(move |style| style.bg(hover)))

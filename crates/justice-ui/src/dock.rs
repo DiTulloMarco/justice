@@ -249,6 +249,7 @@ impl Workspace {
             let current = id == active;
             div()
                 .id(SharedString::from(format!("tab-{}", id.title())))
+                .help(format!("{}: click to show it here", id.title()))
                 .flex()
                 .items_center()
                 .h_full()
@@ -2100,6 +2101,7 @@ fn effects_slot(
     div()
         .id("add-effect")
         .relative()
+        .help("Add effect: at the end of this track's chain")
         .child(crate::effect_picker::report_bounds(bounds))
         .flex()
         .flex_col()

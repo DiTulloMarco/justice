@@ -157,6 +157,7 @@ impl TopBarProps {
                 .when(open, |part| part.bg(widgets::menu_open(t)))
                 .when(!open, |part| part.hover(move |style| style.bg(hover)))
                 .child(text)
+                .help("Key: the song's scale; the piano roll marks its notes")
                 .on_click(ws.listener(move |this, event: &ClickEvent, window, cx| {
                     this.toggle_menu(kind, event, window, cx);
                 }))
@@ -316,7 +317,10 @@ impl TopBarProps {
                             "stop",
                             Icon::Stop,
                             None,
-                            ("Stop; again: back to the start", Command::ReturnToStart),
+                            (
+                                "Stop: a second click goes back to the start",
+                                Command::ReturnToStart,
+                            ),
                         )
                         .on_click(ws.listener(|this, _, window, cx| {
                             let command = if this.transport.is_playing() {
@@ -332,7 +336,10 @@ impl TopBarProps {
                             "play",
                             Icon::Play,
                             self.playing.then_some(t.accent),
-                            ("Play or stop", Command::PlayStop),
+                            (
+                                "Play: from the start marker; again to stop",
+                                Command::PlayStop,
+                            ),
                         )
                         .on_click(ws.listener(|this, _, window, cx| {
                             this.run_command(Command::PlayStop, window, cx);
@@ -343,7 +350,10 @@ impl TopBarProps {
                             "record",
                             Icon::Record,
                             self.record_armed.then_some(t.recording),
-                            ("Record", Command::ToggleRecord),
+                            (
+                                "Record: onto the armed (●) tracks; again to stop",
+                                Command::ToggleRecord,
+                            ),
                         )
                         .on_click(ws.listener(|this, _, window, cx| {
                             this.run_command(Command::ToggleRecord, window, cx);
@@ -368,7 +378,7 @@ impl TopBarProps {
                             .text_color(lit.unwrap_or(t.text_muted))
                             .child("PUNCH")
                             .hint(
-                                "Record only inside the loop range",
+                                "Punch: record only inside the loop range",
                                 Some(Command::TogglePunch),
                             )
                             .on_click(ws.listener(|this, _, window, cx| {
@@ -380,7 +390,10 @@ impl TopBarProps {
                             "loop",
                             Icon::Loop,
                             self.looping.then_some(t.accent),
-                            ("Loop", Command::ToggleLoop),
+                            (
+                                "Loop: the selected time or clips, else the whole song",
+                                Command::ToggleLoop,
+                            ),
                         )
                         .on_click(ws.listener(|this, _, window, cx| {
                             this.run_command(Command::ToggleLoop, window, cx);
@@ -391,7 +404,10 @@ impl TopBarProps {
                             "metronome",
                             Icon::Metronome,
                             self.metronome.then_some(t.accent),
-                            ("Metronome", Command::ToggleMetronome),
+                            (
+                                "Metronome: a click on every beat while playing",
+                                Command::ToggleMetronome,
+                            ),
                         )
                         .on_click(ws.listener(|this, _, window, cx| {
                             this.run_command(Command::ToggleMetronome, window, cx);
@@ -634,6 +650,7 @@ impl Props for ClockProps {
     fn render(&self, t: &Theme, ws: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
         div()
             .id("time-display")
+            .help("Position: where playback is. Click to switch between bars and time")
             .flex()
             .items_center()
             .size_full()
@@ -692,6 +709,7 @@ fn tap_dot(t: &Theme, tapping: bool) -> Stateful<Div> {
                         .group_hover("tap-tempo", move |style| style.border_color(hover))
                 }),
         )
+        .help("Tap tempo: opens a pad; tap the beat on it, or on any key, to set the tempo")
         .group("tap-tempo")
 }
 
@@ -925,6 +943,7 @@ fn cpu_meter(t: &Theme, percent: Option<u32>) -> Div {
         .flex_col()
         .gap(px(3.0))
         .w(px(56.0))
+        .help("CPU: how much of the computer Justice uses. Near 100% the sound may break up")
         .child(
             div()
                 .flex()

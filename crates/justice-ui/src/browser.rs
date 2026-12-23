@@ -6,6 +6,7 @@
 //! library and the folders the user links (`places`). It lists plug-ins, not their presets:
 //! presets are chosen on the device itself, in its header.
 
+use crate::help::Help as _;
 use crate::{
     arrangement::BoundsCell,
     drag::{Dragged, PluginKind},
@@ -1103,6 +1104,10 @@ impl Props for BrowserProps {
         div()
             .id("browser")
             .relative()
+            .help(
+                "Browser: click an instrument or effect to put it on the selected track, or drag \
+                 it onto one; click a sample to hear it, drag it into the song",
+            )
             .flex()
             .flex_col()
             .size_full()

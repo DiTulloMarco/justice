@@ -5,6 +5,7 @@
 //! outside it to centre the view there and keep dragging. The strip lines up with the
 //! timeline under it.
 
+use crate::help::Help as _;
 use crate::{
     app::{Drag, Workspace},
     arrangement::BoundsCell,
@@ -114,6 +115,13 @@ pub(crate) fn strip(
         .flex_none()
         .w_full()
         .h(px(HEIGHT))
+        .relative()
+        .help(match which {
+            Minimap::Arrangement => {
+                "Overview: the whole song. Drag the box to scroll, its ends to zoom"
+            }
+            Minimap::Piano => "Overview: the whole clip. Drag the box to scroll, its ends to zoom",
+        })
         .border_b_1()
         .border_color(t.border)
         .on_mouse_down(

@@ -148,11 +148,22 @@ impl Props for HelpProps {
 }
 
 /// How a knob or fader is moved, after what it does.
-const MOVES: &str = "Drag up or down, Shift for fine steps; double-click resets; right-click for \
-                     MIDI Learn";
+const MOVES: &str = "Drag (Shift: fine steps); double-click resets; right-click for MIDI Learn";
 
-/// The bar's text for a control of `param`.
+/// The bar's text for a knob or fader of `param`.
 pub(crate) fn param_text(param: Param) -> String {
+    text_of(param, MOVES)
+}
+
+/// The bar's text for a selector of `param`.
+pub(crate) fn choice_text(param: Param) -> String {
+    text_of(
+        param,
+        "Click for the next one, scroll for any; right-click for MIDI Learn",
+    )
+}
+
+fn text_of(param: Param, moves: &str) -> String {
     let what = match param {
         Param::TrackVolume(_) => "how loud the track is in the mix",
         Param::TrackPan(_) => "where the track sits between left and right",
@@ -206,9 +217,9 @@ pub(crate) fn param_text(param: Param) -> String {
     };
     let name = param.name();
     if what.is_empty() {
-        format!("{name}: {MOVES}")
+        format!("{name}: {moves}")
     } else {
-        format!("{name}: {what}. {MOVES}")
+        format!("{name}: {what}. {moves}")
     }
 }
 

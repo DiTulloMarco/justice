@@ -1451,6 +1451,10 @@ fn track_header(
 
     div()
         .id(("track-header", index))
+        .help(
+            "Track: click to select it, double-click for its devices, double-click the name to \
+             rename it; drag to move it, right-click for more",
+        )
         .flex()
         .flex_none()
         .items_center()

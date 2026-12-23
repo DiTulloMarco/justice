@@ -167,6 +167,7 @@ pub(crate) fn selector(
             this.wheel_param(param, event, window, cx);
         }))
         .relative()
+        .help(crate::help::choice_text(param))
         .child(widgets::selector(t, label, name))
         .when_some(marker(t, project, param), |element, color| {
             element.child(
