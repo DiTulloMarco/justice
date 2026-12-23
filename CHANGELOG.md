@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- A bar at the window's foot says what the control under the pointer is, what it does and how to use it.
+- Tooltips on mute, solo, arm, input monitoring and the limiter.
 - A red dot by the name of a track that has automation; its tooltip says of what. The header shows the automated volume as it moves.
 - Audio follows a tempo change: recordings stretch to stay on their beats, at the same pitch; other audio keeps its speed and its length in seconds. "Follow tempo" in the clip editor chooses for each clip.
 - Export warns before it starts when the song may not fit in the free memory.

@@ -3,6 +3,7 @@
 //! Tempo and time signature are edited in place, the way both FL and Ableton do it: drag up or
 //! down (Shift for fine steps) or scroll over the value. A drag is one undo step.
 
+use crate::help::Help as _;
 use crate::{
     app::{Drag, Field, TimeFormat, Workspace},
     format,
@@ -215,7 +216,7 @@ impl TopBarProps {
                         15.0,
                         if open { t.accent } else { t.text_muted },
                     ))
-                    .tooltip(widgets::tip("Menu and settings", None))
+                    .hint("Menu and settings", None)
                     .on_click(ws.listener(|this, event: &ClickEvent, window, cx| {
                         this.toggle_menu(crate::menu::MenuKind::App, event, window, cx);
                     })),
@@ -239,7 +240,7 @@ impl TopBarProps {
                                 .size(px(6.0))
                                 .rounded_full()
                                 .bg(t.accent)
-                                .tooltip(widgets::tip("Unsaved changes", Some(Command::Save))),
+                                .hint("Unsaved changes", Some(Command::Save)),
                         )
                     })
                     .child(widgets::line(self.name.clone())),
@@ -291,7 +292,7 @@ impl TopBarProps {
                     .hover(|style| style.bg(t.control))
                     .cursor_pointer()
                     .child(crate::icons::icon(glyph, 14.0, lit.unwrap_or(t.text_muted)))
-                    .tooltip(widgets::tip(tip, Some(command)))
+                    .hint(tip, Some(command))
             };
 
         // One display unit, like a hardware transport: buttons, tempo, metre and position.
@@ -366,10 +367,10 @@ impl TopBarProps {
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(lit.unwrap_or(t.text_muted))
                             .child("PUNCH")
-                            .tooltip(widgets::tip(
+                            .hint(
                                 "Record only inside the loop range",
                                 Some(Command::TogglePunch),
-                            ))
+                            )
                             .on_click(ws.listener(|this, _, window, cx| {
                                 this.run_command(Command::TogglePunch, window, cx);
                             }))
@@ -517,6 +518,20 @@ impl TopBarProps {
             .border_1()
             .border_color(if active { t.accent } else { t.canvas })
             .hover(|style| style.bg(t.control))
+            .help(match field {
+                Field::Tempo => {
+                    "Tempo: beats per minute. Drag up or down (Shift: 0.01 steps), scroll, or \
+                     double-click to type it"
+                }
+                Field::Numerator => {
+                    "Time signature: beats in a bar. Drag up or down, scroll, or double-click to \
+                     type it"
+                }
+                Field::Denominator => {
+                    "Time signature: the note that is one beat. Drag up or down, scroll, or \
+                     double-click to type it"
+                }
+            })
             .cursor(CursorStyle::ResizeUpDown)
             .text_size(px(16.0))
             .font_family(theme::mono_font())
@@ -893,7 +908,7 @@ fn panel_button(t: &Theme, id: PanelId, icon: Icon, visible: bool) -> Stateful<D
             17.0,
             if visible { t.accent } else { t.text_muted },
         ))
-        .tooltip(widgets::tip(id.title(), Some(Command::TogglePanel(id))))
+        .hint(id.title(), Some(Command::TogglePanel(id)))
 }
 
 fn cpu_meter(t: &Theme, percent: Option<u32>) -> Div {

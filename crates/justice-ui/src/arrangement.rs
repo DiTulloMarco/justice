@@ -5,6 +5,7 @@
 //! cached region (`docs/gpui.md`); the playhead is painted over it by [`playhead`].
 
 use crate::drag::Dragged;
+use crate::help::Help as _;
 use crate::{
     app::{Drag, Workspace},
     format,
@@ -195,7 +196,7 @@ fn automation_mark(
             .size(px(5.0))
             .rounded_full()
             .bg(t.record)
-            .tooltip(widgets::tip(tip, None))
+            .hint(tip, None)
             .into_any_element(),
     )
 }
@@ -549,6 +550,18 @@ impl ArrangementProps {
             .min_w(px(0.0))
             .h_full()
             .overflow_hidden()
+            .help(if self.automation.is_some() {
+                "Automation: click to add a point and drag it; each lane shows one parameter of \
+                 its track, chosen on the header. Alt+A goes back to the clips"
+            } else {
+                "Arrangement: drag clips to move them and their ends to resize; drag on an empty \
+                 instrument lane to draw one, double-click a clip to open it. Ctrl+scroll zooms"
+            })
+            .child(crate::help::top_strip(
+                "Ruler: click to place the start marker; double-click and drag to select a \
+                 range, Ctrl+L loops it. Scroll to zoom",
+                theme::STRIP_HEIGHT,
+            ))
             .on_scroll_wheel(ws.listener(Workspace::on_timeline_scroll))
             .on_drop(ws.listener(|this, dragged: &Dragged, window, cx| {
                 let pointer = window.mouse_position();
@@ -1256,7 +1269,7 @@ pub(crate) fn grid_button(
         .text_color(label)
         .child(crate::icons::icon(crate::icons::Icon::Magnet, 13.0, magnet))
         .child(if snap { step } else { format!("{step} · off") })
-        .tooltip(widgets::tip("Grid and snapping", None))
+        .hint("Grid and snapping", None)
         .on_click(ws.listener(move |this, event: &ClickEvent, window, cx| {
             this.toggle_menu(kind, event, window, cx);
         }))
@@ -1283,10 +1296,10 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
             t.text_muted,
         ))
         .child(div().flex_none().child("Add track"))
-        .tooltip(widgets::tip(
+        .hint(
             "Add an instrument track",
             Some(crate::palette::Command::AddTrack),
-        ))
+        )
         // A spacer, not an auto margin: with one, the row's gaps are lost.
         .child(div().flex_1())
         .child(
@@ -1299,10 +1312,10 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
                 .text_size(px(11.0))
                 .hover(|style| style.bg(t.control))
                 .child("Audio track")
-                .tooltip(widgets::tip(
+                .hint(
                     "Add an audio track",
                     Some(crate::palette::Command::AddAudioTrack),
-                ))
+                )
                 .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     this.add_audio_track(cx);
@@ -1952,10 +1965,10 @@ fn automation_button(t: &Theme, ws: &WorkspaceHandle, on: bool) -> impl IntoElem
             14.0,
             if on { t.accent } else { t.text_muted },
         ))
-        .tooltip(widgets::tip(
+        .hint(
             "Automation",
             Some(crate::palette::Command::ToggleAutomation),
-        ))
+        )
         .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.toggle_automation_view(cx)))
 }
 

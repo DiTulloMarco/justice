@@ -6,6 +6,7 @@
 //! speaker); the slice tool also shows where it will cut, on the grid. The piano roll has
 //! the same three for its notes.
 
+use crate::help::Help as _;
 use crate::{
     app::{Drag, Workspace},
     arrangement::BoundsCell,
@@ -84,10 +85,7 @@ pub(crate) fn picker(
                 .when(on, |button| button.bg(widgets::menu_open(t)))
                 .when(!on, |button| button.hover(move |style| style.bg(hover)))
                 .child(crate::icons::icon(tool.icon(), 14.0, ink))
-                .tooltip(widgets::tip(
-                    tool.tip(),
-                    Some(crate::palette::Command::SetTool(tool)),
-                ))
+                .hint(tool.tip(), Some(crate::palette::Command::SetTool(tool)))
                 .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
                     pick(this, tool, cx);
                 }))

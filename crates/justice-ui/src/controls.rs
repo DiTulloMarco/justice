@@ -10,6 +10,7 @@
 //! linear pan respond to the pointer the same way. Drags are followed by the workspace's
 //! window-wide listener (`docs/gpui.md` rule 10), not by the control itself.
 
+use crate::help::Help as _;
 use crate::typed_value::Format;
 use crate::{
     app::{Drag, Workspace},
@@ -245,6 +246,7 @@ fn bind(
     let place = crate::arrangement::BoundsCell::default();
     element
         .relative()
+        .help(crate::help::param_text(param))
         .when(number.is_some(), |element| {
             element.child(crate::effect_picker::report_bounds(place.clone()))
         })

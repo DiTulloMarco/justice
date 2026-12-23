@@ -1,0 +1,284 @@
+//! The bar at the window's foot that says what the control under the pointer is and does.
+//!
+//! An element gives its text with [`Help::help`], or [`Help::hint`] when it has a tooltip
+//! too. On every pointer move the hovered ones offer theirs and the smallest wins, so a
+//! button is told from the panel it is on. Nothing is read or laid out for it: the listeners
+//! are replayed with their cached region.
+
+use crate::app::Workspace;
+use crate::palette::Command;
+use crate::region::{Props, WorkspaceHandle};
+use crate::theme::Theme;
+use crate::widgets;
+use gpui::{
+    AnyElement, App, HitboxBehavior, IntoElement, MouseMoveEvent, ParentElement, Pixels,
+    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, px,
+};
+use justice_core::{EffectParam, Param, PianoParam, SamplerParam, SynthParam};
+use std::cell::RefCell;
+
+/// The bar's height.
+pub(crate) const BAR_HEIGHT: f32 = 22.0;
+
+thread_local! {
+    /// The smallest area offered so far on this pointer move, and its text.
+    static OFFERED: RefCell<Option<(f32, SharedString)>> = const { RefCell::new(None) };
+}
+
+/// Takes `text` for an area if none smaller has offered on this move.
+fn offer(offered: &mut Option<(f32, SharedString)>, size: f32, text: &SharedString) {
+    if offered.as_ref().is_none_or(|(least, _)| size < *least) {
+        *offered = Some((size, text.clone()));
+    }
+}
+
+/// Covers the parent (which it does not block) and offers `text` while it is hovered.
+fn area(text: impl Into<SharedString>) -> impl IntoElement {
+    let text = text.into();
+    canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |bounds, hitbox, window, _| {
+            let size = f32::from(bounds.size.width) * f32::from(bounds.size.height);
+            window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, _| {
+                if phase.bubble() && hitbox.is_hovered(window) {
+                    OFFERED.with_borrow_mut(|offered| offer(offered, size, &text));
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// Text for the bar. "Name: what it does": the name is set apart.
+pub(crate) trait Help: ParentElement + Sized {
+    fn help(self, text: impl Into<SharedString>) -> Self {
+        self.child(area(text))
+    }
+
+    /// [`Help::help`], and the same as a tooltip with the shortcut of `command`.
+    fn hint(self, text: impl Into<SharedString>, command: Option<Command>) -> Self
+    where
+        Self: StatefulInteractiveElement,
+    {
+        let text = text.into();
+        let bar = match command.and_then(crate::app::shortcut_for) {
+            Some(keys) => SharedString::from(format!("{text}  ({keys})")),
+            None => text.clone(),
+        };
+        self.tooltip(widgets::tip(text, command)).help(bar)
+    }
+}
+
+impl<E: ParentElement> Help for E {}
+
+/// `text` for a strip `height` tall at the parent's top, such as a ruler.
+pub(crate) fn top_strip(text: &'static str, height: Pixels) -> impl IntoElement {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(height)
+        .help(text)
+}
+
+/// Follows the pointer for the bar. The first child of the window: listeners bubble last to
+/// first, so it hears a move after every area has offered.
+pub(crate) fn listener(ws: &WorkspaceHandle) -> impl IntoElement {
+    let show = ws.listener(|this: &mut Workspace, text: &SharedString, _, cx| {
+        this.show_help(text.clone(), cx);
+    });
+    canvas(
+        |_, _, _| {},
+        move |_, (), window, _| {
+            window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+                if phase.capture() {
+                    OFFERED.with_borrow_mut(|offered| *offered = None);
+                } else {
+                    let text = OFFERED
+                        .with_borrow_mut(Option::take)
+                        .map_or_else(SharedString::default, |(_, text)| text);
+                    show(&text, window, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+}
+
+/// Props of the bar.
+#[derive(PartialEq)]
+pub(crate) struct HelpProps {
+    pub text: SharedString,
+}
+
+impl Props for HelpProps {
+    fn render(&self, t: &Theme, _: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
+        let (name, rest) = match self.text.split_once(": ") {
+            Some((name, rest)) => (name.to_owned(), rest.to_owned()),
+            None => (self.text.to_string(), String::new()),
+        };
+        let bar = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .size_full()
+            .px(px(10.0))
+            .bg(t.panel)
+            .border_t_1()
+            .border_color(t.border)
+            .text_size(px(11.0));
+        if self.text.is_empty() {
+            return bar
+                .text_color(t.text_disabled)
+                .child("Point at a control to see what it does")
+                .into_any_element();
+        }
+        bar.child(div().flex_none().text_color(t.text).child(name))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .text_color(t.text_muted)
+                    .child(widgets::line(rest)),
+            )
+            .into_any_element()
+    }
+}
+
+/// How a knob or fader is moved, after what it does.
+const MOVES: &str = "Drag up or down, Shift for fine steps; double-click resets; right-click for \
+                     MIDI Learn";
+
+/// The bar's text for a control of `param`.
+pub(crate) fn param_text(param: Param) -> String {
+    let what = match param {
+        Param::TrackVolume(_) => "how loud the track is in the mix",
+        Param::TrackPan(_) => "where the track sits between left and right",
+        Param::Send(..) => {
+            "how much of the track also goes to the return track with this letter (its reverb or \
+             delay, say). From off, up to 0 dB (all of it) and a little over"
+        }
+        Param::MasterVolume => "how loud the whole song is",
+        Param::MasterLimiter => "keeps the song's peaks under -1 dB",
+        Param::Piano(_, param) => match param {
+            PianoParam::Tone => "softer, mellow strings to the left, bright ones to the right",
+            PianoParam::Decay => "how long a held note rings",
+            PianoParam::Release => "how long a note sounds after its key is let go",
+            PianoParam::Gain => "how loud the piano is",
+        },
+        Param::Synth(_, param) => match param {
+            SynthParam::Waveform => "the raw sound the filter then shapes",
+            SynthParam::Octave => "moves the sound up or down by octaves",
+            SynthParam::Detune => "moves the pitch by a little, in cents",
+            SynthParam::PulseWidth => "how wide the pulse wave is: narrow is thin and nasal",
+            SynthParam::FilterKind => "which part of the sound the filter lets through",
+            SynthParam::Cutoff => "where the filter starts to cut",
+            SynthParam::Resonance => "a peak at the cutoff: more whistle and bite",
+            SynthParam::EnvAmount => "how far the filter's envelope moves the cutoff",
+            SynthParam::AmpAttack => "how long a note takes to reach full level",
+            SynthParam::AmpDecay => "how long it takes to fall from there to the sustain level",
+            SynthParam::AmpSustain => "the level it holds while the key is down",
+            SynthParam::AmpRelease => "how long it fades after the key is let go",
+            SynthParam::FilterAttack => "how long the filter takes to open",
+            SynthParam::FilterDecay => "how long it takes to fall to its sustain",
+            SynthParam::FilterSustain => "how open it stays while the key is down",
+            SynthParam::FilterRelease => "how long it takes to close after the key is let go",
+            SynthParam::Gain => "how loud the synth is",
+            SynthParam::Voices => "how many notes can sound at once",
+        },
+        Param::Sampler(_, param) => match param {
+            SamplerParam::Root => "the key that plays the sample at its own pitch",
+            SamplerParam::Tune => "moves the pitch by a little",
+            SamplerParam::Gain => "how loud the sample is",
+            SamplerParam::Attack => "how long it fades in",
+            SamplerParam::Release => "how long it fades after the key is let go",
+            SamplerParam::Start => "where in the file it starts",
+            SamplerParam::End => "where in the file it ends",
+            SamplerParam::LowKey => "the lowest key that plays it",
+            SamplerParam::HighKey => "the highest key that plays it",
+            SamplerParam::Sensitivity => "how small a hit still starts a slice",
+            SamplerParam::Slices => "how many slices the file is cut into",
+        },
+        Param::Effect(_, _, param) => effect_text(param),
+        Param::Drum(..) | Param::Plugin(..) => "",
+    };
+    let name = param.name();
+    if what.is_empty() {
+        format!("{name}: {MOVES}")
+    } else {
+        format!("{name}: {what}. {MOVES}")
+    }
+}
+
+fn effect_text(param: EffectParam) -> &'static str {
+    match param {
+        EffectParam::EqLowGain | EffectParam::EqMidGain | EffectParam::EqHighGain => {
+            "how much louder or quieter this part of the sound gets"
+        }
+        EffectParam::EqBell1Gain | EffectParam::EqBell2Gain | EffectParam::EqBell3Gain => {
+            "how much louder or quieter the sound gets around this band's frequency"
+        }
+        EffectParam::EqLowFreq
+        | EffectParam::EqMidFreq
+        | EffectParam::EqHighFreq
+        | EffectParam::EqBell1Freq
+        | EffectParam::EqBell2Freq
+        | EffectParam::EqBell3Freq => "the frequency this band works at: low is bass, high is air",
+        EffectParam::EqMidQ
+        | EffectParam::EqBell1Q
+        | EffectParam::EqBell2Q
+        | EffectParam::EqBell3Q => "how narrow the band is: higher touches less around it",
+        EffectParam::EqLowCut => "removes what is below this frequency, such as rumble",
+        EffectParam::EqHighCut => "removes what is above this frequency, such as hiss",
+        EffectParam::CompThreshold => "sound louder than this is turned down",
+        EffectParam::CompRatio => "how hard it is turned down: 4:1 lets 1 dB through for every 4",
+        EffectParam::CompAttack => "how quickly it turns down: slower lets the hits through",
+        EffectParam::CompRelease => "how quickly it lets go again",
+        EffectParam::CompMakeup => "makes up the level that was lost",
+        EffectParam::DelayTime => "the time between echoes",
+        EffectParam::DelayFeedback => "how many echoes follow: each is this much of the last",
+        EffectParam::DelayPingPong => "echoes go from side to side",
+        EffectParam::ReverbSize => "how large the room is: larger rings longer",
+        EffectParam::ReverbDamping => "how fast the room's high end dies away: more is darker",
+        EffectParam::ReverbPredelay => "the gap before the room answers: keeps the sound clear",
+        EffectParam::DelayMix
+        | EffectParam::ReverbMix
+        | EffectParam::FilterMix
+        | EffectParam::SaturationMix
+        | EffectParam::ChorusMix => {
+            "how much of the effect is heard against the sound without it. On a return track, all"
+        }
+        EffectParam::FilterType => "which part of the sound the filter lets through",
+        EffectParam::FilterCutoff => "where the filter starts to cut",
+        EffectParam::FilterResonance => "a peak at the cutoff: more whistle and bite",
+        EffectParam::SaturationDrive => "how hard the sound is pushed: warm, then distorted",
+        EffectParam::SaturationOutput => "the level after it, to make up for the drive",
+        EffectParam::ChorusRate => "how fast the copies waver",
+        EffectParam::ChorusDepth => "how far they waver",
+        EffectParam::Enabled => "whether the effect is heard",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_smallest_area_under_the_pointer_wins() {
+        let mut offered = None;
+        for (size, text) in [(900.0, "panel"), (20.0, "button"), (400.0, "row")] {
+            offer(&mut offered, size, &text.into());
+        }
+        assert_eq!(offered.map(|(_, text)| text), Some("button".into()));
+    }
+
+    #[test]
+    fn a_control_is_named_and_explained() {
+        let track = justice_core::TrackId::new(1);
+        let send = param_text(Param::Send(track, justice_core::TrackId::new(2)));
+        assert!(send.contains(": how much of the track also goes"), "{send}");
+        assert!(send.ends_with("MIDI Learn"));
+    }
+}

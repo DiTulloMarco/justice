@@ -3,6 +3,7 @@
 //! is not one, so undo never disarms a track mid-take.
 
 use crate::app::{Scope, Workspace};
+use crate::help::Help as _;
 use crate::region::WorkspaceHandle;
 use crate::theme::Theme;
 use crate::widgets;
@@ -98,6 +99,24 @@ impl Workspace {
     }
 }
 
+/// What the monitor button is set to, and what a click makes it.
+fn monitor_text(monitor: Monitor) -> &'static str {
+    match monitor {
+        Monitor::Off => {
+            "Input monitoring, off: you do not hear your microphone or instrument through the \
+             track. Click for automatic"
+        }
+        Monitor::Auto => {
+            "Input monitoring, automatic: you hear your microphone or instrument through the \
+             track while it is armed (●). Click for always"
+        }
+        Monitor::On => {
+            "Input monitoring, always on: you hear your microphone or instrument through the \
+             track, armed or not. Click for off"
+        }
+    }
+}
+
 /// A track header's buttons: mute and solo, and below them arm (●), and for an audio track
 /// monitoring (I: on, A: auto, dim I: off).
 pub(crate) fn header_chips(index: usize, track: &Track, t: &Theme, ws: &WorkspaceHandle) -> Div {
@@ -109,6 +128,7 @@ pub(crate) fn header_chips(index: usize, track: &Track, t: &Theme, ws: &Workspac
     let armed = track.armed;
     let monitored = track.clone();
     let arm = widgets::chip(("arm", index), t, "●", armed, t.recording)
+        .hint("Arm: Record (Ctrl+R) records on this track", None)
         .cursor_pointer()
         .on_click(ws.listener(move |this, _, _, cx| {
             cx.stop_propagation();
@@ -138,6 +158,7 @@ pub(crate) fn header_chips(index: usize, track: &Track, t: &Theme, ws: &Workspac
     div().flex().flex_col().gap(px(3.0)).child(mute_solo).child(
         div().flex().gap(px(3.0)).child(arm).child(
             widgets::chip(("monitor", index), t, label, active, color)
+                .hint(monitor_text(track.monitor), None)
                 .cursor_pointer()
                 .on_click(ws.listener(move |this, _, _, cx| {
                     cx.stop_propagation();

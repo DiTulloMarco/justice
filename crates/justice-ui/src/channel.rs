@@ -2,6 +2,7 @@
 //! inspector. Its EQ is a curve with a handle per band; under it is the effect chain, each
 //! effect opening on its knobs. Two tabs switch the panel between the browser and this.
 
+use crate::help::Help as _;
 use crate::{
     app::{Drag, Workspace},
     arrangement::BoundsCell,
@@ -393,7 +394,7 @@ impl ChannelProps {
                 .rounded(theme::RADIUS_SMALL)
                 .hover(move |style| style.bg(hover))
                 .child(icons::icon(icon, 10.0, ink))
-                .tooltip(widgets::tip(tip, None))
+                .hint(tip, None)
         };
         let has_window = self
             .plugins

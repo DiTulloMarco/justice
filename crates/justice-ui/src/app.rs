@@ -1347,6 +1347,7 @@ pub(crate) struct Regions {
     pub channel: Entity<Region<crate::channel::ChannelProps>>,
     pub devices: Entity<Region<DevicesProps>>,
     pub mixer: Entity<Region<MixerProps>>,
+    pub help: Entity<Region<crate::help::HelpProps>>,
     pub piano: Entity<Region<crate::piano_roll::PianoProps>>,
     pub sequencer: Entity<Region<crate::step_grid::SequencerProps>>,
     pub audio_clip: Entity<Region<crate::audio_editor::AudioEditorProps>>,
@@ -3108,11 +3109,25 @@ impl Workspace {
                     channel: new_region(channel, ws, cx),
                     devices: new_region(devices, ws, cx),
                     mixer: new_region(mixer, ws, cx),
+                    help: new_region(
+                        crate::help::HelpProps {
+                            text: SharedString::default(),
+                        },
+                        ws,
+                        cx,
+                    ),
                     piano: new_region(piano, ws, cx),
                     sequencer: new_region(sequencer, ws, cx),
                     audio_clip: new_region(audio_clip, ws, cx),
                 });
             }
+        }
+    }
+
+    /// Shows `text` in the bar at the window's foot (nothing when empty).
+    pub(crate) fn show_help(&self, text: SharedString, cx: &mut Context<'_, Self>) {
+        if let Some(regions) = &self.regions {
+            update_region(&regions.help, crate::help::HelpProps { text }, cx);
         }
     }
 
@@ -3573,6 +3588,7 @@ impl Render for Workspace {
                 let index = this.selected_track.map_or(0, |index| (index + 1).min(last));
                 this.select_track(index, cx);
             }))
+            .child(crate::help::listener(&self.handle))
             .child(self.drag_listener())
             .relative()
             .flex()
@@ -3655,6 +3671,13 @@ impl Render for Workspace {
                     .children(self.toast_view(t))
                     .children(self.recovery_view(t, cx)),
             )
+            .child(region::cached(
+                &regions.help,
+                StyleRefinement::default()
+                    .flex_none()
+                    .w_full()
+                    .h(px(crate::help::BAR_HEIGHT)),
+            ))
             .children(self.command_center(t, cx))
             .children(self.audio_sheet_view(t, cx))
             .children(self.preferences_view(t, cx))

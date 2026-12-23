@@ -23,6 +23,7 @@ mod effects;
 mod export;
 pub mod format;
 mod grid;
+mod help;
 mod hosted;
 mod icons;
 mod latency_check;

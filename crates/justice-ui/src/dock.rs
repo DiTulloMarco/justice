@@ -7,6 +7,7 @@
 //! order. The mixer shows one strip per track with the master pinned on the right.
 
 use crate::effects::DeviceKey;
+use crate::help::Help as _;
 use crate::{
     app::{Drag, Workspace},
     controls, format,
@@ -532,6 +533,10 @@ pub(crate) fn mute_solo(index: usize, track: &Track, t: &Theme, ws: &WorkspaceHa
         .gap(px(3.0))
         .child(
             widgets::chip(("mute", index), t, "M", mute, t.meter_warn)
+                .hint(
+                    "Mute: silences the track. With several tracks selected, all of them",
+                    None,
+                )
                 .cursor_pointer()
                 .on_click(ws.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -550,6 +555,10 @@ pub(crate) fn mute_solo(index: usize, track: &Track, t: &Theme, ws: &WorkspaceHa
         )
         .child(
             widgets::chip(("solo", index), t, "S", solo, t.accent)
+                .hint(
+                    "Solo: only soloed tracks are heard. With several tracks selected, all of them",
+                    None,
+                )
                 .cursor_pointer()
                 .on_click(ws.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -942,6 +951,7 @@ impl Props for MixerProps {
                     .child(
                         div().flex().gap(px(3.0)).child(
                             widgets::chip("limiter", t, "L", master.limiter_enabled, t.accent)
+.hint("Limiter: keeps the song's peaks under -1 dB, so that it never distorts", None)
                                 .cursor_pointer()
                                 .on_click(ws.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
@@ -974,7 +984,7 @@ fn frame_button(t: &Theme, id: SharedString, icon: Icon, tip: &'static str) -> S
         .cursor_pointer()
         .hover(|style| style.bg(t.elevated))
         .child(icons::icon(icon, 12.0, t.text_muted))
-        .tooltip(widgets::tip(tip, None))
+        .hint(tip, None)
 }
 
 fn track_badge(t: &Theme, track: &Track) -> Div {
@@ -1032,7 +1042,7 @@ fn title_button(
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
         .child(crate::icons::icon(icon, 11.0, color))
-        .tooltip(widgets::tip(tip, None))
+        .hint(tip, None)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
@@ -1784,10 +1794,7 @@ fn sampler_card(
                             .justify_center()
                             .child(
                                 text_chip(t, ("slices-to-clip", index), "Make clip", false)
-                                    .tooltip(widgets::tip(
-                                        "A clip that plays the slices in order",
-                                        None,
-                                    ))
+                                    .hint("A clip that plays the slices in order", None)
                                     .on_click(ws.listener(move |this, _, _, cx| {
                                         this.clip_from_slices(index, cx);
                                     })),
@@ -2728,10 +2735,7 @@ fn notes_button(
         ))
         // How many notes the commands act on, when not all of them.
         .when(selected > 0, |button| button.child(selected.to_string()))
-        .tooltip(widgets::tip(
-            "Edit the notes: quantize, legato, roll…",
-            None,
-        ))
+        .hint("Edit the notes: quantize, legato, roll…", None)
         .on_click(
             ws.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 this.toggle_menu(crate::menu::MenuKind::Notes, event, window, cx);

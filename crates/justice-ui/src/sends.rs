@@ -3,6 +3,7 @@
 //! fader, and adding a return track. The sound side is `justice_engine`'s `sends`.
 
 use crate::app::Workspace;
+use crate::help::Help as _;
 use crate::region::WorkspaceHandle;
 use crate::theme::{self, Theme};
 use gpui::{
@@ -190,7 +191,7 @@ fn send_control(
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover))
                 .child(label)
-                .tooltip(crate::widgets::tip(
+                .hint(
                     format!(
                         "Send to {}, {}. Click to switch; turn the knob for how much",
                         to.name,
@@ -201,7 +202,7 @@ fn send_control(
                         }
                     ),
                     None,
-                ))
+                )
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
