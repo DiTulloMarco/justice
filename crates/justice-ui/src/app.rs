@@ -1443,6 +1443,7 @@ pub struct Workspace {
     /// The resizable ends under the pointer, for Justice's own resize cursor.
     pub(crate) edge_cursor: crate::edge_cursor::EdgeCursor,
     lane_pictures: crate::automation::LanePictures,
+    pub(crate) moving_volumes: arrangement::MovingVolumes,
     /// Where the browser is painted, to tell presses inside it from others.
     pub(crate) browser_bounds: crate::arrangement::BoundsCell,
     /// The browser's list: scrolled to keep the cursor in view.
@@ -1703,6 +1704,7 @@ impl Workspace {
             pane: Pane::Arrangement,
             edge_cursor: crate::edge_cursor::EdgeCursor::default(),
             lane_pictures: crate::automation::LanePictures::default(),
+            moving_volumes: arrangement::MovingVolumes::default(),
             browser_bounds: crate::arrangement::BoundsCell::default(),
             browser_scroll: crate::browser::ListScroll::default(),
             browser_rows: crate::browser::RowIndex::default(),
@@ -2973,6 +2975,7 @@ impl Workspace {
         ArrangementProps {
             edge_cursor: self.edge_cursor.clone(),
             lane_pictures: self.lane_pictures.clone(),
+            moving_volumes: self.moving_volumes.clone(),
             tool: self.tool,
             automation: self.shown_lanes(),
             param_names: self.plugin_params.names.clone(),
@@ -3640,6 +3643,11 @@ impl Render for Workspace {
                         )
                         .absolute()
                         .inset_0(),
+                    )
+                    .child(
+                        self.moving_volumes_overlay(t, position)
+                            .absolute()
+                            .inset_0(),
                     )
                     .children(self.take_overlay(t, position))
                     .children(self.bottom_dock(t, cx))

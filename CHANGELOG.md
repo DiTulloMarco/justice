@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- A red dot by the name of a track that has automation; its tooltip says of what. The header shows the automated volume as it moves.
 - Audio follows a tempo change: recordings stretch to stay on their beats, at the same pitch; other audio keeps its speed and its length in seconds. "Follow tempo" in the clip editor chooses for each clip.
 - Export warns before it starts when the song may not fit in the free memory.
 - The time shows hundredths of a second, and its display is as wide as its text.
@@ -157,6 +158,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A comp of takes from several recordings no longer loses the sound of some of them when it is stretched or pitched.
 - Moving the pointer over the mixer costs one strip, not all of them.
 - In the Channel panel, the knob groups of an effect are on rows of their own with a line between them; the dividers stood at a different place in each row.
 - A take is placed in the song even when the audio output is unplugged or changed while recording; it stayed only as a file.

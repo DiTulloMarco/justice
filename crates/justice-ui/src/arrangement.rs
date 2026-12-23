@@ -52,6 +52,7 @@ pub(crate) struct ArrangementProps {
     pub waveforms: crate::waveform::Waveforms,
     pub edge_cursor: crate::edge_cursor::EdgeCursor,
     pub lane_pictures: crate::automation::LanePictures,
+    pub moving_volumes: MovingVolumes,
     pub tool: crate::tools::Tool,
     /// The automation view: each track's shown parameter.
     pub automation: Option<Arc<Vec<justice_core::Param>>>,
@@ -70,6 +71,135 @@ impl PartialEq for BoundsCell {
     }
 }
 
+/// Where the headers show the volumes that automation moves, and what clips them there. The
+/// number changes on every frame of playback, so it is painted over the cached headers, like
+/// the mixer's meters.
+#[derive(Clone, Default)]
+pub(crate) struct MovingVolumes(Rc<std::cell::RefCell<VolumePlaces>>);
+
+/// Each track's number, and what clips it.
+type VolumePlaces =
+    std::collections::HashMap<justice_core::TrackId, (Bounds<Pixels>, Bounds<Pixels>)>;
+
+impl PartialEq for MovingVolumes {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// Room for a volume that moves: the widest one fits.
+const MOVING_VOLUME_WIDTH: f32 = 50.0;
+
+impl MovingVolumes {
+    /// `volume` (the number to drag) with its text left for [`MovingVolumes::overlay`].
+    fn place(&self, track: justice_core::TrackId, volume: Div) -> Div {
+        let places = self.0.clone();
+        volume
+            .relative()
+            .w(px(MOVING_VOLUME_WIDTH))
+            .text_color(gpui::transparent_black())
+            .child(
+                canvas(
+                    move |bounds, window, _| {
+                        let clip = window.content_mask().bounds;
+                        places.borrow_mut().insert(track, (bounds, clip));
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+    }
+
+    /// Paints `volumes` where the headers left room for them.
+    fn overlay(&self, t: &Theme, volumes: Vec<(justice_core::TrackId, f64)>) -> Canvas<()> {
+        let (places, color) = (self.0.clone(), t.text_muted);
+        canvas(
+            |_, _, _| {},
+            move |_, (), window, cx| {
+                let places = places.borrow();
+                let font = window.text_style().font();
+                for (track, volume) in volumes {
+                    let Some((bounds, clip)) = places.get(&track) else {
+                        continue;
+                    };
+                    window.with_content_mask(Some(ContentMask { bounds: *clip }), |window| {
+                        let size = px(11.0);
+                        let top = bounds.center().y - size * 1.25 / 2.0;
+                        widgets::paint_text(
+                            window,
+                            cx,
+                            &format::decibels(volume as f32),
+                            &font,
+                            size,
+                            color,
+                            point(bounds.right(), top),
+                            widgets::Align::Right,
+                        );
+                    });
+                }
+            },
+        )
+    }
+}
+
+impl Workspace {
+    /// The automated volumes at `position`, over the track headers.
+    pub(crate) fn moving_volumes_overlay(&self, t: &Theme, position: f64) -> Canvas<()> {
+        let volumes = self
+            .project
+            .tracks
+            .iter()
+            .filter_map(|track| {
+                let param = justice_core::Param::TrackVolume(track.id);
+                let lane = crate::automation::lane_of(track, param)?;
+                Some((track.id, lane.value_at(position.max(0.0))?))
+            })
+            .collect();
+        self.moving_volumes.overlay(t, volumes)
+    }
+}
+
+/// The dot by the name of a track with automation; its tooltip says of what.
+fn automation_mark(
+    t: &Theme,
+    index: usize,
+    track: &Track,
+    names: &std::collections::HashMap<justice_core::Param, String>,
+) -> Option<AnyElement> {
+    let automated: Vec<String> = track
+        .automation
+        .iter()
+        .filter(|lane| !lane.points.is_empty())
+        .map(|lane| {
+            names
+                .get(&lane.param)
+                .cloned()
+                .unwrap_or_else(|| lane.param.name())
+        })
+        .collect();
+    if automated.is_empty() {
+        return None;
+    }
+    let mut tip = format!(
+        "Automated: {}",
+        automated[..automated.len().min(4)].join(", ")
+    );
+    if automated.len() > 4 {
+        tip.push_str(&format!(" and {} more", automated.len() - 4));
+    }
+    Some(
+        div()
+            .id(("track-automated", index))
+            .flex_none()
+            .size(px(5.0))
+            .rounded_full()
+            .bg(t.record)
+            .tooltip(widgets::tip(tip, None))
+            .into_any_element(),
+    )
+}
+
 impl Props for ArrangementProps {
     fn render(
         &self,
@@ -83,6 +213,8 @@ impl Props for ArrangementProps {
         // the region keeps this right on the frame a resize happens, before the region is
         // measured.
         let visible = rows.visible_tracks(f32::from(window.viewport_size().height));
+        // The headers built again report theirs.
+        self.moving_volumes.0.borrow_mut().clear();
         div()
             .flex()
             .size_full()
@@ -246,7 +378,22 @@ impl ArrangementProps {
         let renaming = self.renaming.as_ref().filter(|(id, _)| *id == track.id);
         let name = match renaming {
             Some((_, typed)) => rename_field(t, typed, &self.field_bounds),
-            None => track_name(t, ws, index, track, silenced(project, track)),
+            None => div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(track_name(t, ws, index, track, silenced(project, track)))
+                .children(automation_mark(t, index, track, &self.param_names))
+                .into_any_element(),
+        };
+        let volume = justice_core::Param::TrackVolume(track.id);
+        let volume_text =
+            crate::controls::value_text(ws, project, volume, |v| format::decibels(v as f32))
+                .flex_none();
+        let volume_text = if crate::automation::is_automated(project, volume) {
+            self.moving_volumes.place(track.id, volume_text)
+        } else {
+            volume_text
         };
         let subtitle = self.automation.as_ref().and_then(|shown| {
             let param = *shown.get(index)?;
@@ -273,13 +420,7 @@ impl ArrangementProps {
             name,
             crate::monitoring::header_chips(index, track, t, ws),
             subtitle,
-            crate::controls::value_text(
-                ws,
-                project,
-                justice_core::Param::TrackVolume(track.id),
-                |v| format::decibels(v as f32),
-            )
-            .flex_none(),
+            volume_text,
         )
         .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
             // Picking a track sets clips and notes aside:

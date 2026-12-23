@@ -359,6 +359,8 @@ pub enum Align {
     Left,
     /// The anchor is the centre.
     Center,
+    /// The text ends at the anchor.
+    Right,
 }
 
 /// Paints one line of text with its top at `anchor.y`.
@@ -390,6 +392,7 @@ pub fn paint_text(
     let x = match align {
         Align::Left => anchor.x,
         Align::Center => anchor.x - line.width / 2.0,
+        Align::Right => anchor.x - line.width,
     };
     let _ = line.paint(point(x, anchor.y), font_size * 1.25, window, cx);
 }
