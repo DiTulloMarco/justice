@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- Channel panel: a tab beside Browser shows the selected track's EQ and effects, as Logic's inspector. The EQ is a curve with a handle per band: drag one for frequency and gain, scroll for a bell's width, double-click for 0 dB.
+- Channel panel: a tab beside Browser shows the selected track's EQ and effects, as Logic's inspector. The EQ is a curve with a handle per band: drag one for frequency and gain, scroll for a bell's width, double-click for 0 dB. The track's live spectrum moves behind it.
 
 - The EQ has eight bands: a low cut, a low shelf, four bells, a high shelf and a high cut. Existing projects sound the same.
 

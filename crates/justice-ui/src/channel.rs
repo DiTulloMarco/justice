@@ -166,11 +166,11 @@ pub struct BandDrag {
     committed: bool,
 }
 
-fn x_of(hz: f32) -> f32 {
+pub(crate) fn x_of(hz: f32) -> f32 {
     (hz / LOW_HZ).ln() / (HIGH_HZ / LOW_HZ).ln()
 }
 
-fn hz_at(x: f32) -> f32 {
+pub(crate) fn hz_at(x: f32) -> f32 {
     LOW_HZ * (HIGH_HZ / LOW_HZ).powf(x)
 }
 
@@ -195,7 +195,7 @@ fn nearest_band(eq: &EqSettings, at: (f32, f32), (width, height): (f32, f32)) ->
 }
 
 /// The EQ the curve shows: the first in the chain.
-fn first_eq(track: &Track) -> Option<(&Effect, &EqSettings)> {
+pub(crate) fn first_eq(track: &Track) -> Option<(&Effect, &EqSettings)> {
     track.effects.iter().find_map(|effect| match &effect.kind {
         EffectKind::Eq(eq) => Some((effect, eq)),
         _ => None,

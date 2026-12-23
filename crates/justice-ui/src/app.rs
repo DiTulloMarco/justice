@@ -1353,6 +1353,7 @@ pub struct Workspace {
     pub(crate) channel_open: Option<justice_core::EffectId>,
     pub(crate) eq_curve: crate::arrangement::BoundsCell,
     pub(crate) eq_band: crate::channel::Band,
+    pub(crate) analyser: crate::spectrum::Analyser,
     pub(crate) browser_filter: crate::browser::BrowserFilter,
     /// Sample files found on disk, for the browser.
     pub(crate) samples: Arc<Vec<crate::samples::SampleFile>>,
@@ -1602,6 +1603,7 @@ impl Workspace {
             channel_open: None,
             eq_curve: crate::arrangement::BoundsCell::default(),
             eq_band: crate::channel::Band::default(),
+            analyser: crate::spectrum::Analyser::default(),
             browser_filter: crate::browser::BrowserFilter::default(),
             samples: Arc::default(),
             previewing: None,
@@ -3162,7 +3164,8 @@ impl Render for Workspace {
             self.transport.audio_mut().map(|audio| &audio.engine),
             self.project.tracks.len(),
         );
-        if metering || self.sample_playhead().is_some() {
+        let spectrum = self.update_spectrum();
+        if metering || spectrum || self.sample_playhead().is_some() {
             window.request_animation_frame();
         }
 

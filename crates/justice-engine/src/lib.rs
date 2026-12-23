@@ -28,7 +28,8 @@ pub use event::{EventKind, ScheduledEvent, build_events};
 pub use export::{ExportFormat, mp3_encoder, write_audio};
 pub use instrument::{InstrumentPlayer, InstrumentSpec};
 pub use live::{
-    EngineHandle, InputFeed, LivePlayer, MasterLoudness, Measurer, Recorder, Telemetry, TrackMeters,
+    EngineHandle, InputFeed, LivePlayer, MasterLoudness, Measurer, Recorder, Telemetry,
+    TrackMeters, TrackTap,
 };
 pub use offline::{
     render_offline, render_offline_frames, render_project_folder, render_with_plugins,

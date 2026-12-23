@@ -35,7 +35,16 @@ impl Workspace {
         match id {
             PanelId::Browser => match self.left_tab {
                 crate::channel::LeftTab::Browser => region::cached(&regions.browser, style()),
-                crate::channel::LeftTab::Channel => region::cached(&regions.channel, style()),
+                // The spectrum moves every frame: painted over the cached channel.
+                crate::channel::LeftTab::Channel => div()
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .size_full()
+                    .min_h(px(0.0))
+                    .child(region::cached(&regions.channel, style()))
+                    .child(self.spectrum_overlay(t))
+                    .into_any_element(),
             },
             // The sampler's playhead moves every frame: painted over the cached devices.
             PanelId::Devices => div()

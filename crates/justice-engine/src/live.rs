@@ -28,7 +28,7 @@ use std::collections::VecDeque;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
 
 /// Commands the audio thread can fall behind on before the UI's are dropped.
@@ -72,6 +72,71 @@ pub struct Telemetry {
     output_delay: AtomicU64,
     /// Over a latency measurement: the summed input lag and the blocks it sums.
     measure_lag: [AtomicU64; 2],
+    tap: TrackTap,
+}
+
+/// The latest samples of the one track the UI looks at, after its effects and before its
+/// fader, both sides averaged: for a spectrum. The audio thread writes round and round
+/// without locks; a reader may catch a few samples newer than the rest, which a picture
+/// can take.
+#[derive(Debug)]
+pub struct TrackTap {
+    /// The track's index, or `usize::MAX` for none.
+    track: AtomicUsize,
+    samples: Box<[AtomicU32]>,
+    written: AtomicU64,
+}
+
+/// Samples a [`TrackTap`] keeps: more than a reader takes, so it reads behind the writer.
+const TAP_SAMPLES: usize = 16_384;
+
+impl Default for TrackTap {
+    fn default() -> Self {
+        Self {
+            track: AtomicUsize::new(usize::MAX),
+            samples: (0..TAP_SAMPLES).map(|_| AtomicU32::new(0)).collect(),
+            written: AtomicU64::new(0),
+        }
+    }
+}
+
+impl TrackTap {
+    /// Picks the track to keep, by its index in the project, or none.
+    pub fn listen(&self, track: Option<usize>) {
+        self.track
+            .store(track.unwrap_or(usize::MAX), Ordering::Relaxed);
+    }
+
+    /// Samples written since the engine began.
+    #[must_use]
+    pub fn written(&self) -> u64 {
+        self.written.load(Ordering::Acquire)
+    }
+
+    /// Fills `out` with the latest samples, oldest first (at most half of what is kept).
+    pub fn read(&self, out: &mut [f32]) {
+        let start = self.written().wrapping_sub(out.len() as u64);
+        for (n, sample) in out.iter_mut().enumerate() {
+            let at = start.wrapping_add(n as u64) as usize % TAP_SAMPLES;
+            *sample = f32::from_bits(self.samples[at].load(Ordering::Relaxed));
+        }
+    }
+
+    /// Keeps `track`'s next samples, if it is the one looked at. Real-time safe.
+    fn write(&self, track: usize, [left, right]: [&[f32]; 2]) {
+        if self.track.load(Ordering::Relaxed) != track {
+            return;
+        }
+        let start = self.written.load(Ordering::Relaxed);
+        for (n, (l, r)) in left.iter().zip(right).enumerate() {
+            let at = start.wrapping_add(n as u64) as usize % TAP_SAMPLES;
+            self.samples[at].store((0.5 * (l + r)).to_bits(), Ordering::Relaxed);
+        }
+        self.written.store(
+            start.wrapping_add(left.len().min(right.len()) as u64),
+            Ordering::Release,
+        );
+    }
 }
 
 /// The master's loudness, as the audio thread last measured it.
@@ -92,6 +157,12 @@ pub struct MasterLoudness {
 }
 
 impl Telemetry {
+    /// The latest samples of the track the UI looks at.
+    #[must_use]
+    pub fn tap(&self) -> &TrackTap {
+        &self.tap
+    }
+
     /// The playhead frame the take began at, once its first block is recorded.
     #[must_use]
     pub fn record_start(&self) -> Option<u64> {
@@ -2071,6 +2142,7 @@ impl LivePlayer {
         let delay_buf = &mut self.delay_buf;
         let glide = self.glide;
         let edge = self.stop_fade;
+        let tap = &self.telemetry.tap;
         for (index, ((track, synth), chain)) in tracks
             .iter_mut()
             .zip(synths.iter_mut())
@@ -2186,12 +2258,13 @@ impl LivePlayer {
                 out_l,
                 out_r,
             );
+            let source: [&[f32]; 2] = if mono {
+                [&buffer[..], &buffer[..]]
+            } else {
+                [&effect_l[..frames], &effect_r[..frames]]
+            };
+            tap.write(index, source);
             if !track.sends.is_empty() {
-                let source: [&[f32]; 2] = if mono {
-                    [&buffer[..], &buffer[..]]
-                } else {
-                    [&effect_l[..frames], &effect_r[..frames]]
-                };
                 crate::sends::feed(
                     &mut track.sends,
                     track.volume_db,
@@ -2242,6 +2315,7 @@ impl LivePlayer {
                 out_l,
                 out_r,
             );
+            tap.write(index, [&effect_l[..frames], &effect_r[..frames]]);
             if delayed {
                 crate::render::add_delayed(&mut track.delay, delay_buf, frames, left, right);
             }
@@ -2604,6 +2678,30 @@ mod tests {
             let quiet = quiet.expect("render").stats.peak;
             assert!(loud > 0.01 && quiet < loud * 0.01, "{quiet} of {loud}");
         }
+    }
+
+    #[test]
+    fn the_tap_keeps_the_picked_track_before_its_fader() {
+        let mut project = demo();
+        for track in &mut project.tracks {
+            std::sync::Arc::make_mut(track).volume_db = -60.0;
+        }
+        let (mut handle, mut player) = EngineHandle::new(SampleRate::new(48_000).expect("rate"));
+        handle.set_project(&project);
+        handle.play(0.0);
+        let telemetry = handle.telemetry();
+        let mut out = vec![0.0; 2 * 512];
+        player.process(&mut out, 2);
+        assert_eq!(telemetry.tap().written(), 0, "nothing is kept unasked");
+        telemetry.tap().listen(Some(0));
+        for _ in 0..40 {
+            player.process(&mut out, 2);
+        }
+        assert_eq!(telemetry.tap().written(), 40 * 512);
+        let mut latest = vec![0.0_f32; 4_096];
+        telemetry.tap().read(&mut latest);
+        let peak = latest.iter().fold(0.0_f32, |peak, s| peak.max(s.abs()));
+        assert!(peak > 0.01, "louder than the fader lets out: {peak}");
     }
 
     #[test]

@@ -45,6 +45,7 @@ mod samples;
 mod save_panel;
 mod sends;
 mod slicing;
+mod spectrum;
 mod step_grid;
 mod tap;
 mod text_input;
