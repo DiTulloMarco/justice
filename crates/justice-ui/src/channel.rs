@@ -539,8 +539,8 @@ fn add_effect(t: &Theme, ws: &WorkspaceHandle, open: bool, bounds: BoundsCell) -
         .child("Add effect")
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(ws.listener(|this, event: &ClickEvent, window, cx| {
-            let button = this.effect_button.clone();
-            this.toggle_effect_picker(Some(&button), event.position(), window, cx);
+            let from = crate::effect_picker::AddButton::Channel;
+            this.toggle_effect_picker(from, event.position(), window, cx);
         }))
 }
 
@@ -626,8 +626,8 @@ impl Workspace {
             selected: self.selected_track,
             open: self.channel_open,
             plugins: self.hosted.views.clone(),
-            adding: self.effect_picker.is_some(),
-            button: self.effect_button.clone(),
+            adding: self.adding_from(crate::effect_picker::AddButton::Channel),
+            button: self.effect_buttons.channel.clone(),
             curve: self.eq_curve.clone(),
             band: self.eq_band,
         }

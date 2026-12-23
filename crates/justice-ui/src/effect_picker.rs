@@ -20,8 +20,8 @@ const ROW: f32 = 24.0;
 /// Rows in view at most; the list scrolls past them.
 const ROWS_IN_VIEW: usize = 16;
 const SEARCH_HEIGHT: f32 = 34.0;
-const WIDTH: f32 = 300.0;
-/// The part of a row its right-hand note takes.
+const WIDTH: f32 = 400.0;
+/// The most a row gives its maker.
 const DETAIL: f32 = 96.0;
 /// How many recently added effects are kept.
 const RECENT_KEPT: usize = 6;
@@ -50,8 +50,24 @@ enum Row {
     Effect(Choice),
 }
 
+/// The buttons that open the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AddButton {
+    Channel,
+    Devices,
+}
+
+/// Where each of them was painted.
+#[derive(Clone, Default)]
+pub(crate) struct AddButtons {
+    pub(crate) channel: BoundsCell,
+    pub(crate) devices: BoundsCell,
+}
+
 /// The open picker.
 pub(crate) struct EffectPicker {
+    /// The button that opened it, which is lit.
+    pub(crate) from: AddButton,
     anchor: Point<Pixels>,
     height: f32,
     choices: Vec<Choice>,
@@ -183,11 +199,10 @@ fn step(rows: &[Row], from: usize, by: isize) -> usize {
 }
 
 impl Workspace {
-    /// Opens the list of effects under `button`, or at the pointer without one; closes it
-    /// when it is open.
+    /// Opens the list of effects beside its button, or closes it when it is open.
     pub(crate) fn toggle_effect_picker(
         &mut self,
-        button: Option<&BoundsCell>,
+        from: AddButton,
         at: Point<Pixels>,
         window: &Window,
         cx: &mut Context<'_, Self>,
@@ -220,11 +235,15 @@ impl Workspace {
             });
         let choices: Vec<Choice> = builtin.chain(installed).collect();
         let rows = rows_for(&choices, &self.recent_effects, "");
+        let button = match from {
+            AddButton::Channel => &self.effect_buttons.channel,
+            AddButton::Devices => &self.effect_buttons.devices,
+        };
         // Under the button, or above it when the window ends first.
         let viewport = window.viewport_size();
         let height = SEARCH_HEIGHT + rows.len().min(ROWS_IN_VIEW) as f32 * ROW + 10.0;
         let height = height.min(f32::from(viewport.height) - 16.0);
-        let (x, top, bottom) = match button.and_then(|cell| cell.0.get()) {
+        let (x, top, bottom) = match button.0.get() {
             Some(bounds) => (bounds.left(), bounds.top(), bounds.bottom()),
             None => (at.x - px(12.0), at.y - px(8.0), at.y + px(8.0)),
         };
@@ -236,6 +255,7 @@ impl Workspace {
         let x = x.min(viewport.width - px(WIDTH + 8.0)).max(px(4.0));
         let selected = step(&rows, 0, 0);
         self.effect_picker = Some(EffectPicker {
+            from,
             anchor: point(x, y),
             height,
             choices,
@@ -249,6 +269,13 @@ impl Workspace {
             false,
         ));
         cx.notify();
+    }
+
+    /// Whether the list was opened by `button`.
+    pub(crate) fn adding_from(&self, button: AddButton) -> bool {
+        self.effect_picker
+            .as_ref()
+            .is_some_and(|picker| picker.from == button)
     }
 
     pub(crate) fn close_effect_picker(&mut self, cx: &mut Context<'_, Self>) {
@@ -471,20 +498,15 @@ fn row_view(
                 .cursor_pointer()
                 .when(selected, |row| row.bg(widgets::menu_open(t)))
                 .when(!selected, |row| row.hover(move |style| style.bg(hover)))
-                // Fixed widths: only then is a long name cut with "…".
+                // The name takes all the room its maker leaves: plug-ins of a series differ
+                // only at the end of their names.
+                .text_size(px(12.0))
+                .text_color(t.text)
+                .child(widgets::line(choice.name.clone()))
                 .child(
                     div()
                         .flex_none()
-                        .w(px(WIDTH - DETAIL - 30.0))
-                        .truncate()
-                        .text_size(px(12.0))
-                        .text_color(t.text)
-                        .child(choice.name.clone()),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(DETAIL))
+                        .max_w(px(DETAIL))
                         .truncate()
                         .text_size(px(10.0))
                         .text_color(t.text_muted)

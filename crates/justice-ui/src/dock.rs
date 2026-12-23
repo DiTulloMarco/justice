@@ -1861,11 +1861,18 @@ fn percent(value: f64) -> String {
 }
 
 /// The end of the chain: a click lists the effects to add.
-fn effects_slot(t: &Theme, ws: &WorkspaceHandle, open: bool) -> Stateful<Div> {
+fn effects_slot(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    open: bool,
+    bounds: crate::arrangement::BoundsCell,
+) -> Stateful<Div> {
     let hover = t.control;
     let ink = if open { t.accent } else { t.text_muted };
     div()
         .id("add-effect")
+        .relative()
+        .child(crate::effect_picker::report_bounds(bounds))
         .flex()
         .flex_col()
         .flex_none()
@@ -1884,7 +1891,8 @@ fn effects_slot(t: &Theme, ws: &WorkspaceHandle, open: bool) -> Stateful<Div> {
         .child(div().text_size(px(10.0)).text_color(ink).child("Effect"))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(ws.listener(|this, event: &ClickEvent, window, cx| {
-            this.toggle_effect_picker(None, event.position(), window, cx);
+            let from = crate::effect_picker::AddButton::Devices;
+            this.toggle_effect_picker(from, event.position(), window, cx);
         }))
 }
 
@@ -2211,6 +2219,8 @@ pub(crate) struct DevicesProps {
     pub open_menu: Option<crate::menu::MenuKind>,
     /// The "Add effect" list is open.
     pub adding: bool,
+    /// Where its button is painted.
+    pub add_button: crate::arrangement::BoundsCell,
     pub sample_wave: WaveSlot,
 }
 
@@ -2319,6 +2329,7 @@ impl Props for DevicesProps {
                 &self.plugins,
                 self.open_menu,
                 self.adding,
+                &self.add_button,
                 &self.sample_wave,
             ))
             .into_any_element()
@@ -2336,6 +2347,7 @@ fn device_chain(
     plugins: &std::collections::HashMap<DeviceKey, crate::hosted::PluginView>,
     open_menu: Option<crate::menu::MenuKind>,
     adding: bool,
+    add_button: &crate::arrangement::BoundsCell,
     sample_wave: &WaveSlot,
 ) -> Stateful<Div> {
     let Some(track) = selected.and_then(|index| project.tracks.get(index)) else {
@@ -2445,7 +2457,7 @@ fn device_chain(
     // Effects dragged from the browser land at the end of this chain.
     chain
         .child(signal_arrow(t))
-        .child(effects_slot(t, ws, adding))
+        .child(effects_slot(t, ws, adding, add_button.clone()))
         .children(crate::sends::sends_card(t, ws, project, track))
         .drag_over::<crate::drag::Dragged>(|style, _, _, _| style)
         .on_drop(ws.listener(

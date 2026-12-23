@@ -1472,7 +1472,7 @@ pub struct Workspace {
     /// The open "Add effect" list, the effects added last, and where its button is.
     pub(crate) effect_picker: Option<crate::effect_picker::EffectPicker>,
     pub(crate) recent_effects: crate::effect_picker::RecentEffects,
-    pub(crate) effect_button: crate::arrangement::BoundsCell,
+    pub(crate) effect_buttons: crate::effect_picker::AddButtons,
     /// The control whose value is being typed.
     pub(crate) typed_value: Option<crate::typed_value::TypedValue>,
     /// The "estimated latency" note was shown in this session.
@@ -1714,7 +1714,7 @@ impl Workspace {
             clipboard: Default::default(),
             effect_picker: None,
             recent_effects: crate::effect_picker::RecentEffects::load(),
-            effect_button: Default::default(),
+            effect_buttons: Default::default(),
             typed_value: None,
             estimated_noted: false,
             loop_takes: true,
@@ -3017,7 +3017,8 @@ impl Workspace {
             plugins: self.hosted.views.clone(),
             sample_wave: self.sample_wave.clone(),
             open_menu: self.menu.map(|menu| menu.kind),
-            adding: self.effect_picker.is_some(),
+            adding: self.adding_from(crate::effect_picker::AddButton::Devices),
+            add_button: self.effect_buttons.devices.clone(),
         };
         let mixer = MixerProps {
             project: self.controls_project(self.revisions.mixer),
