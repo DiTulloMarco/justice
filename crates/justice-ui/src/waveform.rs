@@ -188,9 +188,76 @@ pub(crate) fn paint(
     );
 }
 
+/// One-pixel columns of one colour, from the left. Neighbours that cover the same pixels are
+/// one quad: a steady sound is a few, not one a pixel.
+struct Columns {
+    scale: f32,
+    /// First column, how many, top and bottom.
+    runs: Vec<(usize, usize, f32, f32)>,
+}
+
+impl Columns {
+    fn new(scale: f32) -> Self {
+        Self {
+            scale,
+            runs: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, x: usize, top: f32, bottom: f32) {
+        let bottom = bottom.max(top + 0.6);
+        // A quad fills the pixels whose middle it covers.
+        let edge = |y: f32| (y * self.scale - 0.5).ceil();
+        if let Some((first, count, above, below)) = self.runs.last_mut()
+            && *first + *count == x
+            && edge(*above) == edge(top)
+            && edge(*below) == edge(bottom)
+        {
+            *count += 1;
+        } else {
+            self.runs.push((x, 1, top, bottom));
+        }
+    }
+
+    fn paint(&self, window: &mut Window, left: f32, color: Rgba) {
+        for &(x, count, top, bottom) in &self.runs {
+            window.paint_quad(fill(
+                Bounds::new(
+                    point(px(left + x as f32), px(top)),
+                    size(px(count as f32), px(bottom - top)),
+                ),
+                color,
+            ));
+        }
+    }
+}
+
 /// [`paint`], with the levels scaled by `gain` at each pixel column from the left (an audio
 /// clip's volume).
 pub(crate) fn paint_with_gain(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    peaks: &Peaks,
+    first_frame: f64,
+    frames_per_px: f64,
+    colors: WaveColors,
+    gain: &dyn Fn(f32) -> f32,
+) {
+    // One layer: GPUI orders it as a whole, not column by column, every frame it is shown.
+    window.paint_layer(bounds, |window| {
+        paint_columns(
+            window,
+            bounds,
+            peaks,
+            first_frame,
+            frames_per_px,
+            colors,
+            gain,
+        );
+    });
+}
+
+fn paint_columns(
     window: &mut Window,
     bounds: Bounds<Pixels>,
     peaks: &Peaks,
@@ -211,15 +278,8 @@ pub(crate) fn paint_with_gain(
     let left = f32::from(bounds.left().max(visible.left()) - bounds.left()).floor() as usize;
     let right = f32::from(bounds.right().min(visible.right()) - bounds.left()).ceil() as usize;
     let origin = f32::from(bounds.origin.x);
-    let column = |window: &mut Window, x: f32, top: f32, bottom: f32, color: Rgba| {
-        window.paint_quad(fill(
-            Bounds::new(
-                point(px(origin + x), px(top)),
-                size(px(1.0), px((bottom - top).max(0.6))),
-            ),
-            color,
-        ));
-    };
+    let mut wave = Columns::new(window.scale_factor());
+    let mut body_columns = Columns::new(window.scale_factor());
     // The zero line, faint, under the wave.
     window.paint_quad(fill(
         Bounds::new(
@@ -256,9 +316,10 @@ pub(crate) fn paint_with_gain(
                 Some(previous) => (previous.min(now), previous.max(now)),
                 None => (now, now),
             };
-            column(window, x as f32, top - 0.8, bottom + 0.8, colors.core);
+            wave.push(x, top - 0.8, bottom + 0.8);
             last = Some(now);
         }
+        wave.paint(window, origin, colors.core);
         return;
     }
 
@@ -283,7 +344,7 @@ pub(crate) fn paint_with_gain(
             (l.min(*a), h.max(*b))
         });
         let g = gain(x as f32);
-        column(window, x as f32, y(hi, g), y(lo, g), colors.fill);
+        wave.push(x, y(hi, g), y(lo, g));
         // Loudness, from the coarse bins under this column.
         let coarse_from = (from / BIN as f64).floor().max(0.0) as usize;
         let coarse_to = ((to / BIN as f64).ceil() as usize).clamp(coarse_from + 1, peaks.rms.len());
@@ -292,10 +353,12 @@ pub(crate) fn paint_with_gain(
                 .sqrt()
                 .min(hi.max(-lo));
             if body > 0.0 {
-                column(window, x as f32, y(body, g), y(-body, g), colors.core);
+                body_columns.push(x, y(body, g), y(-body, g));
             }
         }
     }
+    wave.paint(window, origin, colors.fill);
+    body_columns.paint(window, origin, colors.core);
 }
 
 /// A file's shape for a small preview (the browser's rows): each of `columns` slices'
@@ -349,20 +412,41 @@ pub(crate) fn paint_thumbnail(
     let half = f32::from(bounds.size.height) / 2.0;
     let middle = f32::from(bounds.origin.y) + half;
     let pixels = f32::from(bounds.size.width).floor().max(1.0) as usize;
+    let mut peaks = Columns::new(window.scale_factor());
+    let mut bodies = Columns::new(window.scale_factor());
     for x in 0..pixels {
         let index = (x * columns.len() / pixels).min(columns.len() - 1);
         let (peak, body) = columns[index];
-        let bar = |level: f32, color: Rgba, window: &mut Window| {
+        for (level, bars) in [(peak, &mut peaks), (body, &mut bodies)] {
             let reach = (level * half).max(0.5);
-            window.paint_quad(fill(
-                Bounds::new(
-                    point(bounds.origin.x + px(x as f32), px(middle - reach)),
-                    size(px(1.0), px(2.0 * reach)),
-                ),
-                color,
-            ));
-        };
-        bar(peak, colors.fill, window);
-        bar(body, colors.core, window);
+            bars.push(x, middle - reach, middle + reach);
+        }
+    }
+    window.paint_layer(bounds, |window| {
+        let left = f32::from(bounds.origin.x);
+        peaks.paint(window, left, colors.fill);
+        bodies.paint(window, left, colors.core);
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn columns_on_the_same_pixels_are_one_quad() {
+        let mut columns = Columns::new(1.0);
+        columns.push(0, 10.1, 20.0);
+        columns.push(1, 10.4, 20.3);
+        // Another pixel, then a gap.
+        columns.push(2, 10.6, 20.3);
+        columns.push(4, 10.6, 20.3);
+        let runs: Vec<_> = columns.runs.iter().map(|run| (run.0, run.1)).collect();
+        assert_eq!(runs, [(0, 2), (2, 1), (4, 1)]);
+        // Sharper displays tell more apart.
+        let mut columns = Columns::new(2.0);
+        columns.push(0, 10.1, 20.0);
+        columns.push(1, 10.4, 20.0);
+        assert_eq!(columns.runs.len(), 2);
     }
 }

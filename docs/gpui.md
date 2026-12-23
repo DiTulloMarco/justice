@@ -73,6 +73,7 @@ Before the window was split into cached regions, it was one view: about 350 elem
 - Lists that grow with the project use `uniform_list` or a computed visible range (`arrangement::visible_rows`, shared by the track headers and the lanes). Give `uniform_list` items `w_full()`: they size to their content otherwise.
 - Test with a large project, not only the demo: 200 tracks must cost at most a millisecond more per frame than 3.
 - Draw one primitive per visual, and skip invisible lines. For example, grid subdivisions closer than 12 px are not drawn.
+- Paint a shape made of many quads (a waveform, a curve, a clip's notes) inside one `Window::paint_layer`: GPUI then finds a paint order for the whole, not for each quad, on every frame, cached or not. Inside a layer quads stay in the order they are painted.
 - Even a cached region replays its primitives into the frame, so a region with thousands of quads still costs time while it sits unchanged.
 
 ### 7. Never force a full redraw

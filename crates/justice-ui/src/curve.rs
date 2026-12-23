@@ -106,10 +106,11 @@ fn paint(
     let left = (f32::from(bounds.left()) * scale).round();
     let top = (f32::from(bounds.top()) * scale).round();
     let rows = (f32::from(bounds.size.height) * scale).round() as i32;
+    let mut quads = Vec::new();
     let mut put = |from: usize, to: usize, runs: &[Run]| {
         for &(row, count, level) in runs {
             let at = |x: f32, y: f32| point(px(x / scale), px(y / scale));
-            window.paint_quad(fill(
+            quads.push(fill(
                 Bounds::new(
                     at(left + from as f32, top + row as f32),
                     size(px((to - from) as f32 / scale), px(count as f32 / scale)),
@@ -132,6 +133,10 @@ fn paint(
         }
     }
     put(since, ys.len().saturating_sub(1), &runs);
+    // One layer: ordered as a whole, not quad by quad.
+    window.paint_layer(bounds, |window| {
+        quads.into_iter().for_each(|quad| window.paint_quad(quad));
+    });
 }
 
 #[cfg(test)]

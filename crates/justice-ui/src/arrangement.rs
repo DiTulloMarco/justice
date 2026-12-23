@@ -1675,28 +1675,31 @@ fn paint_clip(
     let note_color = widgets::mix_over(color, t.text, 0.35);
 
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
-        let visible = window.content_mask().bounds;
-        for note in played() {
-            let y = (f32::from(high - note.pitch) / span) * (body_height - note_height).max(0.0);
-            let x = note.start_tick as f32 * x_scale;
-            let w = (note.duration_ticks as f32 * x_scale - 1.0).max(1.0);
-            // Notes outside the visible part of a long clip cost a primitive each otherwise.
-            let left = bounds.origin.x + px(x);
-            if left > visible.right() || left + px(w) < visible.left() {
-                continue;
+        window.paint_layer(bounds, |window| {
+            let visible = window.content_mask().bounds;
+            for note in played() {
+                let y =
+                    (f32::from(high - note.pitch) / span) * (body_height - note_height).max(0.0);
+                let x = note.start_tick as f32 * x_scale;
+                let w = (note.duration_ticks as f32 * x_scale - 1.0).max(1.0);
+                // Notes outside the visible part of a long clip cost a primitive each otherwise.
+                let left = bounds.origin.x + px(x);
+                if left > visible.right() || left + px(w) < visible.left() {
+                    continue;
+                }
+                window.paint_quad(quad(
+                    Bounds::new(
+                        point(bounds.origin.x + px(x), body_top + px(y)),
+                        size(px(w), px(note_height)),
+                    ),
+                    px(1.0),
+                    note_color,
+                    px(0.0),
+                    gpui::transparent_black(),
+                    gpui::BorderStyle::default(),
+                ));
             }
-            window.paint_quad(quad(
-                Bounds::new(
-                    point(bounds.origin.x + px(x), body_top + px(y)),
-                    size(px(w), px(note_height)),
-                ),
-                px(1.0),
-                note_color,
-                px(0.0),
-                gpui::transparent_black(),
-                gpui::BorderStyle::default(),
-            ));
-        }
+        });
     });
 }
 
