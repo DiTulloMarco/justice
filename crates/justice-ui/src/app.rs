@@ -1770,7 +1770,8 @@ impl Workspace {
             Some(PanelId::Devices) => f32::from(theme::DEVICES_HEIGHT),
             tab => tab
                 .and_then(|tab| self.dock_heights.get(&tab).copied())
-                .unwrap_or(f32::from(theme::DOCK_HEIGHT)),
+                .unwrap_or(0.0)
+                .max(f32::from(theme::DOCK_HEIGHT)),
         }
     }
 
@@ -2149,9 +2150,9 @@ impl Workspace {
             Command::ToggleMetronome => {
                 let on = !self.transport.metronome;
                 self.transport.set_metronome(on);
-                self.notify_user(if on { "Metronome on" } else { "Metronome off" }, cx);
                 self.app_settings.metronome = on;
                 self.app_settings.save();
+                self.notify_user(if on { "Metronome on" } else { "Metronome off" }, cx);
             }
             Command::TogglePanel(id) => self.panels.toggle(id),
             Command::TogglePlacement(id) => self.panels.toggle_placement(id),
@@ -2607,9 +2608,10 @@ impl Workspace {
                 start_y,
                 start_height,
             } => {
+                let min = f32::from(theme::DOCK_HEIGHT);
                 let max = f32::from(window.viewport_size().height) - DOCK_MIN_ABOVE;
-                let height = (start_height - f32::from(event.position.y - start_y))
-                    .clamp(f32::from(theme::DOCK_HEIGHT) * 0.7, max.max(160.0));
+                let height =
+                    (start_height - f32::from(event.position.y - start_y)).clamp(min, max.max(min));
                 if let Some(tab) = self.panels.bottom_tab() {
                     self.dock_heights.insert(tab, height);
                 }

@@ -222,6 +222,13 @@ impl Panels {
         self.get_mut(id).open = false;
     }
 
+    /// Closes every panel docked at the bottom, the hidden tabs too.
+    pub fn close_bottom(&mut self) {
+        for id in self.bottom_tabs() {
+            self.close(id);
+        }
+    }
+
     /// Switches a panel between docked and floating, keeping it open. Panels that cannot
     /// float stay docked.
     pub fn toggle_placement(&mut self, id: PanelId) {
@@ -350,6 +357,19 @@ mod tests {
         panels.toggle(PanelId::Devices);
         assert!(!panels.get(PanelId::Devices).open);
         assert_eq!(panels.bottom_tab(), Some(PanelId::Mixer));
+    }
+
+    #[test]
+    fn closing_the_bottom_leaves_the_browser_and_floating_panels() {
+        let mut panels = Panels::default();
+        panels.show(PanelId::Browser);
+        panels.show(PanelId::Mixer);
+        panels.toggle_placement(PanelId::Mixer);
+        panels.show(PanelId::Devices);
+        panels.show(PanelId::Sequencer);
+        panels.close_bottom();
+        assert!(panels.bottom_tabs().is_empty());
+        assert!(panels.is_visible(PanelId::Browser) && panels.is_visible(PanelId::Mixer));
     }
 
     #[test]

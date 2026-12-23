@@ -143,9 +143,20 @@ impl Workspace {
                     SharedString::from(format!("close-{}", id.title())),
                     Icon::Close,
                 )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.run_command(Command::TogglePanel(id), window, cx);
-                })),
+                .on_click(cx.listener(
+                    move |this, event: &ClickEvent, window, cx| {
+                        // Shift: the whole bottom dock at once.
+                        if event.modifiers().shift
+                            && !floating
+                            && id.dock_slot() == crate::panels::DockSlot::Bottom
+                        {
+                            this.panels.close_bottom();
+                            cx.notify();
+                        } else {
+                            this.run_command(Command::TogglePanel(id), window, cx);
+                        }
+                    },
+                )),
             )
     }
 

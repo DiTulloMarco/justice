@@ -530,8 +530,9 @@ pub const STATUS_BAR_HEIGHT: Pixels = px(24.0);
 pub const STRIP_HEIGHT: Pixels = px(28.0);
 /// Default width of the browser.
 pub const BROWSER_WIDTH: Pixels = px(240.0);
-/// Default height of the bottom dock.
-pub const DOCK_HEIGHT: Pixels = px(220.0);
+/// Default and smallest height of the bottom dock: the sequencer's with its eight pads, which
+/// also fits a whole mixer strip.
+pub const DOCK_HEIGHT: Pixels = px(282.0);
 /// Height of the dock while it shows the device chain: fixed, the devices' own height.
 pub const DEVICES_HEIGHT: Pixels = px(204.0);
 /// Width of the track header column.
