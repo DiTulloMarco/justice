@@ -7,7 +7,7 @@
 
 use crate::{
     theme::Theme,
-    widgets::{METER_WELL_STEP, METER_WELL_WIDTH, METER_WELLS_X},
+    widgets::{FADER_CAP_HEIGHT, METER_WELL_STEP, METER_WELL_WIDTH, METER_WELLS_X},
 };
 use gpui::{
     Bounds, Canvas, ContentMask, Pixels, Rgba, Window, canvas, div, fill, point, prelude::*, px,
@@ -60,8 +60,8 @@ pub(crate) fn slot(slots: &MeterSlots, key: usize) -> impl IntoElement {
     let slots = slots.0.clone();
     div()
         .absolute()
-        .top_0()
-        .bottom_0()
+        .top(px(FADER_CAP_HEIGHT / 2.0))
+        .bottom(px(FADER_CAP_HEIGHT / 2.0))
         .left(px(METER_WELLS_X))
         .w(px(METER_WELL_STEP + METER_WELL_WIDTH))
         .child(

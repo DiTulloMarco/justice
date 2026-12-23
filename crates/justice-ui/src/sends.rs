@@ -101,6 +101,11 @@ fn send_control(
     // On a strip the label sits beside the knob: one short row, so the fader keeps its room.
     div()
         .flex()
+        // The knob in the middle of the strip, as the pan knob and the fader; the label hangs
+        // beside it.
+        .when(!name, |control| {
+            control.relative().w_full().justify_center()
+        })
         .when(name, |control| control.flex_col())
         .items_center()
         .gap(px(if name { 1.0 } else { 3.0 }))
@@ -131,9 +136,15 @@ fn send_control(
                     from.get(),
                     bus.get()
                 )))
+                .when(!name, |label| {
+                    label
+                        .absolute()
+                        .left(gpui::relative(0.5))
+                        .ml(px(crate::widgets::PAN_KNOB_SIZE / 2.0))
+                })
                 .px(px(3.0))
                 .rounded(theme::RADIUS_SMALL)
-                .max_w(px(if name { 96.0 } else { 40.0 }))
+                .max_w(px(if name { 96.0 } else { 36.0 }))
                 .truncate()
                 .text_size(px(9.0))
                 .font_weight(FontWeight::MEDIUM)

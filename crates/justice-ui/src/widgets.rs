@@ -133,7 +133,7 @@ pub fn pan_knob(t: &Theme, pan: f32) -> AnyElement {
     let pan = pan.clamp(-1.0, 1.0);
     let normalized = (pan + 1.0) / 2.0;
     let arc = icons::knob_arc(normalized, true);
-    let groove = t.control;
+    let groove = knob_ground(t);
     // Left takes the accent, right the meters' amber: both read on every theme.
     let fill = if pan < 0.0 { t.accent } else { t.meter_warn };
     let pointer = if pan.abs() < 0.005 {
@@ -163,13 +163,19 @@ pub fn pan_knob(t: &Theme, pan: f32) -> AnyElement {
     .into_any_element()
 }
 
+/// The ring and cap of a small knob: lighter than `control`, which is lost on the selected
+/// strip.
+fn knob_ground(t: &Theme) -> Rgba {
+    mix_over(t.control, t.text, 0.14)
+}
+
 /// A send's knob, the size of the pan knob: its arc fills from off; amber when the send
 /// is taken before the fader, the accent after it. Off, only the groove shows.
 pub fn send_knob(t: &Theme, normalized: f32, pre_fader: bool) -> AnyElement {
     let normalized = normalized.clamp(0.0, 1.0);
     let on = normalized > 0.0;
     let arc = on.then(|| icons::knob_arc(normalized, false)).flatten();
-    let groove = t.control;
+    let groove = knob_ground(t);
     let fill = if pre_fader { t.meter_warn } else { t.accent };
     let pointer = if on { t.text } else { t.text_disabled };
     canvas(
@@ -388,12 +394,19 @@ pub fn paint_text(
     let _ = line.paint(point(x, anchor.y), font_size * 1.25, window, cx);
 }
 
-/// Width of a fader with its meter.
-const FADER_WIDTH: f32 = 38.0;
+/// Width of a fader with its dB marks and its meter: as much on either side of the cap, so
+/// the cap is in the middle.
+const FADER_WIDTH: f32 = 2.0 * FADER_CAP_X + FADER_CAP_WIDTH;
+/// Where the cap starts, right of the marks, and its width.
+const FADER_CAP_X: f32 = 16.0;
+const FADER_CAP_WIDTH: f32 = 22.0;
+/// The gains marked beside a fader, and those of a short one.
+const FADER_MARKS: [f32; 6] = [6.0, 0.0, -12.0, -24.0, -36.0, -48.0];
+const FEWER_MARKS: [f32; 3] = [0.0, -24.0, -48.0];
 
 /// Left edge of a fader's two meter wells, their width and the distance between them. The
 /// wells are painted empty here; `meters::overlay` fills them.
-pub const METER_WELLS_X: f32 = 28.0;
+pub const METER_WELLS_X: f32 = 44.0;
 pub const METER_WELL_WIDTH: f32 = 4.0;
 pub const METER_WELL_STEP: f32 = 6.0;
 
@@ -414,10 +427,11 @@ pub fn fader(t: &Theme, volume_db: f32, on_layout: impl Fn(f32) + 'static) -> An
     let cap = mix_over(t.control, t.text, 0.12);
     let cap_border = mix_over(t.control, t.text, 0.22);
     let grip = t.text;
+    let font = gpui::font(theme::mono_font());
 
     canvas(
         move |bounds, _, _| on_layout(f32::from(bounds.size.height)),
-        move |bounds, (), window, _| {
+        move |bounds, (), window, cx| {
             let well = f32::from(bounds.size.height);
             let cap_y = (1.0 - normalized) * (well - cap_height);
             let unity_y = (1.0 - fader_position(0.0)) * (well - cap_height) + cap_height / 2.0;
@@ -430,12 +444,33 @@ pub fn fader(t: &Theme, volume_db: f32, on_layout: impl Fn(f32) + 'static) -> An
             let half = cap_height / 2.0;
             // 0 dB: ticks either side of the groove, under it, so it reads as a scale mark
             // whether the cap is above or below it.
-            window.paint_quad(rect(at(4.0, unity_y, 14.0, 1.0), 0.5, mark));
+            let x = FADER_CAP_X;
+            window.paint_quad(rect(at(x + 4.0, unity_y, 14.0, 1.0), 0.5, mark));
+            // The scale, for the fader and the meter alike. A very short one has no room.
+            let travel = well - cap_height;
+            let marks: &[f32] = match travel {
+                ..60.0 => &[],
+                60.0..110.0 => &FEWER_MARKS,
+                _ => &FADER_MARKS,
+            };
+            for db in marks {
+                let y = (1.0 - fader_position(*db)) * travel + cap_height / 2.0;
+                paint_text(
+                    window,
+                    cx,
+                    &format!("{:.0}", db.abs()),
+                    &font,
+                    px(8.0),
+                    mark,
+                    point(bounds.origin.x + px(7.0), bounds.origin.y + px(y - 5.0)),
+                    Align::Center,
+                );
+            }
             // Groove, filled from the bottom up to the cap.
-            window.paint_quad(rect(at(9.0, half, 4.0, well - cap_height), 2.0, groove));
+            window.paint_quad(rect(at(x + 9.0, half, 4.0, well - cap_height), 2.0, groove));
             window.paint_quad(rect(
                 at(
-                    9.0,
+                    x + 9.0,
                     cap_y + half,
                     4.0,
                     (well - half - (cap_y + half)).max(0.0),
@@ -445,17 +480,21 @@ pub fn fader(t: &Theme, volume_db: f32, on_layout: impl Fn(f32) + 'static) -> An
             ));
             // Cap with a grip line.
             window.paint_quad(gpui::quad(
-                at(0.0, cap_y, 22.0, cap_height),
+                at(x, cap_y, FADER_CAP_WIDTH, cap_height),
                 px(4.0),
                 cap,
                 px(1.0),
                 cap_border,
                 gpui::BorderStyle::default(),
             ));
-            window.paint_quad(rect(at(5.0, cap_y + half - 1.0, 12.0, 2.0), 1.0, grip));
-            // Meter wells.
+            window.paint_quad(rect(at(x + 5.0, cap_y + half - 1.0, 12.0, 2.0), 1.0, grip));
+            // Meter wells, as long as the cap's travel: one scale reads both.
             for x in [METER_WELLS_X, METER_WELLS_X + METER_WELL_STEP] {
-                window.paint_quad(rect(at(x, 0.0, METER_WELL_WIDTH, well), 2.0, groove));
+                window.paint_quad(rect(
+                    at(x, half, METER_WELL_WIDTH, well - cap_height),
+                    2.0,
+                    groove,
+                ));
             }
         },
     )

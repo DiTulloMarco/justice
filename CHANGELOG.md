@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- dB marks beside every mixer fader, one scale for the fader and its meter; pan, sends and fader stand in the middle of the strip.
 - A project reopens as you left it: loop, zoom, selected track, open panels and the clip in each editor (kept in `cache/view.json`).
 - The Export sheet has a name and a folder. An export of the same name is kept, and the new one numbered, unless you choose Replace.
 - A new effect is scrolled into view in the Devices strip and outlined for a moment.

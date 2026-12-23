@@ -2089,7 +2089,9 @@ fn channel_strip(
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.0))
+                .gap(px(4.0))
+                // As wide as the value on the other side: the knob is in the middle.
+                .child(div().w(px(26.0)))
                 .child(controls::pan_knob(
                     t,
                     ws,
