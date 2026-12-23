@@ -181,6 +181,9 @@ fn encode_flac(
         let mut config = flacenc::config::Encoder::default();
         config.subframe_coding.use_lpc = prediction == Prediction::Best;
         config.subframe_coding.use_fixed = prediction != Prediction::None;
+        // Its threads write each block out in memory as soon as it is encoded: with
+        // oversized ones (below) that took many gigabytes at once.
+        config.multithread = false;
         config
             .into_verified()
             .map_err(|(_, error)| failed(format!("{error:?}")))
@@ -193,7 +196,7 @@ fn encode_flac(
     // flacenc 0.5.1 estimates a block's size in 32 bits. A predictor gone wild (a loud hit
     // after near silence) overflows that, and a block of hundreds of megabytes passes for
     // the smallest. No block needs more than its plain samples, so one that takes more is
-    // encoded again with less prediction.
+    // encoded again with less prediction, before anything is written out.
     let plain = |frames: usize| frames * 2 * 25 + 1_024;
     let oversized =
         |frame: &flacenc::component::Frame| frame.count_bits() > plain(frame.block_size());
