@@ -51,6 +51,7 @@ pub(crate) struct ArrangementProps {
     /// Audio clips' waveforms.
     pub waveforms: crate::waveform::Waveforms,
     pub edge_cursor: crate::edge_cursor::EdgeCursor,
+    pub lane_pictures: crate::automation::LanePictures,
     pub tool: crate::tools::Tool,
     /// The automation view: each track's shown parameter.
     pub automation: Option<Arc<Vec<justice_core::Param>>>,
@@ -393,6 +394,7 @@ impl ArrangementProps {
             theme: t.clone(),
             waveforms: self.waveforms.clone(),
             automation: self.automation.clone(),
+            lane_pictures: self.lane_pictures.clone(),
         };
         let bounds_cell = self.bounds.0.clone();
         let scene = Rc::new(scene);
@@ -479,6 +481,7 @@ struct Scene {
     theme: Theme,
     waveforms: crate::waveform::Waveforms,
     automation: Option<Arc<Vec<justice_core::Param>>>,
+    lane_pictures: crate::automation::LanePictures,
 }
 
 /// A thin hitbox over the right end of each visible clip: the pointer shows it can be resized.
@@ -1567,6 +1570,7 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                     &lane_top,
                     origin.x,
                     width,
+                    &scene.lane_pictures,
                     window,
                     cx,
                 );
@@ -1579,6 +1583,7 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
             );
             paint(rows.foot(), window);
         }
+        scene.lane_pictures.sweep(window);
 
         // Ruler.
         let ruler_bounds = Bounds::new(origin, size(bounds.size.width, ruler));

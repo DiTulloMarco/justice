@@ -3463,6 +3463,7 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "hound",
+ "image",
  "justice-audio",
  "justice-core",
  "justice-dsp",

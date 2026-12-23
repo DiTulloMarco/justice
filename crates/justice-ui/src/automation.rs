@@ -52,6 +52,85 @@ pub(crate) struct AutomationState {
     controls_revision: u64,
 }
 
+/// What a lane's picture was drawn from: while this stays the same, so does the picture.
+#[derive(Clone, PartialEq)]
+struct Drawn {
+    lane: Option<AutomationLane>,
+    param: Param,
+    /// The parameter's own value, shown while the lane has no points.
+    value: f64,
+    timeline: Timeline,
+    width: f32,
+    scale: f32,
+    ink: Rgba,
+    under: Rgba,
+}
+
+/// A lane's picture, and whether the paint going on used it.
+struct Kept {
+    drawn: Drawn,
+    picture: crate::curve::Picture,
+    used: bool,
+}
+
+/// The pictures of the lanes in view, by row, kept between frames: a drag draws one lane
+/// again, not all. Shared with the arrangement's paint, the same for the workspace's life.
+#[derive(Clone, Default)]
+pub(crate) struct LanePictures(std::rc::Rc<std::cell::RefCell<HashMap<usize, Kept>>>);
+
+impl PartialEq for LanePictures {
+    fn eq(&self, other: &Self) -> bool {
+        std::rc::Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl LanePictures {
+    /// Paints row `index` into `area`: the picture kept, or one made by `draw`.
+    fn paint(
+        &self,
+        index: usize,
+        drawn: Drawn,
+        area: Bounds<Pixels>,
+        window: &mut Window,
+        draw: impl FnOnce(&Window) -> crate::curve::Picture,
+    ) {
+        let mut kept = self.0.borrow_mut();
+        let same = kept
+            .get_mut(&index)
+            .filter(|kept| kept.drawn == drawn)
+            .map(|kept| kept.used = true)
+            .is_some();
+        if !same {
+            let picture = draw(window);
+            let new = Kept {
+                drawn,
+                picture,
+                used: true,
+            };
+            if let Some(old) = kept.insert(index, new) {
+                old.picture.free(window);
+            }
+        }
+        if let Some(kept) = kept.get(&index) {
+            kept.picture.paint(window, area);
+        }
+    }
+
+    /// After every lane in view is painted: frees the pictures of the others.
+    pub(crate) fn sweep(&self, window: &mut Window) {
+        let mut kept = self.0.borrow_mut();
+        let gone: Vec<usize> = kept
+            .iter_mut()
+            .filter_map(|(index, kept)| (!std::mem::take(&mut kept.used)).then_some(*index))
+            .collect();
+        for index in gone {
+            if let Some(old) = kept.remove(&index) {
+                old.picture.free(window);
+            }
+        }
+    }
+}
+
 /// The value area of a lane whose top is `top` (pixels) and height `row`.
 fn value_area(top: f32, row: f32) -> (f32, f32) {
     (top + INSET, (row - 2.0 * INSET).max(1.0))
@@ -164,7 +243,7 @@ fn bent_curve(start: f64, rise: f64, up: f32) -> f64 {
 }
 
 /// Paints the shown lanes over the clips: a wash dims the clips, then each track's line with
-/// a faint fill under it and its points. The lines are smooth curves (`curve.rs`).
+/// a faint fill under it and its points. The lines are smooth curves, kept as pictures.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_lanes(
     t: &Theme,
@@ -175,6 +254,7 @@ pub(crate) fn paint_lanes(
     lane_top: &dyn Fn(usize) -> Pixels,
     origin_x: Pixels,
     width: f32,
+    pictures: &LanePictures,
     window: &mut Window,
     _: &mut App,
 ) {
@@ -207,15 +287,25 @@ pub(crate) fn paint_lanes(
             }
         };
         let area = Bounds::new(point(origin_x, px(top)), size(px(width), px(row)));
-        let ys = crate::curve::sample(window, area, |across| {
-            let tick = timeline.x_to_tick(across * width).max(0.0);
-            value_to_y(param, shown_value(project, lanes, param, tick), 0.0, row) / row
+        let under = Rgba { a: 0.16, ..color };
+        let drawn = Drawn {
+            lane: lane.cloned(),
+            param,
+            value: shown_value(project, lanes, param, 0.0),
+            timeline: *timeline,
+            width,
+            scale: window.scale_factor(),
+            ink: line,
+            under,
+        };
+        pictures.paint(index, drawn, area, window, |window| {
+            let ys = crate::curve::sample(window, area, |across| {
+                let tick = timeline.x_to_tick(across * width).max(0.0);
+                value_to_y(param, shown_value(project, lanes, param, tick), 0.0, row) / row
+            });
+            let fill = lane.is_some().then_some(((row - INSET) / row, under));
+            crate::curve::Picture::new(window, area.size.height, &ys, 1.5, line, fill)
         });
-        if lane.is_some() {
-            let under = Rgba { a: 0.16, ..color };
-            crate::curve::fill_to(window, area, &ys, (row - INSET) / row, under);
-        }
-        crate::curve::line(window, area, &ys, 1.5, line);
         let Some(lane) = lane else {
             continue;
         };

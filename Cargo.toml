@@ -48,6 +48,7 @@ cpal = { version = "0.18.2", features = ["pipewire", "realtime-dbus"] }
 audio_thread_priority = { version = "0.35", features = ["with_dbus"] }
 libc = "0.2.191"
 gpui = "=0.2.2"
+image = { version = "0.25.1", default-features = false }
 hound = "3.5.1"
 claxon = "0.4.3"
 flacenc = "0.5.1"

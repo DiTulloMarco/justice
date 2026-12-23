@@ -1441,6 +1441,7 @@ pub struct Workspace {
     pub(crate) pane: Pane,
     /// The resizable ends under the pointer, for Justice's own resize cursor.
     pub(crate) edge_cursor: crate::edge_cursor::EdgeCursor,
+    lane_pictures: crate::automation::LanePictures,
     /// Where the browser is painted, to tell presses inside it from others.
     pub(crate) browser_bounds: crate::arrangement::BoundsCell,
     /// The browser's list: scrolled to keep the cursor in view.
@@ -1698,6 +1699,7 @@ impl Workspace {
             browser_focused: false,
             pane: Pane::Arrangement,
             edge_cursor: crate::edge_cursor::EdgeCursor::default(),
+            lane_pictures: crate::automation::LanePictures::default(),
             browser_bounds: crate::arrangement::BoundsCell::default(),
             browser_scroll: crate::browser::ListScroll::default(),
             browser_rows: crate::browser::RowIndex::default(),
@@ -2965,6 +2967,7 @@ impl Workspace {
     fn arrangement_props(&self) -> ArrangementProps {
         ArrangementProps {
             edge_cursor: self.edge_cursor.clone(),
+            lane_pictures: self.lane_pictures.clone(),
             tool: self.tool,
             automation: self.shown_lanes(),
             param_names: self.plugin_params.names.clone(),

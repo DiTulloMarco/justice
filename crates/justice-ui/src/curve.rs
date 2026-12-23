@@ -2,7 +2,8 @@
 //! cached SVG (`docs/gpui.md` rule 5): each pixel's opacity is how much of it the shape
 //! covers, so edges are antialiased, and pixels alike side by side are one quad.
 
-use gpui::{Bounds, Pixels, Rgba, Window, fill, point, px, size};
+use gpui::{Bounds, Corners, Pixels, RenderImage, Rgba, Window, fill, point, px, size};
+use std::sync::Arc;
 
 /// A run of pixels in one column: the first row, how many, and their opacity in
 /// [`LEVELS`]ths.
@@ -53,9 +54,14 @@ pub(crate) fn fill_to(
 ) {
     let base = (base * f32::from(bounds.size.height) * window.scale_factor()).round() as i32;
     paint(window, bounds, ys, 0, ink, |x, rows, runs| {
-        let y = (0.5 * (ys[x] + ys[x + 1])).round().clamp(0.0, rows as f32) as i32;
-        push(runs, y.min(base), (y - base).abs(), 1.0);
+        fill_runs(ys, x, base, rows, runs);
     });
+}
+
+/// Column `x` of the fill between the curve and the row `base`.
+fn fill_runs(ys: &[f32], x: usize, base: i32, rows: i32, runs: &mut Vec<Run>) {
+    let y = (0.5 * (ys[x] + ys[x + 1])).round().clamp(0.0, rows as f32) as i32;
+    push(runs, y.min(base), (y - base).abs(), 1.0);
 }
 
 /// The curve across one pixel column.
@@ -207,6 +213,127 @@ fn paint(
     });
 }
 
+/// Width of a picture's tiles, in the window's own pixels: they fit GPUI's sprite atlas.
+const TILE: usize = 512;
+
+/// A line and the fill under it as pictures: a few sprites each time it is painted, where
+/// [`line`] is thousands of quads. For curves that stay as they are for many frames. Give it
+/// back with [`Picture::free`], or its sprites stay in the atlas.
+pub(crate) struct Picture {
+    tiles: Vec<Arc<RenderImage>>,
+    rows: usize,
+}
+
+impl Picture {
+    /// Draws the curve `ys` (from [`sample`] over bounds `height` high): a line `width`
+    /// thick in `ink`, over a fill to the height `under.0`, a fraction, in `under.1`.
+    pub(crate) fn new(
+        window: &Window,
+        height: Pixels,
+        ys: &[f32],
+        width: f32,
+        ink: Rgba,
+        under: Option<(f32, Rgba)>,
+    ) -> Self {
+        let scale = window.scale_factor();
+        let rows = (f32::from(height) * scale).round().max(0.0) as usize;
+        let half = width * scale / 2.0;
+        let columns = ys.len().saturating_sub(1);
+        let pieces = pieces(ys);
+        let tiles = (0..columns)
+            .step_by(TILE)
+            .filter_map(|from| {
+                let to = (from + TILE).min(columns);
+                let pixels = draw(ys, &pieces, from..to, rows, half, ink, under);
+                let image = image::RgbaImage::from_raw((to - from) as u32, rows as u32, pixels)?;
+                Some(Arc::new(RenderImage::new(vec![image::Frame::new(image)])))
+            })
+            .collect();
+        Self { tiles, rows }
+    }
+
+    /// Paints it with its top left corner at that of `bounds`.
+    pub(crate) fn paint(&self, window: &mut Window, bounds: Bounds<Pixels>) {
+        let scale = window.scale_factor();
+        let left = (f32::from(bounds.left()) * scale).round();
+        let top = (f32::from(bounds.top()) * scale).round();
+        // GPUI rounds a sprite's corner down and its size up to whole pixels: a little inside
+        // the pixel meant, so that no rounding error lands it on the next.
+        let at = |x: f32, y: f32| point(px((x + 0.25) / scale), px((y + 0.25) / scale));
+        for (index, tile) in self.tiles.iter().enumerate() {
+            let columns = tile.size(0).width.0 as f32;
+            let bounds = Bounds::new(
+                at(left + (index * TILE) as f32, top),
+                size(
+                    px((columns - 0.5) / scale),
+                    px((self.rows as f32 - 0.5) / scale),
+                ),
+            );
+            window
+                .paint_image(bounds, Corners::default(), Arc::clone(tile), 0, false)
+                .ok();
+        }
+    }
+
+    /// Takes its sprites out of the atlas.
+    pub(crate) fn free(self, window: &mut Window) {
+        for tile in self.tiles {
+            window.drop_image(tile).ok();
+        }
+    }
+}
+
+/// The pixels of the curve's `columns`, `rows` high: blue, green, red and alpha, as GPUI
+/// takes them.
+fn draw(
+    ys: &[f32],
+    pieces: &[Piece],
+    columns: std::ops::Range<usize>,
+    rows: usize,
+    half: f32,
+    ink: Rgba,
+    under: Option<(f32, Rgba)>,
+) -> Vec<u8> {
+    let wide = columns.len();
+    let mut pixels = vec![0; wide * rows * 4];
+    let mut runs = Vec::new();
+    for (place, x) in columns.enumerate() {
+        if let Some((base, color)) = under {
+            let base = (base * rows as f32).round() as i32;
+            runs.clear();
+            fill_runs(ys, x, base, rows as i32, &mut runs);
+            lay(&mut pixels, wide, place, &runs, color);
+        }
+        runs.clear();
+        line_runs(pieces, x, half, rows as i32, &mut runs);
+        lay(&mut pixels, wide, place, &runs, ink);
+    }
+    pixels
+}
+
+/// Lays runs of `color` over what column `place` of `pixels` (`wide` across) holds already.
+fn lay(pixels: &mut [u8], wide: usize, place: usize, runs: &[Run], color: Rgba) {
+    for &(first, count, level) in runs {
+        let over = color.a * f32::from(level) / LEVELS;
+        for row in first..first + count {
+            let at = (row as usize * wide + place) * 4;
+            let Some(pixel) = pixels.get_mut(at..at + 4) else {
+                continue;
+            };
+            let below = f32::from(pixel[3]) / 255.0 * (1.0 - over);
+            let alpha = over + below;
+            if alpha <= 0.0 {
+                continue;
+            }
+            for (part, value) in pixel.iter_mut().zip([color.b, color.g, color.r]) {
+                let mixed = (value * over + f32::from(*part) / 255.0 * below) / alpha;
+                *part = (mixed * 255.0).round() as u8;
+            }
+            pixel[3] = (alpha * 255.0).round() as u8;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,6 +342,69 @@ mod tests {
         runs.iter()
             .map(|(_, rows, level)| *rows as f32 * f32::from(*level) / LEVELS)
             .sum()
+    }
+
+    #[test]
+    fn a_picture_looks_like_the_quads_it_replaces() {
+        let (ink, under) = (
+            Rgba {
+                r: 0.9,
+                g: 0.5,
+                b: 0.2,
+                a: 1.0,
+            },
+            Rgba {
+                r: 0.3,
+                g: 0.6,
+                b: 0.9,
+                a: 0.16,
+            },
+        );
+        let rows = 40;
+        let ys: Vec<f32> = (0..=60)
+            .map(|x| {
+                if x > 45 {
+                    33.0
+                } else {
+                    20.0 + 12.0 * (x as f32 / 7.0).sin()
+                }
+            })
+            .collect();
+        let pieces = pieces(&ys);
+        let picture = draw(&ys, &pieces, 10..60, rows, 0.75, ink, Some((0.9, under)));
+        for x in 10..60 {
+            // The same column as the window blends its quads, on a dark background.
+            let back = 0.1;
+            let mut quads = vec![[back; 3]; rows];
+            let mut blend = |runs: &[Run], color: Rgba| {
+                for &(first, count, level) in runs {
+                    let a = color.a * f32::from(level) / LEVELS;
+                    for row in first..first + count {
+                        let pixel = &mut quads[row as usize];
+                        for (part, value) in pixel.iter_mut().zip([color.b, color.g, color.r]) {
+                            *part = value * a + *part * (1.0 - a);
+                        }
+                    }
+                }
+            };
+            let mut runs = Vec::new();
+            fill_runs(&ys, x, 36, rows as i32, &mut runs);
+            blend(&runs, under);
+            runs.clear();
+            line_runs(&pieces, x, 0.75, rows as i32, &mut runs);
+            blend(&runs, ink);
+            for (row, wanted) in quads.iter().enumerate() {
+                let pixel = &picture[(row * 50 + x - 10) * 4..][..4];
+                let a = f32::from(pixel[3]) / 255.0;
+                for (part, wanted) in pixel.iter().zip(wanted) {
+                    let shown = f32::from(*part) / 255.0 * a + back * (1.0 - a);
+                    assert!(
+                        (shown - wanted).abs() < 1.6 / 255.0,
+                        "{x},{row}: {shown} {wanted}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
