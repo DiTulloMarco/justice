@@ -206,7 +206,7 @@ impl Renderer {
         let limiter = Limiter::new(project.sample_rate.as_f64() as f32, DEFAULT_CEILING_DB);
         let latency = u64::from(latency) + limiter.latency() as u64;
 
-        Ok(Self {
+        let mut renderer = Self {
             sample_rate: project.sample_rate.get(),
             total_frames,
             tracks,
@@ -246,7 +246,22 @@ impl Renderer {
                 )
             },
             glide: justice_dsp::smooth::coefficient(project.sample_rate.as_f64() as f32),
-        })
+        };
+        renderer.automate(0);
+        renderer.start_gains();
+        Ok(renderer)
+    }
+
+    /// Gains start where the song's start has them: an automated one must not glide there
+    /// from the fader, which would let sound through at first.
+    fn start_gains(&mut self) {
+        self.master_current = self.master_gain;
+        for track in self.tracks.iter_mut().flatten() {
+            track.current = [track.gain * track.pan_left, track.gain * track.pan_right];
+            for tap in &mut track.sends {
+                tap.current = tap.target(track.volume_db, track.pan);
+            }
+        }
     }
 
     /// Plays the tracks' automation at `frame`, the start of a block.

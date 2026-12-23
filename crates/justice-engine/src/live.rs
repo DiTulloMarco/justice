@@ -1516,9 +1516,7 @@ impl LivePlayer {
         if self.state.click_delay.frames() == next.click_delay.frames() {
             std::mem::swap(&mut self.state.click_delay, &mut next.click_delay);
         }
-        if self.programs == 0 {
-            self.master_current = next.master_gain;
-        }
+        let first = self.programs == 0;
         self.programs = self.programs.saturating_add(1);
         for (index, track) in next.tracks.iter().enumerate() {
             if let Some(from) = track.keep_chain {
@@ -1565,6 +1563,7 @@ impl LivePlayer {
             .filter(|(start, end)| end > start);
         std::mem::swap(&mut self.state, &mut next);
         self.seek(position);
+        self.start_gains(first);
         if self.playing {
             // Tracks whose notes were released for the new schedule, and new tracks, pick up
             // the notes that sound now.
@@ -1573,6 +1572,24 @@ impl LivePlayer {
         // The old program is freed on the UI thread. If its ring is full the UI has stopped
         // draining it; leaking one program is better than freeing on the audio thread.
         self.discard(Garbage::State(next));
+    }
+
+    /// Tracks new in this program (and the master, in the first) start at the gains the
+    /// playhead has them at, as an export does: an automated one must not glide there from
+    /// its fader. Allocation-free.
+    fn start_gains(&mut self, first: bool) {
+        self.automate();
+        if first {
+            self.master_current = self.state.master_gain;
+        }
+        for track in &mut self.state.tracks {
+            if track.same_track.is_none() {
+                track.current = [track.gain * track.pan_left, track.gain * track.pan_right];
+                for tap in &mut track.sends {
+                    tap.current = tap.target(track.volume_db, track.pan);
+                }
+            }
+        }
     }
 
     /// Hands something to the UI thread to free. If its ring is full the UI has stopped
@@ -2483,6 +2500,32 @@ mod tests {
         for buffer in [37, 64, 256, 1_000] {
             let live = play(&project, frames, buffer);
             assert_eq!(live, offline, "buffer {buffer}");
+        }
+    }
+
+    #[test]
+    fn a_lane_that_starts_quiet_is_quiet_from_the_first_sample() {
+        // Faders at 0 dB under lanes at -60 dB: the track's, then the master's.
+        for master in [false, true] {
+            let mut project = demo();
+            let loud = Renderer::new(&project, 4_800).expect("renderer").render();
+            let loud = loud.expect("render").stats.peak;
+            let lane = |param| {
+                let mut lane = justice_core::AutomationLane::new(param);
+                lane.put(0, -60.0);
+                lane
+            };
+            if master {
+                project.master_automation = vec![lane(justice_core::Param::MasterVolume)];
+            } else {
+                for track in &mut project.tracks {
+                    let volume = justice_core::Param::TrackVolume(track.id);
+                    std::sync::Arc::make_mut(track).automation = vec![lane(volume)];
+                }
+            }
+            let quiet = Renderer::new(&project, 4_800).expect("renderer").render();
+            let quiet = quiet.expect("render").stats.peak;
+            assert!(loud > 0.01 && quiet < loud * 0.01, "{quiet} of {loud}");
         }
     }
 
