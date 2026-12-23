@@ -1495,6 +1495,7 @@ pub struct Workspace {
     /// Where the mixer laid out its meters, and the levels they show.
     pub(crate) meter_slots: MeterSlots,
     mixer_scroll: ScrollHandle,
+    pub(crate) new_device: crate::dock::NewDevice,
     /// Last title given to the window: project name, unsaved mark.
     window_title: String,
     /// Device, rate and buffer preferences (machine-wide, not saved with the project).
@@ -1730,6 +1731,7 @@ impl Workspace {
             waveforms: crate::waveform::Waveforms::default(),
             meter_slots: MeterSlots::default(),
             mixer_scroll: ScrollHandle::new(),
+            new_device: Default::default(),
             window_title: String::new(),
             audio_settings,
             audio_sheet: None,
@@ -3021,6 +3023,7 @@ impl Workspace {
             open_menu: self.menu.map(|menu| menu.kind),
             adding: self.adding_from(crate::effect_picker::AddButton::Devices),
             add_button: self.effect_buttons.devices.clone(),
+            new: self.new_device.clone(),
         };
         let mixer = MixerProps {
             project: self.controls_project(self.revisions.mixer),
@@ -3324,6 +3327,10 @@ impl Render for Workspace {
         }
 
         self.aim_sequencer(position);
+        crate::widgets::NO_TIPS.store(
+            self.menu.is_some() || self.effect_picker.is_some(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         self.sync_regions(position, cx);
         let regions = self.regions();
         let browser = self.panels.get(PanelId::Browser);

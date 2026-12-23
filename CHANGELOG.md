@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- A new effect is scrolled into view in the Devices strip and outlined for a moment.
 - The top bar shows the project's name, with a dot while it has unsaved changes.
 - The sequencer opens the selected drum track's pattern by itself when none is open.
 - Triplet and dotted steps in the grid menus.
@@ -145,6 +146,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Menus are as wide as their longest line, and tooltips no longer lie over them.
+- A double-click on a plug-in in the Channel panel opens its window, and plug-in cards no longer spend knobs on bypass and display settings.
 - A quick sweep over the step sequencer no longer skips steps.
 - Automation menus say which return a send goes to ("Send A: Reverb").
 - A recorded clip is named after its track, not after a take that may not be the one playing.

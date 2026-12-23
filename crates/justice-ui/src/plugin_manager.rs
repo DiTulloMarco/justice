@@ -259,10 +259,14 @@ impl Workspace {
                             div()
                                 .flex_1()
                                 .min_w(px(0.0))
-                                .truncate()
+                                .flex()
+                                .h(px(15.0))
                                 .text_size(px(10.0))
                                 .text_color(t.text_muted)
-                                .child(format!("Also: {}", standard.join(", "))),
+                                .child(crate::widgets::line(format!(
+                                    "Also: {}",
+                                    standard.join(", ")
+                                ))),
                         )
                         .child(
                             button(t, ("plugins-add-folder", format as usize), "Add folder…")
@@ -278,11 +282,12 @@ impl Workspace {
                             div()
                                 .flex_1()
                                 .min_w(px(0.0))
-                                .truncate()
+                                .flex()
+                                .h(px(15.0))
                                 .text_size(px(11.0))
                                 .font_family(theme::mono_font())
                                 .text_color(t.text)
-                                .child(folder.display().to_string()),
+                                .child(crate::widgets::line(folder.display().to_string())),
                         )
                         .child(
                             button(
@@ -360,11 +365,12 @@ impl Workspace {
                         )))
                         .child(
                             div()
-                                .truncate()
+                                .flex()
+                                .h(px(15.0))
                                 .text_size(px(10.0))
                                 .font_family(theme::mono_font())
                                 .text_color(t.text_muted)
-                                .child(blocked.path.display().to_string()),
+                                .child(crate::widgets::line(blocked.path.display().to_string())),
                         ),
                 )
                 .child(status_tag(t, Status::Blocked))
@@ -390,11 +396,12 @@ impl Workspace {
                         div()
                             .flex_1()
                             .min_w(px(0.0))
-                            .truncate()
+                            .flex()
+                            .h(px(15.0))
                             .text_size(px(11.0))
                             .font_family(theme::mono_font())
                             .text_color(t.text)
-                            .child(path.display().to_string()),
+                            .child(crate::widgets::line(path.display().to_string())),
                     )
                     .child(
                         div()
@@ -423,17 +430,19 @@ impl Workspace {
                         .min_w(px(0.0))
                         .child(
                             div()
-                                .truncate()
+                                .flex()
+                                .h(px(15.0))
                                 .text_size(px(12.0))
                                 .text_color(t.text)
-                                .child(name.to_string_lossy().into_owned()),
+                                .child(crate::widgets::line(name.to_string_lossy().into_owned())),
                         )
                         .child(
                             div()
-                                .truncate()
+                                .flex()
+                                .h(px(15.0))
                                 .text_size(px(10.0))
                                 .text_color(t.text_muted)
-                                .child(why.clone()),
+                                .child(crate::widgets::line(why.clone())),
                         ),
                 )
                 .into_any_element()
@@ -581,7 +590,7 @@ fn row(t: &Theme) -> Div {
         .gap(px(10.0))
         .min_h(px(32.0))
         .px(px(16.0))
-        .py(px(3.0))
+        .py(px(5.0))
         .border_b_1()
         .border_color(crate::widgets::mix_over(t.elevated, t.border, 0.5))
 }
@@ -606,9 +615,10 @@ fn plugin_row(
                     div()
                         .flex()
                         .gap(px(6.0))
-                        .items_baseline()
+                        .items_center()
                         .child(
                             div()
+                                .flex_none()
                                 .text_size(px(12.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(if quiet { t.text_muted } else { t.text })
@@ -616,28 +626,32 @@ fn plugin_row(
                         )
                         .child(
                             div()
+                                .flex_1()
                                 .min_w(px(0.0))
-                                .truncate()
+                                .flex()
+                                .h(px(15.0))
                                 .text_size(px(11.0))
                                 .text_color(t.text_muted)
-                                .child(detail),
+                                .child(crate::widgets::line(detail)),
                         ),
                 )
                 .child(
                     div()
-                        .truncate()
+                        .flex()
+                        .h(px(15.0))
                         .text_size(px(10.0))
                         .font_family(theme::mono_font())
                         .text_color(t.text_muted)
-                        .child(info.path.display().to_string()),
+                        .child(crate::widgets::line(info.path.display().to_string())),
                 )
                 .when(!uses.is_empty(), |column| {
                     column.child(
                         div()
-                            .truncate()
+                            .flex()
+                            .h(px(15.0))
                             .text_size(px(10.0))
                             .text_color(t.accent)
-                            .child(format!("Used on {}", uses.join(", "))),
+                            .child(crate::widgets::line(format!("Used on {}", uses.join(", ")))),
                     )
                 }),
         )

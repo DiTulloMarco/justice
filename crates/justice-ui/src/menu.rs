@@ -47,6 +47,8 @@ pub(crate) struct OpenMenu {
     pub recent_open: bool,
     /// Whether the submenu fits right of the menu; else it opens on the left.
     pub room_right: bool,
+    /// As wide as its longest line needs.
+    pub width: f32,
     /// A menu taller than the window fills its height and scrolls.
     pub max_height: Option<Pixels>,
 }
@@ -117,11 +119,23 @@ pub(crate) struct MenuItem {
 }
 
 const WIDTH: f32 = 224.0;
+/// The widest a menu gets for a long line.
+const WIDEST: f32 = 360.0;
 const ITEM_HEIGHT: f32 = 24.0;
 /// The recent projects' submenu: wide enough for a name and a short place.
 const RECENT_WIDTH: f32 = 340.0;
 /// Space a separated item takes above itself: margin, padding and the hairline.
 const SEPARATOR: f32 = 9.0;
+
+/// How wide a menu has to be to show its longest line whole: about 6.6 px a letter, 5.6 px in
+/// a hint.
+fn width_for(items: &[MenuItem]) -> f32 {
+    let line = |item: &MenuItem| {
+        let hint = item.hint.as_ref().map_or(0, |hint| hint.chars().count());
+        item.label.chars().count() as f32 * 6.6 + hint as f32 * 5.6 + 54.0
+    };
+    items.iter().map(line).fold(WIDTH, f32::max).min(WIDEST)
+}
 
 impl Workspace {
     /// Opens `kind` under the pointer position of the click that asked for it, or closes it
@@ -169,12 +183,14 @@ impl Workspace {
             } else {
                 ((at.y - px(12.0) - height).max(px(4.0)), None)
             };
-            let x = (at.x - px(12.0)).min(viewport.width - px(WIDTH + 4.0));
+            let width = width_for(&items);
+            let x = (at.x - px(12.0)).min(viewport.width - px(width + 4.0));
             self.menu = Some(OpenMenu {
                 kind,
                 anchor: point(x, y),
                 recent_open: false,
-                room_right: x + px(WIDTH + RECENT_WIDTH) <= viewport.width,
+                width,
+                room_right: x + px(width + RECENT_WIDTH) <= viewport.width,
                 max_height,
             });
         }
@@ -773,7 +789,7 @@ impl Workspace {
             .absolute()
             .left(menu.anchor.x)
             .top(menu.anchor.y)
-            .w(px(WIDTH))
+            .w(px(menu.width))
             .py(px(4.0))
             .flex()
             .flex_col()
@@ -869,7 +885,7 @@ impl Workspace {
                             .children(item.hint.map(|hint| {
                                 div()
                                     .flex_none()
-                                    .max_w(px(WIDTH * 0.45))
+                                    .max_w(px(menu.width * 0.5))
                                     .truncate()
                                     .text_size(px(10.0))
                                     .text_color(t.text_muted)
@@ -987,7 +1003,7 @@ impl Workspace {
     ) -> AnyElement {
         let hover = t.control;
         let x = if menu.room_right {
-            menu.anchor.x + px(WIDTH - 2.0)
+            menu.anchor.x + px(menu.width - 2.0)
         } else {
             (menu.anchor.x - px(RECENT_WIDTH - 2.0)).max(px(4.0))
         };

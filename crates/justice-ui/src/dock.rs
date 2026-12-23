@@ -2206,6 +2206,95 @@ fn strip_effects(t: &Theme, ws: &WorkspaceHandle, track: &Track, shown: usize) -
         })
 }
 
+/// The device just added: its card is scrolled into view and outlined for a moment.
+#[derive(Clone, Default)]
+pub(crate) struct NewDevice {
+    pub id: Option<justice_core::EffectId>,
+    /// The device strip's scrolling, and whether the card is still to be brought into view.
+    scroll: gpui::ScrollHandle,
+    pending: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+impl PartialEq for NewDevice {
+    fn eq(&self, other: &Self) -> bool {
+        // The rest is the workspace's, always the same.
+        self.id == other.id
+    }
+}
+
+/// How long a new device's card stays outlined.
+const NEW_DEVICE: std::time::Duration = std::time::Duration::from_millis(1_600);
+
+impl Workspace {
+    /// Shows where the effect just added is in the device strip.
+    pub(crate) fn show_new_device(
+        &mut self,
+        id: justice_core::EffectId,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.new_device.id = Some(id);
+        self.new_device.pending.set(true);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NEW_DEVICE).await;
+            this.update(cx, |this, cx| {
+                if this.new_device.id == Some(id) {
+                    this.new_device.id = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+}
+
+/// `card` with the outline of a new device; laid out, it scrolls the strip to itself once.
+fn new_card(t: &Theme, new: &NewDevice, card: AnyElement) -> AnyElement {
+    let (scroll, pending) = (new.scroll.clone(), new.pending.clone());
+    div()
+        .relative()
+        .flex_none()
+        .child(card)
+        .child(
+            canvas(
+                move |bounds, window, _| {
+                    let view = scroll.bounds();
+                    if !pending.get() || view.size.width <= px(0.0) {
+                        return;
+                    }
+                    pending.set(false);
+                    let mut offset = scroll.offset();
+                    let margin = px(8.0);
+                    if bounds.right() + margin > view.right() {
+                        offset.x -= bounds.right() + margin - view.right();
+                    }
+                    // A card wider than the strip shows its start.
+                    let left = bounds.left() + offset.x - scroll.offset().x;
+                    if left < view.left() + margin {
+                        offset.x += view.left() + margin - left;
+                    }
+                    if offset != scroll.offset() {
+                        scroll.set_offset(offset);
+                        window.request_animation_frame();
+                    }
+                },
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(theme::RADIUS)
+                .border_2()
+                .border_color(t.accent),
+        )
+        .into_any_element()
+}
+
 /// Props of the device chain region: the selected track's devices.
 #[derive(Clone, PartialEq)]
 pub(crate) struct DevicesProps {
@@ -2219,6 +2308,7 @@ pub(crate) struct DevicesProps {
     pub open_menu: Option<crate::menu::MenuKind>,
     /// The "Add effect" list is open.
     pub adding: bool,
+    pub new: NewDevice,
     /// Where its button is painted.
     pub add_button: crate::arrangement::BoundsCell,
     pub sample_wave: WaveSlot,
@@ -2319,6 +2409,7 @@ impl Props for DevicesProps {
             .flex()
             .size_full()
             .overflow_x_scroll()
+            .track_scroll(&self.new.scroll)
             .child(device_chain(
                 t,
                 ws,
@@ -2330,6 +2421,7 @@ impl Props for DevicesProps {
                 self.open_menu,
                 self.adding,
                 &self.add_button,
+                &self.new,
                 &self.sample_wave,
             ))
             .into_any_element()
@@ -2348,6 +2440,7 @@ fn device_chain(
     open_menu: Option<crate::menu::MenuKind>,
     adding: bool,
     add_button: &crate::arrangement::BoundsCell,
+    new: &NewDevice,
     sample_wave: &WaveSlot,
 ) -> Stateful<Div> {
     let Some(track) = selected.and_then(|index| project.tracks.get(index)) else {
@@ -2451,6 +2544,11 @@ fn device_chain(
                     t, ws, project, track.id, effect,
                 ))
                 .into_any_element()
+        };
+        let card = if new.id == Some(effect.id) {
+            new_card(t, new, card)
+        } else {
+            card
         };
         chain = chain.child(signal_arrow(t)).child(card);
     }

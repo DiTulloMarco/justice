@@ -51,6 +51,26 @@ pub(crate) struct PluginView {
     pub total: usize,
 }
 
+/// Whether a parameter is about the plug-in and not its sound: its bypass (the device has a
+/// power button), or how it draws itself. The card's few knobs are not spent on those.
+fn is_housekeeping(name: &str) -> bool {
+    const WORDS: [&str; 10] = [
+        "bypass",
+        "view",
+        "fft",
+        "show",
+        "visible",
+        "visibility",
+        "display",
+        "zoom",
+        "graph",
+        "gui",
+    ];
+    name.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| WORDS.contains(&word))
+}
+
 /// The workspace's plugins.
 pub(crate) struct Hosted {
     pub(crate) host: PluginHost,
@@ -453,7 +473,7 @@ impl Workspace {
                 let host = &mut self.hosted.host;
                 // Empty slots ("M1: -", "-") say nothing; with an editor one row is
                 // enough, and the card stays as tall as the others.
-                params.retain(|param| !is_empty_slot(&param.name));
+                params.retain(|param| !is_empty_slot(&param.name) && !is_housekeeping(&param.name));
                 let editor = host.has_editor(key);
                 params.truncate(if editor { CARD_PARAMS / 2 } else { CARD_PARAMS });
                 views.insert(
@@ -616,6 +636,7 @@ impl Workspace {
                 self.recent_effects.remember(info.id.clone());
                 if self.set_tracks(after, "Add Effect", Coalesce::No, cx) {
                     self.select_track(index, cx);
+                    self.show_new_device(id, cx);
                     // As for a built-in one: the Channel panel shows it where it was added.
                     if self.channel_visible() {
                         self.channel_open = Some(id);
@@ -1080,6 +1101,16 @@ fn button(t: &Theme, id: (&'static str, u64), label: &'static str) -> gpui::Stat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_card_skips_bypass_and_display_settings() {
+        for name in ["Bypass", "Current view", "FFT size", "Show mid/side"] {
+            assert!(super::is_housekeeping(name), "{name}");
+        }
+        for name in ["Cutoff", "Dry/Wet", "Reviewed", "Output gain"] {
+            assert!(!super::is_housekeeping(name), "{name}");
+        }
+    }
 
     fn param(name: &str, module: &str) -> ParamView {
         ParamView {

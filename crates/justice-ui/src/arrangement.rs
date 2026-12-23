@@ -1139,17 +1139,14 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
             t.text_muted,
         ))
         .child(div().child("Add track"))
-        .child(
-            div()
-                .text_size(px(10.0))
-                .text_color(t.text_muted)
-                .child("Ctrl+T"),
-        )
+        .tooltip(widgets::tip(
+            "Add an instrument track",
+            Some(crate::palette::Command::AddTrack),
+        ))
         .child(
             div()
                 .id("add-audio-track")
                 .ml_auto()
-                .mr(px(-4.0))
                 .flex_none()
                 .px(px(6.0))
                 .py(px(3.0))
@@ -1157,6 +1154,10 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
                 .text_size(px(11.0))
                 .hover(|style| style.bg(t.control))
                 .child("Audio track")
+                .tooltip(widgets::tip(
+                    "Add an audio track",
+                    Some(crate::palette::Command::AddAudioTrack),
+                ))
                 .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     this.add_audio_track(cx);
@@ -1255,9 +1256,6 @@ fn rename_field(t: &Theme, typed: &crate::text_input::Typed, bounds: &BoundsCell
         .into_any_element()
 }
 
-/// The most room a header gives the name of the track's sound.
-const SOUND_WIDTH: f32 = 72.0;
-
 /// What a track plays, for its header: the preset or the instrument.
 fn sound_name(track: &Track) -> SharedString {
     use justice_core::Instrument;
@@ -1347,19 +1345,9 @@ fn track_header(
                             .gap(px(6.0))
                             .text_size(px(11.0))
                             .text_color(t.text_muted)
-                            .child(
-                                div()
-                                    .max_w(px(SOUND_WIDTH))
-                                    .truncate()
-                                    .child(sound_name(track)),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .size(px(3.0))
-                                    .rounded(px(2.0))
-                                    .bg(t.text_disabled),
-                            )
+                            .w_full()
+                            .h(px(16.0))
+                            .child(widgets::line(sound_name(track)))
                             .child(volume),
                     }
                 })),

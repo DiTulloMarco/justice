@@ -395,6 +395,10 @@ impl ChannelProps {
                 .child(icons::icon(icon, 10.0, ink))
                 .tooltip(widgets::tip(tip, None))
         };
+        let has_window = self
+            .plugins
+            .get(&(track, Some(id)))
+            .is_some_and(|view| view.editor);
         let row = div()
             .id(key("effect"))
             .flex()
@@ -449,7 +453,14 @@ impl ChannelProps {
                     },
                 )),
             )
-            .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+            .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
+                // A double-click opens a plug-in's window (its first click unfolded or
+                // folded the row).
+                if has_window && event.click_count() == 2 {
+                    this.channel_open = Some(id);
+                    this.toggle_plugin_editor((track, Some(id)), cx);
+                    return;
+                }
                 this.channel_open = (this.channel_open != Some(id)).then_some(id);
                 cx.notify();
             }));

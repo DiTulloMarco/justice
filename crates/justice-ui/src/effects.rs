@@ -108,6 +108,7 @@ impl Workspace {
             .push(Effect::new(id, kind));
         if self.set_tracks(after, "Add Effect", Coalesce::No, cx) {
             self.select_track(index, cx);
+            self.show_new_device(id, cx);
             // The Channel panel shows the chain too: leave the bottom dock as it is.
             if self.channel_visible() {
                 self.channel_open = Some(id);

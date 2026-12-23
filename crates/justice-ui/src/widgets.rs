@@ -580,6 +580,10 @@ pub(crate) fn tip(
     }
 }
 
+/// Set while a menu or list is open: a tooltip would lie over it.
+pub(crate) static NO_TIPS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 struct Tip {
     text: SharedString,
     keys: Option<&'static str>,
@@ -592,6 +596,9 @@ impl gpui::Render for Tip {
         cx: &mut gpui::Context<'_, Self>,
     ) -> impl gpui::IntoElement {
         use gpui::{ParentElement, Styled, div, px};
+        if NO_TIPS.load(std::sync::atomic::Ordering::Relaxed) {
+            return div();
+        }
         let t = theme::active(cx);
         div()
             .flex()
