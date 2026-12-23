@@ -191,7 +191,8 @@ impl Theme {
             recording: rgb(RECORDING),
             meter_ok: colors.get("green").unwrap_or(builtin.meter_ok),
             meter_warn: colors.get("yellow").unwrap_or(builtin.meter_warn),
-            meter_clip: colors.get("bright_red").unwrap_or(red),
+            // A warning has to look like one: some themes' bright red is brown, grey or blue.
+            meter_clip: builtin.meter_clip,
             clips: apart([
                 matte("blue", builtin.clips[0]),
                 matte("cyan", builtin.clips[1]),
@@ -653,7 +654,7 @@ blue = "#7daea3"
         assert_eq!(theme.record, rgb(0xea6962));
         assert_eq!(theme.meter_warn, rgb(0xd8a657));
         // Missing `bright_red` falls back to `red`.
-        assert_eq!(theme.meter_clip, rgb(0xea6962));
+        assert_eq!(theme.meter_clip, Theme::builtin().meter_clip);
     }
 
     #[test]

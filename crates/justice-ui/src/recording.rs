@@ -1094,6 +1094,10 @@ fn paint_take(
     });
 }
 
+/// The peak from which a recording counts as clipping: converters that clip stop a hair
+/// short of full scale (32,767 of 32,768).
+const CLIPS: f32 = 0.999;
+
 /// Pixels between the columns of the live waveform.
 const WAVE_STEP: f32 = 2.0;
 
@@ -1139,7 +1143,7 @@ fn paint_wave(
         for &(top, row) in rows {
             let (middle, room) = (ruler + top + row / 2.0, (row - 12.0).max(1.0));
             for &(x, peak) in &columns {
-                let over = peak >= 1.0;
+                let over = peak >= CLIPS;
                 let level = crate::widgets::fader_position(20.0 * peak.max(1e-6).log10());
                 let high = if over { room } else { (level * room).max(1.0) };
                 window.paint_quad(gpui::fill(
