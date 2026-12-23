@@ -9,6 +9,7 @@
 
 use crate::app::{Drag, Workspace};
 use crate::effects::DeviceKey;
+use crate::help::Help as _;
 use crate::region::WorkspaceHandle;
 use crate::theme::{self, Theme};
 use crate::widgets;
@@ -24,6 +25,11 @@ use std::time::{Duration, Instant};
 
 /// Parameters a plugin's card shows as knobs; its editor has them all.
 const CARD_PARAMS: usize = 8;
+/// How many knobs a card has room for: with an editor one row is enough, and the card
+/// stays as tall as the others.
+pub(crate) const fn card_room(editor: bool) -> usize {
+    if editor { CARD_PARAMS / 2 } else { CARD_PARAMS }
+}
 /// Pointer travel, in pixels, across a parameter's range.
 const PARAM_TRAVEL: f32 = 200.0;
 /// How often a card's parameter values are read again while they change.
@@ -45,10 +51,12 @@ pub(crate) struct PluginView {
     pub editor_open: bool,
     /// Open, but hidden by a press in Justice's window.
     pub editor_hidden: bool,
-    /// The first parameters, for knobs.
+    /// The parameters shown as knobs: the user's choice, or the first ones.
     pub params: Vec<ParamView>,
     /// How many parameters it has in all.
     pub total: usize,
+    /// The parameter last moved in the editor, when the card doesn't show it.
+    pub offered: Option<(u32, String)>,
 }
 
 /// Whether a parameter is about the plug-in and not its sound: its bypass (the device has a
@@ -97,6 +105,10 @@ pub(crate) struct Hosted {
     pub(crate) hidden_by_press: Vec<DeviceKey>,
     /// Parameter lists read for the cards since the last tick, for editor turns.
     pub(crate) read_params: Vec<(DeviceKey, Vec<ParamView>)>,
+    /// What the user chose to show on plug-ins' cards.
+    pub(crate) cards: crate::plugin_cards::CardChoices,
+    /// The parameter last moved in each device's editor.
+    pub(crate) last_moved: HashMap<DeviceKey, u32>,
 }
 
 /// Set before the window opens when Justice starts in safe mode (`justice ui --safe`).
@@ -144,6 +156,8 @@ impl Hosted {
             late_reported: 0,
             hidden_by_press: Vec::new(),
             read_params: Vec::new(),
+            cards: crate::plugin_cards::load(),
+            last_moved: HashMap::new(),
         }
     }
 
@@ -450,7 +464,7 @@ impl Workspace {
     }
 
     /// Reads the selected track's plugin cards again. Returns whether they changed.
-    fn refresh_plugin_views(&mut self) -> bool {
+    pub(crate) fn refresh_plugin_views(&mut self) -> bool {
         self.hosted.stale = false;
         self.hosted.refreshed = Some(Instant::now());
         let mut views = HashMap::new();
@@ -466,16 +480,26 @@ impl Workspace {
             }
             for (key, device) in devices {
                 let host = &mut self.hosted.host;
-                let mut params = host.params(key);
-                let total = params.len();
+                let all = host.params(key);
+                let total = all.len();
                 // Every parameter, before the card keeps a few: editor turns are found in it.
-                self.hosted.read_params.push((key, params.clone()));
+                self.hosted.read_params.push((key, all.clone()));
                 let host = &mut self.hosted.host;
-                // Empty slots ("M1: -", "-") say nothing; with an editor one row is
-                // enough, and the card stays as tall as the others.
-                params.retain(|param| !is_empty_slot(&param.name) && !is_housekeeping(&param.name));
                 let editor = host.has_editor(key);
-                params.truncate(if editor { CARD_PARAMS / 2 } else { CARD_PARAMS });
+                // Empty slots ("M1: -", "-") say nothing.
+                let params = crate::plugin_cards::shown(
+                    &all,
+                    self.hosted.cards.get(&device.plugin_id),
+                    |param| !is_empty_slot(&param.name) && !is_housekeeping(&param.name),
+                    card_room(editor),
+                );
+                let offered = self
+                    .hosted
+                    .last_moved
+                    .get(&key)
+                    .filter(|id| params.iter().all(|param| param.id != **id))
+                    .and_then(|id| all.iter().find(|param| param.id == *id))
+                    .map(|param| (param.id, param.name.clone()));
                 views.insert(
                     key,
                     PluginView {
@@ -488,6 +512,7 @@ impl Workspace {
                         editor_hidden: host.is_editor_hidden(key),
                         params,
                         total,
+                        offered,
                     },
                 );
             }
@@ -894,12 +919,13 @@ pub(crate) fn plugin_body(
                         }
                     }),
                 )
-                // Right-click: its automation lane in the arrangement.
+                // Right-click: its automation lane, or off the card.
                 .on_mouse_down(
                     MouseButton::Right,
-                    ws.listener(move |this, _: &MouseDownEvent, _, cx| {
+                    ws.listener(move |this, event: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        this.show_automation(justice_core::Param::Plugin(key.0, key.1, id), cx);
+                        let kind = crate::menu::MenuKind::CardParam(key, id);
+                        this.open_menu_at(kind, event.position, window, cx);
                     }),
                 )
         });
@@ -911,11 +937,28 @@ pub(crate) fn plugin_body(
             .max_w(px(4.0 * 64.0))
             .children(knobs),
     );
+    if let Some((id, name)) = &view.offered {
+        let id = *id;
+        let label = format!("+ {}", elide(name, 28));
+        body = body.child(
+            button(t, ("plugin-offer", crate::dock::device_number(key)), label)
+                .help("Show on the card: a knob here for the control last moved in the editor")
+                .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.show_on_card(key, id, cx);
+                })),
+        );
+    }
     let more = if view.total > view.params.len() {
         format!(
-            "{} of {} shown; the rest are in the editor.",
+            "{} of {} shown.{}",
             view.params.len(),
-            view.total
+            view.total,
+            if view.editor {
+                " Move one in the editor to add it."
+            } else {
+                ""
+            }
         )
     } else if view.total == 0 {
         "No parameters to show here.".to_owned()
@@ -1079,7 +1122,11 @@ fn short_group(group: &str, all: &[&str]) -> String {
     chars.iter().take(4).collect()
 }
 
-fn button(t: &Theme, id: (&'static str, u64), label: &'static str) -> gpui::Stateful<Div> {
+fn button(
+    t: &Theme,
+    id: (&'static str, u64),
+    label: impl Into<SharedString>,
+) -> gpui::Stateful<Div> {
     let hover = t.elevated;
     div()
         .id(id)
@@ -1095,7 +1142,7 @@ fn button(t: &Theme, id: (&'static str, u64), label: &'static str) -> gpui::Stat
         .text_size(px(11.0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(t.text)
-        .child(SharedString::from(label))
+        .child(label.into())
 }
 
 #[cfg(test)]

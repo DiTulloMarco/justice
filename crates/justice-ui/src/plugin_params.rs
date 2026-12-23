@@ -202,7 +202,14 @@ impl Workspace {
         cx: &mut Context<'_, Self>,
     ) {
         for (key, params) in lists {
-            for (id, before, after) in self.plugin_params.learn(key, &params) {
+            let turns = self.plugin_params.learn(key, &params);
+            // One control moved, not a preset loaded: the card offers a knob for it.
+            if let [(id, ..)] = turns[..]
+                && self.hosted.last_moved.insert(key, id) != Some(id)
+            {
+                self.hosted.invalidate();
+            }
+            for (id, before, after) in turns {
                 let param = param_of(key, id);
                 // Its lane moves it while playing: not a turn.
                 if crate::automation::is_automated(&self.project, param) {

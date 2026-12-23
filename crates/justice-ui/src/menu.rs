@@ -24,6 +24,8 @@ pub(crate) enum MenuKind {
     Notes,
     /// A knob's, fader's or selector's menu: MIDI Learn.
     Control(justice_core::Param),
+    /// The menu of a knob on a plug-in's card.
+    CardParam(crate::effects::DeviceKey, u32),
     /// A track's menu (right-click on its header): rename, delete.
     Track(usize),
     /// A clip's menu (right-click on it): duplicate, delete; an audio clip's volume.
@@ -59,6 +61,10 @@ pub(crate) enum MenuAction {
     Grid(MenuKind, GridMode),
     ToggleSnap,
     LoadPreset(usize),
+    /// Take a parameter off a plug-in's card.
+    HideFromCard(crate::effects::DeviceKey, u32),
+    /// A plug-in's card back to its first parameters.
+    UsualCard(crate::effects::DeviceKey),
     /// The user's own presets, by their place in the list.
     LoadOwnPreset(usize),
     DeletePreset(usize),
@@ -646,6 +652,38 @@ impl Workspace {
                 }
                 items
             }
+            MenuKind::CardParam(key, id) => {
+                let item = |label: &'static str, separated, enabled, action| MenuItem {
+                    label: label.into(),
+                    hint: None,
+                    checked: false,
+                    separated,
+                    enabled,
+                    command: true,
+                    action,
+                };
+                let param = justice_core::Param::Plugin(key.0, key.1, id);
+                vec![
+                    item(
+                        "Show automation",
+                        false,
+                        true,
+                        MenuAction::ShowAutomation(param),
+                    ),
+                    item(
+                        "Remove from card",
+                        true,
+                        true,
+                        MenuAction::HideFromCard(key, id),
+                    ),
+                    item(
+                        "Back to the first parameters",
+                        false,
+                        self.has_card_choice(key),
+                        MenuAction::UsualCard(key),
+                    ),
+                ]
+            }
             MenuKind::Presets => {
                 // The user's own come before the factory's: a saved sound shows its own name.
                 let own = self
@@ -743,6 +781,8 @@ impl Workspace {
             MenuAction::Grid(_, mode) => self.arrangement_grid = mode,
             MenuAction::ToggleSnap => self.toggle_snap(cx),
             MenuAction::LoadPreset(index) => self.load_preset(index, false, cx),
+            MenuAction::HideFromCard(key, id) => self.hide_from_card(key, id, cx),
+            MenuAction::UsualCard(key) => self.choose_card(key, None, cx),
             MenuAction::LoadOwnPreset(index) => self.load_own_preset(index, cx),
             MenuAction::DeletePreset(index) => self.delete_preset(index, cx),
             MenuAction::SavePreset => self.name_preset(cx),

@@ -5,15 +5,12 @@ use crate::{
     app::Workspace,
     arrangement::BoundsCell,
     text_input::{TextEdit, TextTarget, Typed},
+    user_file,
 };
 use gpui::{Context, SharedString};
 use justice_core::{Instrument, SubtractiveSettings, TrackId};
 use serde::{Deserialize, Serialize};
-use std::{
-    io,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{io, sync::Arc};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct UserPreset {
@@ -25,33 +22,7 @@ pub(crate) struct UserPreset {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct UserPresets(Arc<Vec<UserPreset>>);
 
-fn path() -> Option<PathBuf> {
-    Some(justice_audio::config_dir()?.join("presets.json"))
-}
-
-/// The presets in a file; none when there is no file yet.
-fn read(path: &Path) -> io::Result<Vec<UserPreset>> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => Ok(serde_json::from_str(&text)?),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(error) => Err(error),
-    }
-}
-
-/// Changes the presets in a file and returns them. The file is read again first, so what
-/// another Justice saved is kept; one that can't be read is left as it is.
-fn change(path: &Path, edit: impl FnOnce(&mut Vec<UserPreset>)) -> io::Result<Vec<UserPreset>> {
-    let mut presets = read(path)?;
-    edit(&mut presets);
-    presets.sort_by_key(|preset| preset.name.to_lowercase());
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let temporary = path.with_extension("json.new");
-    std::fs::write(&temporary, serde_json::to_string_pretty(&presets)?)?;
-    std::fs::rename(&temporary, path)?;
-    Ok(presets)
-}
+const FILE: &str = "presets.json";
 
 /// Adds a preset, in the place of the one with the same name.
 fn put(presets: &mut Vec<UserPreset>, name: &str, settings: SubtractiveSettings) {
@@ -60,11 +31,14 @@ fn put(presets: &mut Vec<UserPreset>, name: &str, settings: SubtractiveSettings)
         name: name.to_owned(),
         settings,
     });
+    presets.sort_by_key(|preset| preset.name.to_lowercase());
 }
 
 impl UserPresets {
     pub(crate) fn load() -> Self {
-        let presets = path().and_then(|path| read(&path).ok()).unwrap_or_default();
+        let presets = user_file::path(FILE)
+            .and_then(|path| user_file::read(&path).ok())
+            .unwrap_or_default();
         Self(Arc::new(presets))
     }
 
@@ -179,9 +153,9 @@ impl Workspace {
         cx: &mut Context<'_, Self>,
         edit: impl FnOnce(&mut Vec<UserPreset>),
     ) -> bool {
-        let changed = path()
+        let changed = user_file::path(FILE)
             .ok_or_else(|| io::Error::other("there is no settings folder"))
-            .and_then(|path| change(&path, edit));
+            .and_then(|path| user_file::change(&path, edit));
         match changed {
             Ok(presets) => {
                 self.user_presets = UserPresets(Arc::new(presets));
@@ -199,18 +173,24 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::user_file::{change, read};
+    use std::path::Path;
+
+    fn presets_in(path: &Path) -> Vec<UserPreset> {
+        read(path).expect("read")
+    }
 
     #[test]
     fn presets_are_kept_replaced_and_deleted() {
         let dir = tempfile::tempdir().expect("dir");
         let path = dir.path().join("justice/presets.json");
-        assert!(read(&path).expect("no file yet").is_empty());
+        assert!(presets_in(&path).is_empty(), "no file yet");
         let factory = justice_core::presets::presets();
         let (one, two) = (factory[1].settings.clone(), factory[2].settings.clone());
         change(&path, |all| put(all, "Zed", one.clone())).expect("save");
         change(&path, |all| put(all, "air", one.clone())).expect("save");
         change(&path, |all| put(all, "Zed", two.clone())).expect("replace");
-        let own = UserPresets(Arc::new(read(&path).expect("read")));
+        let own = UserPresets(Arc::new(presets_in(&path)));
         let names: Vec<_> = own.all().iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["air", "Zed"]);
         // The user's name for a sound comes before the factory's.
@@ -219,8 +199,11 @@ mod tests {
             own.name_of(&factory[3].settings),
             Some(factory[3].name.into())
         );
-        change(&path, |all| all.retain(|p| p.name != "Zed")).expect("delete");
-        assert_eq!(read(&path).expect("read").len(), 1);
+        change(&path, |all: &mut Vec<UserPreset>| {
+            all.retain(|p| p.name != "Zed")
+        })
+        .expect("delete");
+        assert_eq!(presets_in(&path).len(), 1);
     }
 
     #[test]
@@ -228,7 +211,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("dir");
         let path = dir.path().join("presets.json");
         std::fs::write(&path, "[{\"name\": ").expect("write");
-        assert!(change(&path, Vec::clear).is_err());
+        assert!(change(&path, Vec::<UserPreset>::clear).is_err());
         assert_eq!(
             std::fs::read_to_string(&path).expect("read"),
             "[{\"name\": "
