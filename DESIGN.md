@@ -288,7 +288,7 @@ A built-in instrument modelled on struck strings rather than recordings, so it c
 | Space | Play from the start marker / stop and return to it (FL and Ableton default) |
 | Shift+Space | Continue from where playback stopped (Ableton) |
 | Home | Start marker to the beginning |
-| Ctrl+R | Arm / disarm recording (capture arrives with M5) |
+| Ctrl+R | Record on the armed tracks, or stop: audio tracks take the input, instrument tracks the notes played on them |
 | Ctrl+L or the loop button | Loop the selection / stop looping; the loop is sample-accurate in the engine, and playback started after its end plays on. The selection is not saved with the project |
 | Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y | Undo / redo (a toast names the step) |
 | Ctrl+S / Ctrl+Shift+S | Save; Save as. A project not saved yet (and Save as) opens the desktop's save dialog, in `~/Music/Justice/Projects` (or beside the current project); the name typed becomes the folder and the document, `Name/Name.jstc`, and the project's samples are copied along |

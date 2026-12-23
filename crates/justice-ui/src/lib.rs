@@ -29,6 +29,7 @@ mod meters;
 mod midi;
 mod minimap;
 mod monitoring;
+mod note_take;
 mod palette;
 pub mod panels;
 mod piano_roll;

@@ -344,7 +344,7 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     shortcut(
         "Transport",
         "Ctrl+R",
-        "Arm / disarm recording",
+        "Record on the armed tracks / stop recording",
         Some(Command::ToggleRecord),
     ),
     shortcut(
@@ -1082,6 +1082,8 @@ pub struct Transport {
     /// From the start to the end of the last clip (whole bars): with no loop set, playback
     /// that reaches the end of the song starts again from the top.
     song: Option<(f64, f64)>,
+    /// Recording straight on: playback does not wrap, neither in the loop nor at the end.
+    straight: bool,
     /// The project folder: sample paths relative to it are read from there.
     sample_folder: Option<std::path::PathBuf>,
     /// The running plugins, for the engine (and the next one, after a device change).
@@ -1101,6 +1103,7 @@ impl Transport {
             loop_range: None,
             metronome: false,
             song: None,
+            straight: false,
             sample_folder: None,
             plugins: justice_engine::PluginSlots::new(),
         }
@@ -1122,7 +1125,18 @@ impl Transport {
 
     /// The range playback wraps in: the loop if one is set, else the whole song.
     fn wrap_range(&self) -> Option<(f64, f64)> {
-        self.loop_range.or(self.song)
+        self.loop_range.or(self.song).filter(|_| !self.straight)
+    }
+
+    /// Plays on past the loop's and the song's end while `on`.
+    pub(crate) fn play_straight(&mut self, on: bool) {
+        if self.straight != on {
+            self.straight = on;
+            let wrap = self.wrap_range();
+            if let Some(audio) = &mut self.audio {
+                audio.engine.set_loop(wrap);
+            }
+        }
     }
 
     /// Follows the song's length as clips come and go.
@@ -1133,7 +1147,9 @@ impl Transport {
         if song != self.song {
             self.song = song;
             if let Some(audio) = &mut self.audio {
-                audio.engine.set_loop(self.loop_range.or(self.song));
+                audio
+                    .engine
+                    .set_loop(self.loop_range.or(song).filter(|_| !self.straight));
             }
         }
     }
@@ -1409,6 +1425,8 @@ pub struct Workspace {
     pub(crate) record_armed: bool,
     /// The take being recorded, if any.
     pub(crate) take: Option<crate::recording::Take>,
+    /// The played notes being recorded.
+    pub(crate) note_take: Option<crate::note_take::NoteTake>,
     /// The "estimated latency" note was shown in this session.
     pub(crate) estimated_noted: bool,
     /// Recording while looping records pass after pass, each a take (else it records
@@ -1628,6 +1646,7 @@ impl Workspace {
             snap: true,
             record_armed: false,
             take: None,
+            note_take: None,
             estimated_noted: false,
             loop_takes: true,
             measuring: None,
@@ -2347,7 +2366,7 @@ impl Workspace {
             ),
             entry(
                 "Transport",
-                if self.take.is_some() {
+                if self.take.is_some() || self.note_take.is_some() {
                     "Stop Recording".into()
                 } else {
                     "Record".into()

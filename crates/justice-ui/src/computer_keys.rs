@@ -147,6 +147,7 @@ impl Workspace {
         velocity: u8,
         at: std::time::Instant,
     ) {
+        self.record_key(track, pitch, velocity, at);
         if let Some(audio) = self.transport.audio_mut() {
             if velocity == 0 {
                 audio.engine.note_off_at(track, pitch, at);

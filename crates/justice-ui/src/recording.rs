@@ -267,9 +267,10 @@ fn write_take(
 
 impl Workspace {
     /// The record button: starts a take on the armed tracks (starting playback when
-    /// stopped), or ends the one recording, playback carrying on.
+    /// stopped), or ends the one recording, playback carrying on. Audio tracks record the
+    /// input, instrument tracks the notes played on them.
     pub(crate) fn toggle_recording(&mut self, cx: &mut Context<'_, Self>) {
-        if self.take.is_some() {
+        if self.take.is_some() || self.note_take.is_some() {
             self.end_take(cx);
             return;
         }
@@ -280,17 +281,51 @@ impl Workspace {
             .filter(|track| track.kind == TrackKind::Audio && track.armed)
             .map(|track| (track.id, track.name.clone()))
             .collect();
-        let Some(first) = armed.first() else {
-            self.notify_user("Arm an audio track (●) to record on it.", cx);
+        let players = self.armed_for_notes();
+        if armed.is_empty() && players.is_empty() {
+            self.notify_user("Arm a track (●) to record on it.", cx);
             return;
+        }
+        if !armed.is_empty() && !self.start_audio_take(&armed, cx) {
+            return;
+        }
+        // A bar to play along to before punching in.
+        let looped = self.transport.loop_range.is_some() && self.looping && self.loop_takes;
+        let lead_in = self
+            .project
+            .punch
+            .filter(|_| !looped && !self.transport.is_playing())
+            .map(|(from, _)| (from as f64 - self.ticks_per_bar() as f64).max(0.0));
+        if !players.is_empty() {
+            let position = self.transport.position(self.ticks_per_second());
+            self.begin_note_take(players, lead_in.unwrap_or(position), cx);
+        }
+        self.record_armed = true;
+        if let Some(from) = lead_in {
+            self.audition(None);
+            self.transport.play_from(from);
+        } else if !self.transport.is_playing() {
+            self.toggle_playback();
+        }
+        cx.notify();
+    }
+
+    /// Starts recording the input for the armed audio tracks; says why when it cannot.
+    fn start_audio_take(
+        &mut self,
+        armed: &[(TrackId, String)],
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        let Some(first) = armed.first() else {
+            return false;
         };
         let Some(audio) = self.transport.audio() else {
             self.notify_user("No audio output, so nothing can be recorded.", cx);
-            return;
+            return false;
         };
         let Some(input) = audio.input.as_ref() else {
             self.notify_user("Choose an input in Audio settings (Ctrl+,) to record.", cx);
-            return;
+            return false;
         };
         let width = input.channels.width();
         let rate = audio.stream.config.sample_rate.get();
@@ -300,13 +335,13 @@ impl Workspace {
                 Some(folder) => (folder, false),
                 None => {
                     self.notify_user("No folder to record into (no home folder).", cx);
-                    return;
+                    return false;
                 }
             },
         };
         if let Err(error) = std::fs::create_dir_all(&folder) {
             self.notify_user(format!("Could not record: {error}"), cx);
-            return;
+            return false;
         }
         let name = take_name(&folder, &first.1);
         let path = folder.join(format!("{name}.wav"));
@@ -328,7 +363,7 @@ impl Workspace {
                     format!("Could not record into {}: {error}", path.display()),
                     cx,
                 );
-                return;
+                return false;
             }
         };
         let (producer, consumer) = rtrb::RingBuffer::new(rate as usize * RING_SECONDS * width);
@@ -341,7 +376,7 @@ impl Workspace {
             Ok(writer) => writer,
             Err(error) => {
                 self.notify_user(format!("Could not record: {error}"), cx);
-                return;
+                return false;
             }
         };
         let looped = self
@@ -369,23 +404,13 @@ impl Workspace {
             looped,
             punch,
         });
-        self.record_armed = true;
-        if !self.transport.is_playing() {
-            match punch {
-                // A bar to play along to before punching in.
-                Some((from, _)) if looped.is_none() => {
-                    let bar = self.ticks_per_bar() as f64;
-                    self.audition(None);
-                    self.transport.play_from((from as f64 - bar).max(0.0));
-                }
-                _ => self.toggle_playback(),
-            }
-        }
-        cx.notify();
+        true
     }
 
     /// Ends the take: the audio thread lets go of it, and the writer finishes the file.
     fn end_take(&mut self, cx: &mut Context<'_, Self>) {
+        self.record_armed = false;
+        self.end_note_take(cx);
         let Some(take) = self.take.as_mut() else {
             return;
         };
@@ -405,6 +430,9 @@ impl Workspace {
     /// once its file is written.
     pub(crate) fn poll_recording(&mut self, cx: &mut Context<'_, Self>) {
         self.poll_measurement(cx);
+        if self.note_take.is_some() && !self.transport.is_playing() {
+            self.end_take(cx);
+        }
         let Some(take) = self.take.as_ref() else {
             return;
         };
@@ -771,6 +799,32 @@ impl Workspace {
                     .collect();
                 Some((rows, range))
             });
+        // Played notes: the same band, on the tracks they go to.
+        let notes = self.note_take.as_ref().map(|take| {
+            let mut start = take.start;
+            if let Some((from, _)) = take.looped
+                && playhead < start
+            {
+                start = from;
+            }
+            let mut range = (start, playhead);
+            if let Some((from, to)) = take.punch.map(|(f, t)| (f as f64, t as f64)) {
+                range = (range.0.max(from), range.1.min(to));
+            }
+            let rows: Vec<usize> = take
+                .tracks
+                .iter()
+                .filter_map(|id| self.project.tracks.iter().position(|track| track.id == *id))
+                .collect();
+            (rows, range)
+        });
+        let band = match (band, notes) {
+            (Some((mut rows, range)), Some((more, _))) => {
+                rows.extend(more);
+                Some((rows, range))
+            }
+            (band, notes) => band.or(notes),
+        };
         if band.is_none() && punch.is_none() {
             return None;
         }

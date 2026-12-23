@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Instrument tracks can be armed (●) too: record then keeps what you play on a MIDI keyboard or the computer keyboard, where you heard it. Notes played over a clip join it, the rest get a clip of their own, and over a loop each pass adds to the last. Arming an instrument track selects it, so the keyboards play it.
+
 - Recording: arm audio tracks and press record; the input goes into a new clip on each, named after its track and placed where you heard it. Measure latency, in Audio settings, plays a few chirps through your interface to learn its round trip. Run it again if you measured with an earlier build.
 
 - Punch and takes: PUNCH keeps only a range of the recording, with a bar of pre-roll. Recording over a loop makes a take of each pass, and the newest whole one plays; recording over a clip adds a take to it.
@@ -108,6 +110,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- A folded device is a narrow strip with its name turned to read upwards.
+- Effects in the Channel panel move with up and down arrows.
 - Notes can be placed past a clip's end, where they are dimmed and do not play; the clip no longer grows on its own, and lengthening it takes them in.
 - Sampler slices start on C4, where the computer keyboard does.
 - The Roll panel can be moved by its title.

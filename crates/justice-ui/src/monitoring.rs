@@ -40,10 +40,18 @@ impl Workspace {
         };
         track.armed = armed;
         let hears = track.monitors();
+        let plays = track.kind == TrackKind::Instrument;
         self.history.mark_unsaved();
         self.after_project_change(position, Scope::ALL);
         if hears {
             self.warn_feedback(cx);
+        }
+        // The keyboards play the selected track: an armed instrument is the one to play.
+        if plays
+            && armed
+            && let Some(index) = self.project.tracks.iter().position(|track| track.id == id)
+        {
+            self.select_track(index, cx);
         }
         cx.notify();
     }
@@ -90,16 +98,30 @@ impl Workspace {
     }
 }
 
-/// A track header's buttons: mute and solo, and for an audio track below them arm (●) and
+/// A track header's buttons: mute and solo, and below them arm (●), and for an audio track
 /// monitoring (I: on, A: auto, dim I: off).
 pub(crate) fn header_chips(index: usize, track: &Track, t: &Theme, ws: &WorkspaceHandle) -> Div {
     let mute_solo = crate::dock::mute_solo(index, track, t, ws);
-    if track.kind != TrackKind::Audio {
+    if track.kind == TrackKind::Bus {
         return mute_solo;
     }
     let id = track.id;
     let armed = track.armed;
     let monitored = track.clone();
+    let arm = widgets::chip(("arm", index), t, "●", armed, t.recording)
+        .cursor_pointer()
+        .on_click(ws.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.set_track_armed(id, !armed, cx);
+        }));
+    if track.kind == TrackKind::Instrument {
+        return div()
+            .flex()
+            .flex_col()
+            .gap(px(3.0))
+            .child(mute_solo)
+            .child(div().flex().child(arm));
+    }
     let (label, active, color) = match track.monitor {
         Monitor::Off => ("I", false, t.accent),
         Monitor::Auto => (
@@ -114,25 +136,14 @@ pub(crate) fn header_chips(index: usize, track: &Track, t: &Theme, ws: &Workspac
         Monitor::On => ("I", true, t.accent),
     };
     div().flex().flex_col().gap(px(3.0)).child(mute_solo).child(
-        div()
-            .flex()
-            .gap(px(3.0))
-            .child(
-                widgets::chip(("arm", index), t, "●", armed, t.recording)
-                    .cursor_pointer()
-                    .on_click(ws.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.set_track_armed(id, !armed, cx);
-                    })),
-            )
-            .child(
-                widgets::chip(("monitor", index), t, label, active, color)
-                    .cursor_pointer()
-                    .on_click(ws.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.cycle_monitor(&monitored, cx);
-                    })),
-            ),
+        div().flex().gap(px(3.0)).child(arm).child(
+            widgets::chip(("monitor", index), t, label, active, color)
+                .cursor_pointer()
+                .on_click(ws.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.cycle_monitor(&monitored, cx);
+                })),
+        ),
     )
 }
 
