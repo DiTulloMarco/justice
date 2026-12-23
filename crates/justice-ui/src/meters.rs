@@ -48,9 +48,12 @@ impl PartialEq for MeterSlots {
 }
 
 impl MeterSlots {
-    /// Forgets every position; the strips that are built again report theirs.
-    pub(crate) fn clear(&self) {
-        self.0.borrow_mut().clear();
+    /// Forgets the positions of the tracks `shown` turns down: a strip reports its own only
+    /// when it is laid out, not when it is drawn from its cache.
+    pub(crate) fn keep(&self, shown: impl Fn(usize) -> bool) {
+        self.0
+            .borrow_mut()
+            .retain(|key, _| [MASTER, LOUDNESS].contains(key) || shown(*key));
     }
 }
 

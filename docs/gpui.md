@@ -31,6 +31,7 @@ Before the window was split into cached regions, it was one view: about 350 elem
   - Examples: the top bar, the clock, the arrangement, the browser, the devices panel and the mixer.
 - GPUI reuses a cached view's layout and paint until that view is notified, or until its bounds change.
 - The root `Workspace` renders only the chrome: panel frames, the palette, toasts and the playhead. Everything else is a region.
+- **A cached view that draws again draws everything inside it again**, cached or not (GPUI turns caching off for it). The mixer is therefore not cached itself: it lays out little more than its strips, and each strip in view is a cached region, so a hover costs one strip.
 - **A new panel, editor or other large area is a new region.** The piano roll, the plug-in host panel and the browser tree are each a region of their own.
 
 ### 2. Regions get props, not access

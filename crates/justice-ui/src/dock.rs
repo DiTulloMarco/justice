@@ -149,7 +149,9 @@ impl Workspace {
                 .flex()
                 .flex_1()
                 .size_full()
-                .child(region::cached(&regions.mixer, style()))
+                // Not cached itself: a cached view that draws again draws everything in it
+                // again, and here each strip is cached.
+                .child(regions.mixer.clone())
                 .child(
                     meters::overlay(t, &self.meter_slots, &self.levels)
                         .absolute()
@@ -579,6 +581,87 @@ pub(crate) struct MixerProps {
     /// Room each strip had for its effect rows at the last layout.
     pub room: StripRoom,
     pub sends_scroll: crate::sends::SendsScroll,
+    pub strips: Strips,
+}
+
+impl MixerProps {
+    fn strip(&self, index: usize) -> StripProps {
+        let track = self.project.tracks[index].id;
+        StripProps {
+            project: self.project.clone(),
+            index,
+            selected: self.selected == Some(index) || self.also_selected.contains(&track),
+            meters: self.meters.clone(),
+            room: self.room.clone(),
+            sends_scroll: self.sends_scroll.clone(),
+        }
+    }
+
+    /// Hands the strips in view their props. Before the frame, as for any region: a strip
+    /// told while the mixer is being drawn would show it a frame late.
+    pub(crate) fn sync_strips(&self, cx: &mut App) {
+        let mut strips = self.strips.0.borrow_mut();
+        let mut there = std::collections::HashSet::new();
+        for (index, track) in self.project.tracks.iter().enumerate() {
+            if let Some(strip) = strips.get(&track.id) {
+                there.insert(track.id);
+                region::update_region(strip, self.strip(index), cx);
+            }
+        }
+        strips.retain(|id, _| there.contains(id));
+    }
+}
+
+/// The strips in view, each a cached region of its own, so the pointer moving over one draws
+/// only that one again. The mixer makes one as it comes into view and drops it after.
+#[derive(Clone, Default)]
+pub(crate) struct Strips(
+    std::rc::Rc<
+        std::cell::RefCell<
+            std::collections::HashMap<TrackId, gpui::Entity<region::Region<StripProps>>>,
+        >,
+    >,
+);
+
+/// Props of a track's strip in the mixer.
+#[derive(PartialEq)]
+pub(crate) struct StripProps {
+    project: ProjectRef,
+    index: usize,
+    selected: bool,
+    meters: MeterSlots,
+    room: StripRoom,
+    sends_scroll: crate::sends::SendsScroll,
+}
+
+impl Props for StripProps {
+    fn render(&self, t: &Theme, ws: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
+        let index = self.index;
+        let Some(track) = self.project.tracks.get(index) else {
+            return div().into_any_element();
+        };
+        channel_strip(
+            t,
+            ws,
+            &self.project,
+            index,
+            track,
+            self.selected,
+            &self.meters,
+            &self.room,
+            &self.sends_scroll,
+        )
+        .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
+            if event.click_count() >= 2 {
+                this.open_track_devices(index, cx);
+            } else if event.modifiers().shift {
+                this.toggle_track_selection(index, cx);
+            } else {
+                this.select_track(index, cx);
+            }
+        }))
+        .into_any_element()
+    }
 }
 
 /// By track, the height a strip's effect list had and how far its fader was over its
@@ -710,7 +793,7 @@ impl Props for MixerProps {
         t: &Theme,
         ws: &WorkspaceHandle,
         window: &mut Window,
-        _: &mut App,
+        cx: &mut App,
     ) -> AnyElement {
         let master = &self.project.master;
         let limiter = master.limiter_enabled;
@@ -740,32 +823,31 @@ impl Props for MixerProps {
             0..0
         };
         let spacer = |strips: usize| div().flex_none().w(px(strips as f32 * STRIP_WIDTH));
-        // Strips that are not built report no meter position.
-        self.meters.clear();
-        let strip = |index: usize| {
-            let track = &self.project.tracks[index];
-            let selected = self.selected == Some(index) || self.also_selected.contains(&track.id);
-            channel_strip(
-                t,
-                ws,
-                &self.project,
-                index,
-                track,
-                selected,
-                &self.meters,
-                &self.room,
-                &self.sends_scroll,
+        // Strips out of view are dropped, and their meters' places with them.
+        let shown =
+            |index: usize| visible.contains(&index) || (count..tracks + returns).contains(&index);
+        self.meters.keep(shown);
+        let mut kept = self.strips.0.borrow_mut();
+        let ids: std::collections::HashSet<TrackId> = visible
+            .clone()
+            .chain(count..tracks + returns)
+            .map(|index| self.project.tracks[index].id)
+            .collect();
+        kept.retain(|id, _| ids.contains(id));
+        let mut strip = |index: usize| {
+            let region = kept
+                .entry(self.project.tracks[index].id)
+                .or_insert_with(|| region::new_region(self.strip(index), ws, cx));
+            region::cached(
+                region,
+                gpui::StyleRefinement::default()
+                    .flex_none()
+                    .w(px(STRIP_WIDTH))
+                    .h_full(),
             )
-            .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
-                if event.click_count() >= 2 {
-                    this.open_track_devices(index, cx);
-                } else if event.modifiers().shift {
-                    this.toggle_track_selection(index, cx);
-                } else {
-                    this.select_track(index, cx);
-                }
-            }))
         };
+        let strips: Vec<AnyElement> = visible.clone().map(&mut strip).collect();
+        let pinned_returns: Vec<AnyElement> = (count..tracks + returns).map(&mut strip).collect();
         // Track strips scroll; the master stays pinned on the right, as in Ableton and FL.
         div()
             .flex()
@@ -797,7 +879,7 @@ impl Props for MixerProps {
                         .inset_0(),
                     )
                     .child(spacer(visible.start))
-                    .children(visible.clone().map(&strip))
+                    .children(strips)
                     .child(spacer(count - visible.end)),
             )
             .when(pinned && returns > 0, |row| {
@@ -809,7 +891,7 @@ impl Props for MixerProps {
                         .h_full()
                         .border_l_1()
                         .border_color(t.border)
-                        .children((tracks..tracks + returns).map(&strip)),
+                        .children(pinned_returns),
                 )
             })
             .child(
