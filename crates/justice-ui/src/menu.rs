@@ -24,8 +24,6 @@ pub(crate) enum MenuKind {
     Notes,
     /// A knob's, fader's or selector's menu: MIDI Learn.
     Control(justice_core::Param),
-    /// The effects that can join the selected track's chain.
-    AddEffect,
     /// A track's menu (right-click on its header): rename, delete.
     Track(usize),
     /// A clip's menu (right-click on it): duplicate, delete; an audio clip's volume.
@@ -65,9 +63,6 @@ pub(crate) enum MenuAction {
     ShowAutomation(justice_core::Param),
     /// Remove a parameter's automation.
     ClearAutomation(justice_core::Param),
-    AddEffect(crate::effects::EffectType),
-    /// Add an installed plug-in effect, by its place in the list of plug-ins.
-    AddPluginEffect(usize),
     ForgetMidi(justice_core::Param),
     RenameTrack(usize),
     DeleteTrack(usize),
@@ -129,15 +124,6 @@ const RECENT_WIDTH: f32 = 340.0;
 const SEPARATOR: f32 = 9.0;
 
 impl Workspace {
-    /// The installed plug-in effects, each with its place in the list of plug-ins.
-    fn effect_plugins(&self) -> impl Iterator<Item = (usize, &justice_plugins::PluginInfo)> {
-        self.hosted
-            .listed
-            .iter()
-            .enumerate()
-            .filter(|(_, info)| info.kind == justice_plugins::PluginKind::Effect)
-    }
-
     /// Opens `kind` under the pointer position of the click that asked for it, or closes it
     /// when it is already open.
     pub(crate) fn toggle_menu(
@@ -528,31 +514,6 @@ impl Workspace {
                 ]);
                 items
             }
-            MenuKind::AddEffect => crate::effects::EffectType::ALL
-                .into_iter()
-                .map(|effect| MenuItem {
-                    label: effect.name().into(),
-                    hint: Some(effect.detail().into()),
-                    checked: false,
-                    separated: false,
-                    enabled: true,
-                    command: true,
-                    action: MenuAction::AddEffect(effect),
-                })
-                .chain(
-                    self.effect_plugins()
-                        .enumerate()
-                        .map(|(n, (index, info))| MenuItem {
-                            label: info.name.clone().into(),
-                            hint: Some(info.vendor.clone().into()),
-                            checked: false,
-                            separated: n == 0,
-                            enabled: true,
-                            command: true,
-                            action: MenuAction::AddPluginEffect(index),
-                        }),
-                )
-                .collect(),
             MenuKind::Control(param) => {
                 let learning = self.midi.learning == Some(param);
                 let mut items = vec![MenuItem {
@@ -754,16 +715,6 @@ impl Workspace {
             }
             MenuAction::DuplicateTrack(index) => self.duplicate_tracks(&[index], cx),
             MenuAction::TrackColor(index, color) => self.set_track_color(index, color, cx),
-            MenuAction::AddEffect(effect) => {
-                if let Some(index) = self.selected_track {
-                    self.add_effect(index, effect, cx);
-                }
-            }
-            MenuAction::AddPluginEffect(index) => {
-                if let Some(info) = self.hosted.listed.get(index).cloned() {
-                    self.load_hosted(&info, None, cx);
-                }
-            }
             MenuAction::ForgetMidi(param) => self.forget_midi(param, cx),
             MenuAction::ShowAutomation(param) => self.show_automation(param, cx),
             MenuAction::ClearAutomation(param) => self.clear_automation(param, cx),

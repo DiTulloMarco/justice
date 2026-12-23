@@ -84,19 +84,6 @@ impl EffectType {
             Self::Chorus => "Chorus",
         }
     }
-
-    /// What it does, in the browser.
-    pub(crate) fn detail(self) -> &'static str {
-        match self {
-            Self::Eq => "equaliser",
-            Self::Compressor => "dynamics",
-            Self::Delay => "echo",
-            Self::Reverb => "space",
-            Self::Filter => "tone sweep",
-            Self::Saturation => "warmth",
-            Self::Chorus => "width",
-        }
-    }
 }
 
 impl Workspace {
@@ -113,6 +100,8 @@ impl Workspace {
         }
         let id = EffectId::new(self.alloc_id());
         let mut after = self.project.tracks.clone();
+        self.recent_effects
+            .remember(crate::effect_picker::builtin_key(effect));
         let kind = effect.kind_on(after[index].kind);
         Arc::make_mut(&mut after[index])
             .effects

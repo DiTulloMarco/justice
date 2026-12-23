@@ -13,6 +13,8 @@ use std::sync::Arc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TextTarget {
     BrowserSearch,
+    /// The search field of the "Add effect" list.
+    EffectSearch,
     TrackName(TrackId),
     /// Tempo or a time-signature digit, typed instead of dragged.
     Field(crate::app::Field),
@@ -217,6 +219,7 @@ impl Workspace {
                     self.browser_query.clear();
                 }
             }
+            TextTarget::EffectSearch => self.effect_picker = None,
             TextTarget::Field(field) => {
                 if keep {
                     self.type_field(field, edit.text.trim(), cx);
@@ -258,6 +261,24 @@ impl Workspace {
         };
         let modifiers = keystroke.modifiers;
         let saving = matches!(edit.target, TextTarget::SaveInput(_));
+        if edit.target == TextTarget::EffectSearch {
+            match keystroke.key.as_str() {
+                "enter" => {
+                    self.pick_effect(cx);
+                    return true;
+                }
+                "up" => {
+                    self.step_effect_picker(-1, cx);
+                    return true;
+                }
+                "down" => {
+                    self.step_effect_picker(1, cx);
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        let before = edit.text.clone();
         match keystroke.key.as_str() {
             "enter" => {
                 if saving {
@@ -302,8 +323,6 @@ impl Workspace {
                         edit.insert("");
                     }
                 }
-                cx.notify();
-                return true;
             }
             key => {
                 if !edit.edit_key(key, modifiers.control)
@@ -318,6 +337,9 @@ impl Workspace {
         }
         if edit.target == TextTarget::BrowserSearch {
             self.browser_query.clone_from(&edit.text);
+        } else if edit.target == TextTarget::EffectSearch && edit.text != before {
+            let query = edit.text.clone();
+            self.search_effects(&query);
         }
         cx.notify();
         true

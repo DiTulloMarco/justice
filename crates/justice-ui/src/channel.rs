@@ -9,7 +9,6 @@ use crate::{
     effects::{DeviceKey, EffectType},
     format,
     icons::{self, Icon},
-    menu::MenuKind,
     region::{ProjectRef, Props, WorkspaceHandle},
     theme::{self, Theme},
     widgets,
@@ -212,6 +211,8 @@ pub(crate) struct ChannelProps {
     pub plugins: Arc<HashMap<DeviceKey, crate::hosted::PluginView>>,
     /// The "Add effect" menu is open.
     pub adding: bool,
+    /// Where its button is painted.
+    pub button: BoundsCell,
     /// Where the curve is painted, and the band whose values are under it.
     pub curve: BoundsCell,
     pub band: Band,
@@ -254,7 +255,7 @@ impl Props for ChannelProps {
                             .iter()
                             .map(|effect| self.effect(t, ws, track, effect)),
                     )
-                    .child(add_effect(t, ws, self.adding)),
+                    .child(add_effect(t, ws, self.adding, self.button.clone())),
             )
             .into_any_element()
     }
@@ -513,11 +514,13 @@ fn heading(t: &Theme, text: &'static str) -> Div {
         .child(text)
 }
 
-fn add_effect(t: &Theme, ws: &WorkspaceHandle, open: bool) -> Stateful<Div> {
+fn add_effect(t: &Theme, ws: &WorkspaceHandle, open: bool, bounds: BoundsCell) -> Stateful<Div> {
     let hover = t.control;
     let ink = if open { t.accent } else { t.text_muted };
     div()
         .id("channel-add-effect")
+        .relative()
+        .child(crate::effect_picker::report_bounds(bounds))
         .flex()
         .items_center()
         .gap(px(6.0))
@@ -533,7 +536,8 @@ fn add_effect(t: &Theme, ws: &WorkspaceHandle, open: bool) -> Stateful<Div> {
         .child("Add effect")
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(ws.listener(|this, event: &ClickEvent, window, cx| {
-            this.toggle_menu(MenuKind::AddEffect, event, window, cx);
+            let button = this.effect_button.clone();
+            this.toggle_effect_picker(Some(&button), event.position(), window, cx);
         }))
 }
 
@@ -619,9 +623,8 @@ impl Workspace {
             selected: self.selected_track,
             open: self.channel_open,
             plugins: self.hosted.views.clone(),
-            adding: self
-                .menu
-                .is_some_and(|menu| menu.kind == MenuKind::AddEffect),
+            adding: self.effect_picker.is_some(),
+            button: self.effect_button.clone(),
             curve: self.eq_curve.clone(),
             band: self.eq_band,
         }

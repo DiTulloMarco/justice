@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- "Add effect" opens a list with a search field: recently added effects first, then built-in and installed ones by type. Type part of a name, type or maker; the arrows and Enter pick.
 - Cut, copy and paste (Ctrl+X, Ctrl+C, Ctrl+V) for clips and for notes, at the playhead; a stopped playhead moves on, so pasting again adds the next copy after it. In text fields they use the desktop's clipboard.
 - Tracks are moved by dragging their header, or their name in the mixer.
 - Track colours: the header's right-click menu. A new track gets a colour its neighbours don't have.

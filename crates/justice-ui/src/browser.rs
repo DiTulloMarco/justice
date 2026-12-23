@@ -298,7 +298,7 @@ const EFFECT_TYPES: [(&str, &[&str]); 11] = [
 const OTHER: &str = "Other";
 
 /// An installed plug-in's type, from its feature tags ("audio-effect", "Fx|Delay"…).
-fn hosted_type(info: &justice_plugins::PluginInfo) -> &'static str {
+pub(crate) fn hosted_type(info: &justice_plugins::PluginInfo) -> &'static str {
     let words: Vec<String> = info
         .features
         .iter()
@@ -317,6 +317,19 @@ fn hosted_type(info: &justice_plugins::PluginInfo) -> &'static str {
         .iter()
         .find(|(_, tags)| words.iter().any(|word| tags.contains(&word.as_str())))
         .map_or(OTHER, |(name, _)| name)
+}
+
+/// The effect groups, in the order they are listed.
+pub(crate) fn effect_groups() -> impl Iterator<Item = &'static str> {
+    EFFECT_TYPES.iter().map(|(name, _)| *name).chain([OTHER])
+}
+
+/// The group a built-in effect is listed in.
+pub(crate) fn builtin_effect_group(effect: crate::effects::EffectType) -> &'static str {
+    EFFECTS
+        .iter()
+        .find(|plugin| plugin.plugin.effect() == Some(effect))
+        .map_or(OTHER, |plugin| plugin.group)
 }
 
 /// Where a group sits in the list: the type order, or makers with Justice first.

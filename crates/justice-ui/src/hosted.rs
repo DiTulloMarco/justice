@@ -587,9 +587,15 @@ impl Workspace {
                 Arc::make_mut(&mut after[index])
                     .effects
                     .push(Effect::new(id, EffectKind::Plugin(device)));
+                self.recent_effects.remember(info.id.clone());
                 if self.set_tracks(after, "Add Effect", Coalesce::No, cx) {
                     self.select_track(index, cx);
-                    self.panels.show(crate::panels::PanelId::Devices);
+                    // As for a built-in one: the Channel panel shows it where it was added.
+                    if self.channel_visible() {
+                        self.channel_open = Some(id);
+                    } else {
+                        self.panels.show(crate::panels::PanelId::Devices);
+                    }
                 }
             }
         }

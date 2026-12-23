@@ -1469,6 +1469,10 @@ pub struct Workspace {
     pub(crate) note_take: Option<crate::note_take::NoteTake>,
     /// The clips or notes cut or copied last.
     pub(crate) clipboard: crate::clipboard::Clipboard,
+    /// The open "Add effect" list, the effects added last, and where its button is.
+    pub(crate) effect_picker: Option<crate::effect_picker::EffectPicker>,
+    pub(crate) recent_effects: crate::effect_picker::RecentEffects,
+    pub(crate) effect_button: crate::arrangement::BoundsCell,
     /// The "estimated latency" note was shown in this session.
     pub(crate) estimated_noted: bool,
     /// Recording while looping records pass after pass, each a take (else it records
@@ -1702,6 +1706,9 @@ impl Workspace {
             take: None,
             note_take: None,
             clipboard: Default::default(),
+            effect_picker: None,
+            recent_effects: crate::effect_picker::RecentEffects::load(),
+            effect_button: Default::default(),
             estimated_noted: false,
             loop_takes: true,
             measuring: None,
@@ -3002,6 +3009,7 @@ impl Workspace {
             plugins: self.hosted.views.clone(),
             sample_wave: self.sample_wave.clone(),
             open_menu: self.menu.map(|menu| menu.kind),
+            adding: self.effect_picker.is_some(),
         };
         let mixer = MixerProps {
             project: self.controls_project(self.revisions.mixer),
@@ -3100,7 +3108,9 @@ impl Workspace {
                 }
                 // Plug-in windows float over Justice's: a press in Justice hides them.
                 this.hide_plugin_editors(cx);
+                // (The effect list closes by its own backdrop.)
                 if this.text_edit.is_some()
+                    && this.effect_picker.is_none()
                     && !text_bounds
                         .0
                         .get()
@@ -3590,6 +3600,7 @@ impl Render for Workspace {
             .children(self.save_panel_view(t, cx))
             .children(self.open_question_view(t, cx))
             .children(self.menu_view(t, cx))
+            .children(self.effect_picker_view(t, cx))
             .children(self.tap_panel_view(t, cx))
             .children(self.roll_panel_view(t, window, cx))
             // The slice and mute tools' cursors over the lanes.

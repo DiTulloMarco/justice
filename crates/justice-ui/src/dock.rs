@@ -1832,7 +1832,7 @@ fn effects_slot(t: &Theme, ws: &WorkspaceHandle, open: bool) -> Stateful<Div> {
         .child(div().text_size(px(10.0)).text_color(ink).child("Effect"))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(ws.listener(|this, event: &ClickEvent, window, cx| {
-            this.toggle_menu(crate::menu::MenuKind::AddEffect, event, window, cx);
+            this.toggle_effect_picker(None, event.position(), window, cx);
         }))
 }
 
@@ -2159,6 +2159,8 @@ pub(crate) struct DevicesProps {
     pub plugins: std::sync::Arc<std::collections::HashMap<DeviceKey, crate::hosted::PluginView>>,
     /// The menu open, so the button that opened it is lit.
     pub open_menu: Option<crate::menu::MenuKind>,
+    /// The "Add effect" list is open.
+    pub adding: bool,
     pub sample_wave: WaveSlot,
 }
 
@@ -2266,6 +2268,7 @@ impl Props for DevicesProps {
                 &self.folded,
                 &self.plugins,
                 self.open_menu,
+                self.adding,
                 &self.sample_wave,
             ))
             .into_any_element()
@@ -2282,6 +2285,7 @@ fn device_chain(
     folded: &crate::effects::Folded,
     plugins: &std::collections::HashMap<DeviceKey, crate::hosted::PluginView>,
     open_menu: Option<crate::menu::MenuKind>,
+    adding: bool,
     sample_wave: &WaveSlot,
 ) -> Stateful<Div> {
     let Some(track) = selected.and_then(|index| project.tracks.get(index)) else {
@@ -2391,11 +2395,7 @@ fn device_chain(
     // Effects dragged from the browser land at the end of this chain.
     chain
         .child(signal_arrow(t))
-        .child(effects_slot(
-            t,
-            ws,
-            open_menu == Some(crate::menu::MenuKind::AddEffect),
-        ))
+        .child(effects_slot(t, ws, adding))
         .children(crate::sends::sends_card(t, ws, project, track))
         .drag_over::<crate::drag::Dragged>(|style, _, _, _| style)
         .on_drop(ws.listener(
