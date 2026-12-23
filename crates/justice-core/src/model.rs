@@ -835,6 +835,9 @@ pub struct Note {
     pub start_tick: u64,
     /// Duration in ticks.
     pub duration_ticks: u64,
+    /// Kept, but not played.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub muted: bool,
 }
 
 impl Note {
@@ -853,6 +856,7 @@ impl Note {
             velocity,
             start_tick,
             duration_ticks,
+            muted: false,
         }
     }
 }
@@ -2064,10 +2068,6 @@ mod tests {
         assert_eq!(back, sliced);
         assert_eq!(back.slice_span(1), Some((0.5, 1.0)));
         assert_eq!(back.slice_span(2), None);
-    }
-
-    #[test]
-    fn snapshots_share_tracks_and_edits_copy_only_what_they_change() {
         // Sliced before slices started on C4: its notes still find their slices.
         assert_eq!(back.first_slice_key(), 48);
         let new = SamplerSettings {
@@ -2077,6 +2077,10 @@ mod tests {
         let back: SamplerSettings =
             serde_json::from_value(serde_json::to_value(&new).expect("saves")).expect("loads");
         assert_eq!(back.first_slice_key(), 60);
+    }
+
+    #[test]
+    fn snapshots_share_tracks_and_edits_copy_only_what_they_change() {
         let mut project = crate::demo::demo_project(
             "Shared",
             SampleRate::new(48_000).unwrap(),

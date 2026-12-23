@@ -98,6 +98,10 @@ pub(crate) struct PianoRoll {
     pub select_only_on_release: Option<NoteId>,
     /// Ctrl is held while a note moves or resizes: it snaps to half the grid step.
     pub fine: bool,
+    /// What a press on the grid does.
+    pub tool: crate::tools::Tool,
+    /// Where the Roll panel was dragged to, if it was.
+    pub roll_at: Option<Point<Pixels>>,
     /// The step grid's gesture state, when the clip is a drum clip.
     /// When Alt+Up/Down last changed velocities: steps in quick succession are one undo step.
     pub velocity_nudge: Option<std::time::Instant>,
@@ -151,6 +155,8 @@ impl Default for PianoRoll {
             deselect_on_release: None,
             select_only_on_release: None,
             fine: false,
+            tool: crate::tools::Tool::default(),
+            roll_at: None,
             velocity_nudge: None,
         }
     }
@@ -269,6 +275,7 @@ pub(crate) struct PianoProps {
     pub pressed: u128,
     pub bounds: BoundsCell,
     pub edge_cursor: crate::edge_cursor::EdgeCursor,
+    pub tool: crate::tools::Tool,
 }
 
 /// Everything the paint closure needs, captured by value.
@@ -330,6 +337,8 @@ impl Props for PianoProps {
         let scene = Rc::new(scene);
         let hit_scene = Rc::clone(&scene);
         let edge_cursor = self.edge_cursor.clone();
+        // Only the pointer resizes notes.
+        let resizes = self.tool == crate::tools::Tool::Pointer;
         div()
             .id("piano-roll")
             .relative()
@@ -345,7 +354,11 @@ impl Props for PianoProps {
                 canvas(
                     move |bounds, window, _| {
                         cell.set(Some(bounds));
-                        edge_hitboxes(&hit_scene, bounds, window)
+                        if resizes {
+                            edge_hitboxes(&hit_scene, bounds, window)
+                        } else {
+                            Vec::new()
+                        }
                     },
                     move |bounds, edges, window, cx| {
                         edge_cursor.claim("notes", &edges, window);
@@ -541,7 +554,13 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                 }
                 let selected = scene.selection.contains(&note.id);
                 let strength = 0.45 + 0.55 * f32::from(note.velocity) / 127.0;
-                let body = widgets::mix_over(t.canvas, scene.color, strength);
+                // A muted note is grey, as a muted clip.
+                let color = if note.muted {
+                    widgets::mix_over(t.canvas, t.text, 0.3)
+                } else {
+                    scene.color
+                };
+                let body = widgets::mix_over(t.canvas, color, strength);
                 window.paint_quad(quad(
                     rect(
                         o,
@@ -553,7 +572,7 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                     // Softened, not pill-shaped: a note's ends must read as its start and end.
                     px(2.5),
                     if selected {
-                        widgets::mix_over(scene.color, t.text, 0.65)
+                        widgets::mix_over(color, t.text, 0.65)
                     } else {
                         body
                     },
@@ -1045,7 +1064,7 @@ impl Workspace {
 
     /// Snaps a clip tick to the piano roll's grid (half of it while Ctrl is held during a
     /// note drag), unless `free`.
-    fn piano_snap(&self, tick: f64, free: bool) -> f64 {
+    pub(crate) fn piano_snap(&self, tick: f64, free: bool) -> f64 {
         if free == self.snap {
             return tick.max(0.0);
         }
@@ -1063,7 +1082,7 @@ impl Workspace {
         }
     }
 
-    fn piano_step(&self) -> u64 {
+    pub(crate) fn piano_step(&self) -> u64 {
         crate::grid::snap_step(
             self.piano_grid,
             &self.piano.view,
@@ -1150,6 +1169,9 @@ impl Workspace {
             Area::Grid => {
                 let tick = g.tick_at(x);
                 let pitch = g.pitch_at(y);
+                if self.press_notes_with_tool(tick, pitch, free, cx) {
+                    return;
+                }
                 // A note's right end, just inside or just past it, resizes it.
                 let edge_note = notes
                     .iter()
@@ -1797,6 +1819,7 @@ impl Workspace {
     pub(crate) fn piano_props(&self, project: ProjectRef) -> PianoProps {
         PianoProps {
             edge_cursor: self.edge_cursor.clone(),
+            tool: self.piano.tool,
             project,
             target: self.piano.target,
             view: self.piano.view,

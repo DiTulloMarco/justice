@@ -72,7 +72,7 @@ pub fn build_events(project: &Project, total_frames: u64) -> Vec<ScheduledEvent>
             for note in clip.notes.iter() {
                 // A clip plays what lies inside its length: shortening it hides the rest, and
                 // a note that crosses its end stops there.
-                if note.start_tick >= clip.length_ticks {
+                if note.muted || note.start_tick >= clip.length_ticks {
                     continue;
                 }
                 let duration = note.duration_ticks.min(clip.length_ticks - note.start_tick);

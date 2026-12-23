@@ -122,6 +122,7 @@ A hosted plug-in's parameter is automated with a lane whose parameter is `{"plug
 - `start_tick` is absolute in the arrangement.
 - Note `start_tick` is relative to the clip start.
 - Notes may lie past `length_ticks`: they are kept but not played, and a note that crosses the end stops there.
+- A note with `"muted": true` is kept but not played; the field is left out when false.
 - `pitch` is 0–127, `velocity` is 1–127.
 - 960 ticks per quarter note.
 
@@ -177,8 +178,8 @@ Waveforms: `sine`, `saw`, `square`, `triangle`. Filter kinds: `low_pass`, `band_
   "low_key": 36,
   "high_key": 84,
   "slice": true,
-  "slices": [0.0, 0.125, 0.31, 0.5],
   "slice_key": 60,
+  "slices": [0.0, 0.125, 0.31, 0.5],
   "slice_by": "transients",
   "slice_sensitivity": 0.5,
   "slice_count": 8

@@ -8,8 +8,8 @@ use crate::{
     theme::{self, Theme},
 };
 use gpui::{
-    AnyElement, BoxShadow, Context, MouseButton, MouseMoveEvent, Pixels, ScrollWheelEvent, div,
-    hsla, point, prelude::*, px,
+    AnyElement, BoxShadow, Context, MouseButton, MouseMoveEvent, Pixels, Point, ScrollWheelEvent,
+    Size, Window, div, hsla, point, prelude::*, px,
 };
 use justice_core::{Coalesce, Note, NoteId, TICKS_PER_QUARTER, notes};
 use std::collections::BTreeSet;
@@ -125,15 +125,33 @@ impl Workspace {
         self.set_roll_repeats(repeats, cx);
     }
 
-    /// The roll panel, over the piano roll's top left, with a transparent backdrop that
+    /// A drag of the panel's title: its corner goes to `at`, the panel staying in the window.
+    pub(crate) fn move_roll_panel(
+        &mut self,
+        at: Point<Pixels>,
+        window: Size<Pixels>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.piano.roll_at = Some(kept_inside(at, window));
+        cx.notify();
+    }
+
+    /// The roll panel, over the piano roll's top left or where it was dragged, with a transparent backdrop that
     /// closes it (keeping the roll).
     pub(crate) fn roll_panel_view(
         &self,
         t: &Theme,
+        window: &Window,
         cx: &mut Context<'_, Self>,
     ) -> Option<AnyElement> {
         let panel = self.roll.as_ref()?;
         let (bounds, _) = self.piano_geometry()?;
+        let corner = self
+            .piano
+            .roll_at
+            .map_or(bounds.origin + point(px(56.0), px(12.0)), |at| {
+                kept_inside(at, window.viewport_size())
+            });
         let repeats = panel.repeats;
         // What each repeat is, as a note value, for the first chosen note.
         let first = panel
@@ -190,8 +208,8 @@ impl Workspace {
         let card = div()
             .id("roll-panel")
             .absolute()
-            .left(bounds.origin.x + px(56.0))
-            .top(bounds.origin.y + px(12.0))
+            .left(corner.x)
+            .top(corner.y)
             .w(px(WIDTH))
             .p(px(10.0))
             .flex()
@@ -209,9 +227,21 @@ impl Workspace {
             }])
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
+                // The title moves the panel.
                 div()
+                    .id("roll-title")
                     .flex()
                     .items_center()
+                    .cursor(gpui::CursorStyle::OpenHand)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.drag = Some(Drag::RollPanel {
+                                grab: event.position - corner,
+                            });
+                        }),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -280,6 +310,15 @@ impl Workspace {
     }
 }
 
+/// `at`, moved as little as needed for a panel there to have its title within reach.
+fn kept_inside(at: Point<Pixels>, window: Size<Pixels>) -> Point<Pixels> {
+    let most = |room: Pixels, needed: f32| (room - px(needed)).max(px(0.0));
+    point(
+        at.x.max(px(0.0)).min(most(window.width, WIDTH)),
+        at.y.max(px(0.0)).min(most(window.height, 40.0)),
+    )
+}
+
 /// A length in ticks as a note value: "1/32 each", "1/24 each" (a triplet), or ticks.
 fn note_value(ticks: u64) -> String {
     let whole = 4 * TICKS_PER_QUARTER;
@@ -292,7 +331,16 @@ fn note_value(ticks: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::note_value;
+    use super::*;
+
+    #[test]
+    fn a_moved_panel_stays_within_reach() {
+        let window = gpui::size(px(1000.0), px(600.0));
+        let at = |x, y| kept_inside(point(px(x), px(y)), window);
+        assert_eq!(at(300.0, 200.0), point(px(300.0), px(200.0)));
+        assert_eq!(at(-50.0, -9.0), point(px(0.0), px(0.0)));
+        assert_eq!(at(5000.0, 5000.0), point(px(1000.0 - WIDTH), px(560.0)));
+    }
 
     #[test]
     fn repeats_read_as_note_values() {

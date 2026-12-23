@@ -132,7 +132,13 @@ impl ArrangementProps {
                             .flex()
                             .items_center()
                             .gap(px(4.0))
-                            .child(crate::tools::picker(t, ws, self.tool))
+                            .child(crate::tools::picker(
+                                t,
+                                ws,
+                                "arrangement",
+                                self.tool,
+                                Workspace::set_tool,
+                            ))
                             .child(automation_button(t, ws, self.automation.is_some())),
                     )
                     .child(grid_button(
@@ -1596,7 +1602,7 @@ fn paint_clip(
     let played = || {
         notes
             .iter()
-            .filter(|note| note.start_tick < clip.length_ticks())
+            .filter(|note| !note.muted && note.start_tick < clip.length_ticks())
     };
     if played().next().is_none() {
         return;

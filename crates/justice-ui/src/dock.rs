@@ -29,7 +29,7 @@ impl Workspace {
     ///
     /// Contents are cached regions: moving or resizing a floating panel lays out its content
     /// again, but nothing else in the window.
-    fn panel_content(&self, id: PanelId, t: &Theme) -> AnyElement {
+    fn panel_content(&self, id: PanelId, t: &Theme, view: gpui::EntityId) -> AnyElement {
         let style = || StyleRefinement::default().flex_1().size_full();
         let regions = self.regions();
         match id {
@@ -99,7 +99,25 @@ impl Workspace {
                             .min_h(px(0.0))
                             .w_full()
                             .child(region::cached(&regions.piano, style()))
-                            .child(overlay.absolute().inset_0()),
+                            .child(overlay.absolute().inset_0())
+                            .when(self.piano_clip().is_some(), |roll| {
+                                roll.child(
+                                    crate::tools::overlay(
+                                        self.piano.tool,
+                                        view,
+                                        &self.piano.bounds,
+                                        (
+                                            px(crate::piano_roll::RULER_HEIGHT),
+                                            px(crate::piano_roll::KEYS_WIDTH),
+                                            px(crate::piano_roll::VELOCITY_HEIGHT),
+                                        ),
+                                        self.piano_cut(),
+                                        t,
+                                    )
+                                    .absolute()
+                                    .inset_0(),
+                                )
+                            }),
                     )
                     .into_any_element()
             }
@@ -190,7 +208,7 @@ impl Workspace {
                     .child("Browser")
                     .child(self.panel_controls(PanelId::Browser, t, cx)),
             )
-            .child(self.panel_content(PanelId::Browser, t))
+            .child(self.panel_content(PanelId::Browser, t, cx.entity_id()))
     }
 
     /// The bottom dock: every open, docked bottom panel as a tab.
@@ -256,7 +274,7 @@ impl Workspace {
                         .flex_1()
                         .min_h(px(0.0))
                         .overflow_hidden()
-                        .child(self.panel_content(active, t)),
+                        .child(self.panel_content(active, t, cx.entity_id())),
                 )
                 // The top edge resizes the dock: a thin strip with the row-resize cursor. The
                 // device chain has a fixed height, so it has none.
@@ -319,7 +337,14 @@ impl Workspace {
             .when(id == PanelId::PianoRoll, |row| {
                 let (beat, bar) = (self.ticks_per_beat(), self.ticks_per_bar());
                 row.when(self.piano_clip().is_some(), |row| {
-                    row.child(notes_button(
+                    row.child(crate::tools::picker(
+                        t,
+                        &ws,
+                        "piano-tools",
+                        self.piano.tool,
+                        Self::set_piano_tool,
+                    ))
+                    .child(notes_button(
                         t,
                         &ws,
                         self.piano.selection.len(),
@@ -425,7 +450,7 @@ impl Workspace {
                     .flex_1()
                     .min_h(px(0.0))
                     .overflow_hidden()
-                    .child(self.panel_content(id, t)),
+                    .child(self.panel_content(id, t, cx.entity_id())),
             )
             .child(
                 div()

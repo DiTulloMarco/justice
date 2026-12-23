@@ -556,19 +556,21 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     shortcut(
         "Arrangement",
         "Alt+1",
-        "Pointer tool: select, move, resize and draw clips",
+        "Pointer tool: select, move, resize and draw clips (notes, in the piano roll)",
         Some(Command::SetTool(crate::tools::Tool::Pointer)),
     ),
     shortcut(
         "Arrangement",
         "Alt+2",
-        "Slice tool: cut clips where you press; drag up or down to cut other tracks there too",
+        "Slice tool: cut clips where you press; drag up or down to cut other tracks there too \
+         (notes, in the piano roll)",
         Some(Command::SetTool(crate::tools::Tool::Slice)),
     ),
     shortcut(
         "Arrangement",
         "Alt+3",
-        "Mute tool: mute or unmute the clip you press, and the ones you drag across",
+        "Mute tool: mute or unmute the clip you press, and the ones you drag across (notes, in \
+         the piano roll)",
         Some(Command::SetTool(crate::tools::Tool::Mute)),
     ),
     shortcut(
@@ -996,6 +998,12 @@ pub enum Drag {
     },
     /// Muting with the mute tool: the state clips crossed take.
     MuteClips { muted: bool, committed: bool },
+    /// Slicing notes: where, and the pitch reached last.
+    SliceNotes { at: u64, last_pitch: u8 },
+    /// Muting notes with the mute tool: the state notes crossed take.
+    MuteNotes { muted: bool },
+    /// Moving the Roll panel by its title: where in the panel it was grabbed.
+    RollPanel { grab: Point<Pixels> },
     /// A minimap's view box.
     Minimap {
         which: crate::minimap::Minimap,
@@ -2196,6 +2204,8 @@ impl Workspace {
             },
             Command::DeleteClips => self.delete_selected_clips(cx),
             Command::SplitClips => self.split_clips_at_playhead(cx),
+            // The piano roll has its own tool, picked with the same keys while it has them.
+            Command::SetTool(tool) if self.notes_have_keys() => self.set_piano_tool(tool, cx),
             Command::SetTool(tool) => self.set_tool(tool, cx),
             Command::ToggleAutomation => self.toggle_automation_view(cx),
             // Ctrl+D, like Delete, acts on what is selected in the focused pane: the piano
@@ -2575,6 +2585,13 @@ impl Workspace {
                 committed,
             } => self.drag_clip_fade(clip, fade_in, committed, event, cx),
             Drag::MuteClips { muted, .. } => self.drag_mute(muted, event, cx),
+            Drag::SliceNotes { at, last_pitch } => {
+                self.drag_slice_notes(at, last_pitch, event, cx);
+            }
+            Drag::MuteNotes { muted } => self.drag_mute_notes(muted, event, cx),
+            Drag::RollPanel { grab } => {
+                self.move_roll_panel(event.position - grab, window.viewport_size(), cx);
+            }
             Drag::Automation {
                 lane,
                 param,
@@ -3408,16 +3425,14 @@ impl Render for Workspace {
             .children(self.open_question_view(t, cx))
             .children(self.menu_view(t, cx))
             .children(self.tap_panel_view(t, cx))
-            .children(self.roll_panel_view(t, cx))
+            .children(self.roll_panel_view(t, window, cx))
             // The slice and mute tools' cursors over the lanes.
             .child(crate::tools::overlay(
                 self.tool,
                 cx.entity_id(),
-                self.timeline,
                 &self.timeline_bounds,
-                (self.snap).then(|| self.grid_step()),
-                self.project.tracks.len(),
-                self.track_scroll,
+                (theme::STRIP_HEIGHT, px(0.0), px(0.0)),
+                self.arrangement_cut(),
                 t,
             ))
             // Justice's resize cursor, over everything.

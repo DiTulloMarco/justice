@@ -1091,6 +1091,7 @@ mod tests {
             velocity: 100,
             start_tick: start,
             duration_ticks: duration,
+            muted: false,
         };
         clip.notes = Arc::new(vec![note(1, 0, 960), note(2, 1000, 100)]);
         lane.clips.push(Clip::Midi(clip));

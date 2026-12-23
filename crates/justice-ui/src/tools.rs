@@ -3,20 +3,20 @@
 //!
 //! The tool is picked in the arrangement header or with Alt+1, Alt+2, Alt+3. Slice and
 //! mute replace the system cursor over the lanes with their own (scissors, a crossed
-//! speaker); the slice tool also shows where it will cut, on the grid.
+//! speaker); the slice tool also shows where it will cut, on the grid. The piano roll has
+//! the same three for its notes.
 
 use crate::{
     app::{Drag, Workspace},
     arrangement::BoundsCell,
     icons::Icon,
     theme::{self, Theme},
-    timeline::Timeline,
     widgets,
 };
 use gpui::{
     Bounds, Canvas, ClickEvent, Context, CursorStyle, DispatchPhase, EntityId, Hitbox,
-    HitboxBehavior, MouseMoveEvent, Rgba, TransformationMatrix, canvas, div, fill, point,
-    prelude::*, px, size,
+    HitboxBehavior, MouseMoveEvent, Pixels, Point, Rgba, TransformationMatrix, canvas, div, fill,
+    point, prelude::*, px, size,
 };
 use justice_core::{Clip, ClipId, Coalesce};
 use std::{collections::BTreeSet, sync::Arc};
@@ -44,22 +44,15 @@ impl Tool {
             Self::Mute => Icon::Mute,
         }
     }
-
-    /// Its name and shortcut, for tooltips and the shortcuts list.
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Pointer => "Pointer (Alt+1)",
-            Self::Slice => "Slice (Alt+2)",
-            Self::Mute => "Mute (Alt+3)",
-        }
-    }
 }
 
-/// The tool buttons of the arrangement header: the current one lit.
+/// The tool buttons of a header (`place` names it): the current one lit, `pick` on a press.
 pub(crate) fn picker(
     t: &Theme,
     ws: &crate::region::WorkspaceHandle,
+    place: &'static str,
     current: Tool,
+    pick: fn(&mut Workspace, Tool, &mut Context<'_, Workspace>),
 ) -> impl IntoElement {
     let hover = t.control;
     div()
@@ -73,7 +66,7 @@ pub(crate) fn picker(
             let on = tool == current;
             let ink = if on { t.accent } else { t.text_muted };
             div()
-                .id(tool.title())
+                .id((place, tool as usize))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -84,23 +77,22 @@ pub(crate) fn picker(
                 .when(!on, |button| button.hover(move |style| style.bg(hover)))
                 .child(crate::icons::icon(tool.icon(), 14.0, ink))
                 .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.set_tool(tool, cx);
+                    pick(this, tool, cx);
                 }))
         }))
 }
 
 /// The tool's cursor over the lanes, and the slice tool's cut line: drawn at the pointer
 /// over everything, the system cursor hidden there. `view` is drawn again as the pointer
-/// moves. `step` is the grid the cut snaps to (none: where the pointer is).
-#[allow(clippy::too_many_arguments)]
+/// moves. The lanes are `area` less `inset` (top, left, bottom). `cut_at` says where a slice
+/// at a point would cut: the line's x, top and height, from `area`'s corner, as the
+/// point is.
 pub(crate) fn overlay(
     tool: Tool,
     view: EntityId,
-    timeline: Timeline,
     area: &BoundsCell,
-    step: Option<u64>,
-    lanes: usize,
-    track_scroll: f32,
+    inset: (Pixels, Pixels, Pixels),
+    cut_at: impl Fn(Point<Pixels>) -> Option<(f32, f32, f32)> + 'static,
     t: &Theme,
 ) -> Canvas<Option<Hitbox>> {
     let (area, paint_area) = (area.0.clone(), area.0.clone());
@@ -119,8 +111,8 @@ pub(crate) fn overlay(
             }
             let area = area.get()?;
             let lanes_area = Bounds::from_corners(
-                point(area.left(), area.top() + theme::STRIP_HEIGHT),
-                area.bottom_right(),
+                point(area.left() + inset.1, area.top() + inset.0),
+                point(area.right(), area.bottom() - inset.2),
             );
             Some(window.insert_hitbox(lanes_area, HitboxBehavior::Normal))
         },
@@ -142,27 +134,17 @@ pub(crate) fn overlay(
             if tool == Tool::Slice
                 && let Some(area) = paint_area.get()
             {
-                let row = f32::from(theme::TRACK_ROW_HEIGHT);
-                let y = f32::from(at.y - area.top() - theme::STRIP_HEIGHT) + track_scroll;
-                let lane = (y / row).floor();
-                if lane >= 0.0 && (lane as usize) < lanes {
-                    let tick = timeline.x_to_tick(f32::from(at.x - area.left())).max(0.0);
-                    let tick = step.map_or(tick, |step| {
-                        let step = step.max(1) as f64;
-                        (tick / step).round() * step
-                    });
-                    let x = f32::from(area.left()) + timeline.tick_to_x(tick);
-                    let top = f32::from(area.top() + theme::STRIP_HEIGHT) + lane * row
-                        - track_scroll
-                        + 3.0;
+                let from = point(at.x - area.left(), at.y - area.top());
+                if let Some((x, top, height)) = cut_at(from) {
+                    let (x, top) = (area.left() + px(x), area.top() + px(top));
                     window.paint_quad(fill(
-                        Bounds::new(point(px(x - 1.5), px(top)), size(px(3.0), px(row - 6.0))),
+                        Bounds::new(point(x - px(1.5), top), size(px(3.0), px(height))),
                         dark,
                     ));
                     window.paint_quad(fill(
                         Bounds::new(
-                            point(px(x - 0.5), px(top + 1.0)),
-                            size(px(1.0), px(row - 8.0)),
+                            point(x - px(0.5), top + px(1.0)),
+                            size(px(1.0), px((height - 2.0).max(1.0))),
                         ),
                         cut,
                     ));
@@ -204,6 +186,35 @@ impl Workspace {
     pub(crate) fn set_tool(&mut self, tool: Tool, cx: &mut Context<'_, Self>) {
         self.tool = tool;
         cx.notify();
+    }
+
+    /// Where the slice tool would cut over the arrangement, for [`overlay`].
+    pub(crate) fn arrangement_cut(
+        &self,
+    ) -> impl Fn(Point<Pixels>) -> Option<(f32, f32, f32)> + 'static {
+        let (timeline, scroll) = (self.timeline, self.track_scroll);
+        let (lanes, step) = (
+            self.project.tracks.len(),
+            self.snap.then(|| self.grid_step()),
+        );
+        move |at| {
+            let row = f32::from(theme::TRACK_ROW_HEIGHT);
+            let top = f32::from(theme::STRIP_HEIGHT);
+            let lane = ((f32::from(at.y) - top + scroll) / row).floor();
+            if lane < 0.0 || lane as usize >= lanes {
+                return None;
+            }
+            let tick = timeline.x_to_tick(f32::from(at.x)).max(0.0);
+            let tick = step.map_or(tick, |step| {
+                let step = step.max(1) as f64;
+                (tick / step).round() * step
+            });
+            Some((
+                timeline.tick_to_x(tick),
+                top + lane * row - scroll + 3.0,
+                row - 6.0,
+            ))
+        }
     }
 
     /// A press in a lane with the slice or mute tool; false with the pointer (the press is
@@ -365,5 +376,174 @@ impl Workspace {
             Coalesce::No
         };
         self.set_tracks(after, label, coalesce, cx);
+    }
+
+    /// Picks the piano roll's tool.
+    pub(crate) fn set_piano_tool(&mut self, tool: Tool, cx: &mut Context<'_, Self>) {
+        self.piano.tool = tool;
+        cx.notify();
+    }
+
+    /// Where the slice tool would cut over the piano roll, for [`overlay`].
+    pub(crate) fn piano_cut(&self) -> impl Fn(Point<Pixels>) -> Option<(f32, f32, f32)> + 'static {
+        let geometry = self.piano_geometry().map(|(_, g)| g);
+        let step = self.snap.then(|| self.piano_step());
+        move |at| {
+            let g = geometry?;
+            let tick = g.tick_at(f32::from(at.x)).max(0.0);
+            let tick = step.map_or(tick, |step| {
+                let step = step.max(1) as f64;
+                (tick / step).round() * step
+            });
+            let pitch = g.pitch_at(f32::from(at.y));
+            Some((g.x_of(tick), g.y_of(pitch), g.row))
+        }
+    }
+
+    /// A press on the piano roll's grid with the slice or mute tool; false with the pointer.
+    pub(crate) fn press_notes_with_tool(
+        &mut self,
+        tick: f64,
+        pitch: u8,
+        free: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        match self.piano.tool {
+            Tool::Pointer => return false,
+            Tool::Slice => {
+                let at = self.piano_snap(tick, free) as u64;
+                self.slice_notes(at, tick, pitch..=pitch, false, cx);
+                self.drag = Some(Drag::SliceNotes {
+                    at,
+                    last_pitch: pitch,
+                });
+            }
+            Tool::Mute => {
+                let muted = self.piano_clip().and_then(|(_, clip)| {
+                    justice_core::notes::note_at(&clip.notes, tick.max(0.0) as u64, pitch)
+                        .map(|note| (note.id, !note.muted))
+                });
+                if let Some((id, muted)) = muted {
+                    self.mute_note(id, muted, false, cx);
+                    self.drag = Some(Drag::MuteNotes { muted });
+                }
+            }
+        }
+        true
+    }
+
+    /// Cuts the notes of `pitches` at `at`. On the row pressed (a single pitch) that is the
+    /// note under the pointer, at `tick`; rows a drag crosses are cut at the same place.
+    fn slice_notes(
+        &mut self,
+        at: u64,
+        tick: f64,
+        pitches: std::ops::RangeInclusive<u8>,
+        join: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some((_, clip)) = self.piano_clip() else {
+            return;
+        };
+        let pressed = (!join)
+            .then(|| {
+                justice_core::notes::note_at(&clip.notes, tick.max(0.0) as u64, *pitches.start())
+            })
+            .flatten()
+            .map(|note| note.id);
+        let chosen = clip
+            .notes
+            .iter()
+            .filter(|note| match pressed {
+                Some(id) => note.id == id,
+                None => pitches.contains(&note.pitch),
+            })
+            .map(|note| note.id)
+            .collect();
+        let mut next = self.project.next_id;
+        let after = justice_core::notes::split(&clip.notes, &chosen, at, || {
+            next += 1;
+            next - 1
+        });
+        if next == self.project.next_id {
+            return;
+        }
+        Arc::make_mut(&mut self.project).next_id = next;
+        self.set_piano_notes(after, "Slice Notes", joined(join), cx);
+    }
+
+    /// A slice drag over the piano roll: the rows the pointer reaches are cut there too.
+    pub(crate) fn drag_slice_notes(
+        &mut self,
+        at: u64,
+        last_pitch: u8,
+        event: &MouseMoveEvent,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some((bounds, g)) = self.piano_geometry() else {
+            return;
+        };
+        let pitch = g.pitch_at(f32::from(event.position.y - bounds.origin.y));
+        if pitch == last_pitch {
+            return;
+        }
+        let crossed = if pitch > last_pitch {
+            last_pitch + 1..=pitch
+        } else {
+            pitch..=last_pitch - 1
+        };
+        self.slice_notes(at, at as f64, crossed, true, cx);
+        self.drag = Some(Drag::SliceNotes {
+            at,
+            last_pitch: pitch,
+        });
+    }
+
+    /// A mute drag over the piano roll: each note crossed takes the first one's state.
+    pub(crate) fn drag_mute_notes(
+        &mut self,
+        muted: bool,
+        event: &MouseMoveEvent,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let (Some((bounds, g)), Some((_, clip))) = (self.piano_geometry(), self.piano_clip())
+        else {
+            return;
+        };
+        let tick = g.tick_at(f32::from(event.position.x - bounds.origin.x));
+        let pitch = g.pitch_at(f32::from(event.position.y - bounds.origin.y));
+        let crossed = justice_core::notes::note_at(&clip.notes, tick.max(0.0) as u64, pitch)
+            .filter(|note| note.muted != muted)
+            .map(|note| note.id);
+        if let Some(id) = crossed {
+            self.mute_note(id, muted, true, cx);
+        }
+    }
+
+    fn mute_note(
+        &mut self,
+        id: justice_core::NoteId,
+        muted: bool,
+        join: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some((_, clip)) = self.piano_clip() else {
+            return;
+        };
+        let mut after = clip.notes.to_vec();
+        for note in after.iter_mut().filter(|note| note.id == id) {
+            note.muted = muted;
+        }
+        let label = if muted { "Mute Notes" } else { "Unmute Notes" };
+        self.set_piano_notes(after, label, joined(join), cx);
+    }
+}
+
+/// Whether an edit is part of the last undo step.
+fn joined(join: bool) -> Coalesce {
+    if join {
+        Coalesce::WithPrevious
+    } else {
+        Coalesce::No
     }
 }

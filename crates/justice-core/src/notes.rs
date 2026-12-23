@@ -244,6 +244,36 @@ pub fn nudge_velocity(notes: &[Note], selected: &BTreeSet<NoteId>, delta: i32) -
         .collect()
 }
 
+/// Cuts the notes in `chosen` that `at` falls inside (not on their edges) in two there: the
+/// first part keeps its id, the second gets one from `alloc`.
+#[must_use]
+pub fn split(
+    notes: &[Note],
+    chosen: &BTreeSet<NoteId>,
+    at: u64,
+    mut alloc: impl FnMut() -> u64,
+) -> Vec<Note> {
+    let mut all = Vec::with_capacity(notes.len() + 1);
+    for note in notes {
+        let end = note.start_tick + note.duration_ticks;
+        if !chosen.contains(&note.id) || at <= note.start_tick || at >= end {
+            all.push(note.clone());
+            continue;
+        }
+        all.push(Note {
+            duration_ticks: at - note.start_tick,
+            ..note.clone()
+        });
+        all.push(Note {
+            id: NoteId::new(alloc()),
+            start_tick: at,
+            duration_ticks: end - at,
+            ..note.clone()
+        });
+    }
+    sorted(all)
+}
+
 /// A roll: each selected note split into `pieces` equal repeats, back to back over its
 /// length, with its pitch and velocity (a note shorter than `pieces` ticks gives one repeat
 /// per tick). The first repeat keeps the note's id; the others get new ones from `alloc`.
@@ -368,6 +398,28 @@ mod tests {
         }
         project.next_id = next + 1;
         assert_eq!(project.validate(), Ok(()));
+    }
+
+    #[test]
+    fn splitting_cuts_only_chosen_notes_and_only_inside_them() {
+        let notes = vec![
+            Note::new(NoteId::new(1), 60, 90, 0, 480),
+            Note::new(NoteId::new(2), 64, 70, 0, 480),
+        ];
+        let first = BTreeSet::from([NoteId::new(1)]);
+        let cut = split(&notes, &first, 120, || 9);
+        assert_eq!(
+            cut,
+            [
+                Note::new(NoteId::new(1), 60, 90, 0, 120),
+                Note::new(NoteId::new(2), 64, 70, 0, 480),
+                Note::new(NoteId::new(9), 60, 90, 120, 360),
+            ]
+        );
+        // On an edge, or away from the note: nothing.
+        for at in [0, 480, 900] {
+            assert_eq!(split(&notes, &first, at, || 9), notes);
+        }
     }
 
     #[test]
