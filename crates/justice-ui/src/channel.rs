@@ -498,9 +498,7 @@ impl ChannelProps {
                     EffectKind::Plugin(device) => {
                         crate::hosted::plugin_body(t, ws, key, device, self.plugins.get(&key))
                     }
-                    _ => crate::effects::effect_body(t, ws, &self.project, track, effect)
-                        .min_w(px(0.0))
-                        .flex_wrap(),
+                    _ => crate::effects::effect_body(t, ws, &self.project, track, effect, true),
                 };
                 card.child(
                     div()

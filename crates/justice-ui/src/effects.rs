@@ -197,6 +197,7 @@ pub(crate) fn effect_body(
     project: &Project,
     track: TrackId,
     effect: &Effect,
+    stacked: bool,
 ) -> Div {
     let p = |param| Param::Effect(track, effect.id, param);
     let knob = |param, label, format: fn(f64) -> String| {
@@ -356,17 +357,17 @@ pub(crate) fn effect_body(
     div()
         .flex()
         .flex_1()
+        .when(stacked, |body| body.flex_col().min_w(gpui::px(0.0)))
         .children(
             sections
                 .into_iter()
                 .enumerate()
                 .map(|(index, (label, controls))| {
                     let section = crate::dock::section(t, label, controls);
-                    if index + 1 == count {
-                        section.border_r_0()
-                    } else {
-                        section
-                    }
+                    let last = index + 1 == count;
+                    section
+                        .when(stacked || last, Styled::border_r_0)
+                        .when(stacked && !last, Styled::border_b_1)
                 }),
         )
 }

@@ -157,6 +157,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Moving the pointer over the mixer costs one strip, not all of them.
+- In the Channel panel, the knob groups of an effect are on rows of their own with a line between them; the dividers stood at a different place in each row.
 - A take is placed in the song even when the audio output is unplugged or changed while recording; it stayed only as a file.
 - The master's fader lines up with the tracks' after the mixer is resized while scrolled sideways.
 - Putting an automation point and dragging it on is one undo step.

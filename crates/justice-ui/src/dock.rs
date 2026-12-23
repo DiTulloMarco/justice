@@ -2671,7 +2671,7 @@ fn device_chain(
         } else {
             device_card(t, ws, project, key, name, "EFFECT", None)
                 .child(crate::effects::effect_body(
-                    t, ws, project, track.id, effect,
+                    t, ws, project, track.id, effect, false,
                 ))
                 .into_any_element()
         };
