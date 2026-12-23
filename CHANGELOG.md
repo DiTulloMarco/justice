@@ -156,6 +156,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A take is placed in the song even when the audio output is unplugged or changed while recording; it stayed only as a file.
 - The master's fader lines up with the tracks' after the mixer is resized while scrolled sideways.
 - Putting an automation point and dragging it on is one undo step.
 - Clipping is a clear red in every theme.

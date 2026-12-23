@@ -1857,6 +1857,7 @@ impl Workspace {
     /// Closes the device and opens the one the settings choose, keeping playback going.
     /// Returns the name of the device now playing.
     pub(crate) fn restart_audio(&mut self) -> Result<String, justice_audio::AudioError> {
+        self.keep_take_timing();
         let position = self.transport.close_audio(self.ticks_per_second());
         match LiveAudio::start(&self.audio_settings, self.project.sample_rate) {
             Ok(audio) => {

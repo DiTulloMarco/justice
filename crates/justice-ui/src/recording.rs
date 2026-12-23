@@ -138,6 +138,18 @@ pub(crate) struct Take {
     /// The tracks as the notes recorded with it left them: unless something changed since,
     /// its clips join the notes' undo step.
     notes_placed: Option<Vec<Arc<justice_core::Track>>>,
+    /// How it was timed, taken down when its engine closed before the file was finished
+    /// (the output was unplugged, or another one chosen).
+    timed: Option<Timed>,
+}
+
+/// What only the engine that recorded a take knows: needed to place it.
+struct Timed {
+    /// `None` when the engine recorded nothing.
+    timing: Option<Timing>,
+    /// Frames lost on the way to the file.
+    dropped: u64,
+    frames_per_tick: f64,
 }
 
 /// The shortest share of the span a loop pass must cover to become a take: a pass cut
@@ -491,6 +503,7 @@ impl Workspace {
             looped,
             punch,
             notes_placed: None,
+            timed: None,
         });
         true
     }
@@ -558,6 +571,43 @@ impl Workspace {
         self.finish_take(take, written, cx);
     }
 
+    /// How the running engine timed the take it records, or recorded last.
+    fn time_take(&self) -> Option<Timed> {
+        let audio = self.transport.audio()?;
+        let telemetry = audio.engine.telemetry();
+        let input_id = self.audio_settings.input.device.clone().unwrap_or_default();
+        let timing = telemetry.record_start().map(|record_start| Timing {
+            rate: f64::from(audio.stream.config.sample_rate.get()),
+            record_start: record_start as f64,
+            input_lag: telemetry.record_lag(),
+            output_delay: telemetry.output_delay() as f64,
+            measured: self.measured_round_trip(),
+            output_buffer: f64::from(audio.stream.config.buffer_frames),
+            input_buffer: audio
+                .input
+                .as_ref()
+                .and_then(|input| input.buffer_frames)
+                .map(f64::from),
+            offset_ms: f64::from(self.audio_settings.input.offset_ms(&input_id)),
+        });
+        Some(Timed {
+            timing,
+            dropped: telemetry.record_dropped(),
+            frames_per_tick: audio.engine.frames_per_tick(),
+        })
+    }
+
+    /// Before the engine closes: keeps how it timed the take being recorded, which can then
+    /// still be placed. The engine's end lets go of the take, so its file is finished.
+    pub(crate) fn keep_take_timing(&mut self) {
+        if self.take.as_ref().is_some_and(|take| take.timed.is_none()) {
+            let timed = self.time_take();
+            if let Some(take) = self.take.as_mut() {
+                take.timed = timed;
+            }
+        }
+    }
+
     /// Works out where the written take lands, reads it back in the background, and
     /// places it.
     fn finish_take(
@@ -579,31 +629,24 @@ impl Workspace {
                 return;
             }
         };
-        let Some(audio) = self.transport.audio() else {
+        let Some(timed) = take.timed.take().or_else(|| self.time_take()) else {
+            self.notify_user(
+                format!(
+                    "The take could not be placed in the song. It is in {}.",
+                    take.path.display()
+                ),
+                cx,
+            );
             return;
         };
-        let telemetry = audio.engine.telemetry();
-        let (Some(record_start), true) = (telemetry.record_start(), frames > 0) else {
+        let (Some(timing), true) = (timed.timing, frames > 0) else {
             self.notify_user("Nothing was recorded.", cx);
             return;
         };
-        let rate = f64::from(audio.stream.config.sample_rate.get());
-        let input = audio.input.as_ref();
-        let input_id = self.audio_settings.input.device.clone().unwrap_or_default();
-        let timing = Timing {
-            rate,
-            record_start: record_start as f64,
-            input_lag: telemetry.record_lag(),
-            output_delay: telemetry.output_delay() as f64,
-            measured: self.measured_round_trip(),
-            output_buffer: f64::from(audio.stream.config.buffer_frames),
-            input_buffer: input.and_then(|input| input.buffer_frames).map(f64::from),
-            offset_ms: f64::from(self.audio_settings.input.offset_ms(&input_id)),
-        };
-        let dropped = telemetry.record_dropped();
+        let (rate, dropped) = (timing.rate, timed.dropped);
         // A take that began past the loop's end never wrapped: it recorded straight on.
         if let Some((_, end)) = take.looped
-            && record_start as f64 / audio.engine.frames_per_tick() >= end
+            && timing.record_start / timed.frames_per_tick >= end
         {
             take.looped = None;
         }
