@@ -239,12 +239,17 @@ fn raise(peak: &AtomicU32, value: f32) {
 #[derive(Debug)]
 pub struct TrackMeters {
     peaks: Box<[[AtomicU32; 2]]>,
+    /// Where each track's sampler is in its sample, a fraction as `f32` bits; NaN when silent.
+    playheads: Box<[AtomicU32]>,
 }
 
 impl TrackMeters {
     fn new(tracks: usize) -> Self {
         Self {
             peaks: (0..tracks).map(|_| Default::default()).collect(),
+            playheads: (0..tracks)
+                .map(|_| AtomicU32::new(f32::NAN.to_bits()))
+                .collect(),
         }
     }
 
@@ -253,6 +258,19 @@ impl TrackMeters {
     /// [`EngineHandle::set_project`].
     pub fn take(&self, track: usize) -> [f32; 2] {
         self.peaks.get(track).map_or([0.0; 2], take)
+    }
+
+    /// Where the newest note of a track's sampler is in its sample, as a fraction of its
+    /// length; `None` when it is silent.
+    pub fn sample_playhead(&self, track: usize) -> Option<f32> {
+        let at = f32::from_bits(self.playheads.get(track)?.load(Ordering::Relaxed));
+        at.is_finite().then_some(at)
+    }
+
+    fn set_playhead(&self, track: usize, at: Option<f32>) {
+        if let Some(playhead) = self.playheads.get(track) {
+            playhead.store(at.unwrap_or(f32::NAN).to_bits(), Ordering::Relaxed);
+        }
     }
 }
 
@@ -1991,6 +2009,7 @@ impl LivePlayer {
                 } else {
                     synth.render_add(buffer);
                 }
+                meters.set_playhead(index, synth.playhead());
             }
             if (audio.is_some() || track.tail.is_some() || heard.is_some()) && !stereo_ready {
                 // Audio clips are stereo: they join the pair the effects run on.

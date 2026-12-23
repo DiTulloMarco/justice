@@ -34,7 +34,18 @@ impl Workspace {
         let regions = self.regions();
         match id {
             PanelId::Browser => region::cached(&regions.browser, style()),
-            PanelId::Devices => region::cached(&regions.devices, style()),
+            // The sampler's playhead moves every frame: painted over the cached devices.
+            PanelId::Devices => div()
+                .relative()
+                .flex()
+                .flex_1()
+                .size_full()
+                .child(region::cached(&regions.devices, style()))
+                .children(
+                    self.sample_playhead()
+                        .map(|span| playhead_overlay(t, &self.sample_wave, span)),
+                )
+                .into_any_element(),
             // Meters change every frame: painted over the cached mixer, not inside it.
             PanelId::Sequencer => {
                 let position = self.transport.position(self.ticks_per_second());
@@ -1267,6 +1278,7 @@ fn subtractive_card(
 
 /// The sampler: the sample's waveform (drop another sample on it to change it) and its
 /// knobs.
+#[allow(clippy::too_many_arguments)]
 fn sampler_card(
     t: &Theme,
     ws: &WorkspaceHandle,
@@ -1275,6 +1287,7 @@ fn sampler_card(
     track: TrackId,
     sampler: &justice_core::SamplerSettings,
     waveforms: &crate::waveform::Waveforms,
+    slot: &WaveSlot,
 ) -> Div {
     let p = |param| Param::Sampler(track, param);
     let knob = |param, label, format: fn(f64) -> String| {
@@ -1303,6 +1316,7 @@ fn sampler_card(
     let wave_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>> =
         std::rc::Rc::default();
     let painted = wave_bounds.clone();
+    let slot = slot.0.clone();
     let wave = div()
         .id("sampler-wave")
         .relative()
@@ -1399,7 +1413,10 @@ fn sampler_card(
         )
         .child(
             gpui::canvas(
-                move |bounds, _, _| painted.set(Some(bounds)),
+                move |bounds, window, _| {
+                    painted.set(Some(bounds));
+                    slot.set(Some((bounds, window.content_mask().bounds)));
+                },
                 move |bounds, (), window, _| {
                     let Some(peaks) = &peaks else {
                         return;
@@ -2111,6 +2128,95 @@ pub(crate) struct DevicesProps {
     pub plugins: std::sync::Arc<std::collections::HashMap<DeviceKey, crate::hosted::PluginView>>,
     /// The menu open, so the button that opened it is lit.
     pub open_menu: Option<crate::menu::MenuKind>,
+    pub sample_wave: WaveSlot,
+}
+
+/// Where the sampler's waveform was painted, and the part of it in view: for
+/// [`playhead_overlay`]. Always equal as props: the same cell for the workspace's life.
+#[derive(Clone, Default)]
+pub(crate) struct WaveSlot(std::rc::Rc<std::cell::Cell<Option<(Area, Area)>>>);
+
+type Area = gpui::Bounds<gpui::Pixels>;
+
+impl PartialEq for WaveSlot {
+    fn eq(&self, other: &Self) -> bool {
+        std::rc::Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// What the sounding note has played of the sample, `from` to `at` (fractions of it),
+/// darker, with a line where it is.
+fn playhead_overlay(t: &Theme, slot: &WaveSlot, (from, at): (f32, f32)) -> impl IntoElement {
+    let slot = slot.0.clone();
+    let (played, line) = (gpui::Rgba { a: 0.5, ..t.canvas }, t.text);
+    gpui::canvas(
+        |_, _, _| {},
+        move |_, (), window, _| {
+            let Some((wave, view)) = slot.get() else {
+                return;
+            };
+            window.with_content_mask(Some(gpui::ContentMask { bounds: view }), |window| {
+                let x_at = |fraction: f32| wave.left() + wave.size.width * fraction;
+                window.paint_quad(gpui::fill(
+                    gpui::Bounds::from_corners(
+                        gpui::point(x_at(from), wave.top()),
+                        gpui::point(x_at(at), wave.bottom()),
+                    ),
+                    played,
+                ));
+                window.paint_quad(gpui::fill(
+                    gpui::Bounds::new(
+                        gpui::point(x_at(at), wave.top()),
+                        gpui::size(px(1.0), wave.size.height),
+                    ),
+                    line,
+                ));
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+impl Workspace {
+    /// While the selected track's sampler sounds and its card is open: where the part of
+    /// the sample its newest note plays starts (the slice, when slicing), and where it is.
+    pub(crate) fn sample_playhead(&self) -> Option<(f32, f32)> {
+        if !self.panels.is_visible(PanelId::Devices) {
+            return None;
+        }
+        let index = self.selected_track?;
+        let track = self.project.tracks.get(index)?;
+        let Some(Instrument::Sampler(sampler)) = &track.instrument else {
+            return None;
+        };
+        if self.folded_devices.contains(&(track.id, None)) {
+            return None;
+        }
+        let at = self
+            .transport
+            .audio()?
+            .engine
+            .meters()
+            .sample_playhead(index)?;
+        Some((played_from(sampler, at), at))
+    }
+}
+
+/// Where the part of the sample being played at `at` starts.
+fn played_from(sampler: &justice_core::SamplerSettings, at: f32) -> f32 {
+    let from = if sampler.slice {
+        sampler
+            .slices
+            .iter()
+            .copied()
+            .take_while(|marker| *marker <= at)
+            .last()
+            .unwrap_or(at)
+    } else {
+        sampler.start
+    };
+    from.min(at)
 }
 
 impl Props for DevicesProps {
@@ -2129,6 +2235,7 @@ impl Props for DevicesProps {
                 &self.folded,
                 &self.plugins,
                 self.open_menu,
+                &self.sample_wave,
             ))
             .into_any_element()
     }
@@ -2144,6 +2251,7 @@ fn device_chain(
     folded: &crate::effects::Folded,
     plugins: &std::collections::HashMap<DeviceKey, crate::hosted::PluginView>,
     open_menu: Option<crate::menu::MenuKind>,
+    sample_wave: &WaveSlot,
 ) -> Stateful<Div> {
     let Some(track) = selected.and_then(|index| project.tracks.get(index)) else {
         return div()
@@ -2174,9 +2282,16 @@ fn device_chain(
                 open_menu == Some(crate::menu::MenuKind::Presets),
             ),
             Some(Instrument::Drums(drums)) => drums_card(t, ws, project, index, track.id, drums),
-            Some(Instrument::Sampler(sampler)) => {
-                sampler_card(t, ws, project, index, track.id, sampler, waveforms)
-            }
+            Some(Instrument::Sampler(sampler)) => sampler_card(
+                t,
+                ws,
+                project,
+                index,
+                track.id,
+                sampler,
+                waveforms,
+                sample_wave,
+            ),
             Some(Instrument::Piano(_)) => {
                 device_card(t, ws, project, instrument_key, "Piano", "INSTRUMENT", None)
                     .child(crate::effects::piano_body(t, ws, project, track.id))
@@ -2301,7 +2416,19 @@ fn notes_button(
 
 #[cfg(test)]
 mod tests {
-    use super::{effect_hint, effect_rows};
+    use super::{effect_hint, effect_rows, played_from};
+
+    #[test]
+    fn only_the_slice_playing_is_dark() {
+        let mut sampler = justice_core::SamplerSettings::new("x.wav");
+        sampler.start = 0.1;
+        sampler.slices = vec![0.1, 0.4, 0.7];
+        assert_eq!(played_from(&sampler, 0.5), 0.1);
+        sampler.slice = true;
+        assert_eq!(played_from(&sampler, 0.5), 0.4);
+        assert_eq!(played_from(&sampler, 0.4), 0.4);
+        assert_eq!(played_from(&sampler, 0.9), 0.7);
+    }
 
     #[test]
     fn a_strip_shows_only_effect_rows_that_fit_whole() {

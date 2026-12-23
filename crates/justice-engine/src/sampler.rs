@@ -303,6 +303,17 @@ impl Sampler {
         }
     }
 
+    /// Where the newest sounding note is in the sample, as a fraction of its length.
+    #[must_use]
+    pub fn playhead(&self) -> Option<f32> {
+        let length = self.sample.as_deref()?.len();
+        self.voices
+            .iter()
+            .filter(|voice| voice.active)
+            .max_by_key(|voice| voice.age)
+            .map(|voice| (voice.position / length.max(1) as f64).min(1.0) as f32)
+    }
+
     /// Silences every voice.
     pub fn reset(&mut self) {
         for voice in &mut self.voices {
@@ -412,6 +423,8 @@ mod tests {
             "at its own pitch: {}",
             out[100]
         );
+        // The playhead shows the newest note, while it sounds.
+        assert_eq!(sampler.playhead(), None, "it ended at its marker");
         // It fades over the last 96 frames and never reads the next slice.
         assert!(out[150] > 0.3, "plays on: {}", out[150]);
         assert!(out[240] < out[150] * 0.2, "fading: {}", out[240]);
@@ -421,6 +434,7 @@ mod tests {
         sampler.note_on(NoteId::new(2), FIRST_SLICE_KEY + 2, 127);
         sampler.note_on(NoteId::new(3), FIRST_SLICE_KEY - 1, 127);
         sampler.note_on(NoteId::new(4), FIRST_SLICE_KEY + 3, 127);
+        assert_eq!(sampler.playhead(), Some(0.5));
         assert_eq!(sampler.active_voice_count(), 1);
         let mut out = vec![0.0; 1_000];
         sampler.render_add(&mut out);

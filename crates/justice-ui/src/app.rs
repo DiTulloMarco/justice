@@ -1312,6 +1312,8 @@ pub struct Workspace {
     pub(crate) plugin_params: crate::plugin_params::PluginParams,
     /// Room the mixer strips had for effect rows (`dock.rs`).
     pub(crate) strip_room: crate::dock::StripRoom,
+    /// Where the sampler card's waveform is, and the part of it in view.
+    pub(crate) sample_wave: crate::dock::WaveSlot,
     /// The Export sheet is open.
     pub(crate) export_open: bool,
     /// An export is running.
@@ -1562,6 +1564,7 @@ impl Workspace {
             plugin_manager_open: false,
             plugin_params: crate::plugin_params::PluginParams::default(),
             strip_room: crate::dock::StripRoom::default(),
+            sample_wave: crate::dock::WaveSlot::default(),
             export_open: false,
             export_busy: false,
             pending_open: None,
@@ -2849,6 +2852,7 @@ impl Workspace {
             waveforms: self.waveforms.clone(),
             folded: self.folded_devices.clone(),
             plugins: self.hosted.views.clone(),
+            sample_wave: self.sample_wave.clone(),
             open_menu: self.menu.map(|menu| menu.kind),
         };
         let mixer = MixerProps {
@@ -3133,7 +3137,7 @@ impl Render for Workspace {
             self.transport.audio_mut().map(|audio| &audio.engine),
             self.project.tracks.len(),
         );
-        if metering {
+        if metering || self.sample_playhead().is_some() {
             window.request_animation_frame();
         }
 

@@ -160,6 +160,15 @@ impl InstrumentPlayer {
         }
     }
 
+    /// Where a sampler is in its sample ([`Sampler::playhead`]).
+    #[must_use]
+    pub fn playhead(&self) -> Option<f32> {
+        match self {
+            Self::Sampler(sampler) => sampler.playhead(),
+            _ => None,
+        }
+    }
+
     /// Number of voices sounding.
     #[must_use]
     pub fn active_voice_count(&self) -> usize {
