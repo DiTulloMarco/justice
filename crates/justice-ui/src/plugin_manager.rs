@@ -412,6 +412,33 @@ impl Workspace {
                     )
                     .into_any_element()
             });
+        let failed = self.hosted.failed.iter().map(|(path, why)| {
+            let name = path.file_name().unwrap_or(path.as_os_str());
+            row(t)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(12.0))
+                                .text_color(t.text)
+                                .child(name.to_string_lossy().into_owned()),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(10.0))
+                                .text_color(t.text_muted)
+                                .child(why.clone()),
+                        ),
+                )
+                .into_any_element()
+        });
+        let has_failed = !self.hosted.failed.is_empty();
         let has_crashed = !self.hosted.scan_crashed.is_empty();
 
         let body = div()
@@ -445,16 +472,21 @@ impl Workspace {
                 ))
             })
             .children(plugins)
-            .children(blocked);
+            .children(blocked)
+            .when(has_failed, |body| {
+                body.child(palette::group_heading(t, "Couldn't be loaded"))
+                    .children(failed)
+            });
 
         let status_text: SharedString = if self.hosted.scanning {
             "Scanning…".into()
         } else {
             format!(
-                "{} plug-ins · {} listed · {} blocked",
+                "{} plug-ins · {} listed · {} blocked · {} couldn't be loaded",
                 catalog.len(),
                 self.hosted.listed.len(),
-                settings.blocked.len()
+                settings.blocked.len(),
+                self.hosted.failed.len()
             )
             .into()
         };

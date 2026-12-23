@@ -68,6 +68,8 @@ pub(crate) struct Hosted {
     pub(crate) listed: Arc<Vec<PluginInfo>>,
     /// Libraries that crashed during the last scan, offered for blocking.
     pub(crate) scan_crashed: Vec<(justice_plugins::PluginFormat, std::path::PathBuf)>,
+    /// Libraries the last scan could not load, with why.
+    pub(crate) failed: Vec<(std::path::PathBuf, String)>,
     /// Late plug-in blocks already logged.
     late_reported: u64,
     /// Editors the current press in Justice's window hid: a press on one's "Close editor"
@@ -118,6 +120,7 @@ impl Hosted {
             settings,
             listed,
             scan_crashed: Vec::new(),
+            failed: justice_plugins::scan::load_failed(),
             late_reported: 0,
             hidden_by_press: Vec::new(),
             read_params: Vec::new(),
@@ -315,6 +318,29 @@ impl Workspace {
                 this.hosted.scan_crashed = crashed;
                 match result {
                     Ok(report) => {
+                        let mut failed = report.failed;
+                        if let Some(only) = &only {
+                            let others = this.hosted.failed.iter();
+                            failed.extend(others.filter(|(path, _)| path != only).cloned());
+                        }
+                        failed.sort();
+                        if failed != this.hosted.failed {
+                            if let Err(error) = justice_plugins::scan::save_failed(&failed) {
+                                eprintln!("justice: unloadable plug-ins not saved: {error}");
+                            }
+                            if failed.len() > this.hosted.failed.len() {
+                                this.notify_user(
+                                    format!(
+                                        "{} plug-in file{} couldn't be loaded: see why in \
+                                         Settings → Plug-ins…",
+                                        failed.len(),
+                                        if failed.len() == 1 { "" } else { "s" }
+                                    ),
+                                    cx,
+                                );
+                            }
+                            this.hosted.failed = failed;
+                        }
                         let mut found = report.plugins;
                         // One library rescanned: the rest of the list stays.
                         if let Some(only) = &only {

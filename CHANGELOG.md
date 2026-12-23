@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- The plug-in manager lists the files that could not be loaded and why (a Windows plug-in needs a bridge such as yabridge), and a scan says how many there are.
+- Quantize says how many notes it merged.
 - "Add effect" opens a list with a search field: recently added effects first, then built-in and installed ones by type. Type part of a name, type or maker; the arrows and Enter pick.
 - Cut, copy and paste (Ctrl+X, Ctrl+C, Ctrl+V) for clips and for notes, at the playhead; a stopped playhead moves on, so pasting again adds the next copy after it. In text fields they use the desktop's clipboard.
 - Tracks are moved by dragging their header, or their name in the mixer.
@@ -136,6 +138,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The Roll panel no longer undoes edits made while it is open: it closes on them. Enter presses Done.
 - An empty project shows "Add track" in the track list.
 - Drawing a clip leftwards from the press works, instead of leaving a stray short clip.
 - A click below the tracks clears the clip selection.

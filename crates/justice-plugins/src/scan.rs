@@ -215,6 +215,26 @@ fn scan_clap(path: &Path) -> Result<Vec<PluginInfo>, PluginError> {
     Ok(found)
 }
 
+/// Why a library made for another system cannot load here, or `None` for one that is not.
+fn foreign(path: &Path) -> Option<&'static str> {
+    const WINDOWS: &str = "Windows plug-in: needs a bridge such as yabridge";
+    if path.is_dir() {
+        let has = |folder: &str| path.join("Contents").join(folder).is_dir();
+        return if has("x86_64-linux") || has("aarch64-linux") {
+            None
+        } else if has("x86_64-win") || has("x86-win") {
+            Some(WINDOWS)
+        } else if has("MacOS") {
+            Some("macOS plug-in: does not run on Linux")
+        } else {
+            None
+        };
+    }
+    let mut start = [0_u8; 2];
+    std::io::Read::read_exact(&mut std::fs::File::open(path).ok()?, &mut start).ok()?;
+    (start == *b"MZ").then_some(WINDOWS)
+}
+
 /// Scans every library under `paths`, skipping the ones that fail to load. Returns the
 /// plugins, sorted by name, and the libraries that failed with why.
 #[must_use]
@@ -224,7 +244,10 @@ pub fn scan(paths: &SearchPaths) -> (Vec<PluginInfo>, Vec<(PathBuf, String)>) {
     for (format, bundle) in find_bundles(paths) {
         match scan_bundle(format, &bundle) {
             Ok(found) => plugins.extend(found),
-            Err(error) => failed.push((bundle, error.to_string())),
+            Err(error) => {
+                let why = foreign(&bundle).map_or_else(|| error.to_string(), str::to_owned);
+                failed.push((bundle, why));
+            }
         }
     }
     plugins.sort_by(|a, b| {
@@ -299,6 +322,27 @@ pub fn load_cache() -> Option<Vec<PluginInfo>> {
     serde_json::from_slice(&bytes).ok()
 }
 
+/// The libraries the last scan could not load, with why.
+#[must_use]
+pub fn load_failed() -> Vec<(PathBuf, String)> {
+    cache_path()
+        .and_then(|path| std::fs::read(path.with_file_name("plugins-failed.json")).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Saves the libraries a scan could not load, for the next start.
+pub fn save_failed(failed: &[(PathBuf, String)]) -> std::io::Result<()> {
+    let path = cache_path()
+        .ok_or_else(|| std::io::Error::other("no cache folder"))?
+        .with_file_name("plugins-failed.json");
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_vec_pretty(failed).map_err(std::io::Error::other)?;
+    std::fs::write(path, json)
+}
+
 /// Saves a plugin list for the next start.
 pub fn save_cache(plugins: &[PluginInfo]) -> std::io::Result<()> {
     let path = cache_path().ok_or_else(|| std::io::Error::other("no cache folder"))?;
@@ -312,6 +356,22 @@ pub fn save_cache(plugins: &[PluginInfo]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugins_of_other_systems_are_told_apart() {
+        let dir = std::env::temp_dir().join(format!("justice-foreign-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Win.vst3/Contents/x86_64-win")).unwrap();
+        std::fs::create_dir_all(dir.join("Both.vst3/Contents/x86_64-win")).unwrap();
+        std::fs::create_dir_all(dir.join("Both.vst3/Contents/x86_64-linux")).unwrap();
+        std::fs::write(dir.join("Old.vst3"), b"MZ\x90\0").unwrap();
+        std::fs::write(dir.join("Broken.vst3"), b"\x7fELF").unwrap();
+        let why = |name: &str| foreign(&dir.join(name));
+        assert!(why("Win.vst3").unwrap().starts_with("Windows"));
+        assert!(why("Old.vst3").unwrap().starts_with("Windows"));
+        assert_eq!(why("Both.vst3"), None);
+        assert_eq!(why("Broken.vst3"), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn bundles_are_found_in_nested_folders_and_other_files_are_not() {
