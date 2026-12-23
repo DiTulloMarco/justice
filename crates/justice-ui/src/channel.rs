@@ -422,7 +422,7 @@ impl ChannelProps {
                     .child(SharedString::from(effect.kind.name().to_owned())),
             )
             .child(
-                button("earlier", Icon::ArrowLeft, t.text_muted).on_click(ws.listener(
+                button("earlier", Icon::ArrowUp, t.text_muted).on_click(ws.listener(
                     move |this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         this.move_effect(track, id, -1, cx);
@@ -430,7 +430,7 @@ impl ChannelProps {
                 )),
             )
             .child(
-                button("later", Icon::ArrowRight, t.text_muted).on_click(ws.listener(
+                button("later", Icon::ArrowDown, t.text_muted).on_click(ws.listener(
                     move |this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         this.move_effect(track, id, 1, cx);

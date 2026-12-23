@@ -51,6 +51,9 @@ pub enum Icon {
     ArrowLeft,
     /// Arrow right: move later.
     ArrowRight,
+    /// Arrows up and down: the same in a list.
+    ArrowUp,
+    ArrowDown,
     /// Power: a device on or off.
     Power,
     Gear,
@@ -91,6 +94,8 @@ impl Icon {
             Self::ChevronRight => "icons/chevron-right.svg",
             Self::ArrowLeft => "icons/arrow-left.svg",
             Self::ArrowRight => "icons/arrow-right.svg",
+            Self::ArrowUp => "icons/arrow-up.svg",
+            Self::ArrowDown => "icons/arrow-down.svg",
             Self::Power => "icons/power.svg",
             Self::Gear => "icons/gear.svg",
             Self::Magnet => "icons/magnet.svg",
@@ -175,6 +180,43 @@ fn knob_arc_svg(path: &str) -> Option<String> {
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\">\
          <path d=\"M{x0:.3} {y0:.3}A10.5 10.5 0 {large} {sweep} {x1:.3} {y1:.3}\" fill=\"none\" \
          stroke=\"#000\" stroke-width=\"2.25\" stroke-linecap=\"round\"/></svg>"
+    ))
+}
+
+const SIDEWAYS_PREFIX: &str = "sideways/";
+/// How wide a line of [`sideways`] text is, across its letters.
+pub const SIDEWAYS_WIDTH: f32 = 14.0;
+pub const SIDEWAYS_TEXT: f32 = 11.0;
+
+/// `text` turned to read upwards, `length` pixels tall, as a generated asset path: GPUI
+/// draws text only upright, but an SVG's as it is told.
+#[must_use]
+pub fn sideways(text: &str, length: u32) -> SharedString {
+    format!("{SIDEWAYS_PREFIX}{length}/{text}").into()
+}
+
+/// The SVG for a [`sideways`] path. The fonts are those GPUI looks through for the
+/// interface's own text, in its order.
+fn sideways_svg(path: &str) -> Option<String> {
+    let (length, text) = path.strip_prefix(SIDEWAYS_PREFIX)?.split_once('/')?;
+    let length: u32 = length.parse().ok()?;
+    let mut escaped = String::with_capacity(text.len());
+    for letter in text.chars() {
+        match letter {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            letter if letter.is_control() => escaped.push(' '),
+            letter => escaped.push(letter),
+        }
+    }
+    Some(format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{SIDEWAYS_WIDTH}\" \
+         height=\"{length}\" viewBox=\"0 0 {SIDEWAYS_WIDTH} {length}\">\
+         <text transform=\"translate(11 {length}) rotate(-90)\" font-size=\"{SIDEWAYS_TEXT}\" \
+         font-weight=\"600\" font-family=\"IBM Plex Sans, Lilex, Helvetica, Segoe UI, Ubuntu, \
+         Adwaita Sans, Cantarell, Noto Sans, DejaVu Sans, Arial, sans-serif\" \
+         fill=\"#000\">{escaped}</text></svg>"
     ))
 }
 
@@ -280,6 +322,14 @@ const ASSETS: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/close.svg"),
     ),
     ("icons/loop.svg", include_bytes!("../assets/icons/loop.svg")),
+    (
+        "icons/arrow-up.svg",
+        include_bytes!("../assets/icons/arrow-up.svg"),
+    ),
+    (
+        "icons/arrow-down.svg",
+        include_bytes!("../assets/icons/arrow-down.svg"),
+    ),
     ("icons/play.svg", include_bytes!("../assets/icons/play.svg")),
     ("icons/stop.svg", include_bytes!("../assets/icons/stop.svg")),
     (
@@ -294,6 +344,9 @@ pub struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         if let Some(svg) = knob_arc_svg(path) {
+            return Ok(Some(Cow::Owned(svg.into_bytes())));
+        }
+        if let Some(svg) = sideways_svg(path) {
             return Ok(Some(Cow::Owned(svg.into_bytes())));
         }
         Ok(ASSETS
@@ -315,7 +368,7 @@ impl AssetSource for Assets {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 27] = [
+    const ALL: [Icon; 29] = [
         Icon::Automation,
         Icon::Pointer,
         Icon::Scissors,
@@ -331,6 +384,8 @@ mod tests {
         Icon::ChevronRight,
         Icon::ArrowLeft,
         Icon::ArrowRight,
+        Icon::ArrowUp,
+        Icon::ArrowDown,
         Icon::Power,
         Icon::Browser,
         Icon::Devices,
@@ -356,6 +411,14 @@ mod tests {
             assert!(text.starts_with("<svg"), "{}", icon.path());
             assert!(text.contains("viewBox=\"0 0 24 24\""), "{}", icon.path());
         }
+    }
+
+    #[test]
+    fn sideways_names_are_safe_svgs() {
+        let bytes = Assets.load(&sideways("Drums & <Bass>/2", 100)).unwrap();
+        let svg = String::from_utf8(bytes.expect("generated").into_owned()).unwrap();
+        assert!(svg.contains(">Drums &amp; &lt;Bass&gt;/2</text>"), "{svg}");
+        assert!(svg.contains("viewBox=\"0 0 14 100\""), "{svg}");
     }
 
     #[test]
