@@ -86,6 +86,15 @@ impl Workspace {
         }
     }
 
+    /// The preset each track's synth plays, if any.
+    pub(crate) fn preset_names(&self) -> Vec<Option<SharedString>> {
+        let name = |track: &Arc<justice_core::Track>| match &track.instrument {
+            Some(Instrument::Subtractive(settings)) => self.user_presets.name_of(settings),
+            _ => None,
+        };
+        self.project.tracks.iter().map(name).collect()
+    }
+
     /// The selected track's synth settings.
     pub(crate) fn selected_synth(&self) -> Option<&SubtractiveSettings> {
         match &self.project.tracks.get(self.selected_track?)?.instrument {
@@ -141,7 +150,7 @@ impl Workspace {
         };
         if self.change_presets(cx, |presets| presets.retain(|p| p.name != name)) {
             self.notify_user(
-                format!("Deleted preset “{name}”. The track keeps its sound."),
+                format!("Deleted preset “{name}”. The track keeps its sound: save it again to get it back."),
                 cx,
             );
         }
@@ -163,7 +172,7 @@ impl Workspace {
                 true
             }
             Err(error) => {
-                self.notify_user(format!("Can't change your presets: {error}"), cx);
+                self.notify_user(format!("Can't read or write your presets ({FILE} in Justice's settings folder): {error}"), cx);
                 false
             }
         }

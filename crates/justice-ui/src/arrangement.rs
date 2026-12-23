@@ -1411,7 +1411,16 @@ pub(crate) fn rename_field(
         .text_color(t.text)
         .whitespace_nowrap()
         .overflow_hidden()
-        .child(widgets::edited_text(t, typed, 15.0))
+        // A text longer than the field shows the end the caret is at.
+        .when(typed.cursor * 2 >= typed.text.len(), |field| {
+            field.justify_end()
+        })
+        .child(
+            div()
+                .flex_none()
+                .min_w_full()
+                .child(widgets::edited_text(t, typed, 15.0)),
+        )
         .child(
             canvas(move |b, _, _| cell.set(Some(b)), |_, (), _, _| {})
                 .absolute()

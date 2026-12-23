@@ -118,7 +118,12 @@ impl Workspace {
                 self.refresh_plugin_views();
                 cx.notify();
             }
-            Err(error) => self.notify_user(format!("Can't change the card: {error}"), cx),
+            Err(error) => self.notify_user(
+                format!(
+                    "Can't keep the card's knobs ({FILE} in Justice's settings folder): {error}"
+                ),
+                cx,
+            ),
         }
     }
 }

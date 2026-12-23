@@ -1487,6 +1487,8 @@ pub struct Workspace {
     pub(crate) effect_picker: Option<crate::effect_picker::EffectPicker>,
     pub(crate) recent_effects: crate::effect_picker::RecentEffects,
     pub(crate) user_presets: crate::user_presets::UserPresets,
+    /// The preset each track played at the last change, as its header shows it.
+    sound_names: Vec<Option<SharedString>>,
     pub(crate) effect_buttons: crate::effect_picker::AddButtons,
     /// The control whose value is being typed.
     pub(crate) typed_value: Option<crate::typed_value::TypedValue>,
@@ -1735,6 +1737,7 @@ impl Workspace {
             effect_picker: None,
             recent_effects: crate::effect_picker::RecentEffects::load(),
             user_presets: crate::user_presets::UserPresets::load(),
+            sound_names: Vec::new(),
             effect_buttons: Default::default(),
             typed_value: None,
             estimated_noted: false,
@@ -2047,6 +2050,13 @@ impl Workspace {
 
     /// Keeps the playhead where it was when the tempo changes under it.
     pub(crate) fn after_project_change(&mut self, position: f64, scope: Scope) {
+        // A track's header names the preset its synth plays, which a knob can change.
+        let sounds = self.preset_names();
+        let scope = Scope {
+            arrangement: scope.arrangement || sounds != self.sound_names,
+            ..scope
+        };
+        self.sound_names = sounds;
         self.revisions.bump(scope);
         self.refresh_waveforms();
         self.sync_plugins();

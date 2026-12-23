@@ -690,19 +690,34 @@ impl Workspace {
                     .selected_synth()
                     .and_then(|settings| self.user_presets.matching(settings));
                 let current = self.selected_preset().filter(|_| own.is_none());
-                let mut items: Vec<MenuItem> = justice_core::presets::presets()
+                let command = |label: SharedString, separated, action| MenuItem {
+                    label,
+                    hint: None,
+                    checked: false,
+                    separated,
+                    enabled: true,
+                    command: true,
+                    action,
+                };
+                // First: in reach however many presets there are, and far from Delete.
+                let mut items = vec![command(
+                    "Save preset…".into(),
+                    false,
+                    MenuAction::SavePreset,
+                )];
+                let factory = justice_core::presets::presets()
                     .into_iter()
                     .enumerate()
                     .map(|(index, preset)| MenuItem {
                         label: preset.name.into(),
                         hint: Some(preset.kind.into()),
                         checked: current == Some(index),
-                        separated: false,
+                        separated: index == 0,
                         enabled: true,
                         command: false,
                         action: MenuAction::LoadPreset(index),
-                    })
-                    .collect();
+                    });
+                items.extend(factory);
                 let presets = self.user_presets.all();
                 items.extend(presets.iter().enumerate().map(|(index, preset)| MenuItem {
                     label: preset.name.clone().into(),
@@ -713,20 +728,10 @@ impl Workspace {
                     command: false,
                     action: MenuAction::LoadOwnPreset(index),
                 }));
-                let command = |label: SharedString, separated, action| MenuItem {
-                    label,
-                    hint: None,
-                    checked: false,
-                    separated,
-                    enabled: true,
-                    command: true,
-                    action,
-                };
-                items.push(command("Save preset…".into(), true, MenuAction::SavePreset));
                 // Only the one that is loaded: a slip can be undone by saving it again.
                 if let Some((index, preset)) = own.and_then(|i| Some((i, presets.get(i)?))) {
                     let label = format!("Delete “{}”", preset.name).into();
-                    items.push(command(label, false, MenuAction::DeletePreset(index)));
+                    items.push(command(label, true, MenuAction::DeletePreset(index)));
                 }
                 items
             }
