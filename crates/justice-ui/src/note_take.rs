@@ -15,6 +15,10 @@ use std::{sync::Arc, time::Instant};
 const EARLY: f64 = 0.06;
 /// The undo step of recorded notes; audio recorded with them joins it.
 pub(crate) const RECORD_NOTES: &str = "Record Notes";
+/// Buffers between a block's rendering and its sound. The callback runs outside the sound
+/// server's own thread, so its block leaves in the next cycle and is heard in the one after:
+/// measured on PipeWire, the same at 64, 512 and 2048 frames.
+const DEVICE_BUFFERS: f64 = 2.0;
 /// The shortest note recorded, ticks.
 const SHORTEST: u64 = 10;
 
@@ -275,10 +279,10 @@ impl Workspace {
             .and_then(|audio| audio.engine.playhead_at(at))
             .unwrap_or_else(|| self.transport.position(tps) - at.elapsed().as_secs_f64() * tps);
         // The playhead is what the engine renders; it is heard after the plug-ins' and the
-        // limiter's delay and a device buffer.
+        // limiter's delay and the device's buffers.
         let output = self.transport.audio().map_or(0.0, |audio| {
             (audio.engine.telemetry().output_delay() as f64
-                + f64::from(audio.stream.config.buffer_frames))
+                + DEVICE_BUFFERS * f64::from(audio.stream.config.buffer_frames))
                 / f64::from(audio.stream.config.sample_rate.get())
         });
         let Some(id) = self.project.tracks.get(track).map(|track| track.id) else {
