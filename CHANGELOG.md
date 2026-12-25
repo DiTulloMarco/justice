@@ -169,6 +169,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The master limiter's -1 dBTP ceiling holds on other meters too: peaks between samples were read up to 0.4 dB too low, so an export said -1.0 dBTP and measured -0.8.
 - Pointing at the step sequencer's steps says in the help bar what they do: click, drag across, and scroll for velocity.
 - The step sequencer counts 6/8, 9/8 and 12/8 in dotted quarters: its shading and beat labels group six steps, not two.
 - The tail of an exported loop is its own sound dying away, not the start of the bars after the loop.
