@@ -231,7 +231,40 @@ fn scrolled(offset: f32, count: usize, view: f32) -> f32 {
     offset.clamp(0.0, (sends_height(count) - view).max(0.0))
 }
 
+/// Which of `count` sends show whole in `view` px scrolled by `offset`: one only partly in
+/// view is left out (a cut knob reads as a fault). Returns (shown, hidden above, hidden
+/// below); before the first layout (`view` 0) all show.
+fn whole_sends(count: usize, view: f32, offset: f32) -> (Vec<usize>, usize, usize) {
+    if view <= 0.0 {
+        return ((0..count).collect(), 0, 0);
+    }
+    let knob = crate::widgets::PAN_KNOB_SIZE;
+    let (mut shown, mut above, mut below) = (Vec::new(), 0, 0);
+    for index in 0..count {
+        let top = index as f32 * SEND_STEP - offset;
+        if top < -0.5 {
+            above += 1;
+        } else if top + knob > view + 0.5 {
+            below += 1;
+        } else {
+            shown.push(index);
+        }
+    }
+    (shown, above, below)
+}
+
 impl Workspace {
+    /// A click on a strip's "more sends" mark: one send further down (`by` 1) or up.
+    fn step_sends(&mut self, by: f32, cx: &mut Context<'_, Self>) {
+        let count = returns(&self.project).count();
+        let view = self.sends_scroll.view.get();
+        let to = scrolled(self.sends_scroll.offset + by * SEND_STEP, count, view);
+        if to != self.sends_scroll.offset {
+            self.sends_scroll.offset = to;
+            cx.notify();
+        }
+    }
+
     /// The wheel over a strip's sends, between the knobs: scrolls them when they do not fit.
     fn scroll_sends(
         &mut self,
@@ -275,23 +308,27 @@ pub(crate) fn strip_sends(
     let height = sends_height(count);
     let view = scroll.view.clone();
     let offset = scrolled(scroll.offset, count, view.get());
-    let controls = returns(project).enumerate().map(|(index, (letter, to))| {
-        let place = match (count, index % 2) {
-            (1, _) => SendPlace::Middle,
-            (_, 0) => SendPlace::Left,
-            _ => SendPlace::Right,
-        };
-        let control = send_control(t, ws, project, track, letter, to, place);
-        div()
-            .absolute()
-            .top(px(index as f32 * SEND_STEP - offset))
-            .map(|spot| match place {
-                SendPlace::Left => spot.left(px(6.0)),
-                SendPlace::Right => spot.right(px(6.0)),
-                SendPlace::Middle | SendPlace::Named => spot.left_0().right_0(),
-            })
-            .child(control)
-    });
+    let (whole, above, below) = whole_sends(count, view.get(), offset);
+    let controls = returns(project)
+        .enumerate()
+        .filter(|(index, _)| whole.contains(index))
+        .map(|(index, (letter, to))| {
+            let place = match (count, index % 2) {
+                (1, _) => SendPlace::Middle,
+                (_, 0) => SendPlace::Left,
+                _ => SendPlace::Right,
+            };
+            let control = send_control(t, ws, project, track, letter, to, place);
+            div()
+                .absolute()
+                .top(px(index as f32 * SEND_STEP - offset))
+                .map(|spot| match place {
+                    SendPlace::Left => spot.left(px(6.0)),
+                    SendPlace::Right => spot.right(px(6.0)),
+                    SendPlace::Middle | SendPlace::Named => spot.left_0().right_0(),
+                })
+                .child(control)
+        });
     let mut sends = div()
         .relative()
         .w_full()
@@ -314,10 +351,61 @@ pub(crate) fn strip_sends(
             .absolute()
             .inset_0(),
         )
-        .children(controls);
+        .children(controls)
+        // Sends out of view: a mark says how many, and a click brings the next one in.
+        .when(!hidden && below > 0, |sends| {
+            sends.child(more_mark(t, ws, track.id, false, below))
+        })
+        .when(!hidden && above > 0, |sends| {
+            sends.child(more_mark(t, ws, track.id, true, above))
+        });
     // They give way before the fader does.
     sends.style().flex_shrink = Some(crate::dock::GIVES_WAY);
     Some(sends)
+}
+
+/// "▾ 2" at the foot of a strip's sends (or "▴ 1" at their head): sends out of view.
+fn more_mark(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    track: justice_core::TrackId,
+    up: bool,
+    count: usize,
+) -> gpui::Stateful<Div> {
+    let hover = t.control;
+    div()
+        .id(SharedString::from(format!(
+            "sends-more-{}-{}",
+            track.get(),
+            if up { "up" } else { "down" }
+        )))
+        .absolute()
+        .left(gpui::relative(0.5))
+        .ml(px(-12.0))
+        .w(px(24.0))
+        .map(|mark| if up { mark.top_0() } else { mark.bottom_0() })
+        .h(px(11.0))
+        .rounded(theme::RADIUS_SMALL)
+        .bg(t.panel)
+        .text_size(px(8.0))
+        .text_center()
+        .text_color(t.text_muted)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .child(format!("{} {count}", if up { "▴" } else { "▾" }))
+        .hint(
+            format!(
+                "{count} more send{} {}: click, or scroll between the knobs",
+                if count == 1 { "" } else { "s" },
+                if up { "above" } else { "below" }
+            ),
+            None,
+        )
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            this.step_sends(if up { -1.0 } else { 1.0 }, cx);
+        }))
 }
 
 /// A knob for each return the track can send to, with the return's name. A return has none.
@@ -467,6 +555,17 @@ pub(crate) fn sends_card(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_whole_sends_show_and_the_rest_are_counted() {
+        // Five in 65 px: the knobs at 0, 16 and 32 fit whole (32 + 22 = 54); 48 and 64
+        // would be cut, so they are left out and counted below.
+        assert_eq!(whole_sends(5, 65.0, 0.0), (vec![0, 1, 2], 0, 2));
+        // Scrolled by two: the first two are above.
+        assert_eq!(whole_sends(5, 65.0, 32.0), (vec![2, 3, 4], 2, 0));
+        // Not laid out yet: all show.
+        assert_eq!(whole_sends(5, 0.0, 0.0).0.len(), 5);
+    }
 
     #[test]
     fn sends_scroll_to_the_last_and_no_further() {
