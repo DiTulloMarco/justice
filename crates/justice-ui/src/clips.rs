@@ -1455,11 +1455,11 @@ impl Workspace {
         };
         let path = self.resolve_sample(&audio.source);
         let rate = self.project.sample_rate.get();
-        let frames_per_tick = self.frames_per_tick();
+        let frames =
+            (audio.length_ticks as f64 * self.frames_per_tick() / audio.source_stretch()) as usize;
         let task = cx.background_executor().spawn(async move {
             let buffer = justice_engine::load_sample(&path, rate).ok()?;
             let from = audio.offset_frames as usize;
-            let frames = (audio.length_ticks as f64 * frames_per_tick / audio.stretch) as usize;
             let to = (from + frames).min(buffer.len());
             let peak = (from..to)
                 .map(|frame| {

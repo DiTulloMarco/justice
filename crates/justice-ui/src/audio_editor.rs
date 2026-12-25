@@ -156,13 +156,7 @@ impl ClipKnob {
             Self::Gain => clip.gain_db = value as f32,
             Self::Pitch => clip.pitch_semitones = value as f32,
             Self::Stretch => {
-                let factor = value / clip.stretch;
-                clip.stretch = value;
-                clip.length_ticks = ((clip.length_ticks as f64 * factor).round() as u64).max(1);
-                for point in &mut clip.gain_points {
-                    point.tick = (point.tick as f64 * factor).round() as u64;
-                }
-                clip.gain_points.dedup_by_key(|point| point.tick);
+                clip.stretch_to(value);
             }
         }
     }
@@ -613,7 +607,6 @@ pub(crate) fn paint_comp(
 ) {
     let width = f32::from(body.size.width).max(1.0);
     let ticks_per_px = audio.length_ticks as f64 / f64::from(width);
-    let frames_per_px = ticks_per_px * frames_per_tick / audio.stretch;
     let left = f32::from(body.left());
     for (from, to, take) in segments(audio) {
         let Some(take_at) = audio.takes.get(take) else {
@@ -625,6 +618,7 @@ pub(crate) fn paint_comp(
         let x0 = left + (from as f64 / ticks_per_px) as f32;
         let x1 = left + (to as f64 / ticks_per_px) as f32;
         let segment = Bounds::from_corners(point(px(x0), body.top()), point(px(x1), body.bottom()));
+        let frames_per_px = ticks_per_px * frames_per_tick / audio.take_stretch(take_at);
         // Where the take's audio begins: a later take is silent before.
         let at = take_at.frame_at_start() as f64;
         let skip = ((-at).max(0.0) / frames_per_px) as f32;
@@ -842,7 +836,6 @@ fn comp_lanes(
                     window.paint_quad(fill(bounds, t.canvas));
                     let lanes = Lanes::new(bounds, audio.length_ticks);
                     let segments = segments(&audio);
-                    let frames_per_px = lanes.ticks * fpt / f64::from(lanes.width);
                     // The comp strip: each segment, its boundaries marked.
                     for &(from, to, take) in &segments {
                         let (x0, x1) = (lanes.x_of(from as f64), lanes.x_of(to as f64));
@@ -864,6 +857,10 @@ fn comp_lanes(
                         window.paint_quad(fill(lane, widgets::mix_over(t.canvas, color, 0.10)));
                         // Where the take's audio begins (a later take is silent before).
                         let at = take.frame_at_start() as f64;
+                        // `fpt` is at the clip's stretch; the take has its own on top.
+                        let frames_per_px = lanes.ticks * fpt * audio.stretch
+                            / audio.take_stretch(take)
+                            / f64::from(lanes.width);
                         if let Some(peaks) = &peaks[index] {
                             let skip = (-at).max(0.0) / frames_per_px;
                             let wave = Bounds::from_corners(
@@ -1247,9 +1244,11 @@ impl Workspace {
             project.tracks.iter().any(|track| {
                 track.clips.iter().any(|clip| match clip {
                     Clip::Audio(audio) => {
-                        audio.stretch.to_bits() == key.stretch().to_bits()
-                            && audio.pitch_semitones.to_bits() == key.semitones().to_bits()
-                            && audio.sources().any(|source| key.path.ends_with(source))
+                        audio.pitch_semitones.to_bits() == key.semitones().to_bits()
+                            && audio.stretched_sources().any(|(source, stretch)| {
+                                stretch.to_bits() == key.stretch().to_bits()
+                                    && key.path.ends_with(source)
+                            })
                     }
                     Clip::Midi(_) => false,
                 })

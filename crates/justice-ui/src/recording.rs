@@ -743,7 +743,7 @@ impl Workspace {
         let mut tracks = self.project.tracks.clone();
         let mut placed = BTreeSet::new();
         let mut passes_placed = 0;
-        let mut over_stretched = false;
+        let mut over_pitched = false;
         for id in &take.tracks {
             let Some(index) = tracks.iter().position(|track| track.id == *id) else {
                 continue;
@@ -753,7 +753,6 @@ impl Workspace {
                 Clip::Audio(audio)
                     if audio.start_tick <= span_from
                         && audio.start_tick + audio.length_ticks >= span_to
-                        && audio.stretch == 1.0
                         && audio.pitch_semitones == 0.0 =>
                 {
                     Some(audio.clone())
@@ -777,10 +776,11 @@ impl Workspace {
                 let first = host.takes.len().max(1) + 1;
                 let range = (span_from - clip_start, span_to - clip_start);
                 for (n, at) in starts.iter().enumerate() {
-                    host.add_take(
-                        AudioTake::at(format!("Take {}", first + n), &take.source, frames(*at)),
-                        Some(range),
-                    );
+                    let mut added =
+                        AudioTake::at(format!("Take {}", first + n), &take.source, frames(*at));
+                    // Played at this tempo: over a clip another tempo stretched, as recorded.
+                    added.stretch = 1.0 / host.stretch;
+                    host.add_take(added, Some(range));
                 }
                 host.comp_range(range.0, range.1, first - 1 + plays);
                 let host_id = host.id;
@@ -792,9 +792,9 @@ impl Workspace {
                 placed.insert(host_id);
                 continue;
             }
-            over_stretched |= tracks[index].clips.iter().any(|clip| match clip {
+            over_pitched |= tracks[index].clips.iter().any(|clip| match clip {
                 Clip::Audio(audio) => {
-                    !audio.as_recorded()
+                    audio.pitch_semitones != 0.0
                         && clip.start_tick() < span_to
                         && span_from < clip.end_tick()
                 }
@@ -848,9 +848,9 @@ impl Workspace {
         if self.set_tracks(tracks, label, coalesce, cx) {
             self.clips.selection = Arc::new(placed);
         }
-        if over_stretched {
+        if over_pitched {
             self.notify_user(
-                "The clip there is stretched or pitched, so the take replaced that part instead \
+                "The clip there has its pitch changed, so the take replaced that part instead \
                  of joining its takes. Undo (Ctrl+Z) brings it back.",
                 cx,
             );

@@ -81,10 +81,16 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
         let ticks_per_frame = clip.length_ticks as f64 / length.max(1) as f64;
         // What plays: one stretch of one file per segment of the comp; the whole clip from
         // its own file without takes. Each: (from, to) frames into the clip, the source,
-        // and the file frame at the clip's start (negative: it begins later).
-        let mut pieces: Vec<(u64, u64, &str, i64)> = Vec::new();
+        // the file frame at the clip's start (negative: it begins later) and the stretch.
+        let mut pieces: Vec<(u64, u64, &str, i64, f64)> = Vec::new();
         if clip.takes.is_empty() {
-            pieces.push((0, length, &clip.source, clip.offset_frames as i64));
+            pieces.push((
+                0,
+                length,
+                &clip.source,
+                clip.offset_frames as i64,
+                clip.stretch,
+            ));
         } else {
             let bounds: Vec<(u64, usize)> = clip
                 .comp
@@ -100,7 +106,13 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
                 if let Some(take) = clip.takes.get(take)
                     && to > from
                 {
-                    pieces.push((from, to, &take.source, take.frame_at_start()));
+                    pieces.push((
+                        from,
+                        to,
+                        &take.source,
+                        take.frame_at_start(),
+                        clip.take_stretch(take),
+                    ));
                 }
             }
         }
@@ -113,15 +125,14 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
             let after = pieces[at].1 - pieces[at].0;
             (crossfade / 2).min(before / 2).min(after / 2)
         };
-        for (index, &(from, to, source, at_start)) in pieces.iter().enumerate() {
-            let Some((buffer, draw_out)) =
-                samples.playable(source, clip.stretch, clip.pitch_semitones)
+        for (index, &(from, to, source, at_start, stretch)) in pieces.iter().enumerate() {
+            let Some((buffer, draw_out)) = samples.playable(source, stretch, clip.pitch_semitones)
             else {
                 continue;
             };
             let (lead, tail) = (half(index), half(index + 1));
             // In the stretched file: where the take's audio is at the clip's start.
-            let at_start = (at_start as f64 * clip.stretch).round() as i64;
+            let at_start = (at_start as f64 * stretch).round() as i64;
             let delay = (-at_start).max(0) as u64;
             let mut region_from = from - lead;
             let mut crossfade_in = 2 * lead;
@@ -360,6 +371,25 @@ mod tests {
         let (mut left, mut right) = (vec![0.0; 24_000], vec![0.0; 24_000]);
         render_add(&regions, 0, &mut left, &mut right);
         (regions, left)
+    }
+
+    #[test]
+    fn a_take_recorded_over_a_stretched_clip_plays_as_recorded() {
+        let (regions, _) = comped(|clip| {
+            clip.stretch = 2.0;
+            clip.takes[1].stretch = 0.5;
+            clip.takes[1].offset_frames = 1_000;
+            clip.comp_range(0, 960, 0);
+            clip.comp_range(480, 960, 1);
+        });
+        // The first take plays a file stretched to twice its length; the second its own.
+        assert!(
+            regions[0].buffer.len() > 90_000,
+            "{}",
+            regions[0].buffer.len()
+        );
+        assert_eq!(regions[1].buffer.len(), 48_000);
+        assert_eq!(regions[1].offset, regions[1].clip_from + 1_000);
     }
 
     #[test]

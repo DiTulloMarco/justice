@@ -217,7 +217,7 @@ pub fn trim_starts(
             // Earliest: the song's start, and for audio the file's start.
             let earliest = match clip {
                 Clip::Audio(audio) => {
-                    let before = (audio.offset_frames as f64 * audio.stretch
+                    let before = (audio.offset_frames as f64 * audio.source_stretch()
                         / frames_per_tick.max(f64::MIN_POSITIVE))
                     .floor() as i64;
                     (start - before).max(0)
@@ -301,18 +301,10 @@ pub fn stretch_clips(
             }
             let old = clip.length_ticks().max(1);
             let wanted = (old as i64 + ticks).max(min_length.max(1) as i64) as u64;
-            let mut factor = wanted as f64 / old as f64;
+            let factor = wanted as f64 / old as f64;
             match clip {
                 Clip::Audio(audio) => {
-                    let (shortest, longest) = crate::STRETCH_RANGE;
-                    let stretch = (audio.stretch * factor).clamp(shortest, longest);
-                    factor = stretch / audio.stretch;
-                    audio.stretch = stretch;
-                    audio.length_ticks = ((old as f64 * factor).round() as u64).max(1);
-                    for point in &mut audio.gain_points {
-                        point.tick = (point.tick as f64 * factor).round() as u64;
-                    }
-                    audio.gain_points.dedup_by_key(|point| point.tick);
+                    audio.stretch_to(audio.stretch * factor);
                 }
                 Clip::Midi(midi) => {
                     midi.length_ticks = wanted;
@@ -360,9 +352,9 @@ pub fn follow_tempo(base: &[Arc<Track>], from: crate::Tempo, to: crate::Tempo) -
                 continue;
             };
             let factor = if audio.follow_tempo {
-                let (shortest, longest) = crate::STRETCH_RANGE;
+                let (shortest, longest) = audio.stretch_range();
                 let wanted = audio.stretch / faster;
-                let mut stretch = wanted.clamp(shortest, longest);
+                let mut stretch = wanted.max(shortest).min(longest);
                 // Back at the tempo it was made at, the file plays as it is.
                 if (stretch - 1.0).abs() < 1e-9 {
                     stretch = 1.0;
@@ -372,26 +364,7 @@ pub fn follow_tempo(base: &[Arc<Track>], from: crate::Tempo, to: crate::Tempo) -
             } else {
                 faster
             };
-            if (factor - 1.0).abs() < 1e-9 {
-                continue;
-            }
-            let scaled = |tick: u64| (tick as f64 * factor).round() as u64;
-            audio.length_ticks = scaled(audio.length_ticks).max(1);
-            for point in &mut audio.gain_points {
-                point.tick = scaled(point.tick);
-            }
-            audio.gain_points.dedup_by_key(|point| point.tick);
-            for segment in &mut audio.comp {
-                segment.from_tick = scaled(segment.from_tick);
-            }
-            // Very short ones may have met: the later one plays.
-            audio.comp.dedup_by(|later, earlier| {
-                let met = later.from_tick == earlier.from_tick;
-                if met {
-                    earlier.take = later.take;
-                }
-                met
-            });
+            audio.scale_ticks(factor);
         }
     }
     tracks
@@ -1321,6 +1294,46 @@ mod tests {
         assert_eq!(first.notes[0].duration_ticks, 480);
         assert_eq!(second.notes.len(), 1);
         assert_eq!(second.notes[0].start_tick, 520);
+    }
+
+    #[test]
+    fn takes_recorded_at_different_tempos_stay_on_their_beats() {
+        use crate::{AudioTake, Tempo};
+        let tempo = |bpm| Tempo::new(bpm).expect("tempo");
+        let mut tracks = audio_lane();
+        let clip = |tracks: &[Arc<Track>]| match &tracks[0].clips[0] {
+            Clip::Audio(audio) => audio.clone(),
+            Clip::Midi(_) => panic!("audio"),
+        };
+        if let Clip::Audio(audio) = &mut Arc::make_mut(&mut tracks[0]).clips[0] {
+            audio.follow_tempo = true;
+            (audio.stretch, audio.length_ticks) = (1.0, 3_840);
+        }
+        // Half the tempo, then a second take at that tempo.
+        let mut slow = follow_tempo(&tracks, tempo(120.0), tempo(60.0));
+        if let Clip::Audio(audio) = &mut Arc::make_mut(&mut slow[0]).clips[0] {
+            let mut take = AudioTake::at("Take 2", "samples/b.wav", 0);
+            take.stretch = 1.0 / audio.stretch;
+            audio.add_take(take, None);
+        }
+        let audio = clip(&slow);
+        assert_eq!(audio.take_stretch(&audio.takes[0]), 2.0);
+        assert_eq!(audio.take_stretch(&audio.takes[1]), 1.0);
+        assert_eq!(audio.source_stretch(), 1.0, "the comp starts with take 2");
+        // Back at 120: the first plays as it is, the second twice as fast.
+        let audio = clip(&follow_tempo(&slow, tempo(60.0), tempo(120.0)));
+        assert_eq!(audio.take_stretch(&audio.takes[0]), 1.0);
+        assert_eq!(audio.take_stretch(&audio.takes[1]), 0.5);
+        // No take leaves the range: the second is at its shortest at 240.
+        let audio = clip(&follow_tempo(&slow, tempo(60.0), tempo(480.0)));
+        assert_eq!(audio.take_stretch(&audio.takes[1]), 0.25);
+        assert_eq!(audio.take_stretch(&audio.takes[0]), 0.5);
+        // A cut moves each take by its own frames: 480 ticks are 24000 at 60 bpm.
+        let mut cut = clip(&slow);
+        let before = cut.takes.clone();
+        cut.shift_start(480, 50.0);
+        assert_eq!(cut.takes[0].offset_frames, before[0].offset_frames + 12_000);
+        assert_eq!(cut.takes[1].offset_frames, before[1].offset_frames + 24_000);
     }
 
     #[test]

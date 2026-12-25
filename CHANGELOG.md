@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Takes can go on being added to a clip after a tempo change stretched it: each take has its own stretch, and all stay on their beats.
 - Choose the knobs on a plug-in's card: move a control in its editor and the card offers it; right-click a knob to take it off. Kept for that plug-in in every project.
 - Your own synth presets: "Save preset…" in the device's preset menu, which lists them after the built-in ones.
 - The Channel panel has the track's sends, pan, mute, solo and fader with its meter, so one track can be mixed without the Mixer.

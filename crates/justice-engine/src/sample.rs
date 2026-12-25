@@ -475,15 +475,15 @@ impl SampleCache {
         let mut used = Vec::new();
         for track in &project.tracks {
             for clip in &track.clips {
-                if let justice_core::Clip::Audio(audio) = clip
-                    && !audio.as_recorded()
-                {
-                    for source in audio.sources() {
-                        used.push(ProcessKey::new(
-                            self.resolve(source),
-                            audio.stretch,
-                            audio.pitch_semitones,
-                        ));
+                if let justice_core::Clip::Audio(audio) = clip {
+                    for (source, stretch) in audio.stretched_sources() {
+                        if stretch != 1.0 || audio.pitch_semitones != 0.0 {
+                            used.push(ProcessKey::new(
+                                self.resolve(source),
+                                stretch,
+                                audio.pitch_semitones,
+                            ));
+                        }
                     }
                 }
             }

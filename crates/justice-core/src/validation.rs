@@ -840,6 +840,16 @@ fn validate_audio_clip(clip: &AudioClip) -> Result<(), ValidationError> {
             stretch: clip.stretch,
         });
     }
+    for take in &clip.takes {
+        // At a limit, rounding may put the product a hair past it.
+        let stretch = clip.stretch * take.stretch;
+        if !stretch.is_finite() || !(shortest - 1e-6..=longest + 1e-6).contains(&stretch) {
+            return Err(ValidationError::AudioStretchOutOfRange {
+                clip: clip.id,
+                stretch,
+            });
+        }
+    }
     let reach = crate::PITCH_RANGE_SEMITONES;
     if !clip.pitch_semitones.is_finite() || !(-reach..=reach).contains(&clip.pitch_semitones) {
         return Err(ValidationError::AudioPitchOutOfRange {

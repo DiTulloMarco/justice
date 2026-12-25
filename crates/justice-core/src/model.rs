@@ -1002,7 +1002,7 @@ pub struct AudioClip {
 }
 
 /// One take of a clip: where its recording lines up with the clip's start.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AudioTake {
     /// Display name ("Take 2").
@@ -1015,6 +1015,10 @@ pub struct AudioTake {
     /// recording began after the clip's start (a first loop pass begun mid-loop).
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub delay_frames: u64,
+    /// Its own stretch, times the clip's ([`AudioClip::take_stretch`]): a take recorded over
+    /// a clip already stretched ×2 has 0.5, and plays as recorded until the tempo changes.
+    #[serde(default = "unit_stretch", skip_serializing_if = "is_unit_stretch")]
+    pub stretch: f64,
 }
 
 impl AudioTake {
@@ -1027,6 +1031,7 @@ impl AudioTake {
             source: source.into(),
             offset_frames: at.max(0) as u64,
             delay_frames: (-at).max(0) as u64,
+            stretch: 1.0,
         }
     }
 
@@ -1280,6 +1285,7 @@ impl AudioClip {
                 source: self.source.clone(),
                 offset_frames: self.offset_frames,
                 delay_frames: 0,
+                stretch: 1.0,
             });
             self.comp = vec![CompSegment {
                 from_tick: 0,
@@ -1331,11 +1337,12 @@ impl AudioClip {
         self.shift_start_by(ticks, frames);
     }
 
-    /// [`AudioClip::shift_start`] by `ticks` in the arrangement and `frames` in the files.
+    /// [`AudioClip::shift_start`] by `ticks` in the arrangement and `frames` in a file at the
+    /// clip's own stretch.
     pub fn shift_start_by(&mut self, ticks: i64, frames: i64) {
         self.offset_frames = (self.offset_frames as i64 + frames).max(0) as u64;
         for take in &mut self.takes {
-            let at = take.frame_at_start() + frames;
+            let at = take.frame_at_start() + (frames as f64 / take.stretch).round() as i64;
             take.offset_frames = at.max(0) as u64;
             take.delay_frames = (-at).max(0) as u64;
         }
@@ -1389,16 +1396,85 @@ impl AudioClip {
         }
     }
 
-    /// The files it can play: its own, and its takes'.
-    pub fn sources(&self) -> impl Iterator<Item = &str> {
-        std::iter::once(self.source.as_str())
-            .chain(self.takes.iter().map(|take| take.source.as_str()))
+    /// The files it can play, each with how much it is stretched.
+    pub fn stretched_sources(&self) -> impl Iterator<Item = (&str, f64)> {
+        let own = self
+            .takes
+            .is_empty()
+            .then_some((self.source.as_str(), self.stretch));
+        let takes = self.takes.iter();
+        own.into_iter()
+            .chain(takes.map(|take| (take.source.as_str(), self.take_stretch(take))))
     }
 
-    /// Whether the file plays as recorded: no stretch and no pitch shift.
+    /// How many times longer than its file the clip plays `take`.
     #[must_use]
-    pub fn as_recorded(&self) -> bool {
-        self.stretch == 1.0 && self.pitch_semitones == 0.0
+    pub fn take_stretch(&self, take: &AudioTake) -> f64 {
+        let stretch = self.stretch * take.stretch;
+        // One that comes back to its own speed plays the file as it is.
+        if (stretch - 1.0).abs() < 1e-9 {
+            1.0
+        } else {
+            stretch.clamp(STRETCH_RANGE.0, STRETCH_RANGE.1)
+        }
+    }
+
+    /// The stretch of the file `source` mirrors: the take the comp starts with, or the
+    /// clip's own.
+    #[must_use]
+    pub fn source_stretch(&self) -> f64 {
+        self.comp
+            .first()
+            .and_then(|segment| self.takes.get(segment.take as usize))
+            .map_or(self.stretch, |take| self.take_stretch(take))
+    }
+
+    /// The shortest and longest the clip can be stretched with every take inside
+    /// [`STRETCH_RANGE`].
+    #[must_use]
+    pub fn stretch_range(&self) -> (f64, f64) {
+        let (shortest, longest) = STRETCH_RANGE;
+        self.takes
+            .iter()
+            .fold((shortest, longest), |(low, high), take| {
+                (
+                    low.max(shortest / take.stretch),
+                    high.min(longest / take.stretch),
+                )
+            })
+    }
+
+    /// Stretches the clip to `stretch` within [`AudioClip::stretch_range`], keeping its part
+    /// of its files: its length, volume points and comp scale with it. Returns by how much.
+    pub fn stretch_to(&mut self, stretch: f64) -> f64 {
+        let (shortest, longest) = self.stretch_range();
+        let mut stretch = stretch.max(shortest).min(longest);
+        // Back where it was made, the file plays as it is.
+        if (stretch - 1.0).abs() < 1e-9 {
+            stretch = 1.0;
+        }
+        let factor = stretch / self.stretch;
+        self.stretch = stretch;
+        self.scale_ticks(factor);
+        factor
+    }
+
+    /// Scales the clip's length and the places of its volume points and comp.
+    pub fn scale_ticks(&mut self, factor: f64) {
+        if (factor - 1.0).abs() < 1e-9 {
+            return;
+        }
+        let scaled = |tick: u64| (tick as f64 * factor).round() as u64;
+        self.length_ticks = scaled(self.length_ticks).max(1);
+        for point in &mut self.gain_points {
+            point.tick = scaled(point.tick);
+        }
+        self.gain_points.dedup_by_key(|point| point.tick);
+        for segment in &mut self.comp {
+            segment.from_tick = scaled(segment.from_tick);
+        }
+        // Very short ones may have met: the later one plays.
+        self.sync_from_comp();
     }
 
     /// The volume line's amplitude (1.0 = 0 dB) at `tick` from the clip's start, the clip's
