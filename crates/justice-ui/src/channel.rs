@@ -797,8 +797,8 @@ fn paint_labels(
     }
 }
 
-/// The EQ's response: a line with a faint fill to 0 dB. Returns where it starts and ends
-/// (fractions of the height).
+/// The EQ's response: a line with a faint fill to 0 dB. Returns its height at each
+/// column (fractions of the curve's box).
 fn paint_curve(
     window: &mut Window,
     bounds: Bounds<Pixels>,

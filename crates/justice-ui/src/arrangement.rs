@@ -2163,6 +2163,56 @@ fn automation_chip(
         .into_any_element()
 }
 
+/// The square that a fade is dragged by, centred on `x`, `y`.
+pub(crate) fn paint_fade_handle(window: &mut Window, t: &Theme, x: Pixels, y: Pixels, color: Rgba) {
+    window.paint_quad(quad(
+        Bounds::new(point(x - px(3.5), y - px(3.5)), size(px(7.0), px(7.0))),
+        px(1.5),
+        color,
+        px(1.0),
+        Rgba { a: 0.6, ..t.canvas },
+        gpui::BorderStyle::default(),
+    ));
+}
+
+/// Shades a clip from `x0` to `x1` where it fades: down to where the level is at that
+/// moment. The fade-in ends at `in_end`, the fade-out starts at `out_start`, all in pixels
+/// from `origin_x`; the body is `body_height` tall from `body_top`.
+pub(crate) fn shade_fades(
+    window: &mut Window,
+    shade: Rgba,
+    origin_x: Pixels,
+    (x0, x1): (f32, f32),
+    (in_end, out_start): (f32, f32),
+    (body_top, body_height): (f32, f32),
+) {
+    let column = |window: &mut Window, x: f32, quiet: f32| {
+        if quiet > 0.0 {
+            window.paint_quad(fill(
+                Bounds::new(
+                    point(origin_x + px(x), px(body_top)),
+                    size(px(1.0), px(body_height * quiet.min(1.0))),
+                ),
+                shade,
+            ));
+        }
+    };
+    if in_end > x0 + 0.5 {
+        let mut x = x0.max(-1.0).floor();
+        while x < in_end.min(x1) {
+            column(window, x, 1.0 - (x + 0.5 - x0) / (in_end - x0));
+            x += 1.0;
+        }
+    }
+    if out_start < x1 - 0.5 {
+        let mut x = out_start.max(x0).floor();
+        while x < x1 {
+            column(window, x, 1.0 - (x1 - x - 0.5) / (x1 - out_start));
+            x += 1.0;
+        }
+    }
+}
+
 /// An audio clip's fades, shaded over its body (darker where quieter), and their handles
 /// under its title bar. `top` is its lane's top.
 #[allow(clippy::too_many_arguments)]
@@ -2191,46 +2241,17 @@ fn paint_fades(
     let in_end = x0 + (f64::from(audio.fade_in_ms) * ticks_per_ms) as f32 * timeline.px_per_tick;
     let out_start =
         x1 - (f64::from(audio.fade_out_ms) * ticks_per_ms) as f32 * timeline.px_per_tick;
-    let column = |window: &mut Window, x: f32, quiet: f32| {
-        if quiet > 0.0 {
-            window.paint_quad(fill(
-                Bounds::new(
-                    point(origin_x + px(x), px(body_top)),
-                    size(px(1.0), px(body_height * quiet.min(1.0))),
-                ),
-                shade,
-            ));
-        }
-    };
-    if in_end > x0 + 0.5 {
-        let mut x = x0.max(-1.0).floor();
-        while x < in_end.min(x1) {
-            column(window, x, 1.0 - (x + 0.5 - x0) / (in_end - x0));
-            x += 1.0;
-        }
-    }
-    if out_start < x1 - 0.5 {
-        let mut x = out_start.max(x0).floor();
-        while x < x1 {
-            column(window, x, 1.0 - (x1 - x - 0.5) / (x1 - out_start));
-            x += 1.0;
-        }
-    }
+    shade_fades(
+        window,
+        shade,
+        origin_x,
+        (x0, x1),
+        (in_end, out_start),
+        (body_top, body_height),
+    );
     let handle = widgets::mix_over(t.on_track(track), t.canvas, 0.1);
     for x in [fade_in, fade_out] {
-        window.paint_quad(quad(
-            Bounds::new(
-                point(
-                    origin_x + px(x - 3.5),
-                    top + px(crate::clips::FADE_HANDLE_Y - 3.5),
-                ),
-                size(px(7.0), px(7.0)),
-            ),
-            px(1.5),
-            handle,
-            px(1.0),
-            Rgba { a: 0.6, ..t.canvas },
-            gpui::BorderStyle::default(),
-        ));
+        let y = f32::from(top) + crate::clips::FADE_HANDLE_Y;
+        paint_fade_handle(window, t, origin_x + px(x), px(y), handle);
     }
 }

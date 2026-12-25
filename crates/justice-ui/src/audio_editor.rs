@@ -4,7 +4,8 @@
 //! is lit, the rest shaded; a marker at each end of it drags to change where the clip starts
 //! and ends in the file. The clip's gain is a slider on the left, and its volume line is
 //! drawn over the waveform: press on the line to add a point and drag it, drag a point to
-//! move it, double-click a point to remove it.
+//! move it, double-click a point to remove it. The clip's fades are shaded over it, each with
+//! a handle at the top to drag, as in the arrangement.
 //!
 //! A clip with takes shows them instead, one lane each over the clip's time, the parts the
 //! comp plays from each lit: clicking a lane plays that take for the section under the
@@ -39,6 +40,9 @@ const PAD: f32 = 10.0;
 const CONTROLS_WIDTH: f32 = 190.0;
 /// Pointer distance that grabs a marker, a volume point or the volume line.
 const GRAB: f32 = 6.0;
+/// How far in from the clip's edges a fade handle sits when its fade is off: past where the
+/// edge's marker is grabbed.
+const FADE_INSET: f32 = 13.0;
 /// The shortest a clip can be made by its markers, in seconds.
 const SHORTEST: f64 = 0.01;
 /// Height of a take's lane.
@@ -62,6 +66,8 @@ pub enum AudioDrag {
     Start,
     /// Where it ends.
     End,
+    /// The end of the fade-in (true) or the start of the fade-out.
+    Fade { fade_in: bool },
     /// A point of the volume line, by index.
     Point(usize),
     /// Comping: take `take` plays from `from_tick` (into the clip) to the pointer.
@@ -226,6 +232,11 @@ fn frames_per_tick(project: &Project) -> f64 {
     project.sample_rate.as_f64() * 60.0 / (project.tempo.bpm() * TICKS_PER_QUARTER as f64)
 }
 
+/// Frames of its file an audio clip without takes plays in a millisecond.
+fn frames_per_ms(project: &Project, audio: &AudioClip) -> f64 {
+    project.sample_rate.as_f64() / 1_000.0 / audio.stretch
+}
+
 /// The clip a target names, and its track's colour.
 fn find(project: &Project, target: Target) -> Option<(&AudioClip, usize)> {
     let index = project.tracks.iter().position(|t| t.id == target.track)?;
@@ -272,6 +283,27 @@ impl Geometry {
 
     fn frame_at(&self, x: f32) -> f64 {
         (f64::from((x - self.left) / self.width) * self.frames).clamp(0.0, self.frames)
+    }
+
+    /// Where the fades of the part from `x0` to `x1` end and start, for `per_ms` file frames
+    /// a millisecond.
+    fn fades(&self, audio: &AudioClip, per_ms: f64, (x0, x1): (f32, f32)) -> (f32, f32) {
+        let wide = |ms: f32| (f64::from(ms) * per_ms / self.frames) as f32 * self.width;
+        (
+            (x0 + wide(audio.fade_in_ms)).min(x1),
+            (x1 - wide(audio.fade_out_ms)).max(x0),
+        )
+    }
+
+    /// The fades' handles, in from the part's edges so that its markers stay free.
+    fn fade_handles(&self, audio: &AudioClip, per_ms: f64, (x0, x1): (f32, f32)) -> [f32; 2] {
+        let (fade_in, fade_out) = self.fades(audio, per_ms, (x0, x1));
+        let inset = FADE_INSET.min((x1 - x0) / 2.0);
+        [fade_in.max(x0 + inset), fade_out.min(x1 - inset)]
+    }
+
+    fn fade_y(&self) -> f32 {
+        self.top + 8.0
     }
 
     fn level_y(&self, db: f32) -> f32 {
@@ -346,7 +378,20 @@ impl Props for AudioEditorProps {
                             this.press_audio_editor(event, cx);
                         }),
                     )
-                    .child(wave_canvas(t, &audio, peaks, color, fpt, &self.bounds)),
+                    .help(
+                        "Audio clip: drag the markers for its start and end, the squares at the \
+                         top for its fades, the line for its volume; double-click a point \
+                         removes it",
+                    )
+                    .child(wave_canvas(
+                        t,
+                        &audio,
+                        peaks,
+                        color,
+                        fpt,
+                        frames_per_ms(&self.project, &audio),
+                        &self.bounds,
+                    )),
             )
             .into_any_element()
     }
@@ -450,6 +495,7 @@ fn wave_canvas(
     peaks: Option<Arc<Peaks>>,
     color: Rgba,
     fpt: f64,
+    per_ms: f64,
     bounds: &BoundsCell,
 ) -> Canvas<()> {
     let cell = bounds.0.clone();
@@ -491,6 +537,14 @@ fn wave_canvas(
             };
             window.paint_quad(fill(span(g.left, x0), shade));
             window.paint_quad(fill(span(x1, g.left + g.width), shade));
+            crate::arrangement::shade_fades(
+                window,
+                shade,
+                px(0.0),
+                (x0, x1),
+                g.fades(&audio, per_ms, (x0, x1)),
+                (g.top, g.bottom - g.top),
+            );
             // The markers: a line down the waveform and a tab in the strip above.
             for (x, is_start) in [(x0, true), (x1, false)] {
                 window.paint_quad(fill(
@@ -519,6 +573,9 @@ fn wave_canvas(
                     gpui::transparent_black(),
                     gpui::BorderStyle::default(),
                 ));
+            }
+            for x in g.fade_handles(&audio, per_ms, (x0, x1)) {
+                crate::arrangement::paint_fade_handle(window, &t, px(x), px(g.fade_y()), t.text);
             }
             // The volume line across the clip's part, and its points.
             let flat = audio.gain_points.is_empty() && audio.gain_db.abs() < 0.05;
@@ -1054,6 +1111,18 @@ impl Workspace {
             let py = g.level_y(p.db + audio.gain_db);
             (px_ - x).abs() <= GRAB && (py - y).abs() <= GRAB
         });
+        let per_ms = frames_per_ms(&self.project, &audio);
+        let on_fade = g
+            .fade_handles(&audio, per_ms, (x0, x1))
+            .iter()
+            .position(|at| (at - x).abs() <= GRAB)
+            .filter(|_| on_point.is_none() && (y - g.fade_y()).abs() <= GRAB + 1.0);
+        if let Some(which) = on_fade {
+            let fade_in = which == 0;
+            begin(self, AudioDrag::Fade { fade_in });
+            cx.notify();
+            return;
+        }
         if on_point.is_none() && (y < g.top || to_start.min(to_end) <= GRAB) {
             begin(
                 self,
@@ -1176,6 +1245,23 @@ impl Workspace {
                         let new_end = frame.clamp(start + shortest, g.frames);
                         self.edit_audio_clip(audio.id, "Clip End", coalesce, cx, |a| {
                             a.length_ticks = ((new_end - start) / fpt).round().max(1.0) as u64;
+                        })
+                    }
+                    AudioDrag::Fade { fade_in } => {
+                        // From the clip's edge to the pointer, never into the other fade.
+                        let per_ms = frames_per_ms(&self.project, &audio);
+                        let whole = (end - start) / per_ms;
+                        let label = if fade_in { "Fade In" } else { "Fade Out" };
+                        self.edit_audio_clip(audio.id, label, coalesce, cx, |a| {
+                            let other = if fade_in { a.fade_out_ms } else { a.fade_in_ms };
+                            let from_edge = if fade_in { frame - start } else { end - frame };
+                            let most = (whole - f64::from(other)).max(0.0);
+                            let ms = (from_edge / per_ms).clamp(0.0, most) as f32;
+                            if fade_in {
+                                a.fade_in_ms = ms;
+                            } else {
+                                a.fade_out_ms = ms;
+                            }
                         })
                     }
                     AudioDrag::Point(index) => {
@@ -1442,6 +1528,27 @@ mod tests {
         // Shortened: what lies past the end is not shown.
         clip.length_ticks = 2_000;
         assert_eq!(segments(&clip), [(0, 1_000, 1), (1_000, 2_000, 0)]);
+    }
+
+    #[test]
+    fn fade_handles_sit_at_the_fades_ends_and_clear_of_the_markers() {
+        // 1,000 px for 48,000 frames; 48 frames a millisecond: 1 px a millisecond.
+        let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(1_020.0), px(200.0)));
+        let g = Geometry::new(bounds, 48_000);
+        let mut clip = AudioClip::new(ClipId::new(1), "Voice", 0, 960, "a.wav");
+        let part = (110.0, 810.0);
+        clip.fade_in_ms = 0.0;
+        clip.fade_out_ms = 0.0;
+        assert_eq!(g.fades(&clip, 48.0, part), part);
+        let [fade_in, fade_out] = g.fade_handles(&clip, 48.0, part);
+        // Off, they can still be grabbed without taking the marker beside them.
+        assert!(fade_in - part.0 > 2.0 * GRAB && part.1 - fade_out > 2.0 * GRAB);
+        clip.fade_in_ms = 100.0;
+        clip.fade_out_ms = 200.0;
+        let [fade_in, fade_out] = g.fade_handles(&clip, 48.0, part);
+        assert!((fade_in - 210.0).abs() < 0.1 && (fade_out - 610.0).abs() < 0.1);
+        // Stretched to twice its length, a millisecond is half as much of the file.
+        assert!((g.fades(&clip, 24.0, part).0 - 160.0).abs() < 0.1);
     }
 
     #[test]
