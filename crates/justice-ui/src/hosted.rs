@@ -964,7 +964,7 @@ pub(crate) fn plugin_body(
             view.params.len(),
             view.total,
             if view.editor {
-                " Move one to add it."
+                " Turn a knob in the plug-in's window to add it here."
             } else {
                 ""
             }
