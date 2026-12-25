@@ -760,7 +760,9 @@ pub(crate) fn plugin_body(
 ) -> Div {
     let body = div()
         .flex()
+        .flex_1()
         .flex_col()
+        .justify_center()
         .gap(px(8.0))
         .p(px(10.0))
         .min_w(px(220.0));

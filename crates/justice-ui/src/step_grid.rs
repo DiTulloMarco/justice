@@ -52,10 +52,9 @@ const ROW_GAP: f32 = 2.0;
 const TOOLS_HEIGHT: f32 = 30.0;
 /// Height of the step ruler.
 const RULER_HEIGHT: f32 = 18.0;
-/// Heights of the velocity lane, which takes the room the pads leave, and the space its bars
+/// The velocity lane's least height (it takes the room the pads leave), and the space its bars
 /// keep from its ends, so that the softest and the loudest are easy to reach.
 const VELOCITY_HEIGHT: f32 = 60.0;
-const VELOCITY_MOST: f32 = 200.0;
 const VELOCITY_INSET: f32 = 5.0;
 /// Height of the chosen pad's fields.
 const FIELDS_HEIGHT: f32 = 32.0;
@@ -849,7 +848,6 @@ impl Editor<'_> {
             .flex_grow()
             .flex_shrink_0()
             .flex_basis(px(VELOCITY_HEIGHT))
-            .max_h(px(VELOCITY_MOST))
             .pr(px(RIGHT))
             .border_t_1()
             .border_color(t.border)

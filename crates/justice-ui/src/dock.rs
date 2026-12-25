@@ -1154,7 +1154,7 @@ fn signal_arrow(t: &Theme) -> Div {
     div()
         .flex()
         .items_center()
-        .h(px(150.0))
+        .h_full()
         .text_color(t.text_disabled)
         .child("›")
 }
@@ -1366,7 +1366,8 @@ fn device_card(
         .flex()
         .flex_col()
         .flex_none()
-        .h(px(160.0))
+        .h_full()
+        .min_h(px(CARD_LEAST))
         .rounded(theme::RADIUS)
         .overflow_hidden()
         .bg(t.elevated)
@@ -1376,6 +1377,9 @@ fn device_card(
         .child(bar)
 }
 
+/// The least height of a device card: a title bar, and a knob under a section's name. Every
+/// card is as tall as the dock.
+const CARD_LEAST: f32 = 160.0;
 /// Width of a folded device card.
 const FOLDED_WIDTH: f32 = 26.0;
 /// How much of its height its name may take.
@@ -1399,7 +1403,8 @@ fn folded_card(
         .gap(px(4.0))
         .py(px(6.0))
         .w(px(FOLDED_WIDTH))
-        .h(px(160.0))
+        .h_full()
+        .min_h(px(CARD_LEAST))
         .rounded(theme::RADIUS)
         .bg(t.elevated)
         .border_1()
@@ -1432,7 +1437,15 @@ pub(crate) fn section(t: &Theme, label: &'static str, controls: Vec<AnyElement>)
                 .text_color(t.text_muted)
                 .child(label),
         )
-        .child(div().flex().gap(px(2.0)).children(controls))
+        // In the middle of what a tall dock leaves under the name.
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .items_center()
+                .gap(px(2.0))
+                .children(controls),
+        )
 }
 
 /// A small latched text chip ("Slice", "Hits").
@@ -1677,9 +1690,9 @@ fn sampler_card(
     let wave = div()
         .id("sampler-wave")
         .relative()
-        .flex_none()
+        .flex_1()
+        .min_h(px(96.0))
         .w(px(300.0))
-        .h(px(96.0))
         .rounded(theme::RADIUS_SMALL)
         .bg(canvas_bg)
         .border_1()
@@ -2108,7 +2121,8 @@ fn effects_slot(
         .justify_center()
         .gap(px(6.0))
         .w(px(64.0))
-        .h(px(160.0))
+        .h_full()
+        .min_h(px(CARD_LEAST))
         .rounded(theme::RADIUS)
         .border_1()
         .border_color(if open { t.accent } else { t.border })
@@ -2138,7 +2152,8 @@ fn empty_slot(t: &Theme, title: &'static str, detail: &'static str) -> Div {
         .justify_center()
         .gap(px(4.0))
         .w(px(200.0))
-        .h(px(160.0))
+        .h_full()
+        .min_h(px(CARD_LEAST))
         .px(px(12.0))
         .text_center()
         .rounded(theme::RADIUS)
@@ -2505,6 +2520,7 @@ fn new_card(t: &Theme, new: &NewDevice, card: AnyElement) -> AnyElement {
     div()
         .relative()
         .flex_none()
+        .h_full()
         .child(card)
         .child(
             canvas(
@@ -2812,9 +2828,7 @@ fn device_chain(
                 ))
                 .into_any_element()
         } else if let justice_core::EffectKind::Eq(eq) = &effect.kind {
-            // As tall as the dock: the graph takes the room.
             device_card(t, ws, project, key, name, tr("EFFECT"), None)
-                .h_full()
                 .child(crate::eq::editor(
                     t, ws, project, track, effect, eq, eq_slot, true,
                 ))

@@ -586,6 +586,7 @@ pub(crate) fn sends_card(
             .flex()
             .flex_col()
             .flex_none()
+            .h_full()
             .gap(px(8.0))
             .p(px(10.0))
             .rounded(theme::RADIUS)
