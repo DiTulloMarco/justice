@@ -1439,10 +1439,11 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
                 .text_size(px(11.0))
                 .hover(|style| style.bg(t.control))
                 .child(tr("Audio track"))
-                .hint(
+                // Only in the bar: a tooltip would lie over the new track's arm button.
+                .help(crate::help::with_keys(
                     tr("Add an audio track"),
-                    Some(crate::palette::Command::AddAudioTrack),
-                )
+                    crate::palette::Command::AddAudioTrack,
+                ))
                 .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     this.add_audio_track(cx);

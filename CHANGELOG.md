@@ -175,6 +175,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The Audio track button's tooltip no longer covers the new track's arm button; the help bar shows it.
 - Arming a track lets go of the selected clips, so Delete does not remove the take just recorded; and Delete after a MIDI take into a clip that was there no longer removes that clip with its older notes.
 - A time range started a few pixels beside a bar line starts on the bar, also where the 1/16 lines show.
 - Delete after a MIDI recording no longer deletes the track: the recorded clip is selected, as after an audio recording, and arming a track only selects it for the keyboards: Delete and Ctrl+D leave it alone until its name is clicked. Deleting a track says so.

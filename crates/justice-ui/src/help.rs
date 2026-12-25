@@ -87,16 +87,21 @@ pub(crate) trait Help: ParentElement + Sized {
         Self: StatefulInteractiveElement,
     {
         let text = text.into();
-        let bar = match command.and_then(crate::app::shortcut_for) {
-            Some(keys) => SharedString::from(format!("{text}  ({keys})")),
-            None => text.clone(),
-        };
+        let bar = command.map_or_else(|| text.clone(), |command| with_keys(&text, command));
         let name = SharedString::from(split(&text).0.to_owned());
         self.tooltip(widgets::tip(name, command)).help(bar)
     }
 }
 
 impl<E: ParentElement> Help for E {}
+
+/// `text` with the keys of `command`, as the bar shows them.
+pub(crate) fn with_keys(text: &str, command: Command) -> SharedString {
+    match crate::app::shortcut_for(command) {
+        Some(keys) => format!("{text}  ({keys})").into(),
+        None => text.to_owned().into(),
+    }
+}
 
 /// `text` for a strip `height` tall at the parent's top, such as a ruler.
 pub(crate) fn top_strip(text: &'static str, height: Pixels) -> impl IntoElement {
