@@ -83,7 +83,12 @@ pub(crate) struct PluginParams {
     pub dragging: bool,
     /// The last editor turn, to join quick ones into one undo step.
     editor_turn: Option<(Param, Instant)>,
+    /// When the shown parameters were last looked at.
+    polled: Option<Instant>,
 }
+
+/// How often the cards' parameters are looked at while their editor is open.
+const CARD_POLL: Duration = Duration::from_millis(250);
 
 /// Whether an undo step turns a parameter of the device `key`.
 fn edit_touches(edit: &Edit, key: DeviceKey) -> bool {
@@ -163,6 +168,38 @@ impl PluginParams {
 }
 
 impl Workspace {
+    /// While a selected track's plug-in has its editor open, looks at the parameters its
+    /// card shows, a few times a second: a plug-in may change them without telling the
+    /// host (Vital's presets do). A change reads the whole list again, which tells a turn
+    /// from a preset.
+    pub(crate) fn poll_plugin_cards(&mut self) {
+        let due = self
+            .plugin_params
+            .polled
+            .is_none_or(|at| at.elapsed() >= CARD_POLL);
+        if !due {
+            return;
+        }
+        self.plugin_params.polled = Some(Instant::now());
+        let views = self.hosted.views.clone();
+        for (key, view) in views.iter() {
+            if !view.editor_open || view.editor_hidden || view.params.is_empty() {
+                continue;
+            }
+            let ids: Vec<u32> = view.params.iter().map(|param| param.id).collect();
+            let values = self.hosted.host.param_values(*key, &ids);
+            let moved = values.iter().any(|&(id, value)| {
+                self.plugin_params
+                    .known(*key, id)
+                    .is_some_and(|known| (known.value - value).abs() > 1e-9)
+            });
+            if moved {
+                self.hosted.invalidate();
+                return;
+            }
+        }
+    }
+
     /// Records a parameter change: automation at the playhead when its lane exists, else
     /// an undo step (merged into the previous one with [`Coalesce::WithPrevious`]).
     fn record_plugin_param(

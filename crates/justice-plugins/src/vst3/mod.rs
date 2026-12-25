@@ -601,6 +601,16 @@ impl Instance for Vst3Instance {
         Some(join_state(&component, &controller))
     }
 
+    fn param_values(&mut self, ids: &[u32]) -> Vec<(u32, f64)> {
+        let Some(controller) = &self.controller else {
+            return Vec::new();
+        };
+        // SAFETY: the controller's value call, on the UI thread.
+        ids.iter()
+            .map(|&id| (id, unsafe { controller.getParamNormalized(id) }))
+            .collect()
+    }
+
     fn params(&mut self) -> Vec<ParamView> {
         let Some(controller) = &self.controller else {
             return Vec::new();

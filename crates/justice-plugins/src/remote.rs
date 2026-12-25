@@ -247,6 +247,8 @@ enum Request {
     },
     SaveState,
     Params,
+    /// The values of only these parameters.
+    ParamValues(Vec<u32>),
     /// Read the plug-in's latency again into the shared block.
     Latency,
     SetParam {
@@ -268,6 +270,7 @@ enum Reply {
     Failed(String),
     State(Option<String>),
     Params(Vec<ParamView>),
+    ParamValues(Vec<(u32, f64)>),
     Done,
 }
 
@@ -715,6 +718,13 @@ impl Instance for RemoteInstance {
         }
     }
 
+    fn param_values(&mut self, ids: &[u32]) -> Vec<(u32, f64)> {
+        match self.request(&Request::ParamValues(ids.to_vec()), REQUEST_TIMEOUT) {
+            Some(Reply::ParamValues(values)) => values,
+            _ => Vec::new(),
+        }
+    }
+
     fn set_param(&mut self, id: u32, value: f64) {
         self.tell(&Request::SetParam { id, value });
     }
@@ -949,6 +959,14 @@ impl Helper {
                     .map(|instance| instance.params())
                     .unwrap_or_default();
                 self.reply(Reply::Params(params));
+            }
+            Request::ParamValues(ids) => {
+                let values = self
+                    .instance
+                    .as_mut()
+                    .map(|instance| instance.param_values(&ids))
+                    .unwrap_or_default();
+                self.reply(Reply::ParamValues(values));
             }
             Request::SetParam { id, value } => {
                 if let Some(instance) = &mut self.instance {

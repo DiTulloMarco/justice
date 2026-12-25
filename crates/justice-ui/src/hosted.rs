@@ -450,6 +450,7 @@ impl Workspace {
         if tick.params_changed || tick.editor_closed {
             self.hosted.invalidate();
         }
+        self.poll_plugin_cards();
         let due = self
             .hosted
             .refreshed

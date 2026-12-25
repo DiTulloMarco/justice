@@ -773,6 +773,13 @@ impl Instance for Vst2Instance {
             .collect()
     }
 
+    fn param_values(&mut self, ids: &[u32]) -> Vec<(u32, f64)> {
+        ids.iter()
+            .filter(|&&id| (id as usize) < self.parameters as usize)
+            .map(|&id| (id, f64::from(self.effect.param(id as i32))))
+            .collect()
+    }
+
     fn set_param(&mut self, id: u32, value: f64) {
         self.effect.set_param(id as i32, value as f32);
     }

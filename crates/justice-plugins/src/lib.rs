@@ -113,6 +113,14 @@ pub(crate) trait Instance {
     fn save_state(&mut self) -> Option<Vec<u8>>;
     /// Its parameters that can be automated and are not hidden.
     fn params(&mut self) -> Vec<ParamView>;
+    /// The values of only these parameters, for a cheap look at whether they moved.
+    fn param_values(&mut self, ids: &[u32]) -> Vec<(u32, f64)> {
+        self.params()
+            .into_iter()
+            .filter(|param| ids.contains(&param.id))
+            .map(|param| (param.id, param.value))
+            .collect()
+    }
     /// Sets a parameter; the plugin takes it with its next block.
     fn set_param(&mut self, id: u32, value: f64);
     /// Whether it has an editor Justice can open.
@@ -565,6 +573,15 @@ impl PluginHost {
         self.loaded
             .get_mut(&key)
             .map(|loaded| loaded.instance.params())
+            .unwrap_or_default()
+    }
+
+    /// The values of only these parameters of the device: a plug-in may change them
+    /// without telling the host (Vital's presets), so a card looks at its own now and then.
+    pub fn param_values(&mut self, key: DeviceKey, ids: &[u32]) -> Vec<(u32, f64)> {
+        self.loaded
+            .get_mut(&key)
+            .map(|loaded| loaded.instance.param_values(ids))
             .unwrap_or_default()
     }
 
