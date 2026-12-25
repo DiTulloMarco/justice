@@ -999,9 +999,9 @@ pub enum Drag {
     Param {
         /// The parameter.
         param: Param,
-        /// Pointer y where the current speed took effect.
-        start_y: Pixels,
-        /// Normalised position at `start_y`.
+        /// Where the pointer was when the current speed took effect.
+        from: Point<Pixels>,
+        /// Normalised position at `from`.
         start: f64,
         /// Pointer travel, in pixels, across the whole range at normal speed.
         travel: f32,
@@ -3125,13 +3125,13 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        // The markers' "+" goes when the pointer leaves the timeline, whichever way.
+        // The markers' "+" goes when the pointer leaves their lane, also onto a panel that
+        // lies over the timeline and keeps it from seeing the move.
         if self.marker_plus.is_some()
-            && !self
-                .timeline_bounds
-                .0
-                .get()
-                .is_some_and(|bounds| bounds.contains(&event.position))
+            && !self.timeline_bounds.0.get().is_some_and(|bounds| {
+                bounds.contains(&event.position)
+                    && event.position.y - bounds.origin.y < gpui::px(crate::ruler::MARKER_LANE)
+            })
         {
             self.marker_plus = None;
             cx.notify();
@@ -3211,7 +3211,7 @@ impl Workspace {
                 cx.notify();
             }
             Drag::Value { .. } => self.drag_value(event, cx),
-            Drag::Param { .. } => self.drag_param(event.position.y, event.modifiers.shift, cx),
+            Drag::Param { .. } => self.drag_param(event.position, event.modifiers.shift, cx),
             Drag::EqBand(drag) => self.drag_eq_band(drag, event, cx),
             Drag::SampleEdge {
                 param,

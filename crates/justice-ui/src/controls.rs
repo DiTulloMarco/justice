@@ -19,8 +19,8 @@ use crate::{
     widgets,
 };
 use gpui::{
-    AnyElement, Context, Div, MouseButton, MouseDownEvent, Pixels, ScrollWheelEvent, Window, div,
-    prelude::*,
+    AnyElement, Context, Div, MouseButton, MouseDownEvent, Pixels, Point, ScrollWheelEvent, Window,
+    div, prelude::*,
 };
 use justice_core::{Coalesce, Edit, Param, Project};
 use justice_i18n::{msg, tr};
@@ -329,7 +329,7 @@ fn bind(
                 } else if event.click_count >= 2 {
                     this.reset_param(param, cx);
                 } else {
-                    this.start_param_drag(param, event.position.y, travel());
+                    this.start_param_drag(param, event.position, travel());
                 }
             }),
         )
@@ -365,14 +365,24 @@ fn value_at(param: Param, position: f64) -> f64 {
     }
 }
 
+/// How far a drag has moved `param`, in pixels: up is more. A pan also follows the pointer
+/// sideways, as it reads: right is more.
+fn travelled(param: Param, from: Point<Pixels>, to: Point<Pixels>) -> f64 {
+    let up = f64::from(f32::from(from.y - to.y));
+    match param {
+        Param::TrackPan(_) => up + f64::from(f32::from(to.x - from.x)),
+        _ => up,
+    }
+}
+
 impl Workspace {
     /// Starts dragging a control. Nothing changes until the pointer moves.
-    fn start_param_drag(&mut self, param: Param, start_y: Pixels, travel: f32) {
+    fn start_param_drag(&mut self, param: Param, from: Point<Pixels>, travel: f32) {
         let spec = param.spec();
         let start = self.param_value(param).unwrap_or(spec.default);
         self.drag = Some(Drag::Param {
             param,
-            start_y,
+            from,
             start: travel_of(param, start),
             travel,
             fine: false,
@@ -380,11 +390,11 @@ impl Workspace {
         });
     }
 
-    /// Follows a control drag: vertical travel since the start sets the value.
-    pub(crate) fn drag_param(&mut self, y: Pixels, fine: bool, cx: &mut Context<'_, Self>) {
+    /// Follows a control drag: the travel since the start sets the value (`travelled`).
+    pub(crate) fn drag_param(&mut self, to: Point<Pixels>, fine: bool, cx: &mut Context<'_, Self>) {
         let Some(Drag::Param {
             param,
-            mut start_y,
+            mut from,
             mut start,
             travel,
             fine: was_fine,
@@ -397,10 +407,10 @@ impl Workspace {
         if fine != was_fine {
             // Shift pressed or released mid-drag: carry on from here at the new speed,
             // without a jump.
-            start += f64::from(f32::from(start_y - y)) / speed(was_fine);
-            start_y = y;
+            start += travelled(param, from, to) / speed(was_fine);
+            from = to;
         }
-        let position = start + f64::from(f32::from(start_y - y)) / speed(fine);
+        let position = start + travelled(param, from, to) / speed(fine);
         // Choices move a whole step at a time; rounding happens in `from_normalized`.
         let value = value_at(param, position);
         let coalesce = if committed {
@@ -411,7 +421,7 @@ impl Workspace {
         let changed = self.set_param(param, value, coalesce, cx);
         self.drag = Some(Drag::Param {
             param,
-            start_y,
+            from,
             start,
             travel,
             fine,
@@ -556,6 +566,16 @@ mod tests {
         // Other parameters keep their own scale.
         let pan = Param::TrackPan(track);
         assert_eq!(travel_of(pan, 0.0), pan.spec().to_normalized(0.0));
+    }
+
+    #[test]
+    fn a_pan_follows_the_pointer_sideways_too() {
+        let track = justice_core::TrackId::new(1);
+        let at = |x: f32, y: f32| gpui::point(gpui::px(x), gpui::px(y));
+        let (pan, volume) = (Param::TrackPan(track), Param::TrackVolume(track));
+        assert_eq!(travelled(pan, at(10.0, 10.0), at(40.0, 10.0)), 30.0);
+        assert_eq!(travelled(pan, at(10.0, 10.0), at(10.0, 0.0)), 10.0);
+        assert_eq!(travelled(volume, at(10.0, 10.0), at(40.0, 0.0)), 10.0);
     }
 
     #[test]

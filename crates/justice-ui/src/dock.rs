@@ -312,11 +312,7 @@ impl Workspace {
                                     frame_button(
                                         t,
                                         "editor-fill".into(),
-                                        if filled {
-                                            Icon::ArrowDown
-                                        } else {
-                                            Icon::ArrowUp
-                                        },
+                                        if filled { Icon::Unfill } else { Icon::Fill },
                                         if filled {
                                             tr("Back to its height (Ctrl+Shift+F)")
                                         } else {

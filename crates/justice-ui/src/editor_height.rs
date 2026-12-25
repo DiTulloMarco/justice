@@ -35,12 +35,13 @@ pub(crate) fn opening_height(saved: Option<f32>, window: f32, least: f32) -> f32
     })
 }
 
-/// A filled editor's height: everything under the top bar and the arrangement's ruler, over
-/// the status bar, so the ruler and the transport stay in reach.
+/// A filled editor's height: everything under the arrangement's overview and its whole
+/// ruler, over the status bar, so the song's position and the transport stay in view.
 pub(crate) fn filled_height(window: f32) -> f32 {
     window
         - f32::from(theme::TOP_BAR_HEIGHT)
         - f32::from(theme::STATUS_BAR_HEIGHT)
+        - crate::minimap::HEIGHT
         - f32::from(theme::RULER_HEIGHT)
         - 1.0
 }
@@ -100,7 +101,15 @@ mod tests {
     #[test]
     fn filling_leaves_the_ruler_and_the_transport() {
         let filled = filled_height(700.0);
-        assert!(filled > 500.0 && filled < 700.0 - f32::from(theme::RULER_HEIGHT));
+        let above = 700.0 - f32::from(theme::STATUS_BAR_HEIGHT) - filled;
+        let ruler_foot = f32::from(theme::TOP_BAR_HEIGHT)
+            + crate::minimap::HEIGHT
+            + f32::from(theme::RULER_HEIGHT);
+        assert!(
+            above >= ruler_foot,
+            "{above} px above, the ruler ends at {ruler_foot}"
+        );
+        assert!(filled > 500.0);
     }
 
     #[test]

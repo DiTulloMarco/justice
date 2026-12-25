@@ -22,7 +22,7 @@ use gpui::{
     AnyElement, App, ClickEvent, Div, ExternalPaths, FontWeight, MouseButton, SharedString,
     Stateful, Window, canvas, div, prelude::*, px,
 };
-use justice_i18n::{msg, tr, tr_format};
+use justice_i18n::{msg, tr, tr_format, tr_plural};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -1227,7 +1227,7 @@ fn all_plugins_row(t: &Theme, ws: &WorkspaceHandle, count: usize) -> Stateful<Di
         .hover(move |style| style.bg(hover))
         .child(crate::icons::icon(Icon::Search, 12.0, t.accent))
         .child(div().flex_1().child(tr("All plug-ins…")))
-        .child(pill(t, count.to_string()))
+        .child(pill(t, tr_plural!("{n} installed", "{n} installed", count)))
         .help(tr(
             "All plug-ins: every installed plug-in, to search, star and add. The browser lists \
              only the starred and recent ones",

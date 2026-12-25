@@ -54,6 +54,9 @@ pub enum Icon {
     /// Arrows up and down: the same in a list.
     ArrowUp,
     ArrowDown,
+    /// Two arrows apart: fill the arrangement; and together: back.
+    Fill,
+    Unfill,
     /// Power: a device on or off.
     Power,
     Gear,
@@ -95,6 +98,8 @@ impl Icon {
             Self::ArrowLeft => "icons/arrow-left.svg",
             Self::ArrowRight => "icons/arrow-right.svg",
             Self::ArrowUp => "icons/arrow-up.svg",
+            Self::Fill => "icons/fill.svg",
+            Self::Unfill => "icons/unfill.svg",
             Self::ArrowDown => "icons/arrow-down.svg",
             Self::Power => "icons/power.svg",
             Self::Gear => "icons/gear.svg",
@@ -326,6 +331,11 @@ const ASSETS: &[(&str, &[u8])] = &[
         "icons/arrow-up.svg",
         include_bytes!("../assets/icons/arrow-up.svg"),
     ),
+    ("icons/fill.svg", include_bytes!("../assets/icons/fill.svg")),
+    (
+        "icons/unfill.svg",
+        include_bytes!("../assets/icons/unfill.svg"),
+    ),
     (
         "icons/arrow-down.svg",
         include_bytes!("../assets/icons/arrow-down.svg"),
@@ -368,7 +378,7 @@ impl AssetSource for Assets {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 29] = [
+    const ALL: [Icon; 31] = [
         Icon::Automation,
         Icon::Pointer,
         Icon::Scissors,
@@ -385,6 +395,8 @@ mod tests {
         Icon::ArrowLeft,
         Icon::ArrowRight,
         Icon::ArrowUp,
+        Icon::Fill,
+        Icon::Unfill,
         Icon::ArrowDown,
         Icon::Power,
         Icon::Browser,

@@ -330,6 +330,8 @@ impl Workspace {
 
     /// A new marker at `tick`, named "Marker N" and open for typing.
     pub(crate) fn add_marker_at(&mut self, tick: u64, cx: &mut Context<'_, Self>) {
+        // The "+" that was clicked would stay over the new flag until the pointer moves.
+        self.marker_plus = None;
         let id = MarkerId::new(self.project.next_id);
         match plan_add(&self.project.markers, tick, id) {
             Err(there) => self.rename_marker(there, cx),

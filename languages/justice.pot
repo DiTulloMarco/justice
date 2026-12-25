@@ -5639,6 +5639,12 @@ msgid_plural "{n} hours ago"
 msgstr[0] ""
 msgstr[1] ""
 
+#: crates/justice-ui/src/browser.rs
+msgid "{n} installed"
+msgid_plural "{n} installed"
+msgstr[0] ""
+msgstr[1] ""
+
 #: crates/justice-ui/src/plugin_manager.rs
 msgid "{n} listed"
 msgstr ""
