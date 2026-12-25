@@ -523,19 +523,20 @@ impl ArrangementProps {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(10.0))
+            .relative()
             .h(theme::TRACK_ROW_HEIGHT)
-            .pl(px(8.0))
+            .pl(px(12.0))
             .pr(theme::PADDING)
             .border_b_1()
             .border_color(t.border)
             .bg(t.panel)
             .child(
                 div()
-                    .flex_none()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
                     .w(px(4.0))
-                    .h(px(28.0))
-                    .rounded(px(2.0))
                     .bg(t.accent),
             )
             .child(
@@ -1619,10 +1620,11 @@ fn track_name(
         .text_size(px(13.0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(if dimmed { t.text_muted } else { t.text })
-        .whitespace_nowrap()
-        .overflow_hidden()
-        .text_ellipsis()
-        .child(SharedString::from(track.name.clone()))
+        .flex()
+        .flex_1()
+        .min_w(px(0.0))
+        .h(px(18.0))
+        .child(widgets::line(track.name.clone()))
         .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
             if event.click_count() >= 2 {
                 cx.stop_propagation();
@@ -1712,7 +1714,6 @@ fn track_header(
     meter: AnyElement,
 ) -> gpui::Stateful<Div> {
     let color = t.track_color(track);
-    let dimmed = silenced;
     let full = height >= f32::from(theme::TRACK_ROW_HEIGHT);
 
     div()
@@ -1753,7 +1754,7 @@ fn track_header(
                 .top_0()
                 .bottom_0()
                 .w(px(4.0))
-                .bg(if dimmed {
+                .bg(if silenced {
                     widgets::mix_over(t.panel, color, 0.35)
                 } else {
                     color
@@ -1765,6 +1766,8 @@ fn track_header(
                 .flex_col()
                 .flex_1()
                 .min_w(px(0.0))
+                // Not heard: muted, or another track is soloed.
+                .when(silenced, |column| column.opacity(0.5))
                 .child(name)
                 // A half-height row has room for the name alone.
                 .when(full, |column| {

@@ -180,6 +180,15 @@ impl Props for HelpProps {
 const MOVES: &str =
     msg("Drag (Shift: fine steps); double-click resets; right-click for MIDI Learn");
 
+/// How a value shown as a number alone is moved.
+const VALUE_MOVES: &str =
+    msg("Drag (Shift: fine steps); double-click to type a value; right-click for MIDI Learn");
+
+/// The bar's text for a value of `param` shown as a number alone.
+pub(crate) fn value_text(param: Param) -> String {
+    text_of(param, tr(VALUE_MOVES))
+}
+
 /// The bar's text for a knob or fader of `param`.
 pub(crate) fn param_text(param: Param) -> String {
     text_of(param, tr(MOVES))

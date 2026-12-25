@@ -277,7 +277,11 @@ fn bind(
     let spot = place.clone();
     element
         .relative()
-        .help(crate::help::param_text(param))
+        .help(if matches!(number, Some((_, None))) {
+            crate::help::value_text(param)
+        } else {
+            crate::help::param_text(param)
+        })
         // Its place, for typing a value into its number and for MIDI Learn's outline.
         .child(crate::effect_picker::report_bounds(place.clone()))
         .when_some(marker, |element, color| {

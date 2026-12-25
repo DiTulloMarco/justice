@@ -890,15 +890,13 @@ impl Scope {
             Edit::SetTempo { .. } | Edit::SetTimeSignature { .. } => Self::ALL,
             // Drawn over the arrangement, and on the ruler.
             Edit::SetPunch { .. } | Edit::SetMarkers { .. } => only(true, false, false),
-            // Headers show mute, solo and volume; strips show everything but the synth.
+            // Headers show mute, solo, volume and pan; strips show everything but the synth.
             Edit::SetTrackMute { .. }
             | Edit::SetTrackSolo { .. }
             | Edit::SetTrackMonitor { .. } => only(true, true, false),
             Edit::SetParam { param, .. } => match param {
-                Param::TrackVolume(_) => only(true, true, false),
-                Param::TrackPan(_) | Param::MasterVolume | Param::MasterLimiter => {
-                    only(false, true, false)
-                }
+                Param::TrackVolume(_) | Param::TrackPan(_) => only(true, true, false),
+                Param::MasterVolume | Param::MasterLimiter => only(false, true, false),
                 Param::Synth(..) | Param::Drum(..) | Param::Sampler(..) | Param::Piano(..) => {
                     only(false, false, true)
                 }
@@ -4219,6 +4217,24 @@ pub(crate) fn range_after_leaving(
     looping: bool,
 ) -> (Option<(f64, f64)>, bool) {
     (selection.filter(|_| looping), false)
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+
+    #[test]
+    fn what_a_track_header_shows_redraws_the_headers() {
+        let track = justice_core::TrackId::new(1);
+        for param in [Param::TrackVolume(track), Param::TrackPan(track)] {
+            let edit = Edit::SetParam {
+                param,
+                before: 0.0,
+                after: 0.5,
+            };
+            assert!(Scope::of(&edit).arrangement, "{param:?}");
+        }
+    }
 }
 
 #[cfg(test)]

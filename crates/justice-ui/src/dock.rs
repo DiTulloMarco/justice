@@ -2146,6 +2146,7 @@ fn drums_card(
         tr("INSTRUMENT"),
         None,
     )
+    .when(two_rows, Styled::h_full)
     .child(
         div().flex().flex_col().flex_1().children(
             pad_rows(pads.collect(), two_rows)

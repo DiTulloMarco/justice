@@ -1081,6 +1081,10 @@ msgstr ""
 msgid "Drag (Shift: fine steps); double-click resets; right-click for MIDI Learn"
 msgstr ""
 
+#: crates/justice-ui/src/help.rs
+msgid "Drag (Shift: fine steps); double-click to type a value; right-click for MIDI Learn"
+msgstr ""
+
 #: crates/justice-ui/src/app.rs
 msgid "Drag a clip"
 msgstr ""
