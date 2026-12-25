@@ -191,6 +191,10 @@ pub(crate) fn pass_starts(start: f64, length: f64, period: Option<f64>, duration
     starts
 }
 
+/// The shortest piece of a clip a recording's cuts leave, seconds: less is a slip, not a
+/// sound to keep apart.
+const SLIVER: f64 = 0.020;
+
 /// How much of a pass may be missing for it to count as whole, seconds: stopping right as
 /// the loop ends loses the input's latency off the last one.
 const PASS_SLACK: f64 = 0.05;
@@ -777,6 +781,7 @@ impl Workspace {
                     &tracks,
                     index,
                     (span_from, span_to),
+                    to_ticks(SLIVER),
                     &name,
                     plays,
                     |into| {

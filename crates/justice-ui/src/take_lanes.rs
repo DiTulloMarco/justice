@@ -67,7 +67,11 @@ pub(crate) fn sound_line(
         return widgets::line(sound).into_any_element();
     }
     let id = track.id;
-    let mark = if folded.contains(&id) { "▸" } else { "▾" };
+    let mark = if folded.contains(&id) {
+        crate::icons::Icon::ChevronRight
+    } else {
+        crate::icons::Icon::ChevronDown
+    };
     let hover = t.accent;
     div()
         .id(("track-takes", id.get()))
@@ -78,7 +82,11 @@ pub(crate) fn sound_line(
         .text_color(t.text)
         .hover(move |style| style.text_color(hover))
         .help("Takes: click to show or hide this track's recordings under its clips")
-        .child(format!("{mark} {takes} takes"))
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .child(crate::icons::icon(mark, 11.0, t.text))
+        .child(format!("{takes} takes"))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
             cx.stop_propagation();

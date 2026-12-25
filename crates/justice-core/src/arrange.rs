@@ -528,19 +528,37 @@ pub fn split_clips(
 /// Records over part of track `index`: the audio clips there are cut at the ends of
 /// `from..to`, and each piece inside gets the new takes, the one at `plays` playing; what
 /// was empty becomes new clips named `name`. `take_at` gives the takes for a clip starting
-/// that many ticks after `from`. Returns the tracks and the clips that hold the recording.
+/// that many ticks after `from`. No clip shorter than `sliver` ticks is made: a recording
+/// that ends that close to a clip's edge ends on it, and what a cut would leave of an older
+/// clip goes. Returns the tracks and the clips that hold the recording.
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn record_over(
     base: &[Arc<Track>],
     index: usize,
-    (from, to): (u64, u64),
+    (recorded_from, to): (u64, u64),
+    sliver: u64,
     name: &str,
     plays: usize,
     take_at: impl Fn(u64) -> Vec<crate::AudioTake>,
     mut alloc: impl FnMut() -> u64,
     frames_per_tick: f64,
 ) -> (Vec<Arc<Track>>, BTreeSet<ClipId>) {
+    // Only ever shorter than what was recorded: past its end there may be another pass.
+    let edges = || {
+        let clips = base[index].clips.iter();
+        clips.flat_map(|clip| [clip.start_tick(), clip.end_tick()])
+    };
+    let start = edges()
+        .filter(|edge| (recorded_from..=recorded_from + sliver).contains(edge))
+        .max();
+    let end = edges()
+        .filter(|edge| (to.saturating_sub(sliver)..=to).contains(edge))
+        .min();
+    let (from, to) = match (start.unwrap_or(recorded_from), end.unwrap_or(to)) {
+        (from, to) if from < to => (from, to),
+        _ => (recorded_from, to),
+    };
     let under = |tracks: &[Arc<Track>]| -> BTreeSet<ClipId> {
         tracks[index]
             .clips
@@ -553,6 +571,16 @@ pub fn record_over(
     let (mut tracks, _) = split_clips(&tracks, &under(&tracks), to, &mut alloc, frames_per_tick);
     let mut placed = under(&tracks);
     let track = Arc::make_mut(&mut tracks[index]);
+    let whole = |clip: &Clip| {
+        let mut before = base[index].clips.iter();
+        before.any(|b| (b.start_tick(), b.end_tick()) == (clip.start_tick(), clip.end_tick()))
+    };
+    track.clips.retain(|clip| {
+        placed.contains(&clip.id())
+            || clip.end_tick() - clip.start_tick() > sliver
+            || !(clip.end_tick() == from || clip.start_tick() == to)
+            || whole(clip)
+    });
     let mut empty = from;
     let mut gaps = Vec::new();
     for clip in &mut track.clips {
@@ -566,7 +594,7 @@ pub fn record_over(
         }
         empty = empty.max(end);
         let first = audio.takes.len().max(1);
-        for (n, mut take) in take_at(start - from).into_iter().enumerate() {
+        for (n, mut take) in take_at(start - recorded_from).into_iter().enumerate() {
             take.name = format!("Take {}", first + n + 1);
             // Played at this tempo: as recorded, whatever stretched the clip.
             take.stretch = 1.0 / audio.stretch;
@@ -581,7 +609,7 @@ pub fn record_over(
         let id = ClipId::new(alloc());
         let mut clip = crate::AudioClip::new(id, name, start, end - start, "");
         clip.follow_tempo = true;
-        clip.takes = take_at(start - from);
+        clip.takes = take_at(start - recorded_from);
         clip.comp_range(0, end - start, plays);
         clip.settle_single_take();
         placed.insert(id);
@@ -1374,6 +1402,7 @@ mod tests {
             &tracks,
             0,
             (480, 1_440),
+            0,
             "New",
             0,
             |into| vec![AudioTake::at("Take 1", "samples/new.wav", into as i64 * 25)],
@@ -1428,6 +1457,7 @@ mod tests {
             &tracks,
             0,
             (480, 960),
+            0,
             "New",
             1,
             |into| {
@@ -1459,6 +1489,58 @@ mod tests {
             unreachable!()
         };
         assert!(over.plays_take(2) && over.takes[2].offset_frames == 480 * 25);
+    }
+
+    #[test]
+    fn a_recording_near_a_clips_edge_leaves_no_sliver() {
+        use crate::AudioTake;
+        let record = |from: u64, to: u64| -> Vec<(u64, u64, usize, u64)> {
+            let mut tracks = audio_lane();
+            let clip = |id, start| {
+                let source = "samples/old.wav";
+                Clip::Audio(crate::AudioClip::new(
+                    ClipId::new(id),
+                    "Voice",
+                    start,
+                    960,
+                    source,
+                ))
+            };
+            Arc::make_mut(&mut tracks[0]).clips = vec![clip(10, 960), clip(11, 2_880)];
+            let mut next = 100;
+            let (after, _) = record_over(
+                &tracks,
+                0,
+                (from, to),
+                38,
+                "New",
+                0,
+                |into| vec![AudioTake::at("Take", "samples/new.wav", into as i64 * 25)],
+                || {
+                    next += 1;
+                    next
+                },
+                25.0,
+            );
+            let clips = after[0].clips.iter().map(|clip| match clip {
+                Clip::Audio(a) => {
+                    let new = a.takes.last().map_or(0, |take| take.offset_frames / 25);
+                    (a.start_tick, a.length_ticks, a.takes.len(), new)
+                }
+                Clip::Midi(_) => unreachable!(),
+            });
+            clips.collect()
+        };
+        let other = (2_880, 960, 0, 0);
+        // Exactly over the clip; past its ends by a little; short of them by a little.
+        assert_eq!(record(960, 1_920), [(960, 960, 2, 0), other]);
+        assert_eq!(record(950, 1_929), [(960, 960, 2, 10), other]);
+        assert_eq!(record(968, 1_909), [(968, 941, 2, 0), other]);
+        // Into the next clip by a little: it stays whole, with the gap before it recorded.
+        let gap = (1_920, 960, 0, 0);
+        assert_eq!(record(960, 2_890), [(960, 960, 2, 0), gap, other]);
+        // More than a little is a piece of its own.
+        assert_eq!(record(960, 1_800)[1], (1_800, 120, 0, 0));
     }
 
     #[test]
