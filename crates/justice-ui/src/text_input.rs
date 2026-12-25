@@ -29,6 +29,8 @@ pub(crate) enum TextTarget {
     NameTemplate,
     /// The file name in the Export sheet.
     ExportName,
+    /// The search field of the languages in Preferences.
+    LanguageSearch,
 }
 
 /// A field being edited.
@@ -227,6 +229,12 @@ impl Workspace {
                 }
             }
             TextTarget::EffectSearch => self.effect_picker = None,
+            TextTarget::LanguageSearch => {
+                self.language_list_open = false;
+                if keep {
+                    self.choose_first_language(&edit.text, cx);
+                }
+            }
             TextTarget::Value => self.finish_value(keep.then_some(edit.text.as_str()), cx),
             TextTarget::Field(field) => {
                 if keep {

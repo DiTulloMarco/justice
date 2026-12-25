@@ -2390,6 +2390,10 @@ msgstr ""
 msgid "No instrument"
 msgstr ""
 
+#: crates/justice-ui/src/languages.rs
+msgid "No language fits"
+msgstr ""
+
 #: crates/justice-ui/src/note_take.rs
 msgid "No notes were recorded: play the armed track with a MIDI keyboard, or turn the computer keyboard on (Ctrl+M)."
 msgstr ""
@@ -4260,7 +4264,7 @@ msgstr ""
 msgid "Synths"
 msgstr ""
 
-#: crates/justice-ui/src/projects.rs
+#: crates/justice-ui/src/languages.rs
 msgid "System"
 msgstr ""
 
@@ -4519,6 +4523,10 @@ msgstr ""
 
 #: crates/justice-ui/src/palette.rs
 msgid "Type a command, a panel or a setting"
+msgstr ""
+
+#: crates/justice-ui/src/languages.rs
+msgid "Type the first letters of a language"
 msgstr ""
 
 #: crates/justice-ui/src/menu.rs
@@ -5314,7 +5322,7 @@ msgstr ""
 msgid "which part of the sound the filter lets through"
 msgstr ""
 
-#: crates/justice-ui/src/projects.rs
+#: crates/justice-ui/src/languages.rs
 msgid "your computer's language"
 msgstr ""
 

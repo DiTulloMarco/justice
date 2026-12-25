@@ -548,6 +548,7 @@ impl Workspace {
                 TextTarget::SaveInput(index) => self.edit_save_input(index, cx),
                 TextTarget::NameTemplate => self.edit_name_template(cx),
                 TextTarget::ExportName => self.edit_export_name(cx),
+                TextTarget::LanguageSearch => self.open_language_list(cx),
                 _ => return,
             }
         }

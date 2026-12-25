@@ -1569,6 +1569,8 @@ pub struct Workspace {
     /// The languages Preferences offers, read when it opens, and the files that failed.
     pub(crate) languages: Vec<crate::languages::Language>,
     pub(crate) language_problems: Vec<String>,
+    /// The list of languages in Preferences is open.
+    pub(crate) language_list_open: bool,
     toast_generation: u64,
     /// Bounds of the timeline canvas from the last paint, used for hit-testing.
     pub(crate) timeline_bounds: BoundsCell,
@@ -1808,6 +1810,7 @@ impl Workspace {
             toast: None,
             languages: Vec::new(),
             language_problems: Vec::new(),
+            language_list_open: false,
             toast_generation: 0,
             timeline_bounds: BoundsCell::default(),
             pan_anchor: None,
@@ -3393,9 +3396,10 @@ impl Workspace {
                 }
                 // Plug-in windows float over Justice's: a press in Justice hides them.
                 this.hide_plugin_editors(cx);
-                // (The effect list closes by its own backdrop.)
+                // (The effect list closes by its own backdrop, the languages by their sheet.)
                 if this.text_edit.is_some()
                     && this.effect_picker.is_none()
+                    && !this.language_list_open
                     && !text_bounds
                         .0
                         .get()

@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- Justice can be translated: Preferences has a Language setting, and languages are `.po` files that can be added without building Justice (`docs/translating.md`). So far only Preferences itself is ready; the rest follows.
+- Justice can be translated: Preferences has a Language list at its foot (searched by name when there are many), and languages are `.po` files that can be added without building Justice (`docs/translating.md`). So far only Preferences itself is ready; the rest follows.
 - Arranging by sections: select a time range (double-click on the ruler and drag), then Ctrl+D repeats it after itself on every track, Delete removes it and closes the gap, and a right-click on the ruler also inserts empty time. Clips are cut at the edges; automation and the punch range move along.
 - Undo History…: the steps by name, newest first; a click goes to one, undoing or redoing step by step.
 - An audio clip's right-click menu has "Slice at hits", which cuts it at every hit, and "Slice to Sampler", which makes a track with a key for each hit and the notes that play them in time.

@@ -598,6 +598,7 @@ impl Workspace {
 
     fn close_preferences(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         // A template being typed is kept.
+        self.close_language_list(cx);
         self.finish_text(true, cx);
         self.preferences_open = false;
         window.focus(&self.focus);
@@ -695,33 +696,6 @@ impl Workspace {
             .into_any_element()
         });
 
-        let chosen = self.app_settings.language.clone();
-        let system = std::iter::once((None, tr("System").to_owned()));
-        let known = self.languages.iter();
-        let languages = system
-            .chain(known.map(|language| (Some(language.code.clone()), language.name.clone())))
-            .enumerate()
-            .map(|(index, (code, name))| {
-                let selected = code == chosen;
-                let detail = code
-                    .clone()
-                    .unwrap_or_else(|| tr("your computer's language").to_owned());
-                choice(
-                    t,
-                    ("prefs-language", index).into(),
-                    name,
-                    detail,
-                    selected,
-                    true,
-                )
-                .when(!selected, |chip| {
-                    chip.on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_language(code.clone(), cx);
-                    }))
-                })
-                .into_any_element()
-            });
-
         let body = div()
             .id("preferences-body")
             .flex()
@@ -730,9 +704,6 @@ impl Workspace {
             .min_h(px(0.0))
             .pb(px(14.0))
             .overflow_y_scroll()
-            .child(palette::group_heading(t, tr("Language")))
-            .child(choice_row().flex_wrap().children(languages))
-            .child(note(t, self.languages_note()))
             .child(palette::group_heading(t, tr("Browser entries")))
             .child(choice_row().children(sizes))
             .child(note(t, tr("The height of every entry in the browser, with its text, icons and waveforms.").to_owned()))
@@ -746,16 +717,29 @@ impl Workspace {
             .child(choice_row().mt(px(6.0)).children(keeps))
             .child(note(t, tr("How often a saved project with changes is backed up beside it, and how many \
                  backups it keeps (the oldest goes first). After a crash Justice offers the \
-                 newest. Your own saves are never overwritten.").to_owned()));
+                 newest. Your own saves are never overwritten.").to_owned()))
+            .child(palette::group_heading(t, tr("Language")))
+            .child(self.language_chooser(t, cx))
+            .child(note(t, self.languages_note()));
 
         let panel = div()
             .id("preferences")
             .key_context(palette::CONTEXT)
             .track_focus(&self.palette_focus)
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
-                this.close_preferences(window, cx);
+                if this.language_list_open {
+                    this.close_language_list(cx);
+                } else {
+                    this.close_preferences(window, cx);
+                }
             }))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.close_language_list(cx);
+                }),
+            )
             .flex()
             .flex_col()
             .w(px(560.0))
