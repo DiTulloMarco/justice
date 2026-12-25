@@ -90,6 +90,9 @@ pub(crate) struct PluginParams {
 /// How often the cards' parameters are looked at while their editor is open.
 const CARD_POLL: Duration = Duration::from_millis(250);
 
+/// How many parameters the card does not show are looked at with those it does.
+const POLLED_OTHERS: usize = 32;
+
 /// Whether an undo step turns a parameter of the device `key`.
 fn edit_touches(edit: &Edit, key: DeviceKey) -> bool {
     let of =
@@ -134,6 +137,17 @@ impl PluginParams {
             self.names = Arc::new(names);
         }
         moved
+    }
+
+    /// Up to [`POLLED_OTHERS`] of the device's parameters, spread over them all.
+    fn some_of(&self, key: DeviceKey) -> Vec<u32> {
+        let Some(known) = self.known.get(&key) else {
+            return Vec::new();
+        };
+        let mut ids: Vec<u32> = known.keys().copied().collect();
+        ids.sort_unstable();
+        let step = ids.len().div_ceil(POLLED_OTHERS).max(1);
+        ids.into_iter().step_by(step).collect()
     }
 
     /// The parameter as last seen.
@@ -186,7 +200,9 @@ impl Workspace {
             if !view.editor_open || view.editor_hidden || view.params.is_empty() {
                 continue;
             }
-            let ids: Vec<u32> = view.params.iter().map(|param| param.id).collect();
+            let mut ids: Vec<u32> = view.params.iter().map(|param| param.id).collect();
+            // A preset may leave the shown ones alone: some of the others are looked at too.
+            ids.extend(self.plugin_params.some_of(*key));
             let values = self.hosted.host.param_values(*key, &ids);
             let moved = values.iter().any(|&(id, value)| {
                 self.plugin_params
@@ -312,6 +328,11 @@ impl Workspace {
                     // The device's earlier turns were of the sound it had before: undoing
                     // one now would change a single knob of the new preset.
                     self.history.forget(|edit| edit_touches(edit, key));
+                    // With no step to show for it, the plug-in's new state still has to
+                    // be saved; it may not say so itself (Vital).
+                    self.history.mark_unsaved();
+                    self.autosave.plugins_changed = true;
+                    cx.notify();
                 }
                 EditorChange::Turn(id, before, after) => {
                     let param = param_of(key, id);
@@ -483,5 +504,17 @@ mod tests {
         );
         let preset: Vec<_> = (0..772).map(|id| (id, 0.2, 0.7)).collect();
         assert_eq!(EditorChange::of(preset), EditorChange::Preset);
+    }
+
+    #[test]
+    fn the_parameters_looked_at_are_spread_over_all() {
+        let key = (TrackId::new(1), None);
+        let mut params = PluginParams::default();
+        assert!(params.some_of(key).is_empty());
+        let views: Vec<_> = (0..772).map(|id| view(id, 20.0)).collect();
+        params.learn(key, &views);
+        let ids = params.some_of(key);
+        assert!(ids.len() <= POLLED_OTHERS && ids.len() > POLLED_OTHERS / 2);
+        assert!(ids[0] == 0 && ids[ids.len() - 1] > 700);
     }
 }
