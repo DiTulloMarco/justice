@@ -326,6 +326,9 @@ pub(crate) struct Vst3Instance {
     params_in: rtrb::Producer<(u32, f64)>,
     params_out: rtrb::Consumer<(u32, f64)>,
     editor: Option<Vst3Editor>,
+    /// While the editor is open: when the component's state was last looked at, and a
+    /// hash of it, to hand it to the controller when it changed (see [`STATE_LOOK`]).
+    state_looked: Option<(Instant, u64)>,
     /// Its latency, read when it starts (a new one restarts it).
     latency: u32,
 }
@@ -398,6 +401,7 @@ impl Vst3Instance {
             params_in: rtrb::RingBuffer::new(1).0,
             params_out: rtrb::RingBuffer::new(1).1,
             editor: None,
+            state_looked: None,
             latency: 0,
         };
         match state {
@@ -552,7 +556,54 @@ fn connect(component: &ComPtr<IComponent>, controller: &ComPtr<IEditController>,
     }
 }
 
+/// How often an open editor's plug-in has its state looked at. Some plug-ins (Vital) load
+/// a preset in their window without telling the host anything: their controller keeps
+/// the old values. When the component's state changed, the controller is given it, which
+/// makes it read the new values (and say so with `restartComponent`).
+const STATE_LOOK: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// A hash of a state, to tell whether it changed.
+fn state_hash(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
+}
+
 impl Vst3Instance {
+    /// While the editor is open, hands the component's state to the controller when it
+    /// changed. Returns whether it did.
+    fn sync_controller(&mut self, now: Instant) -> bool {
+        if self.editor.is_none() || self.controller.is_none() {
+            self.state_looked = None;
+            return false;
+        }
+        if self
+            .state_looked
+            .is_some_and(|(at, _)| now.duration_since(at) < STATE_LOOK)
+        {
+            return false;
+        }
+        let started = Instant::now();
+        let Some(state) = self.component_state() else {
+            return false;
+        };
+        let hash = state_hash(&state);
+        let changed = self.state_looked.is_some_and(|(_, was)| was != hash);
+        self.state_looked = Some((now, hash));
+        if changed {
+            self.controller_takes(&state);
+        }
+        if crate::param_log() {
+            eprintln!(
+                "param-log vst3: state looked at, {} bytes, changed {changed}, {:?}",
+                state.len(),
+                started.elapsed()
+            );
+        }
+        changed
+    }
+
     /// Sends the editor's queued edits to the audio side, and the audio side's queued
     /// values to the controller, in the order they came.
     fn flush_edits(&mut self, tick: &mut InstanceTick) {
@@ -762,6 +813,10 @@ impl Instance for Vst3Instance {
             editor.plugin_resized(width, height);
         }
         self.flush_edits(&mut tick);
+        if self.sync_controller(now) {
+            tick.params_changed = true;
+            tick.dirty = true;
+        }
         tick.dirty |= self.edits.dirty.swap(false, Ordering::Relaxed);
         let restart = self.edits.restart.swap(0, Ordering::Relaxed);
         if crate::param_log() && restart != 0 {
