@@ -532,11 +532,11 @@ fn fader_mark(db: f32) -> String {
     }
 }
 
-/// A send knob's scale, as [`FADER_TAPER`]: off at the bottom, then at once about -24 dB,
-/// the usable -12 to 0 dB in the next third of the travel, finest around 0 dB.
+/// A send knob's scale, as [`FADER_TAPER`]: off at the bottom, about -24 dB one pixel up
+/// (of `controls::SEND_TRAVEL`), the usable -12 to 0 dB in the next third of the travel, finest around 0 dB.
 const SEND_TAPER: [(f32, f32); 6] = [
     (-60.0, 0.0),
-    (-24.0, 0.03),
+    (-24.0, 0.008),
     (-12.0, 0.16),
     (-6.0, 0.33),
     (0.0, 0.8),
@@ -763,8 +763,9 @@ mod tests {
     fn a_send_from_off_reaches_a_usable_level_soon() {
         // The knob's travel is 120 px (controls::SEND_TRAVEL).
         let px = |db: f32| send_position(db) * 120.0;
-        // The first few pixels up from off: about -24 dB.
-        assert!((send_db(4.0 / 120.0) - -23.0).abs() < 2.0);
+        // The first pixel up from off can already be heard, and the next ones go on from there.
+        assert!((send_db(1.0 / 120.0) - -24.0).abs() < 1.0);
+        assert!((send_db(4.0 / 120.0) - -22.0).abs() < 1.5);
         // -12 dB within 40 px, and 0 dB is still finer than the rest.
         assert!(px(-12.0) < 40.0);
         assert!(px(-6.0) <= 40.0);
