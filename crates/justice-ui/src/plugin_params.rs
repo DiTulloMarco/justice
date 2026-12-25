@@ -196,7 +196,17 @@ impl Workspace {
         }
         self.plugin_params.polled = Some(Instant::now());
         let views = self.hosted.views.clone();
+        let log = justice_plugins::param_log();
         for (key, view) in views.iter() {
+            if log {
+                eprintln!(
+                    "param-log poll {key:?}: view editor_open {} hidden {}, host editor_open {}, {} shown",
+                    view.editor_open,
+                    view.editor_hidden,
+                    self.hosted.host.is_editor_open(*key),
+                    view.params.len()
+                );
+            }
             if !view.editor_open || view.editor_hidden || view.params.is_empty() {
                 continue;
             }
@@ -209,6 +219,29 @@ impl Workspace {
                     .known(*key, id)
                     .is_some_and(|known| (known.value - value).abs() > 1e-9)
             });
+            if log {
+                let differ = |list: &mut dyn Iterator<Item = (u32, f64)>| {
+                    list.filter(|&(id, value)| {
+                        self.plugin_params
+                            .known(*key, id)
+                            .is_some_and(|known| (known.value - value).abs() > 1e-9)
+                    })
+                    .count()
+                };
+                let full = self.hosted.host.params(*key);
+                eprintln!(
+                    "param-log poll {key:?}: {} ids, {} values back, {} differ; full read {} params, {} differ; first shown {:?} -> {:?}",
+                    ids.len(),
+                    values.len(),
+                    differ(&mut values.iter().copied()),
+                    full.len(),
+                    differ(&mut full.iter().map(|p| (p.id, p.value))),
+                    ids.first()
+                        .and_then(|id| self.plugin_params.known(*key, *id))
+                        .map(|k| k.value),
+                    values.first().map(|v| v.1),
+                );
+            }
             if moved {
                 self.hosted.invalidate();
                 return;
@@ -309,6 +342,13 @@ impl Workspace {
     ) {
         for (key, params) in lists {
             let moved = self.plugin_params.learn(key, &params);
+            if justice_plugins::param_log() && !moved.is_empty() {
+                eprintln!(
+                    "param-log read {key:?}: {} of {} params moved",
+                    moved.len(),
+                    params.len()
+                );
+            }
             // One control moved, not a preset loaded: the card offers a knob for it.
             if let [(id, ..)] = moved[..]
                 && self.hosted.last_moved.insert(key, id) != Some(id)

@@ -562,9 +562,18 @@ impl Vst3Instance {
             .lock()
             .map(|mut values| std::mem::take(&mut *values))
             .unwrap_or_default();
+        if crate::param_log() && !values.is_empty() {
+            eprintln!("param-log vst3: {} performEdit", values.len());
+        }
         for (id, value) in values {
             let _ = self.params_in.push((id, value));
             tick.params_changed = true;
+        }
+        if crate::param_log() && self.params_out.slots() < 4_096 {
+            eprintln!(
+                "param-log vst3: {} output parameter changes",
+                4_096 - self.params_out.slots()
+            );
         }
         while let Ok((id, value)) = self.params_out.pop() {
             if let Some(controller) = &self.controller {
@@ -739,6 +748,9 @@ impl Instance for Vst3Instance {
         self.flush_edits(&mut tick);
         tick.dirty |= self.edits.dirty.swap(false, Ordering::Relaxed);
         let restart = self.edits.restart.swap(0, Ordering::Relaxed);
+        if crate::param_log() && restart != 0 {
+            eprintln!("param-log vst3: restartComponent {restart:#x}");
+        }
         if restart & (kParamValuesChanged | kParamTitlesChanged) != 0 {
             tick.params_changed = true;
         }

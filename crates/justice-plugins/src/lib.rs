@@ -81,6 +81,13 @@ pub struct ParamView {
     pub stepped: bool,
 }
 
+/// Whether `JUSTICE_PARAM_LOG` is set: the host then logs, to stderr, how parameter changes
+/// reach Justice (for finding why a card does not follow a plug-in).
+pub fn param_log() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("JUSTICE_PARAM_LOG").is_some())
+}
+
 /// What a [`PluginHost::tick`] saw.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tick {
