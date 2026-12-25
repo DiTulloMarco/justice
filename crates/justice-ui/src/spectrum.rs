@@ -176,7 +176,7 @@ impl Workspace {
         place: &BoundsCell,
     ) -> impl IntoElement + use<> {
         let columns = self.analyser.columns.clone();
-        paint(columns, place.clone(), Rgba { a: 0.16, ..t.text })
+        paint(columns, place.clone(), Rgba { a: 0.09, ..t.text })
     }
 }
 

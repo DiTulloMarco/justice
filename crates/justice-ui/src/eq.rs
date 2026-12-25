@@ -343,7 +343,7 @@ pub(crate) fn editor(
         .map(|(_, band)| band);
     let rate = project.sample_rate.as_f64() as f32;
     let ink = if effect.enabled {
-        t.accent
+        widgets::mix_over(t.accent, t.text, 0.2)
     } else {
         t.text_disabled
     };
@@ -554,7 +554,8 @@ type Lines = &'static [(f32, &'static str)];
 
 /// The lines across and up: frequencies, and gains.
 fn lines(big: bool) -> (Lines, Lines) {
-    const BIG_HZ: [(f32, &str); 8] = [
+    const BIG_HZ: [(f32, &str); 10] = [
+        (20.0, "20"),
         (50.0, "50"),
         (100.0, "100"),
         (200.0, "200"),
@@ -563,6 +564,7 @@ fn lines(big: bool) -> (Lines, Lines) {
         (2_000.0, "2k"),
         (5_000.0, "5k"),
         (10_000.0, "10k"),
+        (20_000.0, "20k"),
     ];
     const BIG_DB: [(f32, &str); 7] = [
         (18.0, "+18"),
@@ -619,14 +621,17 @@ fn grid_labels(width: f32, height: f32, big: bool) -> Vec<(&'static str, [f32; 4
     let (across, up) = lines(big);
     let mut labels = Vec::new();
     for (hz, text) in across {
-        let left = width * x_of(*hz) + 2.0;
+        // The last one ends at the graph's edge.
+        let left = (width * x_of(*hz) + 2.0).min(width - wide(text) - 2.0);
         labels.push((*text, [left, height - tall - 1.0, wide(text), tall]));
     }
     for (db, text) in up {
         let top = height * y_of(*db) - tall - 2.0;
         // The top line's has no room over it in a low graph.
         if top >= 0.0 {
-            labels.push((*text, [2.0, top, wide(text), tall]));
+            // The low cut's dot rests at the left end of the 0 dB line.
+            let left = if *db == 0.0 { 3.0 * DOT + 6.0 } else { 2.0 };
+            labels.push((*text, [left, top, wide(text), tall]));
         }
     }
     labels
@@ -707,7 +712,7 @@ fn paint_curve(
         y_of(filters.iter().map(|filter| filter.gain_db(rate, hz)).sum())
     });
     curve::fill_to(window, bounds, &ys, y_of(0.0), Rgba { a: 0.18, ..ink });
-    curve::line(window, bounds, &ys, 2.0, ink);
+    curve::line(window, bounds, &ys, 2.5, ink);
     ys
 }
 
@@ -718,7 +723,7 @@ struct Dot {
 }
 
 /// A band's dot at `x`, `y` (fractions of the graph), whole at the graph's edges: filled in
-/// its colour, a ring while the band is off, with a light ring around it when picked.
+/// its colour, faintly while the band is off, with a light ring around it when picked.
 fn paint_dot(
     window: &mut Window,
     t: &Theme,
@@ -754,7 +759,8 @@ fn paint_dot(
     if dot.on {
         circle(DOT, dot.color, 0.0, dot.color);
     } else {
-        circle(DOT, t.canvas, 1.5, t.text_muted);
+        let faint = |share| widgets::mix_over(t.canvas, dot.color, share);
+        circle(DOT, faint(0.2), 1.0, faint(0.5));
     }
 }
 
@@ -773,6 +779,10 @@ fn paint_tip(
     if gain(band).is_some() {
         text.push_str("  ");
         text.push_str(&format::decibels(db));
+    }
+    if !works(band, eq) {
+        text.push_str("  ");
+        text.push_str(tr("off"));
     }
     let wide = 6.1 * text.chars().count() as f32 + 12.0;
     let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
@@ -1019,9 +1029,9 @@ mod tests {
         let zero = labels[4].1;
         // Nothing near: shown. The curve starting at 0 dB, on the label: hidden.
         assert!(clear_of(zero, &[(200.0, 10.0, 7.5)]));
-        assert!(!clear_of(zero, &[(4.0, zero[1] + 4.0, 1.0)]));
+        assert!(!clear_of(zero, &[(zero[0] + 2.0, zero[1] + 4.0, 1.0)]));
         // A flat curve on the 0 dB line under the label leaves it.
-        assert!(clear_of(zero, &[(4.0, 112.0 * y_of(0.0), 1.0)]));
+        assert!(clear_of(zero, &[(zero[0] + 2.0, 112.0 * y_of(0.0), 1.0)]));
     }
 
     #[test]

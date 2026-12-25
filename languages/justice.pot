@@ -5234,6 +5234,7 @@ msgstr ""
 msgid "no loop set"
 msgstr ""
 
+#: crates/justice-ui/src/eq.rs
 #: crates/justice-ui/src/sends.rs
 msgid "off"
 msgstr ""

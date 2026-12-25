@@ -2053,21 +2053,29 @@ impl Workspace {
     /// Height of the bottom dock: the shown tab's own, or the default.
     pub(crate) fn dock_height(&self) -> f32 {
         match self.panels.bottom_tab() {
-            // As tall as its devices, more for an EQ's graph, until it is given a height.
+            // As tall as its devices until an EQ is shown (`make_room_for_eq`) or it is
+            // given a height.
             Some(PanelId::Devices) => self
                 .dock_heights
                 .get(&PanelId::Devices)
                 .copied()
-                .unwrap_or(f32::from(if self.eq_in_dock() {
-                    theme::EQ_DEVICES_HEIGHT
-                } else {
-                    theme::DEVICES_HEIGHT
-                }))
+                .unwrap_or(0.0)
                 .max(f32::from(theme::DEVICES_HEIGHT)),
             tab => tab
                 .and_then(|tab| self.dock_heights.get(&tab).copied())
                 .unwrap_or(0.0)
                 .max(f32::from(theme::DOCK_HEIGHT)),
+        }
+    }
+
+    /// The first EQ shown in the dock gives it the height its graph needs, unless it has one
+    /// already. It keeps that height for the tracks without an EQ: the arrangement over it
+    /// must not move with every track selected.
+    fn make_room_for_eq(&mut self) {
+        if self.panels.bottom_tab() == Some(PanelId::Devices) && self.eq_in_dock() {
+            self.dock_heights
+                .entry(PanelId::Devices)
+                .or_insert(f32::from(theme::EQ_DEVICES_HEIGHT));
         }
     }
 
@@ -3393,6 +3401,7 @@ impl Workspace {
 
     /// Hands every region its props; each re-renders only if they changed.
     fn sync_regions(&mut self, position: f64, cx: &mut Context<'_, Self>) {
+        self.make_room_for_eq();
         let clock = self.clock_props(position);
         let arrangement = self.arrangement_props();
         let selected = self.selected_track;
@@ -3404,6 +3413,8 @@ impl Workspace {
             waveforms: self.waveforms.clone(),
             folded: self.folded_devices.clone(),
             eq: self.eq_slot(self.eq_large.clone()),
+            two_pad_rows: self.panels.bottom_tab() == Some(PanelId::Devices)
+                && self.dock_height() >= f32::from(theme::TWO_PAD_ROWS_HEIGHT),
             plugins: self.hosted.views.clone(),
             sample_wave: self.sample_wave.clone(),
             open_menu: self.menu.map(|menu| menu.kind),

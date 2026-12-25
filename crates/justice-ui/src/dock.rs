@@ -2015,6 +2015,7 @@ fn drums_card(
     index: usize,
     track: TrackId,
     drums: &justice_core::DrumSettings,
+    two_rows: bool,
 ) -> Div {
     let pads = drums.pads.iter().enumerate().map(|(pad, settings)| {
         let p = |param| Param::Drum(track, pad as u8, param);
@@ -2146,7 +2147,29 @@ fn drums_card(
         tr("INSTRUMENT"),
         None,
     )
-    .child(div().flex().flex_1().children(pads))
+    .child(
+        div().flex().flex_col().flex_1().children(
+            pad_rows(pads.collect(), two_rows)
+                .into_iter()
+                .enumerate()
+                .map(|(row, pads)| {
+                    div()
+                        .flex()
+                        .when(!two_rows, Styled::flex_1)
+                        .when(row > 0, |line| line.border_t_1().border_color(t.border))
+                        .children(pads)
+                }),
+        ),
+    )
+}
+
+/// `pads` in one row, or in two of which the first is the longer.
+fn pad_rows<T>(mut pads: Vec<T>, two: bool) -> Vec<Vec<T>> {
+    if !two || pads.len() < 2 {
+        return vec![pads];
+    }
+    let rest = pads.split_off(pads.len().div_ceil(2));
+    vec![pads, rest]
 }
 
 fn millis(value: f64) -> String {
@@ -2618,6 +2641,8 @@ fn new_card(t: &Theme, new: &NewDevice, card: AnyElement) -> AnyElement {
 /// Props of the device chain region: the selected track's devices.
 #[derive(Clone, PartialEq)]
 pub(crate) struct DevicesProps {
+    /// Whether the dock has the height for two rows of drum pads.
+    pub two_pad_rows: bool,
     pub project: ProjectRef,
     pub selected: Option<usize>,
     pub waveforms: crate::waveform::Waveforms,
@@ -2748,6 +2773,7 @@ impl Props for DevicesProps {
                 &self.sample_wave,
                 &self.presets,
                 &self.eq,
+                self.two_pad_rows,
             ))
             .into_any_element()
     }
@@ -2774,6 +2800,7 @@ fn device_chain(
     sample_wave: &WaveSlot,
     presets: &crate::user_presets::PresetSlot,
     eq_slot: &crate::eq::EqSlot,
+    two_pad_rows: bool,
 ) -> Stateful<Div> {
     let Some(track) = selected.and_then(|index| project.tracks.get(index)) else {
         return div()
@@ -2804,7 +2831,9 @@ fn device_chain(
                 open_menu == Some(crate::menu::MenuKind::Presets),
                 presets,
             ),
-            Some(Instrument::Drums(drums)) => drums_card(t, ws, project, index, track.id, drums),
+            Some(Instrument::Drums(drums)) => {
+                drums_card(t, ws, project, index, track.id, drums, two_pad_rows)
+            }
             Some(Instrument::Sampler(sampler)) => sampler_card(
                 t,
                 ws,
@@ -2959,7 +2988,7 @@ fn notes_button(
 
 #[cfg(test)]
 mod tests {
-    use super::{effect_badge, effect_hint, effect_rows, effects_area, played_from};
+    use super::{effect_badge, effect_hint, effect_rows, effects_area, pad_rows, played_from};
 
     #[test]
     fn every_strip_keeps_the_same_room_for_effects() {
@@ -3030,6 +3059,16 @@ mod tests {
         assert!(!effect_hint(Some(20.0), 0, 0), "no effects");
         assert!(!effect_hint(Some(40.0), 10, 1), "a row shows");
         assert!(!effect_hint(None, 10, 0), "not measured yet");
+    }
+
+    #[test]
+    fn pads_stand_in_two_rows_with_the_longer_first() {
+        assert_eq!(pad_rows(vec![1, 2, 3], false), [vec![1, 2, 3]]);
+        assert_eq!(
+            pad_rows(vec![1, 2, 3, 4, 5], true),
+            [vec![1, 2, 3], vec![4, 5]]
+        );
+        assert_eq!(pad_rows(vec![1], true), [vec![1]]);
     }
 
     #[test]
