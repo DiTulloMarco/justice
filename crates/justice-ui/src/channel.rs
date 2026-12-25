@@ -81,6 +81,21 @@ impl Band {
         }
     }
 
+    /// What its handle on the curve says: its name's short form ("1" for Bell 1, "L" for
+    /// the low shelf, "LC" for the low cut).
+    fn tag(self) -> &'static str {
+        match self {
+            Self::LowCut => "LC",
+            Self::Low => "L",
+            Self::Bell1 => "1",
+            Self::Bell2 => "2",
+            Self::Mid => "M",
+            Self::Bell3 => "3",
+            Self::High => "H",
+            Self::HighCut => "HC",
+        }
+    }
+
     fn freq(self) -> EffectParam {
         match self {
             Self::LowCut => EffectParam::EqLowCut,
@@ -336,6 +351,7 @@ impl ChannelProps {
         let settings = found.map(|(_, eq)| eq.clone());
         let ink = if on { t.accent } else { t.text_disabled };
         let (grid, handle, canvas_color) = (t.border, t.text_muted, t.canvas);
+        let label_ink = t.text_muted;
         let (picked, picked_ink) = (self.band, t.text);
         let cell = self.curve.0.clone();
         let curve = div()
@@ -353,13 +369,26 @@ impl ChannelProps {
             .child(
                 canvas(
                     move |bounds, _, _| cell.set(Some(bounds)),
-                    move |bounds, (), window, _| {
+                    move |bounds, (), window, cx| {
                         paint_grid(window, bounds, grid);
+                        let mut avoid = Vec::new();
                         if let Some(eq) = &settings {
-                            paint_curve(window, bounds, eq, rate, ink);
+                            let ys = paint_curve(window, bounds, eq, rate, ink);
+                            avoid = avoided(bounds, eq, &ys);
+                        }
+                        paint_labels(window, cx, bounds, &avoid, label_ink);
+                        if let Some(eq) = &settings {
                             for band in Band::ALL {
                                 let ink = if band == picked { picked_ink } else { handle };
-                                paint_handle(window, bounds, band.place(eq), ink, canvas_color);
+                                paint_handle(
+                                    window,
+                                    cx,
+                                    bounds,
+                                    band.place(eq),
+                                    band.tag(),
+                                    ink,
+                                    canvas_color,
+                                );
                             }
                         }
                     },
@@ -680,8 +709,103 @@ fn paint_grid(window: &mut Window, bounds: Bounds<Pixels>, color: Rgba) {
     }
 }
 
-/// The EQ's response: a line with a faint fill to 0 dB.
-fn paint_curve(window: &mut Window, bounds: Bounds<Pixels>, eq: &EqSettings, rate: f32, ink: Rgba) {
+/// A handle's radius, big enough for its tag.
+const HANDLE_RADIUS: f32 = 6.5;
+
+/// A grid label's text and its box (left, top, width, height) in pixels from the curve's
+/// corner: 100 / 1k / 10k at the foot, right of their lines; +12 / 0 / −12 at the left edge,
+/// over theirs.
+fn grid_labels(width: f32, height: f32) -> Vec<(&'static str, [f32; 4])> {
+    const TALL: f32 = 9.0;
+    let wide = |text: &str| 4.5 * text.chars().count() as f32 + 2.0;
+    let mut labels = Vec::new();
+    for (hz, text) in [(100.0, "100"), (1_000.0, "1k"), (10_000.0, "10k")] {
+        labels.push((
+            text,
+            [
+                width * x_of(hz) + 2.0,
+                height - TALL - 1.0,
+                wide(text),
+                TALL,
+            ],
+        ));
+    }
+    for (db, text) in [(12.0, "+12"), (0.0, "0"), (-12.0, "\u{2212}12")] {
+        labels.push((
+            text,
+            [2.0, height * y_of(db) - TALL - 2.0, wide(text), TALL],
+        ));
+    }
+    labels
+}
+
+/// Whether a label's box is clear of every point in `avoid` (pixels, each with the room it
+/// needs around it).
+fn clear_of(rect: [f32; 4], avoid: &[(f32, f32, f32)]) -> bool {
+    let [left, top, width, height] = rect;
+    avoid.iter().all(|&(x, y, room)| {
+        x < left - room || x > left + width + room || y < top - room || y > top + height + room
+    })
+}
+
+/// What labels keep away from: each band's handle and the curve's two ends, in pixels.
+fn avoided(bounds: Bounds<Pixels>, eq: &EqSettings, ys: &[f32]) -> Vec<(f32, f32, f32)> {
+    let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let mut avoid: Vec<(f32, f32, f32)> = Band::ALL
+        .iter()
+        .map(|band| {
+            let (x, y) = band.place(eq);
+            (x * width, y * height, HANDLE_RADIUS + 1.0)
+        })
+        .collect();
+    // The curve, a point every few pixels: a flat one along the 0 dB line under its label
+    // leaves it, one crossing a label hides it.
+    let last = ys.len().saturating_sub(1).max(1) as f32;
+    for (column, y) in ys.iter().enumerate().step_by(3) {
+        avoid.push((column as f32 / last * width, y * height, 1.0));
+    }
+    avoid
+}
+
+/// The grid's labels, small and muted, each left out where a handle or the curve's end
+/// would be under it.
+fn paint_labels(
+    window: &mut Window,
+    cx: &mut App,
+    bounds: Bounds<Pixels>,
+    avoid: &[(f32, f32, f32)],
+    ink: Rgba,
+) {
+    let font = gpui::font(theme::mono_font());
+    let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    for (text, rect) in grid_labels(width, height) {
+        if clear_of(rect, avoid) {
+            widgets::paint_text(
+                window,
+                cx,
+                text,
+                &font,
+                px(8.0),
+                ink,
+                point(
+                    bounds.left() + px(rect[0]),
+                    bounds.top() + px(rect[1] - 1.0),
+                ),
+                widgets::Align::Left,
+            );
+        }
+    }
+}
+
+/// The EQ's response: a line with a faint fill to 0 dB. Returns where it starts and ends
+/// (fractions of the height).
+fn paint_curve(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    eq: &EqSettings,
+    rate: f32,
+    ink: Rgba,
+) -> Vec<f32> {
     let filters = justice_dsp::eq::filters(&justice_engine::effects::eq_settings(eq), rate);
     let ys = curve::sample(window, bounds, |x| {
         let hz = hz_at(x);
@@ -689,17 +813,21 @@ fn paint_curve(window: &mut Window, bounds: Bounds<Pixels>, eq: &EqSettings, rat
     });
     curve::fill_to(window, bounds, &ys, y_of(0.0), Rgba { a: 0.18, ..ink });
     curve::line(window, bounds, &ys, 2.0, ink);
+    ys
 }
 
-/// A band's handle at `x`, `y` (fractions of the curve), whole at the curve's ends.
+/// A band's handle at `x`, `y` (fractions of the curve), whole at the curve's ends, with
+/// its tag inside in the canvas colour.
 fn paint_handle(
     window: &mut Window,
+    cx: &mut App,
     bounds: Bounds<Pixels>,
     (x, y): (f32, f32),
+    tag: &str,
     color: Rgba,
     edge: Rgba,
 ) {
-    const RADIUS: f32 = 4.5;
+    const RADIUS: f32 = HANDLE_RADIUS;
     let left = (f32::from(bounds.size.width) * x - RADIUS)
         .clamp(0.0, (f32::from(bounds.size.width) - 2.0 * RADIUS).max(0.0));
     let top = f32::from(bounds.size.height) * y - RADIUS;
@@ -714,6 +842,19 @@ fn paint_handle(
         edge,
         gpui::BorderStyle::default(),
     ));
+    widgets::paint_text(
+        window,
+        cx,
+        tag,
+        &gpui::font(theme::mono_font()),
+        px(if tag.len() > 1 { 6.5 } else { 8.0 }),
+        edge,
+        point(
+            bounds.left() + px(left + RADIUS),
+            bounds.top() + px(top + RADIUS - if tag.len() > 1 { 4.5 } else { 5.5 }),
+        ),
+        widgets::Align::Center,
+    );
 }
 
 impl Workspace {
@@ -867,6 +1008,44 @@ fn eq_of(project: &justice_core::Project, track: TrackId, effect: EffectId) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grid_labels_stay_clear_of_handles_and_the_curves_ends() {
+        let labels = grid_labels(240.0, 112.0);
+        let texts: Vec<&str> = labels.iter().map(|(text, _)| *text).collect();
+        assert_eq!(texts, ["100", "1k", "10k", "+12", "0", "\u{2212}12"]);
+        // All inside the curve.
+        for (text, [left, top, width, height]) in &labels {
+            assert!(*left >= 0.0 && *top >= 0.0, "{text}");
+            assert!(left + width <= 240.0 && top + height <= 112.0, "{text}");
+        }
+        let zero = labels[4].1;
+        // Nothing near: shown. The curve starting at 0 dB, on the label: hidden.
+        assert!(clear_of(zero, &[(200.0, 10.0, 7.5)]));
+        assert!(!clear_of(zero, &[(4.0, zero[1] + 4.0, 1.0)]));
+        // A flat curve on the 0 dB line under the label leaves it.
+        assert!(clear_of(zero, &[(4.0, 112.0 * y_of(0.0), 1.0)]));
+        // A handle sitting on the "1k" label hides it.
+        let k = labels[1].1;
+        assert!(!clear_of(k, &[(k[0] + 3.0, k[1] + 4.0, 7.5)]));
+    }
+
+    #[test]
+    fn each_band_has_a_tag_matching_its_name() {
+        for band in Band::ALL {
+            let tag = band.tag();
+            let name = band.name();
+            // "Bell 1" ends in 1; "Low shelf" starts with L; "Low cut" is L…C.
+            assert!(
+                name.ends_with(tag)
+                    || name.starts_with(tag)
+                    || tag.chars().all(|c| name
+                        .split(' ')
+                        .any(|word| word.to_uppercase().starts_with(c))),
+                "{name} {tag}"
+            );
+        }
+    }
 
     #[test]
     fn the_curve_maps_there_and_back() {
