@@ -105,7 +105,6 @@ pub(crate) struct StepState {
     pub wheel: Option<(usize, usize, Instant)>,
 }
 
-/// Number of steps a clip shows: its length in sixteenths, at least one.
 /// How much of the text colour shades every other beat's empty steps.
 const BEAT_SHADE: f32 = 0.12;
 
@@ -116,6 +115,7 @@ fn shaded(step: usize, per_beat: usize, per_bar: usize) -> bool {
     (in_bar / per_beat.max(1)) % 2 == 1
 }
 
+/// Number of steps a clip shows: its length in sixteenths, at least one.
 pub(crate) fn step_count(length: u64) -> usize {
     length.div_ceil(STEP_TICKS).max(1) as usize
 }

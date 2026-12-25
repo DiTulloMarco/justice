@@ -169,6 +169,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The tail of an exported loop is its own sound dying away, not the start of the bars after the loop.
 - An empty clip opens in the piano roll where the track's other notes are, or low for a bass, instead of always at C4. The help bar says how to draw, resize and select notes.
 - Removing an instrument keeps the name of a track that has clips.
 - The step sequencer shades every other beat clearly, following the time signature, so the beats show at a glance.

@@ -41,6 +41,33 @@ fn sound_end(samples: &[f32], from: u64) -> u64 {
         .map_or(from, |last| from + last as u64 + 1)
 }
 
+/// The song as it is up to tick `end`, with nothing played after it: what a loop's tail
+/// needs, to be the sound dying away and not the bars that follow the loop.
+fn ending_at(project: &Project, end: u64) -> Project {
+    let mut song = project.clone();
+    let clips = song.tracks.iter().flat_map(|track| track.clips.iter());
+    let all = clips.map(justice_core::Clip::id).collect();
+    let frames_per_tick = song.sample_rate.as_f64() * 60.0
+        / (song.tempo.bpm() * justice_core::TICKS_PER_QUARTER as f64);
+    let mut next = song.next_id;
+    let alloc = || {
+        next += 1;
+        next - 1
+    };
+    let (mut tracks, _) =
+        justice_core::arrange::split_clips(&song.tracks, &all, end, alloc, frames_per_tick);
+    for track in &mut tracks {
+        if track.clips.iter().any(|clip| clip.start_tick() >= end) {
+            Arc::make_mut(track)
+                .clips
+                .retain(|clip| clip.start_tick() < end);
+        }
+    }
+    song.tracks = tracks;
+    song.next_id = next;
+    song
+}
+
 /// What to export, remembered between exports.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -483,6 +510,12 @@ impl Workspace {
         if !replace {
             name = free_name(&out_dir, &name, format.extension(), settings.stems);
         }
+        let end = ticks.1.round() as u64;
+        let project = if tail_frames > 0 && end < project.duration_ticks() {
+            ending_at(&project, end)
+        } else {
+            project
+        };
         let job = Job {
             tail_frames,
             until_silence: settings.tail.is_none(),
@@ -942,6 +975,34 @@ mod tests {
         assert_eq!(sound_end(&dead, 4), 4);
         // Nothing past the end at all.
         assert_eq!(sound_end(&[0.5; 8], 4), 4);
+    }
+
+    #[test]
+    fn a_loops_tail_is_not_the_bars_after_it() {
+        use justice_core::{SampleRate, Tempo, demo_project};
+        let song = demo_project(
+            "Loop",
+            SampleRate::new(48_000).expect("sample rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        // The first bar of four beats at 120 bpm: 2 s.
+        let bar = 4 * justice_core::TICKS_PER_QUARTER;
+        assert!(song.duration_ticks() > 2 * bar);
+        let looped = ending_at(&song, bar);
+        looped.validate().expect("valid");
+        assert_eq!(looped.duration_ticks(), bar);
+        let render = |song: &Project| justice_engine::render_offline(song, 10.0).expect("renders");
+        let (whole, cut) = (render(&song), render(&looped));
+        // Up to shortly before the end (where clips cut there fade) it is the same song.
+        let same = 2 * 95_000;
+        assert_eq!(whole.samples[..same], cut.samples[..same]);
+        // After it the sound dies away instead of playing on.
+        let quiet = 2 * 48_000 * 6;
+        assert!(
+            cut.samples[quiet..]
+                .iter()
+                .all(|sample| sample.abs() < 0.01)
+        );
     }
 
     #[test]
