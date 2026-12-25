@@ -258,9 +258,9 @@ mod tests {
         assert!((read("40r") - 0.4).abs() < 0.005);
         assert!(read("c").abs() < 0.005);
         let cut = effect(EffectParam::EqLowCut);
-        let off = parse("off", cut, 100.0, crate::channel::low_cut).unwrap();
-        assert_eq!(crate::channel::low_cut(off), "Off");
-        let hz = parse("120", cut, 100.0, crate::channel::low_cut).unwrap();
-        assert_eq!(crate::channel::low_cut(hz), "120 Hz");
+        let off = parse("off", cut, 100.0, crate::eq::low_cut).unwrap();
+        assert_eq!(crate::eq::low_cut(off), "Off");
+        let hz = parse("120", cut, 100.0, crate::eq::low_cut).unwrap();
+        assert_eq!(crate::eq::low_cut(hz), "120 Hz");
     }
 }

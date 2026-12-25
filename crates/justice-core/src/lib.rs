@@ -26,8 +26,8 @@ pub use ids::{ClipId, DeviceId, EffectId, MarkerId, NoteId, SceneId, TrackId};
 pub use markers::Marker;
 pub use model::{
     AudioClip, AudioTake, ChorusSettings, Clip, CompSegment, CompressorSettings, DelaySettings,
-    DeviceSlot, DrumPad, DrumSettings, DrumSound, Effect, EffectKind, EnvelopeSettings, EqBell,
-    EqSettings, FIRST_SLICE_KEY, FilterEffectSettings, FilterKind, FilterSettings,
+    DeviceSlot, DrumPad, DrumSettings, DrumSound, Effect, EffectKind, EnvelopeSettings, EqBand,
+    EqBell, EqSettings, FIRST_SLICE_KEY, FilterEffectSettings, FilterKind, FilterSettings,
     GAIN_POINT_CEILING_DB, GAIN_POINT_FLOOR_DB, GainPoint, Instrument, MAX_DRUM_PADS,
     MAX_FIRST_SLICE_KEY, MAX_SLICES, Master, MidiClip, MidiMapping, Monitor, Note,
     OscillatorSettings, PITCH_RANGE_SEMITONES, PianoSettings, PluginDevice, PluginFormat, Project,

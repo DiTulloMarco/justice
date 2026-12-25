@@ -112,6 +112,10 @@ msgstr ""
 msgid "Add Audio Track"
 msgstr ""
 
+#: crates/justice-ui/src/eq.rs
+msgid "Add EQ Band"
+msgstr ""
+
 #: crates/justice-ui/src/effects.rs
 #: crates/justice-ui/src/hosted.rs
 msgid "Add Effect"
@@ -218,6 +222,10 @@ msgstr ""
 
 #: crates/justice-ui/src/menu.rs
 msgid "All commands…"
+msgstr ""
+
+#: crates/justice-ui/src/eq.rs
+msgid "All of this EQ's bands are in use."
 msgstr ""
 
 #: crates/justice-ui/src/browser.rs
@@ -377,18 +385,6 @@ msgstr ""
 msgid "Automation: click to show a lane on every track, where you draw how its volume or another control moves over time"
 msgstr ""
 
-#: crates/justice-ui/src/effects.rs
-msgid "BELL 1"
-msgstr ""
-
-#: crates/justice-ui/src/effects.rs
-msgid "BELL 2"
-msgstr ""
-
-#: crates/justice-ui/src/effects.rs
-msgid "BELL 3"
-msgstr ""
-
 #: crates/justice-ui/src/dock.rs
 msgid "BP"
 msgstr ""
@@ -413,15 +409,15 @@ msgstr ""
 msgid "Beats per bar go from 1 to 32"
 msgstr ""
 
-#: crates/justice-ui/src/channel.rs
+#: crates/justice-ui/src/eq.rs
 msgid "Bell 1"
 msgstr ""
 
-#: crates/justice-ui/src/channel.rs
+#: crates/justice-ui/src/eq.rs
 msgid "Bell 2"
 msgstr ""
 
-#: crates/justice-ui/src/channel.rs
+#: crates/justice-ui/src/eq.rs
 msgid "Bell 3"
 msgstr ""
 
@@ -497,10 +493,6 @@ msgstr ""
 
 #: crates/justice-ui/src/topbar.rs
 msgid "CPU: how much of the computer Justice uses. Near 100% the sound may break up"
-msgstr ""
-
-#: crates/justice-ui/src/effects.rs
-msgid "CUTS"
 msgstr ""
 
 #: crates/justice-ui/src/plugin_cards.rs
@@ -1321,6 +1313,14 @@ msgstr ""
 msgid "EQ Mid Width"
 msgstr ""
 
+#: crates/justice-ui/src/channel.rs
+msgid "EQ: click to open it large in Devices; drag to move it in the chain"
+msgstr ""
+
+#: crates/justice-ui/src/eq.rs
+msgid "EQ: drag a dot for its frequency and gain, scroll on it (or Alt+drag) for its width; double-click a dot to switch it on or off, empty space to add a band"
+msgstr ""
+
 #: crates/justice-ui/src/app.rs
 msgid "Edit"
 msgstr ""
@@ -1565,13 +1565,14 @@ msgid_plural "Found {n} moved samples in your folders; save to keep them with th
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/justice-ui/src/effects.rs
+#: crates/justice-ui/src/eq.rs
 msgid "Freq"
 msgstr ""
 
 #: crates/justice-ui/src/audio_editor.rs
 #: crates/justice-ui/src/dock.rs
 #: crates/justice-ui/src/effects.rs
+#: crates/justice-ui/src/eq.rs
 msgid "Gain"
 msgstr ""
 
@@ -1602,14 +1603,6 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Grow or shrink the selection"
-msgstr ""
-
-#: crates/justice-ui/src/channel.rs
-msgid "HC"
-msgstr ""
-
-#: crates/justice-ui/src/effects.rs
-msgid "HIGH"
 msgstr ""
 
 #: crates/justice-ui/src/dock.rs
@@ -1645,11 +1638,11 @@ msgstr ""
 msgid "High Tom"
 msgstr ""
 
-#: crates/justice-ui/src/channel.rs
+#: crates/justice-ui/src/eq.rs
 msgid "High cut"
 msgstr ""
 
-#: crates/justice-ui/src/channel.rs
+#: crates/justice-ui/src/eq.rs
 msgid "High shelf"
 msgstr ""
 
@@ -1818,14 +1811,6 @@ msgstr ""
 
 #: crates/justice-core/src/model.rs
 msgid "Kick"
-msgstr ""
-
-#: crates/justice-ui/src/channel.rs
-msgid "LC"
-msgstr ""
-
-#: crates/justice-ui/src/effects.rs
-msgid "LOW"
 msgstr ""
 
 #: crates/justice-ui/src/dock.rs
@@ -1997,11 +1982,11 @@ msgstr ""
 msgid "Low Tom"
 msgstr ""
 
-#: crates/justice-ui/src/channel.rs
+#: crates/justice-ui/src/eq.rs
 msgid "Low cut"
 msgstr ""
 
-#: crates/justice-ui/src/channel.rs
+#: crates/justice-ui/src/eq.rs
 msgid "Low shelf"
 msgstr ""
 
@@ -2011,10 +1996,6 @@ msgstr ""
 
 #: crates/justice-core/src/scale.rs
 msgid "Lydian"
-msgstr ""
-
-#: crates/justice-ui/src/effects.rs
-msgid "MID"
 msgstr ""
 
 #: crates/justice-ui/src/clips.rs
@@ -2171,7 +2152,7 @@ msgstr ""
 msgid "Metronome: a click on every beat while playing"
 msgstr ""
 
-#: crates/justice-ui/src/channel.rs
+#: crates/justice-ui/src/eq.rs
 msgid "Mid"
 msgstr ""
 
@@ -2598,8 +2579,8 @@ msgstr ""
 
 #: crates/justice-core/src/model.rs
 #: crates/justice-plugins/src/manager.rs
-#: crates/justice-ui/src/channel.rs
 #: crates/justice-ui/src/effects.rs
+#: crates/justice-ui/src/eq.rs
 #: crates/justice-ui/src/plugin_manager.rs
 #: crates/justice-ui/src/projects.rs
 msgid "Off"
@@ -3747,7 +3728,7 @@ msgstr ""
 msgid "Set Drive"
 msgstr ""
 
-#: crates/justice-ui/src/channel.rs
+#: crates/justice-ui/src/eq.rs
 msgid "Set EQ Band"
 msgstr ""
 
@@ -4324,8 +4305,20 @@ msgstr ""
 msgid "Subtractive"
 msgstr ""
 
+#: crates/justice-ui/src/eq.rs
+msgid "Switch EQ Band"
+msgstr ""
+
 #: crates/justice-ui/src/app.rs
 msgid "Switch bars and minutes:seconds"
+msgstr ""
+
+#: crates/justice-ui/src/eq.rs
+msgid "Switch this band off; its settings stay"
+msgstr ""
+
+#: crates/justice-ui/src/eq.rs
+msgid "Switch this band on"
 msgstr ""
 
 #: crates/justice-core/src/param.rs

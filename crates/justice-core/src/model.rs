@@ -646,6 +646,21 @@ impl EqBell {
     }
 }
 
+/// The equaliser's bands, by rising frequency.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EqBand {
+    LowCut,
+    Low,
+    Bell1,
+    Bell2,
+    #[default]
+    Mid,
+    Bell3,
+    High,
+    HighCut,
+}
+
 /// Eight-band equaliser: a low cut, a low shelf, four bells (the mid and `bells`), a high
 /// shelf and a high cut.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -671,12 +686,30 @@ pub struct EqSettings {
     pub high_cut_hz: f32,
     /// The bells beside the mid one.
     pub bells: [EqBell; 3],
+    /// The bands switched off, in order: they keep their settings and are not heard.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub off: Vec<EqBand>,
 }
 
 impl EqSettings {
     /// The low cut's frequency when it is off, and the high cut's.
     pub const LOW_CUT_OFF: f32 = 20.0;
     pub const HIGH_CUT_OFF: f32 = 20_000.0;
+
+    /// Whether a band is switched on.
+    #[must_use]
+    pub fn is_on(&self, band: EqBand) -> bool {
+        !self.off.contains(&band)
+    }
+
+    /// Switches a band on or off; its settings stay.
+    pub fn switch(&mut self, band: EqBand, on: bool) {
+        self.off.retain(|other| *other != band);
+        if !on {
+            self.off.push(band);
+            self.off.sort_unstable();
+        }
+    }
 }
 
 impl Default for EqSettings {
@@ -696,6 +729,7 @@ impl Default for EqSettings {
                 EqBell::flat(500.0),
                 EqBell::flat(2_500.0),
             ],
+            off: Vec::new(),
         }
     }
 }
@@ -2443,5 +2477,26 @@ mod tests {
         let json = serde_json::to_string_pretty(&project).expect("serialize");
         let decoded: Project = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(decoded, project);
+    }
+
+    #[test]
+    fn an_eq_band_switched_off_keeps_its_settings() {
+        let mut eq = EqSettings {
+            low_gain_db: 6.0,
+            ..EqSettings::default()
+        };
+        eq.switch(EqBand::High, false);
+        eq.switch(EqBand::Low, false);
+        eq.switch(EqBand::Low, false);
+        assert_eq!(eq.off, [EqBand::Low, EqBand::High]);
+        assert!((eq.low_gain_db - 6.0).abs() < f32::EPSILON);
+        let json = serde_json::to_value(&eq).expect("serialize");
+        assert_eq!(json["off"], serde_json::json!(["low", "high"]));
+        eq.switch(EqBand::Low, true);
+        eq.switch(EqBand::High, true);
+        assert!(eq.is_on(EqBand::Low));
+        // Files without a band off are as before.
+        let json = serde_json::to_value(&eq).expect("serialize");
+        assert!(json.get("off").is_none());
     }
 }

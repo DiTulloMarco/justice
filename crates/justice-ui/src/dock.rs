@@ -45,7 +45,7 @@ impl Workspace {
                     .size_full()
                     .min_h(px(0.0))
                     .child(region::cached(&regions.channel, style()))
-                    .child(self.spectrum_overlay(t))
+                    .child(self.spectrum_overlay(t, &self.eq_curve))
                     .child(
                         meters::overlay(t, &self.channel_meter, &self.levels)
                             .absolute()
@@ -64,6 +64,9 @@ impl Workspace {
                     self.sample_playhead()
                         .map(|span| playhead_overlay(t, &self.sample_wave, span)),
                 )
+                .when(self.eq_in_dock(), |panel| {
+                    panel.child(self.spectrum_overlay(t, &self.eq_large))
+                })
                 .into_any_element(),
             // Meters change every frame: painted over the cached mixer, not inside it.
             PanelId::Sequencer => {
@@ -315,9 +318,8 @@ impl Workspace {
                         .overflow_hidden()
                         .child(self.panel_content(active, t, cx.entity_id())),
                 )
-                // The top edge resizes the dock: a thin strip with the row-resize cursor. The
-                // device chain has a fixed height, so it has none.
-                .when(active != PanelId::Devices, |dock| {
+                // The top edge resizes the dock: a thin strip with the row-resize cursor.
+                .map(|dock| {
                     dock.child(
                         div()
                             .id("dock-resize")
@@ -2631,6 +2633,7 @@ pub(crate) struct DevicesProps {
     pub add_button: crate::arrangement::BoundsCell,
     pub sample_wave: WaveSlot,
     pub presets: crate::user_presets::PresetSlot,
+    pub eq: crate::eq::EqSlot,
 }
 
 /// Where the sampler's waveform was painted, and the part of it in view: for
@@ -2744,6 +2747,7 @@ impl Props for DevicesProps {
                 &self.new,
                 &self.sample_wave,
                 &self.presets,
+                &self.eq,
             ))
             .into_any_element()
     }
@@ -2769,6 +2773,7 @@ fn device_chain(
     new: &NewDevice,
     sample_wave: &WaveSlot,
     presets: &crate::user_presets::PresetSlot,
+    eq_slot: &crate::eq::EqSlot,
 ) -> Stateful<Div> {
     let Some(track) = selected.and_then(|index| project.tracks.get(index)) else {
         return div()
@@ -2874,6 +2879,14 @@ fn device_chain(
                     key,
                     device,
                     plugins.get(&key),
+                ))
+                .into_any_element()
+        } else if let justice_core::EffectKind::Eq(eq) = &effect.kind {
+            // As tall as the dock: the graph takes the room.
+            device_card(t, ws, project, key, name, tr("EFFECT"), None)
+                .h_full()
+                .child(crate::eq::editor(
+                    t, ws, project, track, effect, eq, eq_slot, true,
                 ))
                 .into_any_element()
         } else {

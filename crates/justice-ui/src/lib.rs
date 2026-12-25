@@ -20,6 +20,7 @@ mod drag;
 mod edge_cursor;
 mod effect_picker;
 mod effects;
+mod eq;
 mod export;
 pub mod format;
 mod grid;

@@ -621,8 +621,10 @@ pub const BROWSER_WIDTH: Pixels = px(240.0);
 /// Default and smallest height of the bottom dock: the sequencer's with its eight pads, which
 /// also fits a whole mixer strip.
 pub const DOCK_HEIGHT: Pixels = px(282.0);
-/// Height of the dock while it shows the device chain: fixed, the devices' own height.
+/// Least height of the dock while it shows the device chain: the devices' own height. With
+/// an EQ among them it starts at [`EQ_DEVICES_HEIGHT`].
 pub const DEVICES_HEIGHT: Pixels = px(204.0);
+pub const EQ_DEVICES_HEIGHT: Pixels = px(352.0);
 /// Width of the track header column.
 pub const TRACK_HEADER_WIDTH: Pixels = px(200.0);
 /// Height of a single track lane.

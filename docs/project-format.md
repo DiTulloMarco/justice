@@ -116,7 +116,7 @@ A send:
 
 A send is automated like the other mixer controls, with an automation lane whose parameter is `{"send": [track, return]}`. Deleting a return removes the sends to it.
 
-An `eq` effect holds a low cut (`low_cut_hz`, off at 20), a low shelf (`low_hz`, `low_gain_db`), a high shelf (`high_hz`, `high_gain_db`), a high cut (`high_cut_hz`, off at 20000) and four bells: `mid_hz`, `mid_q`, `mid_gain_db`, and three in `bells` (`hz`, `q`, `gain_db` each). Files from before the cuts and `bells` leave them out: off, and at 0 dB.
+An `eq` effect holds a low cut (`low_cut_hz`, off at 20), a low shelf (`low_hz`, `low_gain_db`), a high shelf (`high_hz`, `high_gain_db`), a high cut (`high_cut_hz`, off at 20000) and four bells: `mid_hz`, `mid_q`, `mid_gain_db`, and three in `bells` (`hz`, `q`, `gain_db` each). `off` lists the bands switched off, which keep their settings (`low_cut`, `low`, `bell1`, `bell2`, `mid`, `bell3`, `high`, `high_cut`); left out when all are on. Files from before the cuts and `bells` leave them out: off, and at 0 dB.
 
 A hosted plug-in's parameter is automated with a lane whose parameter is `{"plugin": [track, effect, id]}`: the track's id, the effect's id (`null` for the track's instrument) and the plug-in's own parameter id. Its point values are normalized, 0 to 1 across the parameter's range, whatever range the plug-in reports.
 

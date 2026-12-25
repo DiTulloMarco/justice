@@ -958,7 +958,7 @@ pub enum Drag {
         committed: bool,
     },
     /// A band of the EQ curve (`channel.rs`).
-    EqBand(crate::channel::BandDrag),
+    EqBand(crate::eq::BandDrag),
     /// A slice marker on the sampler's waveform (`slicing.rs`).
     SliceMarker {
         /// The sampler's track, and which marker.
@@ -1476,7 +1476,11 @@ pub struct Workspace {
     pub(crate) left_tab: crate::channel::LeftTab,
     pub(crate) channel_open: Option<justice_core::EffectId>,
     pub(crate) eq_curve: crate::arrangement::BoundsCell,
-    pub(crate) eq_band: crate::channel::Band,
+    /// Where the device chain's first EQ is painted, the band the EQs show the values of,
+    /// and the one under the pointer.
+    pub(crate) eq_large: crate::arrangement::BoundsCell,
+    pub(crate) eq_band: justice_core::EqBand,
+    pub(crate) eq_hover: Option<(justice_core::EffectId, justice_core::EqBand)>,
     pub(crate) analyser: crate::spectrum::Analyser,
     pub(crate) browser_filter: crate::browser::BrowserFilter,
     /// Sample files found on disk, for the browser.
@@ -1783,7 +1787,9 @@ impl Workspace {
             left_tab: crate::channel::LeftTab::default(),
             channel_open: None,
             eq_curve: crate::arrangement::BoundsCell::default(),
-            eq_band: crate::channel::Band::default(),
+            eq_large: crate::arrangement::BoundsCell::default(),
+            eq_band: justice_core::EqBand::default(),
+            eq_hover: None,
             analyser: crate::spectrum::Analyser::default(),
             browser_filter: crate::browser::BrowserFilter::default(),
             samples: Arc::default(),
@@ -2022,8 +2028,17 @@ impl Workspace {
     /// Height of the bottom dock: the shown tab's own, or the default.
     pub(crate) fn dock_height(&self) -> f32 {
         match self.panels.bottom_tab() {
-            // The device chain is as tall as its devices, whatever the other tabs were given.
-            Some(PanelId::Devices) => f32::from(theme::DEVICES_HEIGHT),
+            // As tall as its devices, more for an EQ's graph, until it is given a height.
+            Some(PanelId::Devices) => self
+                .dock_heights
+                .get(&PanelId::Devices)
+                .copied()
+                .unwrap_or(f32::from(if self.eq_in_dock() {
+                    theme::EQ_DEVICES_HEIGHT
+                } else {
+                    theme::DEVICES_HEIGHT
+                }))
+                .max(f32::from(theme::DEVICES_HEIGHT)),
             tab => tab
                 .and_then(|tab| self.dock_heights.get(&tab).copied())
                 .unwrap_or(0.0)
@@ -3089,7 +3104,10 @@ impl Workspace {
                 start_y,
                 start_height,
             } => {
-                let min = f32::from(theme::DOCK_HEIGHT);
+                let min = f32::from(match self.panels.bottom_tab() {
+                    Some(PanelId::Devices) => theme::DEVICES_HEIGHT,
+                    _ => theme::DOCK_HEIGHT,
+                });
                 let max = f32::from(window.viewport_size().height) - DOCK_MIN_ABOVE;
                 let height =
                     (start_height - f32::from(event.position.y - start_y)).clamp(min, max.max(min));
@@ -3338,6 +3356,7 @@ impl Workspace {
             selected,
             waveforms: self.waveforms.clone(),
             folded: self.folded_devices.clone(),
+            eq: self.eq_slot(self.eq_large.clone()),
             plugins: self.hosted.views.clone(),
             sample_wave: self.sample_wave.clone(),
             open_menu: self.menu.map(|menu| menu.kind),

@@ -27,24 +27,41 @@ enum Dsp {
     Plugin(PluginSlot, Vec<crate::plugin::PluginEvent>),
 }
 
-/// An equaliser's settings as the filters take them.
+/// An equaliser's settings as the filters take them: a band that is off is flat, or its cut
+/// open. For the audio thread too: nothing is allocated.
 #[must_use]
 pub fn eq_settings(s: &justice_core::EqSettings) -> EqSettings {
+    use justice_core::EqBand;
+    let gain = |band, db: f32| if s.is_on(band) { db } else { 0.0 };
+    let cut = |band, hz: f32, open: f32| if s.is_on(band) { hz } else { open };
+    let bell = |band, index: usize| Bell {
+        hz: s.bells[index].hz,
+        q: s.bells[index].q,
+        gain_db: gain(band, s.bells[index].gain_db),
+    };
     EqSettings {
-        low_cut_hz: s.low_cut_hz,
+        low_cut_hz: cut(
+            EqBand::LowCut,
+            s.low_cut_hz,
+            justice_core::EqSettings::LOW_CUT_OFF,
+        ),
         low_hz: s.low_hz,
-        low_gain_db: s.low_gain_db,
+        low_gain_db: gain(EqBand::Low, s.low_gain_db),
         mid_hz: s.mid_hz,
         mid_q: s.mid_q,
-        mid_gain_db: s.mid_gain_db,
-        bells: s.bells.each_ref().map(|bell| Bell {
-            hz: bell.hz,
-            q: bell.q,
-            gain_db: bell.gain_db,
-        }),
+        mid_gain_db: gain(EqBand::Mid, s.mid_gain_db),
+        bells: [
+            bell(EqBand::Bell1, 0),
+            bell(EqBand::Bell2, 1),
+            bell(EqBand::Bell3, 2),
+        ],
         high_hz: s.high_hz,
-        high_gain_db: s.high_gain_db,
-        high_cut_hz: s.high_cut_hz,
+        high_gain_db: gain(EqBand::High, s.high_gain_db),
+        high_cut_hz: cut(
+            EqBand::HighCut,
+            s.high_cut_hz,
+            justice_core::EqSettings::HIGH_CUT_OFF,
+        ),
     }
 }
 

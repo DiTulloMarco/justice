@@ -2,7 +2,7 @@
 //! its effects, one level per pixel column. The engine keeps the track's latest samples
 //! ([`justice_engine::TrackTap`]) only while the curve is in sight.
 
-use crate::{app::Workspace, arrangement::BoundsCell, channel::hz_at, curve, theme::Theme};
+use crate::{app::Workspace, arrangement::BoundsCell, curve, eq::hz_at, theme::Theme};
 use gpui::{ContentMask, Rgba, canvas, prelude::*};
 use justice_dsp::spectrum::{BINS, FLOOR_DB, SIZE, Spectrum};
 use std::time::{Duration, Instant};
@@ -138,16 +138,22 @@ impl Workspace {
     /// Follows the selected track's sound while the EQ curve is in sight. Returns whether
     /// anything shows, and so moves.
     pub(crate) fn update_spectrum(&mut self) -> bool {
+        let large = self.eq_in_dock();
         let track = self.selected_track.filter(|index| {
-            self.channel_visible()
+            (large || self.channel_visible())
                 && self
                     .project
                     .tracks
                     .get(*index)
-                    .is_some_and(|track| crate::channel::first_eq(track).is_some())
+                    .is_some_and(|track| crate::eq::first_eq(track).is_some())
         });
-        let width = self
-            .eq_curve
+        // One analysis for both graphs, as fine as the larger one needs.
+        let place = if large {
+            &self.eq_large
+        } else {
+            &self.eq_curve
+        };
+        let width = place
             .0
             .get()
             .map_or(0.0, |bounds| f32::from(bounds.size.width));
@@ -163,10 +169,14 @@ impl Workspace {
         )
     }
 
-    /// The spectrum, painted over the cached Channel panel.
-    pub(crate) fn spectrum_overlay(&self, t: &Theme) -> impl IntoElement + use<> {
+    /// The spectrum, painted over the cached panel whose graph is at `place`.
+    pub(crate) fn spectrum_overlay(
+        &self,
+        t: &Theme,
+        place: &BoundsCell,
+    ) -> impl IntoElement + use<> {
         let columns = self.analyser.columns.clone();
-        paint(columns, self.eq_curve.clone(), Rgba { a: 0.16, ..t.text })
+        paint(columns, place.clone(), Rgba { a: 0.16, ..t.text })
     }
 }
 
@@ -201,7 +211,7 @@ fn paint(columns: Vec<f32>, place: BoundsCell, ink: Rgba) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::channel::x_of;
+    use crate::eq::x_of;
 
     #[test]
     fn a_tone_stands_where_the_curve_has_its_frequency() {

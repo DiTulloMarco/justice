@@ -11,8 +11,8 @@ use crate::region::WorkspaceHandle;
 use crate::theme::Theme;
 use gpui::{AnyElement, Context, Div, div, prelude::*};
 use justice_core::{
-    Coalesce, CompressorSettings, DelaySettings, Effect, EffectId, EffectKind, EffectParam,
-    EqSettings, Param, PianoParam, Project, ReverbSettings, TrackId,
+    Coalesce, CompressorSettings, DelaySettings, Effect, EffectId, EffectKind, EffectParam, Param,
+    PianoParam, Project, ReverbSettings, TrackId,
 };
 use justice_i18n::{msg, tr, tr_format};
 use std::collections::HashSet;
@@ -49,7 +49,7 @@ impl EffectType {
 
     pub(crate) fn kind(self) -> EffectKind {
         match self {
-            Self::Eq => EffectKind::Eq(EqSettings::default()),
+            Self::Eq => EffectKind::Eq(crate::eq::fresh()),
             Self::Compressor => EffectKind::Compressor(CompressorSettings::default()),
             Self::Delay => EffectKind::Delay(DelaySettings::default()),
             Self::Reverb => EffectKind::Reverb(ReverbSettings::default()),
@@ -191,7 +191,7 @@ impl Workspace {
         });
     }
 
-    fn edit_chain(
+    pub(crate) fn edit_chain(
         &mut self,
         track: TrackId,
         label: &'static str,
@@ -234,61 +234,6 @@ pub(crate) fn effect_body(
     let millis = |v: f64| format::millis(v as f32);
     let percent = |v: f64| format!("{:.0}%", v * 100.0);
     let sections: Vec<(&'static str, Vec<AnyElement>)> = match &effect.kind {
-        EffectKind::Eq(_) => vec![
-            (
-                msg("CUTS"),
-                vec![
-                    knob(EffectParam::EqLowCut, tr("Low"), crate::channel::low_cut),
-                    knob(EffectParam::EqHighCut, tr("High"), crate::channel::high_cut),
-                ],
-            ),
-            (
-                msg("LOW"),
-                vec![
-                    knob(EffectParam::EqLowGain, tr("Gain"), gain),
-                    knob(EffectParam::EqLowFreq, tr("Freq"), hertz),
-                ],
-            ),
-            (
-                msg("BELL 1"),
-                vec![
-                    knob(EffectParam::EqBell1Gain, tr("Gain"), gain),
-                    knob(EffectParam::EqBell1Freq, tr("Freq"), hertz),
-                    knob(EffectParam::EqBell1Q, "Q", |v| format!("{v:.2}")),
-                ],
-            ),
-            (
-                msg("BELL 2"),
-                vec![
-                    knob(EffectParam::EqBell2Gain, tr("Gain"), gain),
-                    knob(EffectParam::EqBell2Freq, tr("Freq"), hertz),
-                    knob(EffectParam::EqBell2Q, "Q", |v| format!("{v:.2}")),
-                ],
-            ),
-            (
-                msg("MID"),
-                vec![
-                    knob(EffectParam::EqMidGain, tr("Gain"), gain),
-                    knob(EffectParam::EqMidFreq, tr("Freq"), hertz),
-                    knob(EffectParam::EqMidQ, "Q", |v| format!("{v:.2}")),
-                ],
-            ),
-            (
-                msg("BELL 3"),
-                vec![
-                    knob(EffectParam::EqBell3Gain, tr("Gain"), gain),
-                    knob(EffectParam::EqBell3Freq, tr("Freq"), hertz),
-                    knob(EffectParam::EqBell3Q, "Q", |v| format!("{v:.2}")),
-                ],
-            ),
-            (
-                msg("HIGH"),
-                vec![
-                    knob(EffectParam::EqHighGain, tr("Gain"), gain),
-                    knob(EffectParam::EqHighFreq, tr("Freq"), hertz),
-                ],
-            ),
-        ],
         EffectKind::Compressor(_) => vec![
             (
                 msg("DETECT"),
@@ -395,8 +340,8 @@ pub(crate) fn effect_body(
                 vec![knob(EffectParam::ChorusMix, tr("Mix"), percent)],
             ),
         ],
-        // A plugin's card body is `hosted::plugin_body`.
-        EffectKind::Plugin(_) => Vec::new(),
+        // Their card bodies are `eq::editor` and `hosted::plugin_body`.
+        EffectKind::Eq(_) | EffectKind::Plugin(_) => Vec::new(),
     };
     let count = sections.len();
     div()
