@@ -109,10 +109,9 @@ impl Workspace {
         if self.set_tracks(after, "Add Effect", Coalesce::No, cx) {
             self.select_track(index, cx);
             self.show_new_device(id, cx);
-            // The Channel panel shows the chain too: leave the bottom dock as it is.
-            if self.channel_visible() {
-                self.channel_open = Some(id);
-            } else {
+            // The Channel panel shows the chain too: leave the bottom dock as it is. There the
+            // new effect stays folded (name and on/off), so the sends and fader stay in view.
+            if !self.channel_visible() {
                 self.panels.show(crate::panels::PanelId::Devices);
             }
         }

@@ -1,6 +1,6 @@
 //! The Channel panel: the selected track's effects in the browser's place, as Logic's
 //! inspector. Its EQ is a curve with a handle per band; under it is the effect chain, each
-//! effect opening on its knobs, then its sends, pan and fader. Two tabs switch the panel between the browser and this.
+//! effect folded to its name until a click opens its knobs, then its sends, pan and fader. Two tabs switch the panel between the browser and this.
 
 use crate::help::Help as _;
 use crate::{
@@ -480,6 +480,12 @@ impl ChannelProps {
             .h(px(24.0))
             .px(px(3.0))
             .cursor_pointer()
+            .help(if has_window {
+                "Effect: click to show or hide its controls, double-click for its window; drag \
+                 to move it in the chain"
+            } else {
+                "Effect: click to show or hide its knobs; drag to move it in the chain"
+            })
             .child(
                 button(
                     "power",
@@ -492,6 +498,16 @@ impl ChannelProps {
                     this.set_param(enabled, if on { 0.0 } else { 1.0 }, Coalesce::No, cx);
                 })),
             )
+            // Folded or open, as the effect list folds its groups.
+            .child(icons::icon(
+                if open {
+                    Icon::ChevronDown
+                } else {
+                    Icon::ChevronRight
+                },
+                10.0,
+                t.text_muted,
+            ))
             .child(
                 div()
                     .flex()

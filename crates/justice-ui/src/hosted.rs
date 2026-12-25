@@ -664,10 +664,9 @@ impl Workspace {
                 if self.set_tracks(after, "Add Effect", Coalesce::No, cx) {
                     self.select_track(index, cx);
                     self.show_new_device(id, cx);
-                    // As for a built-in one: the Channel panel shows it where it was added.
-                    if self.channel_visible() {
-                        self.channel_open = Some(id);
-                    } else {
+                    // As for a built-in one: the Channel panel shows it folded where it was
+                    // added, so its knobs do not push the fader away.
+                    if !self.channel_visible() {
                         self.panels.show(crate::panels::PanelId::Devices);
                     }
                 }
