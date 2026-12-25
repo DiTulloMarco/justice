@@ -169,6 +169,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A card turn made just after a preset load in Vital's window no longer leaves an undo step that does nothing: changes read within 2 s of a preset belong to it.
 - A click or scroll beside an open dialog no longer reaches the song behind it.
 - Tooltips are short: the control's name and its shortcut; the help bar keeps the whole sentence. Buttons already labelled with their name and without a shortcut show none.
 - A plug-in card that shows some of its parameters says where to find the rest: "Turn a knob in the plug-in's window to add it here".

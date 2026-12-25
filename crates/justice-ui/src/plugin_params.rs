@@ -38,7 +38,27 @@ enum EditorChange {
     Preset,
 }
 
+/// A plug-in may take this long to load a preset, telling it in parts (Vital: a few
+/// parameters at once, the rest up to a second later). Any change read this soon after a
+/// preset still belongs to it.
+const PRESET_SETTLE: Duration = Duration::from_millis(2_000);
+
 impl EditorChange {
+    /// What a read found, given how long ago the device's last preset was read
+    /// (`None`: never). A change while a preset settles is part of it: a card turn made
+    /// meanwhile may be overwritten by the rest of the preset, and its undo step would
+    /// do nothing.
+    fn settled(self, since_preset: Option<Duration>) -> Self {
+        match self {
+            Self::Turn(..) | Self::Linked(_)
+                if since_preset.is_some_and(|since| since < PRESET_SETTLE) =>
+            {
+                Self::Preset
+            }
+            change => change,
+        }
+    }
+
     fn of(turns: Vec<(u32, f64, f64)>) -> Self {
         match turns[..] {
             [] => Self::Nothing,
@@ -85,6 +105,8 @@ pub(crate) struct PluginParams {
     editor_turn: Option<(Param, Instant)>,
     /// When the shown parameters were last looked at.
     polled: Option<Instant>,
+    /// When each device's last preset was read (see [`PRESET_SETTLE`]).
+    preset_at: HashMap<DeviceKey, Instant>,
 }
 
 /// How often the cards' parameters are looked at while their editor is open.
@@ -379,7 +401,11 @@ impl Workspace {
                     !crate::automation::is_automated(&self.project, param_of(key, *id))
                 })
                 .collect();
-            let change = EditorChange::of(turns);
+            let since = self.plugin_params.preset_at.get(&key).map(Instant::elapsed);
+            let change = EditorChange::of(turns).settled(since);
+            if change == EditorChange::Preset {
+                self.plugin_params.preset_at.insert(key, Instant::now());
+            }
             if justice_plugins::param_log() && change != EditorChange::Nothing {
                 eprintln!("param-log read {key:?}: {change:?}");
             }
@@ -531,6 +557,22 @@ mod tests {
         );
         let known = params.known(key, 3).expect("known");
         assert!((known.plain(0.25) - 70.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_change_while_a_preset_settles_is_part_of_it() {
+        let turn = || EditorChange::Turn(7, 0.1, 0.4);
+        // Vital tells its preset in parts: a few params at the load, the rest later.
+        let late = Some(Duration::from_millis(900));
+        assert_eq!(turn().settled(late), EditorChange::Preset);
+        assert_eq!(
+            EditorChange::Linked(vec![(1, 0.0, 1.0), (2, 0.0, 1.0)]).settled(late),
+            EditorChange::Preset
+        );
+        // Long after, or with no preset: a turn.
+        assert_eq!(turn().settled(Some(Duration::from_secs(3))), turn());
+        assert_eq!(turn().settled(None), turn());
+        assert_eq!(EditorChange::Nothing.settled(late), EditorChange::Nothing);
     }
 
     #[test]
