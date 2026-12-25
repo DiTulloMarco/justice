@@ -166,9 +166,12 @@ pub fn lines(
     Lines { step, fine }
 }
 
+/// How near a bar line the pointer lands on it, where the grid's lines are close together.
+const BAR_PULL_PX: f64 = 9.0;
+
 /// `tick` on the grid as it is drawn: a fixed step too dense to draw snaps to the lines that
-/// show. Where those are close together, the bar lines pull a little further, so a time
-/// range picked with the whole song in view starts on its bar.
+/// show. Where those are close together, a bar line pulls from [`BAR_PULL_PX`] away: a time
+/// range meant for the bar must not leave a sliver of a 1/16 beside it.
 #[must_use]
 pub fn snap_to_lines(
     tick: f64,
@@ -181,8 +184,11 @@ pub fn snap_to_lines(
     let step = lines(mode, view, ticks_per_beat, ticks_per_bar, min_px).step as f64;
     let bar = ticks_per_bar.max(1) as f64;
     let nearest_bar = (tick / bar).round() * bar;
-    let crowded = step * f64::from(view.px_per_tick) < f64::from(min_px);
-    if step < bar && crowded && (tick - nearest_bar).abs() < step * 0.9 {
+    let px_per_tick = f64::from(view.px_per_tick);
+    let crowded = step * px_per_tick < f64::from(min_px);
+    // Never so far that the beats between two bars cannot be picked.
+    let pull = (BAR_PULL_PX / px_per_tick).min(bar / 5.0);
+    if step < bar && crowded && (tick - nearest_bar).abs() < pull {
         return nearest_bar;
     }
     (tick / step).round() * step
@@ -247,6 +253,11 @@ mod tests {
         let px = bar / 40.0;
         assert_eq!(snap(20.0 * bar - 4.0 * px, 10.0), 20.0 * bar);
         assert_eq!(snap(20.0 * bar + 3.0 * px, 10.0), 20.0 * bar);
+        // At 111 px a bar a 1/16 is 7 px: beside the bar is the bar, the next 1/16 is not.
+        let px = bar / 111.0;
+        assert_eq!(snap(6.0 * px, 27.75), 0.0);
+        assert_eq!(snap(bar - 8.0 * px, 27.75), bar);
+        assert_eq!(snap(14.0 * px, 27.75), beat / 2.0);
         // The middle of the bar can still be picked.
         assert_eq!(snap(20.5 * bar + px, 10.0), 20.5 * bar);
         // Close up, every 1/16 can.

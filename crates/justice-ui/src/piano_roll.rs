@@ -361,8 +361,8 @@ impl Props for PianoProps {
             "Notes: click to draw one, drag to set its length; drag a note's right end to change its \
              length; Shift+drag selects; right-click deletes"
         } else {
-            "Notes: some are selected, so a click beside them lets them go and a drag selects \
-             others; then a click draws again"
+            "Notes: some are selected, so a click beside them lets them go; a drag draws a new \
+             note, and Shift+drag selects others"
         };
         // Only the pointer resizes notes.
         let resizes = self.tool == crate::tools::Tool::Pointer;
