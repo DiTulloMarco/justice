@@ -252,7 +252,7 @@ A panel of its own (F8; a bottom-dock tab that can float), with its own open cli
 
 `justice-midi` (ALSA sequencer; PipeWire exposes USB devices there too) opens one input port, "Justice: MIDI In", and connects every MIDI source to it, including ones plugged in later; a notice says when one connects or goes away, and `justice midi` lists them. There is no device to choose: every keyboard plays the selected track, as the computer keyboard does, with its velocity; the sustain pedal (CC 64) holds released notes until lifted. Notes reach the engine as soon as they arrive (the input thread's channel is awaited, not polled per frame) and light their keys in the piano roll and pads in the sequencer.
 
-MIDI Learn binds a controller (channel and CC number) to any parameter: right-click the control, Learn MIDI, move a knob or fader on the controller. The controller then sets the parameter across its whole range; one sweep is one undo step. Bindings live in the project (`midi_map`), are saved with it and are undoable; a controller drives one parameter, and binding it again moves it.
+MIDI Learn binds a controller (channel and CC number) to any parameter: right-click the control, Learn MIDI, move a knob or fader on the controller. While it waits, the control is outlined in `accent` (drawn once over the window by the workspace, at the place the control had when right-clicked; no pulse, so no steady redraw), gone when it is learned or Esc cancels. The controller then sets the parameter across its whole range; one sweep is one undo step. Bindings live in the project (`midi_map`), are saved with it and are undoable; a controller drives one parameter, and binding it again moves it.
 
 ### Hosted plug-ins
 

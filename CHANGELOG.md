@@ -173,6 +173,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Automation is easier to find: "Show automation" is in a track's and a clip's right-click menus, and the help bar says what the toolbar's button does. A right-click beside the clips opens the track's menu.
 - Track colours have names (Blue, Teal, Olive…) instead of "Colour 1" to "Colour 6".
 - The master limiter's -1 dBTP ceiling holds on other meters too: peaks between samples were read up to 0.4 dB too low, so an export said -1.0 dBTP and measured -0.8.
+- MIDI Learn outlines the control it waits for in the accent colour, on knobs, faders, selectors, sends and pan alike, until it is learned or cancelled.
 - The Channel panel's EQ curve labels its grid (100, 1k, 10k, ±12 dB) and tags each band's handle (LC, L, 1, 2, M, 3, H, HC), so Bell 1 can be told from Mid before grabbing it.
 - The Channel panel keeps an effect added there folded (name, on/off and a chevron), so its knobs no longer push the sends and fader out of view; a click opens them.
 - Pointing at the step sequencer's steps says in the help bar what they do: click, drag across, and scroll for velocity.

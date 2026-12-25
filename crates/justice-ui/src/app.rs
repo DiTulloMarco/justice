@@ -3743,6 +3743,8 @@ impl Render for Workspace {
                     .w_full()
                     .h(px(crate::help::BAR_HEIGHT)),
             ))
+            // MIDI Learn: the control it waits for, outlined (window coordinates).
+            .children(crate::midi::learn_outline(t, &self.midi))
             .children(self.command_center(t, cx))
             .children(self.audio_sheet_view(t, cx))
             .children(self.preferences_view(t, cx))

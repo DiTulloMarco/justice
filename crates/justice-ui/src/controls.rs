@@ -173,13 +173,17 @@ pub(crate) fn selector(
             this.step_param(param, 1.0, true, Coalesce::No, cx);
         }
     });
+    // Its place, for MIDI Learn's outline.
+    let spot = crate::arrangement::BoundsCell::default();
     div()
         .cursor_pointer()
+        .child(crate::effect_picker::report_bounds(spot.clone()))
         .on_mouse_down(MouseButton::Left, on_down)
         .on_mouse_down(
             MouseButton::Right,
             ws.listener(move |this, event: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
+                this.midi.pressed_control = spot.0.get().map(|bounds| (param, bounds));
                 this.open_menu_at(
                     crate::menu::MenuKind::Control(param),
                     event.position,
@@ -270,12 +274,12 @@ fn bind(
     number: Option<(Format, Option<f32>)>,
 ) -> AnyElement {
     let place = crate::arrangement::BoundsCell::default();
+    let spot = place.clone();
     element
         .relative()
         .help(crate::help::param_text(param))
-        .when(number.is_some(), |element| {
-            element.child(crate::effect_picker::report_bounds(place.clone()))
-        })
+        // Its place, for typing a value into its number and for MIDI Learn's outline.
+        .child(crate::effect_picker::report_bounds(place.clone()))
         .when_some(marker, |element, color| {
             element.child(
                 div()
@@ -291,6 +295,7 @@ fn bind(
             MouseButton::Right,
             ws.listener(move |this, event: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
+                this.midi.pressed_control = spot.0.get().map(|bounds| (param, bounds));
                 this.open_menu_at(
                     crate::menu::MenuKind::Control(param),
                     event.position,

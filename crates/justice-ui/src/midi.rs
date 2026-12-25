@@ -32,6 +32,8 @@ pub(crate) struct Midi {
     sustain: HashMap<String, bool>,
     /// The parameter waiting for a controller to be moved (MIDI Learn).
     pub learning: Option<Param>,
+    /// Where the control last right-clicked is, as it was drawn: lit while it waits.
+    pub pressed_control: Option<(Param, gpui::Bounds<gpui::Pixels>)>,
     /// The parameter a controller last set, and when: one gesture is one undo step.
     gesture: Option<(Param, Instant)>,
 }
@@ -40,6 +42,34 @@ struct Held {
     track: usize,
     pitch: u8,
     pedalled: bool,
+}
+
+/// Where to light the control MIDI Learn waits for: the one right-clicked, when it is the
+/// one learning.
+fn waiting_place(
+    learning: Option<Param>,
+    pressed: Option<(Param, gpui::Bounds<gpui::Pixels>)>,
+) -> Option<gpui::Bounds<gpui::Pixels>> {
+    let (param, bounds) = pressed?;
+    (learning == Some(param)).then_some(bounds)
+}
+
+/// An accent outline over the control MIDI Learn waits for. Drawn by the workspace, which
+/// renders when learning starts or ends, so the cached panels underneath do not.
+pub(crate) fn learn_outline(t: &crate::theme::Theme, midi: &Midi) -> Option<gpui::Div> {
+    use gpui::{Styled, div, px};
+    let bounds = waiting_place(midi.learning, midi.pressed_control)?;
+    Some(
+        div()
+            .absolute()
+            .left(bounds.origin.x - px(2.0))
+            .top(bounds.origin.y - px(2.0))
+            .w(bounds.size.width + px(4.0))
+            .h(bounds.size.height + px(4.0))
+            .rounded(crate::theme::RADIUS_SMALL)
+            .border_2()
+            .border_color(t.accent),
+    )
 }
 
 impl Midi {
@@ -291,5 +321,27 @@ impl Workspace {
             }
         }
         self.midi.sustain.remove(source);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_control_learning_is_lit() {
+        let at = gpui::Bounds::new(
+            gpui::point(gpui::px(10.0), gpui::px(20.0)),
+            gpui::size(gpui::px(30.0), gpui::px(30.0)),
+        );
+        let knob = Param::MasterVolume;
+        assert_eq!(waiting_place(Some(knob), Some((knob, at))), Some(at));
+        // Learned or cancelled: nothing lit.
+        assert_eq!(waiting_place(None, Some((knob, at))), None);
+        // Learning another: not this one.
+        assert_eq!(
+            waiting_place(Some(Param::MasterLimiter), Some((knob, at))),
+            None
+        );
     }
 }
