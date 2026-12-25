@@ -6,7 +6,7 @@
 //! and the playhead is painted over it by [`overlay`], like the arrangement's.
 //!
 //! Editing:
-//! - click empty grid: draw a note (last used length), keep the button down to move it
+//! - click empty grid: draw a note (last used length); drag to set its length
 //! - click a note: select it alone (a selected one keeps the selection, to drag it all);
 //!   Ctrl+Shift-click adds a note to the selection or takes it out
 //! - drag a note: move it, and every selected note with it; Shift while dragging notes
@@ -170,6 +170,8 @@ pub enum NoteDrag {
     Move,
     /// Changing the selection's length by the grabbed note's end.
     Resize,
+    /// Drawing a note: its end follows the pointer.
+    Draw,
     /// Setting velocity in the velocity lane.
     Velocity,
     /// Playing the roll's keyboard: the held key sounds, sliding plays the next one.
@@ -196,6 +198,23 @@ pub(crate) struct Geometry {
     pub scroll_y: f32,
     /// Height of one pitch row (vertical zoom).
     pub row: f32,
+}
+
+/// How far, in pixels, the pointer goes from where a note was drawn before the drag sets its
+/// length: a click with a shaky hand keeps the last length.
+const DRAW_SLACK: f32 = 4.0;
+
+/// The length of a note drawn from `start` to a pointer at `tick`: up to the end of the
+/// `step` the pointer is in, one step at least; exactly to the pointer without a step.
+fn drawn_length(start: u64, tick: f64, step: Option<u64>) -> u64 {
+    let length = (tick - start as f64).max(0.0);
+    match step {
+        Some(step) => {
+            let step = step.max(1);
+            (length / step as f64).ceil().max(1.0) as u64 * step
+        }
+        None => length.round().max(1.0) as u64,
+    }
 }
 
 impl Geometry {
@@ -339,7 +358,7 @@ impl Props for PianoProps {
         let hit_scene = Rc::clone(&scene);
         let edge_cursor = self.edge_cursor.clone();
         let help = if self.selection.is_empty() {
-            "Notes: click to draw one, dragging moves it; drag a note's right end to change its \
+            "Notes: click to draw one, drag to set its length; drag a note's right end to change its \
              length; Shift+drag selects; right-click deletes"
         } else {
             "Notes: some are selected, so a click beside them lets them go and a drag selects \
@@ -1291,8 +1310,8 @@ impl Workspace {
                     // stray click must not leave a note behind.
                     self.piano.selection = Arc::default();
                 } else {
-                    // Draw a note at the grid step under the pointer and keep moving it
-                    // while the button is down: the draw and the move are one undo step.
+                    // Draw a note at the grid step under the pointer; while the button is
+                    // down its end follows the pointer, all as one undo step.
                     let start = if free == self.snap {
                         tick.floor()
                     } else {
@@ -1307,10 +1326,8 @@ impl Workspace {
                     self.audition(Some(pitch));
                     self.piano.selection = Arc::new(BTreeSet::from([id]));
                     self.piano.base = Some(Arc::new(after));
-                    // Grabbed like an existing note: it moves with the pointer, keeping its
-                    // length. Its right end resizes it afterwards.
                     self.drag = Some(Drag::Notes {
-                        mode: NoteDrag::Move,
+                        mode: NoteDrag::Draw,
                         anchor_tick: tick,
                         anchor_pitch: pitch,
                         grab_start: start,
@@ -1799,6 +1816,18 @@ impl Workspace {
                 }
                 after
             }
+            NoteDrag::Draw => {
+                // Back where it was pressed, the note has the length a click gives it.
+                let length = if (x - g.x_of(anchor_tick)).abs() < DRAW_SLACK {
+                    grab_end - grab_start
+                } else {
+                    let step = (free != self.snap).then(|| self.piano_drag_step());
+                    drawn_length(grab_start, g.tick_at(x), step)
+                };
+                self.piano.last_length = length;
+                let ticks = length as i64 - (grab_end - grab_start) as i64;
+                notes::resize(&base, &selection, ticks, 1, NO_END)
+            }
             NoteDrag::Velocity => notes::set_velocity(&base, &selection, g.velocity_at(y)),
             NoteDrag::Audition | NoteDrag::Select => return,
         };
@@ -1885,6 +1914,20 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drawn_note_reaches_the_step_under_the_pointer() {
+        // Drawn at 960 on a grid of 240.
+        assert_eq!(drawn_length(960, 970.0, Some(240)), 240);
+        assert_eq!(drawn_length(960, 1_200.0, Some(240)), 240);
+        assert_eq!(drawn_length(960, 1_201.0, Some(240)), 480);
+        assert_eq!(drawn_length(960, 2_800.0, Some(240)), 1_920);
+        // Left of its start it stays one step long.
+        assert_eq!(drawn_length(960, 100.0, Some(240)), 240);
+        // Without snapping it ends at the pointer.
+        assert_eq!(drawn_length(960, 1_300.4, None), 340);
+        assert_eq!(drawn_length(960, 100.0, None), 1);
+    }
 
     #[test]
     fn a_clip_opens_where_its_notes_or_its_tracks_are() {

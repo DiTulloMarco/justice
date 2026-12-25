@@ -3825,7 +3825,8 @@ impl Render for Workspace {
                                 | crate::clips::ClipDrag::TrimStart,
                             ..
                         }) | Some(Drag::Notes {
-                            mode: crate::piano_roll::NoteDrag::Resize,
+                            mode: crate::piano_roll::NoteDrag::Resize
+                                | crate::piano_roll::NoteDrag::Draw,
                             ..
                         }) | Some(Drag::Select { resizing: true, .. })
                     ),
