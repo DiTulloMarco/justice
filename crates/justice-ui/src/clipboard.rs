@@ -6,6 +6,7 @@ use crate::app::{Pane, Workspace};
 use crate::panels::PanelId;
 use gpui::Context;
 use justice_core::{Clip, Coalesce, Note, NoteId, Track, TrackId, TrackKind, arrange};
+use justice_i18n::{msg, tr, tr_format, tr_plural};
 use std::{collections::BTreeSet, sync::Arc};
 
 #[derive(Clone, Debug, Default)]
@@ -91,11 +92,11 @@ impl Workspace {
         let count = clips.len();
         self.clipboard = Clipboard::Clips(clips);
         self.notify_user(
-            if count == 1 {
-                "Clip copied: Ctrl+V pastes it at the playhead.".to_owned()
-            } else {
-                format!("{count} clips copied: Ctrl+V pastes them at the playhead.")
-            },
+            tr_plural!(
+                "{n} clip copied: Ctrl+V pastes it at the playhead.",
+                "{n} clips copied: Ctrl+V pastes them at the playhead.",
+                count
+            ),
             cx,
         );
         true
@@ -122,17 +123,23 @@ impl Workspace {
             }
             (Clipboard::Clips(copied), Pane::Arrangement) => self.paste_clips(copied, cx),
             (Clipboard::Notes(_), Pane::Arrangement) => {
-                self.notify_user("Notes are copied: paste them in the piano roll.", cx);
+                self.notify_user(tr("Notes are copied: paste them in the piano roll."), cx);
             }
             (Clipboard::Clips(_), Pane::Panel(PanelId::PianoRoll)) => {
-                self.notify_user("Clips are copied: paste them in the arrangement.", cx);
+                self.notify_user(tr("Clips are copied: paste them in the arrangement."), cx);
             }
             (Clipboard::Empty, _) => {}
             (Clipboard::Clips(_), _) => {
-                self.notify_user("Click in the arrangement first, then paste the clips.", cx);
+                self.notify_user(
+                    tr("Click in the arrangement first, then paste the clips."),
+                    cx,
+                );
             }
             (Clipboard::Notes(_), _) => {
-                self.notify_user("Click in the piano roll first, then paste the notes.", cx);
+                self.notify_user(
+                    tr("Click in the piano roll first, then paste the notes."),
+                    cx,
+                );
             }
         }
     }
@@ -163,7 +170,10 @@ impl Workspace {
         }
         if left_out > 0 {
             self.notify_user(
-                format!("{left_out} not pasted: the track is gone, or plays other clips."),
+                tr_format!(
+                    "{count} not pasted: the track is gone, or plays other clips.",
+                    count = left_out
+                ),
                 cx,
             );
         }
@@ -171,7 +181,7 @@ impl Workspace {
             return;
         }
         let after = self.clear_under(&tracks, &pasted);
-        if self.set_tracks(after, "Paste Clips", Coalesce::No, cx) {
+        if self.set_tracks(after, msg("Paste Clips"), Coalesce::No, cx) {
             self.clips.selection = Arc::new(pasted);
             if !self.transport.is_playing() {
                 self.locate(end as f64, cx);
@@ -205,7 +215,7 @@ impl Workspace {
             .unwrap_or(at);
         // Selected first: of two notes exactly on top of each other the selected one stays.
         self.piano.selection = Arc::new(ids);
-        if self.set_piano_notes(after, "Paste Notes", Coalesce::No, cx)
+        if self.set_piano_notes(after, msg("Paste Notes"), Coalesce::No, cx)
             && inside
             && !self.transport.is_playing()
         {

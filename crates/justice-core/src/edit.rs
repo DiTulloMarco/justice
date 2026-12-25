@@ -6,6 +6,7 @@
 //! one per pixel) and tracks whether the project differs from its last save.
 
 use crate::{ClipId, Monitor, Note, Param, Project, Tempo, TimeSignature, Track, TrackId};
+use justice_i18n::msg;
 use std::sync::Arc;
 
 /// Where an edit acted, for its name in the undo history.
@@ -388,15 +389,15 @@ impl Edit {
     #[must_use]
     pub fn label(&self) -> &'static str {
         match self {
-            Self::SetTempo { .. } => "Set Tempo",
-            Self::SetTimeSignature { .. } => "Set Time Signature",
-            Self::SetTrackMute { after: true, .. } => "Mute Track",
-            Self::SetTrackMute { after: false, .. } => "Unmute Track",
-            Self::SetTrackSolo { after: true, .. } => "Solo Track",
-            Self::SetTrackSolo { after: false, .. } => "Unsolo Track",
-            Self::SetTrackMonitor { .. } => "Set Monitoring",
-            Self::SetPunch { after: Some(_), .. } => "Set Punch Range",
-            Self::SetPunch { after: None, .. } => "Clear Punch Range",
+            Self::SetTempo { .. } => msg("Set Tempo"),
+            Self::SetTimeSignature { .. } => msg("Set Time Signature"),
+            Self::SetTrackMute { after: true, .. } => msg("Mute Track"),
+            Self::SetTrackMute { after: false, .. } => msg("Unmute Track"),
+            Self::SetTrackSolo { after: true, .. } => msg("Solo Track"),
+            Self::SetTrackSolo { after: false, .. } => msg("Unsolo Track"),
+            Self::SetTrackMonitor { .. } => msg("Set Monitoring"),
+            Self::SetPunch { after: Some(_), .. } => msg("Set Punch Range"),
+            Self::SetPunch { after: None, .. } => msg("Clear Punch Range"),
             Self::SetParam { param, .. } => param.label(),
             Self::SetNotes { label, .. }
             | Self::SetParams { label, .. }
@@ -404,7 +405,7 @@ impl Edit {
             | Self::SetMidiMap { label, .. }
             | Self::SetMasterAutomation { label, .. } => label,
             Self::SetTime { tracks, .. } => tracks.label(),
-            Self::SetScale { .. } => "Set Scale",
+            Self::SetScale { .. } => msg("Set Scale"),
         }
     }
 

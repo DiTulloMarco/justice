@@ -34,6 +34,7 @@ mod meters;
 mod midi;
 mod minimap;
 mod monitoring;
+mod names;
 mod note_take;
 mod palette;
 pub mod panels;

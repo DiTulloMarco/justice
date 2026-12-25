@@ -24,6 +24,7 @@ use gpui::{
     quad, size,
 };
 use justice_core::{Clip, ClipId, Project, TICKS_PER_QUARTER, Track, TrackKind, arrange};
+use justice_i18n::{tr, tr_format};
 use std::{cell::Cell, collections::BTreeSet, ops::Range, rc::Rc, sync::Arc};
 
 /// Props of the arrangement region. The playhead is not one of them: it moves on every frame
@@ -182,19 +183,22 @@ fn automation_mark(
             names
                 .get(&lane.param)
                 .cloned()
-                .unwrap_or_else(|| lane.param.name())
+                .unwrap_or_else(|| crate::names::param_name(lane.param))
         })
         .collect();
     if automated.is_empty() {
         return None;
     }
-    let mut tip = format!(
-        "Automated: {}",
-        automated[..automated.len().min(4)].join(", ")
-    );
-    if automated.len() > 4 {
-        tip.push_str(&format!(" and {} more", automated.len() - 4));
-    }
+    let names = automated[..automated.len().min(4)].join(", ");
+    let tip = if automated.len() > 4 {
+        tr_format!(
+            "Automated: {names} and {more} more",
+            names = names,
+            more = automated.len() - 4
+        )
+    } else {
+        tr_format!("Automated: {names}", names = names)
+    };
     Some(
         div()
             .id(("track-automated", index))
@@ -416,7 +420,7 @@ impl ArrangementProps {
                 self.param_names
                     .get(&param)
                     .cloned()
-                    .unwrap_or_else(|| param.name()),
+                    .unwrap_or_else(|| crate::names::param_name(param)),
                 crate::automation::lane_of(track, param)
                     .is_some_and(|lane| !lane.points.is_empty()),
                 self.open_menu == Some(crate::menu::MenuKind::Automation(index)),
@@ -530,12 +534,17 @@ impl ArrangementProps {
                     .flex_1()
                     .min_w(px(0.0))
                     .gap(px(3.0))
-                    .child(div().text_size(px(13.0)).text_color(t.text).child("Master"))
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .text_color(t.text)
+                            .child(tr("Master")),
+                    )
                     .child(automation_chip(
                         t,
                         ws,
                         index,
-                        param.name(),
+                        crate::names::param_name(param),
                         crate::automation::is_automated(&self.project, param),
                         self.open_menu == Some(crate::menu::MenuKind::Automation(index)),
                     )),
@@ -571,16 +580,16 @@ impl ArrangementProps {
             .h_full()
             .overflow_hidden()
             .help(if self.automation.is_some() {
-                "Automation: click to add a point and drag it; each lane shows one parameter of \
-                 its track, chosen on the header. Alt+A goes back to the clips"
+                tr("Automation: click to add a point and drag it; each lane shows one parameter of \
+                 its track, chosen on the header. Alt+A goes back to the clips")
             } else {
-                "Arrangement: drag clips or their ends, double-click one to open it; drag empty \
-                 space to draw or select (Shift: always select); Ctrl+scroll zooms"
+                tr("Arrangement: drag clips or their ends, double-click one to open it; drag empty \
+                 space to draw or select (Shift: always select); Ctrl+scroll zooms")
             })
             .child(crate::help::top_strip(
-                "Ruler: click to place the start marker; double-click and drag to select a \
+                tr("Ruler: click to place the start marker; double-click and drag to select a \
                  range on every track: Ctrl+L loops it, Ctrl+D repeats it, right-click for more. \
-                 Scroll to zoom",
+                 Scroll to zoom"),
                 theme::STRIP_HEIGHT,
             ))
             .on_scroll_wheel(ws.listener(Workspace::on_timeline_scroll))
@@ -635,7 +644,7 @@ impl ArrangementProps {
                         (clip_edge_hitboxes(&hit_scene, bounds, window), strips)
                     },
                     move |bounds, (edges, strips), window, cx| {
-                        crate::help::over(strips, crate::take_lanes::HELP, window);
+                        crate::help::over(strips, tr(crate::take_lanes::HELP), window);
                         edge_cursor.claim("clips", &edges, window);
                         paint_timeline(&scene, bounds, window, cx);
                     },
@@ -1383,9 +1392,9 @@ pub(crate) fn grid_button(
         .text_size(px(11.0))
         .text_color(label)
         .child(crate::icons::icon(crate::icons::Icon::Magnet, 13.0, magnet))
-        .child(if snap { step } else { format!("{step} · off") })
+        .child(if snap { step } else { tr_format!("{step} · off", step = step) })
         .hint(
-            "Grid and snapping: the step clips and notes move by; Alt while dragging goes off it",
+            tr("Grid and snapping: the step clips and notes move by; Alt while dragging goes off it"),
             None,
         )
         .on_click(ws.listener(move |this, event: &ClickEvent, window, cx| {
@@ -1413,9 +1422,9 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
             14.0,
             t.text_muted,
         ))
-        .child(div().flex_none().child("Add track"))
+        .child(div().flex_none().child(tr("Add track")))
         .hint(
-            "Add an instrument track",
+            tr("Add an instrument track"),
             Some(crate::palette::Command::AddTrack),
         )
         // A spacer, not an auto margin: with one, the row's gaps are lost.
@@ -1429,9 +1438,9 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
                 .rounded(theme::RADIUS_SMALL)
                 .text_size(px(11.0))
                 .hover(|style| style.bg(t.control))
-                .child("Audio track")
+                .child(tr("Audio track"))
                 .hint(
-                    "Add an audio track",
+                    tr("Add an audio track"),
                     Some(crate::palette::Command::AddAudioTrack),
                 )
                 .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
@@ -1468,7 +1477,7 @@ fn add_return_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
             12.0,
             t.text_muted,
         ))
-        .child("Add return")
+        .child(tr("Add return"))
         .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.add_return_track(cx)))
 }
 
@@ -1549,17 +1558,17 @@ pub(crate) fn rename_field(
 fn sound_name(track: &Track, presets: &crate::user_presets::UserPresets) -> SharedString {
     use justice_core::Instrument;
     match (track.kind, &track.instrument) {
-        (TrackKind::Audio, _) => "Audio".into(),
-        (TrackKind::Bus, _) => "Return".into(),
+        (TrackKind::Audio, _) => tr("Audio").into(),
+        (TrackKind::Bus, _) => tr("Return").into(),
         (_, Some(Instrument::Subtractive(settings))) => presets
             .name_of(settings)
-            .unwrap_or_else(|| "Subtractive".into()),
-        (_, Some(Instrument::Drums(_))) => "Drums".into(),
-        (_, Some(Instrument::Sampler(_))) => "Sampler".into(),
-        (_, Some(Instrument::Piano(_))) => "Piano".into(),
+            .unwrap_or_else(|| tr("Subtractive").into()),
+        (_, Some(Instrument::Drums(_))) => tr("Drums").into(),
+        (_, Some(Instrument::Sampler(_))) => tr("Sampler").into(),
+        (_, Some(Instrument::Piano(_))) => tr("Piano").into(),
         (_, Some(Instrument::Plugin(plugin))) => plugin.name.clone().into(),
         // Short: beside the volume, "No instrument" is cut. The device panel says it whole.
-        (_, None) => "No sound".into(),
+        (_, None) => tr("No sound").into(),
     }
 }
 
@@ -1582,10 +1591,10 @@ fn track_header(
 
     div()
         .id(("track-header", index))
-        .help(
+        .help(tr(
             "Track: click to select it, double-click for its devices, double-click the name to \
              rename it; drag to move it, right-click for more",
-        )
+        ))
         .flex()
         .flex_none()
         .items_center()
@@ -2123,10 +2132,10 @@ fn automation_button(t: &Theme, ws: &WorkspaceHandle, on: bool) -> impl IntoElem
         ))
         .hint(
             if on {
-                "Automation: click to hide the lanes and edit clips again"
+                tr("Automation: click to hide the lanes and edit clips again")
             } else {
-                "Automation: click to show a lane on every track, where you draw how its volume \
-                 or another control moves over time"
+                tr("Automation: click to show a lane on every track, where you draw how its volume \
+                 or another control moves over time")
             },
             Some(crate::palette::Command::ToggleAutomation),
         )

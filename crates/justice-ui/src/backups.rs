@@ -11,6 +11,7 @@ use crate::{
 };
 use gpui::{ClickEvent, Context, Div, MouseButton, SharedString, div, prelude::*, px};
 use justice_core::Project;
+use justice_i18n::{tr, tr_format, tr_plural};
 use justice_project::ProjectStore;
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -66,34 +67,39 @@ pub(crate) fn difference(backup: &Summary, now: &Summary) -> String {
             shown.join(", ")
         }
     };
-    let plural = |n: usize| if n == 1 { "track" } else { "tracks" };
     let extra = only(backup, now);
     let missing = only(now, backup);
     if !extra.is_empty() {
-        parts.push(format!(
-            "+{} {} ({})",
+        parts.push(tr_plural!(
+            "+{n} track ({names})",
+            "+{n} tracks ({names})",
             extra.len(),
-            plural(extra.len()),
-            named(&extra)
+            names = named(&extra)
         ));
     }
     if !missing.is_empty() {
-        parts.push(format!(
-            "−{} {} ({})",
+        parts.push(tr_plural!(
+            "−{n} track ({names})",
+            "−{n} tracks ({names})",
             missing.len(),
-            plural(missing.len()),
-            named(&missing)
+            names = named(&missing)
         ));
     }
     match backup.bars.cmp(&now.bars) {
-        std::cmp::Ordering::Less => parts.push(format!("{} bars shorter", now.bars - backup.bars)),
-        std::cmp::Ordering::Greater => {
-            parts.push(format!("{} bars longer", backup.bars - now.bars));
-        }
+        std::cmp::Ordering::Less => parts.push(tr_plural!(
+            "{n} bar shorter",
+            "{n} bars shorter",
+            now.bars - backup.bars
+        )),
+        std::cmp::Ordering::Greater => parts.push(tr_plural!(
+            "{n} bar longer",
+            "{n} bars longer",
+            backup.bars - now.bars
+        )),
         std::cmp::Ordering::Equal => {}
     }
     if parts.is_empty() {
-        "same tracks and length".to_owned()
+        tr("same tracks and length").to_owned()
     } else {
         parts.join(" · ")
     }
@@ -138,8 +144,10 @@ impl Workspace {
     pub(crate) fn open_backups(&mut self, cx: &mut Context<'_, Self>) {
         let Some(store) = self.store.clone() else {
             self.notify_user(
-                "This project has not been saved yet, so it has no backups (unsaved sessions \
+                tr(
+                    "This project has not been saved yet, so it has no backups (unsaved sessions \
                  are under Recent projects).",
+                ),
                 cx,
             );
             return;
@@ -183,12 +191,14 @@ impl Workspace {
         let sheet = self.backups.as_ref()?;
         let now = Summary::of(&self.project);
         let body: Vec<gpui::AnyElement> = match &sheet.rows {
-            None => vec![message(t, "Reading the backups…").into_any_element()],
+            None => vec![message(t, tr("Reading the backups…")).into_any_element()],
             Some(rows) if rows.is_empty() => vec![
                 message(
                     t,
-                    "No backups yet. Saving keeps the previous version here, and the automatic \
-                     backup adds its own while there are unsaved changes.",
+                    tr(
+                        "No backups yet. Saving keeps the previous version here, and the \
+                        automatic backup adds its own while there are unsaved changes.",
+                    ),
                 )
                 .into_any_element(),
             ],
@@ -198,15 +208,15 @@ impl Workspace {
                 .map(|(index, row)| {
                     let (detail, readable) = match &row.summary {
                         Ok(summary) => (
-                            format!(
-                                "{} tracks · {} bars · {}",
-                                summary.tracks.len(),
-                                summary.bars,
-                                difference(summary, &now)
-                            ),
+                            [
+                                tr_plural!("{n} track", "{n} tracks", summary.tracks.len()),
+                                tr_plural!("{n} bar", "{n} bars", summary.bars),
+                                difference(summary, &now),
+                            ]
+                            .join(" · "),
                             true,
                         ),
-                        Err(error) => (format!("Cannot be read: {error}"), false),
+                        Err(error) => (tr_format!("Cannot be read: {error}", error = error), false),
                     };
                     let path = row.path.clone();
                     let restore_path = row.path.clone();
@@ -241,9 +251,9 @@ impl Workspace {
                                                 .text_size(px(10.0))
                                                 .text_color(t.text_muted)
                                                 .child(if row.automatic {
-                                                    "automatic"
+                                                    tr("automatic")
                                                 } else {
-                                                    "before a save"
+                                                    tr("before a save")
                                                 }),
                                         ),
                                 )
@@ -257,14 +267,13 @@ impl Workspace {
                         )
                         .when(readable, |row| {
                             row.child(
-                                button(t, ("backup-open", index).into(), "Open", false).on_click(
-                                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                button(t, ("backup-open", index).into(), tr("Open"), false)
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                         this.open_backup(path.clone(), cx);
-                                    }),
-                                ),
+                                    })),
                             )
                             .child(
-                                button(t, ("backup-restore", index).into(), "Restore", true)
+                                button(t, ("backup-restore", index).into(), tr("Restore"), true)
                                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                         this.restore_backup(restore_path.clone(), cx);
                                     })),
@@ -274,70 +283,67 @@ impl Workspace {
                 })
                 .collect(),
         };
-        let card = div()
-            .id("backups")
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .flex()
-            .flex_col()
-            .w(px(560.0))
-            .max_h(px(520.0))
-            .mt(px(56.0))
-            .rounded(theme::RADIUS_LARGE)
-            .overflow_hidden()
-            .bg(t.elevated)
-            .border_1()
-            .border_color(t.border)
-            .shadow(vec![gpui::BoxShadow {
-                color: gpui::hsla(0.0, 0.0, 0.0, 0.45),
-                offset: gpui::point(px(0.0), px(12.0)),
-                blur_radius: px(32.0),
-                spread_radius: px(0.0),
-            }])
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(10.0))
-                    .h(px(48.0))
-                    .px(px(16.0))
-                    .border_b_1()
-                    .border_color(t.border)
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(15.0))
-                            .text_color(t.text)
-                            .child(format!("Backups of {}", self.project.name)),
-                    )
-                    .child(palette::keycap(t, "Esc"))
-                    .child(palette::close_button(t, "backups-close").on_click(
-                        cx.listener(|this, _: &ClickEvent, _, cx| this.close_backups(cx)),
-                    )),
-            )
-            .child(
-                div()
-                    .id("backups-list")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .overflow_y_scroll()
-                    .children(body),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .px(px(16.0))
-                    .py(px(10.0))
-                    .text_size(px(11.0))
-                    .text_color(t.text_muted)
-                    .child(
-                        "Open: the backup as unsaved changes (Save keeps it, Save as… makes a \
+        let card =
+            div()
+                .id("backups")
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .flex()
+                .flex_col()
+                .w(px(560.0))
+                .max_h(px(520.0))
+                .mt(px(56.0))
+                .rounded(theme::RADIUS_LARGE)
+                .overflow_hidden()
+                .bg(t.elevated)
+                .border_1()
+                .border_color(t.border)
+                .shadow(vec![gpui::BoxShadow {
+                    color: gpui::hsla(0.0, 0.0, 0.0, 0.45),
+                    offset: gpui::point(px(0.0), px(12.0)),
+                    blur_radius: px(32.0),
+                    spread_radius: px(0.0),
+                }])
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(10.0))
+                        .h(px(48.0))
+                        .px(px(16.0))
+                        .border_b_1()
+                        .border_color(t.border)
+                        .child(div().flex_1().text_size(px(15.0)).text_color(t.text).child(
+                            tr_format!("Backups of {project}", project = self.project.name),
+                        ))
+                        .child(palette::keycap(t, "Esc"))
+                        .child(palette::close_button(t, "backups-close").on_click(
+                            cx.listener(|this, _: &ClickEvent, _, cx| this.close_backups(cx)),
+                        )),
+                )
+                .child(
+                    div()
+                        .id("backups-list")
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .overflow_y_scroll()
+                        .children(body),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .px(px(16.0))
+                        .py(px(10.0))
+                        .text_size(px(11.0))
+                        .text_color(t.text_muted)
+                        .child(tr(
+                            "Open: the backup as unsaved changes (Save keeps it, Save as… makes a \
                          copy). Restore: it becomes the project; the current version is backed \
                          up first.",
-                    ),
-            );
+                        )),
+                );
         Some(
             div()
                 .absolute()

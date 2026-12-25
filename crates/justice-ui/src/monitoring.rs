@@ -9,6 +9,7 @@ use crate::theme::Theme;
 use crate::widgets;
 use gpui::{Context, Div, div, prelude::*, px};
 use justice_core::{Coalesce, Edit, Monitor, Track, TrackId, TrackKind};
+use justice_i18n::{tr, tr_format};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The feedback warning was shown in this run.
@@ -54,6 +55,12 @@ impl Workspace {
         {
             self.select_to_play(index, cx);
         }
+        if armed {
+            // Delete right after an arm click must take neither the last take, still
+            // selected, nor a track.
+            self.clips.selection = std::sync::Arc::default();
+            self.selected_to_play = true;
+        }
         cx.notify();
     }
 
@@ -89,9 +96,10 @@ impl Workspace {
             && !FEEDBACK_WARNED.swap(true, Ordering::Relaxed)
         {
             self.notify_device(
-                format!(
-                    "Use headphones: {} hears {}, and monitoring can howl.",
-                    input.device.name, output.name
+                tr_format!(
+                    "Use headphones: {input} hears {output}, and monitoring can howl.",
+                    input = input.device.name,
+                    output = output.name
                 ),
                 cx,
             );
@@ -102,18 +110,18 @@ impl Workspace {
 /// What the monitor button is set to, and what a click makes it.
 fn monitor_text(monitor: Monitor) -> &'static str {
     match monitor {
-        Monitor::Off => {
+        Monitor::Off => tr(
             "Input monitoring, off: you do not hear your microphone or instrument through the \
-             track. Click for automatic"
-        }
-        Monitor::Auto => {
+             track. Click for automatic",
+        ),
+        Monitor::Auto => tr(
             "Input monitoring, automatic: you hear your microphone or instrument through the \
-             track while it is armed (●). Click for always"
-        }
-        Monitor::On => {
+             track while it is armed (●). Click for always",
+        ),
+        Monitor::On => tr(
             "Input monitoring, always on: you hear your microphone or instrument through the \
-             track, armed or not. Click for off"
-        }
+             track, armed or not. Click for off",
+        ),
     }
 }
 
@@ -128,7 +136,7 @@ pub(crate) fn header_chips(index: usize, track: &Track, t: &Theme, ws: &Workspac
     let armed = track.armed;
     let monitored = track.clone();
     let arm = widgets::chip(("arm", index), t, "●", armed, t.recording)
-        .hint("Arm: Record (Ctrl+R) records on this track", None)
+        .hint(tr("Arm: Record (Ctrl+R) records on this track"), None)
         .cursor_pointer()
         .on_click(ws.listener(move |this, _, _, cx| {
             cx.stop_propagation();

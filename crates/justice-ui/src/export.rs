@@ -16,6 +16,7 @@ use crate::{
 use gpui::{Context, Div, FontWeight, MouseButton, PathPromptOptions, Window, div, prelude::*, px};
 use justice_core::Project;
 use justice_engine::{ExportFormat, RenderedAudio};
+use justice_i18n::{msg, tr, tr_format, tr_plural};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -144,17 +145,26 @@ impl Short {
 
     fn message(self) -> String {
         let gigabytes = |bytes: u64| bytes as f64 / 1e9;
-        let instead = if self.wav_fits {
-            "Close other programs, or export a WAV, which needs less."
+        let (needed, free) = (
+            format!("{:.1}", gigabytes(self.needed)),
+            format!("{:.1}", gigabytes(self.free)),
+        );
+        if self.wav_fits {
+            tr_format!(
+                "Not enough memory: this export needs about {needed} GB and {free} GB is free. \
+                 The computer could freeze. Close other programs, or export a WAV, which needs \
+                 less.",
+                needed = needed,
+                free = free
+            )
         } else {
-            "Close other programs first."
-        };
-        format!(
-            "Not enough memory: this export needs about {:.1} GB and {:.1} GB is free. \
-             The computer could freeze. {instead}",
-            gigabytes(self.needed),
-            gigabytes(self.free),
-        )
+            tr_format!(
+                "Not enough memory: this export needs about {needed} GB and {free} GB is free. \
+                 The computer could freeze. Close other programs first.",
+                needed = needed,
+                free = free
+            )
+        }
     }
 }
 
@@ -213,8 +223,13 @@ fn render(job: &Job, project: &Project) -> Result<(RenderedAudio, Vec<String>), 
 }
 
 fn run(mut job: Job) -> Result<Written, String> {
-    std::fs::create_dir_all(&job.out_dir)
-        .map_err(|error| format!("could not create {}: {error}", job.out_dir.display()))?;
+    std::fs::create_dir_all(&job.out_dir).map_err(|error| {
+        tr_format!(
+            "could not create {folder}: {error}",
+            folder = job.out_dir.display(),
+            error = error
+        )
+    })?;
     let extension = job.format.extension();
     let mut written = Written {
         files: Vec::new(),
@@ -237,8 +252,13 @@ fn run(mut job: Job) -> Result<Written, String> {
     if job.stems {
         let dir = job.out_dir.join(format!("{} stems", job.name));
         let mut names = Vec::new();
-        std::fs::create_dir_all(&dir)
-            .map_err(|error| format!("could not create {}: {error}", dir.display()))?;
+        std::fs::create_dir_all(&dir).map_err(|error| {
+            tr_format!(
+                "could not create {folder}: {error}",
+                folder = dir.display(),
+                error = error
+            )
+        })?;
         // Each track alone, as the mixer has it (so the stems add up to the mix), but
         // without the master limiter, which would shape each differently.
         let playing: Vec<usize> = (0..job.project.tracks.len())
@@ -318,7 +338,7 @@ fn typed_name(typed: &str, extension: &str) -> Option<String> {
 /// Whether exporting under `name` would write over something.
 fn taken(dir: &Path, name: &str, extension: &str, stems: bool) -> bool {
     dir.join(format!("{name}.{extension}")).exists()
-        || (stems && dir.join(format!("{name} stems")).exists())
+        || (stems && dir.join(tr_format!("{name} stems", name = name)).exists())
 }
 
 /// `name`, or with the first number that makes it free: "Song 2".
@@ -393,7 +413,7 @@ impl Workspace {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Choose".into()),
+            prompt: Some(tr("Choose").into()),
         });
         cx.spawn(async move |this, cx| {
             let result = picked.await;
@@ -406,7 +426,10 @@ impl Workspace {
                 }
                 Ok(Ok(None)) | Err(_) => {}
                 Ok(Err(error)) => {
-                    this.notify_user(format!("Could not open the folder chooser: {error}"), cx);
+                    this.notify_user(
+                        tr_format!("Could not open the folder chooser: {error}", error = error),
+                        cx,
+                    );
                 }
             })
             .ok();
@@ -467,7 +490,7 @@ impl Workspace {
         let settings = self.app_settings.export.clone();
         let format = settings.format();
         if !format.available() {
-            self.notify_user("MP3 needs lame or ffmpeg: sudo pacman -S lame", cx);
+            self.notify_user(tr("MP3 needs lame or ffmpeg: sudo pacman -S lame"), cx);
             return;
         }
         // Plugins keep their settings themselves: read them into the project first.
@@ -484,7 +507,7 @@ impl Workspace {
         }
         .unwrap_or((0.0, project.duration_ticks() as f64));
         if ticks.1 <= ticks.0 {
-            self.notify_user("Nothing to export: the song is empty", cx);
+            self.notify_user(tr("Nothing to export: the song is empty"), cx);
             return;
         }
         let range = (
@@ -532,9 +555,9 @@ impl Workspace {
         self.close_export(window, cx);
         self.notify_user(
             if settings.stems {
-                "Exporting the mix and stems…"
+                tr("Exporting the mix and stems…")
             } else {
-                "Exporting…"
+                tr("Exporting…")
             },
             cx,
         );
@@ -557,25 +580,36 @@ impl Workspace {
                             .and_then(|file| file.file_name())
                             .map(|name| name.to_string_lossy().into_owned())
                             .unwrap_or_default();
-                        let level = written.mix.map_or_else(String::new, |stats| {
-                            format!(
-                                " ({:.1} LUFS, peak {:.1} dBTP)",
-                                stats.loudness, stats.true_peak_db
+                        let stems = written.files.len().saturating_sub(1);
+                        let mut message = if stems > 0 {
+                            tr_plural!(
+                                "Exported {first} and {n} stem to {place}",
+                                "Exported {first} and {n} stems to {place}",
+                                stems,
+                                first = first,
+                                place = place
                             )
-                        });
-                        let stems = if written.files.len() > 1 {
-                            format!(" and {} stems", written.files.len() - 1)
                         } else {
-                            String::new()
+                            tr_format!("Exported {first} to {place}", first = first, place = place)
                         };
-                        let warned = written
-                            .warnings
-                            .first()
-                            .map(|warning| format!(". {warning}: it is silent"))
-                            .unwrap_or_default();
-                        format!("Exported {first}{stems} to {place}{level}{warned}")
+                        if let Some(stats) = written.mix {
+                            message = tr_format!(
+                                "{message} ({loudness} LUFS, peak {peak} dBTP)",
+                                message = message,
+                                loudness = format!("{:.1}", stats.loudness),
+                                peak = format!("{:.1}", stats.true_peak_db)
+                            );
+                        }
+                        if let Some(warning) = written.warnings.first() {
+                            message = tr_format!(
+                                "{message}. {warning}: it is silent",
+                                message = message,
+                                warning = warning
+                            );
+                        }
+                        message
                     }
-                    Err(error) => format!("Export failed: {error}"),
+                    Err(error) => tr_format!("Export failed: {error}", error = error),
                 };
                 this.notify_device(message, cx);
             })
@@ -601,7 +635,7 @@ impl Workspace {
                 if allowed {
                     format.detail().to_owned()
                 } else {
-                    "needs lame".to_owned()
+                    tr("needs lame").to_owned()
                 },
                 selected,
                 allowed,
@@ -615,8 +649,8 @@ impl Workspace {
         });
         let has_loop = self.transport.loop_range.is_some();
         let ranges = [
-            (false, "Song", "start to end"),
-            (true, "Loop", "loop range"),
+            (false, msg("Song"), msg("start to end")),
+            (true, msg("Loop"), msg("loop range")),
         ]
         .into_iter()
         .map(|(loop_only, value, detail)| {
@@ -625,8 +659,13 @@ impl Workspace {
             choice(
                 t,
                 ("export-range", usize::from(loop_only)).into(),
-                value.to_owned(),
-                if allowed { detail } else { "no loop set" }.to_owned(),
+                tr(value).to_owned(),
+                if allowed {
+                    tr(detail)
+                } else {
+                    tr("no loop set")
+                }
+                .to_owned(),
                 selected,
                 allowed,
             )
@@ -644,11 +683,17 @@ impl Workspace {
             };
             let (label, detail) = match seconds {
                 None => (
-                    "Until silence".to_owned(),
-                    format!("up to {SILENCE_CAP_SECONDS:.0} s"),
+                    tr("Until silence").to_owned(),
+                    tr_format!(
+                        "up to {seconds} s",
+                        seconds = format!("{SILENCE_CAP_SECONDS:.0}")
+                    ),
                 ),
-                Some(0.0) => ("None".to_owned(), "cut at the end".to_owned()),
-                Some(seconds) => (format!("{seconds:.0} s"), "after the end".to_owned()),
+                Some(0.0) => (tr("None").to_owned(), tr("cut at the end").to_owned()),
+                Some(seconds) => (
+                    tr_format!("{seconds} s", seconds = format!("{seconds:.0}")),
+                    tr("after the end").to_owned(),
+                ),
             };
             choice(
                 t,
@@ -666,8 +711,8 @@ impl Workspace {
             .into_any_element()
         });
         let what = [
-            (false, "Mix", "one file"),
-            (true, "Mix + stems", "and one per track"),
+            (false, msg("Mix"), msg("one file")),
+            (true, msg("Mix + stems"), msg("and one per track")),
         ]
         .into_iter()
         .map(|(stems, value, detail)| {
@@ -675,8 +720,8 @@ impl Workspace {
             choice(
                 t,
                 ("export-stems", usize::from(stems)).into(),
-                value.to_owned(),
-                detail.to_owned(),
+                tr(value).to_owned(),
+                tr(detail).to_owned(),
                 selected,
                 true,
             )
@@ -730,7 +775,7 @@ impl Workspace {
                         .child(label),
                 )
         };
-        let name_row = row("Name")
+        let name_row = row(tr("Name"))
             .child(
                 self.text_field(
                     t,
@@ -748,30 +793,31 @@ impl Workspace {
                     .text_color(t.text_muted)
                     .child(format!(".{extension}")),
             );
-        let folder_row =
-            row("Folder")
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .h(px(16.0))
-                        .text_size(px(12.0))
-                        .text_color(t.text)
-                        .child(crate::widgets::line(folder.display().to_string())),
-                )
-                .when(self.export_to.folder.is_some(), |row| {
-                    row.child(quiet_button("export-folder-default", "Default").on_click(
-                        cx.listener(|this, _, _, cx| {
+        let folder_row = row(tr("Folder"))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .h(px(16.0))
+                    .text_size(px(12.0))
+                    .text_color(t.text)
+                    .child(crate::widgets::line(folder.display().to_string())),
+            )
+            .when(self.export_to.folder.is_some(), |row| {
+                row.child(
+                    quiet_button("export-folder-default", tr("Default")).on_click(cx.listener(
+                        |this, _, _, cx| {
                             this.export_to.folder = None;
                             cx.notify();
-                        }),
-                    ))
-                })
-                .child(
-                    quiet_button("export-folder", "Change…")
-                        .on_click(cx.listener(|this, _, _, cx| this.pick_export_folder(cx))),
-                );
+                        },
+                    )),
+                )
+            })
+            .child(
+                quiet_button("export-folder", tr("Change…"))
+                    .on_click(cx.listener(|this, _, _, cx| this.pick_export_folder(cx))),
+            );
         let busy = self.export_busy;
         let accent = t.accent;
         let on_accent = t.canvas;
@@ -785,21 +831,23 @@ impl Workspace {
             .min_h(px(0.0))
             .pb(px(14.0))
             .overflow_y_scroll()
-            .child(palette::group_heading(t, "Format"))
+            .child(palette::group_heading(t, tr("Format")))
             .child(choice_row().children(formats))
-            .child(palette::group_heading(t, "Range"))
+            .child(palette::group_heading(t, tr("Range")))
             .child(choice_row().children(ranges))
-            .child(palette::group_heading(t, "Tail"))
+            .child(palette::group_heading(t, tr("Tail")))
             .child(choice_row().children(tails))
-            .child(palette::group_heading(t, "Files"))
+            .child(palette::group_heading(t, tr("Files")))
             .child(choice_row().children(what))
             .child(note(
                 t,
-                "Stems are each track alone through its own effects and the master volume, \
-                 without the master limiter, so together they add up to the mix."
-                    .to_owned(),
+                tr(
+                    "Stems are each track alone through its own effects and the master volume, \
+                 without the master limiter, so together they add up to the mix.",
+                )
+                .to_owned(),
             ))
-            .child(palette::group_heading(t, "Save as"))
+            .child(palette::group_heading(t, tr("Save as")))
             .child(name_row)
             .child(folder_row);
 
@@ -837,13 +885,17 @@ impl Workspace {
                             .min_w(px(0.0))
                             .text_size(px(11.0))
                             .text_color(t.meter_warn)
-                            .child("An export of this name is already there."),
+                            .child(tr("An export of this name is already there.")),
                     )
                     .when(!busy, |footer| {
                         footer.child(
                             quiet_button(
                                 "export-replace",
-                                if anyway { "Replace anyway" } else { "Replace" },
+                                if anyway {
+                                    tr("Replace anyway")
+                                } else {
+                                    tr("Replace")
+                                },
                             )
                             .on_click(cx.listener(
                                 move |this, event, window, cx| {
@@ -874,15 +926,15 @@ impl Workspace {
                             }))
                     })
                     .child(if busy {
-                        "Exporting…".to_owned()
+                        tr("Exporting…").to_owned()
                     } else if exists && anyway {
-                        "Keep both anyway".to_owned()
+                        tr("Keep both anyway").to_owned()
                     } else if exists {
-                        format!("Keep both ({})", saved_as[name.len()..].trim())
+                        tr_format!("Keep both ({name})", name = saved_as[name.len()..].trim())
                     } else if anyway {
-                        "Export anyway".to_owned()
+                        tr("Export anyway").to_owned()
                     } else {
-                        "Export".to_owned()
+                        tr("Export").to_owned()
                     }),
             );
 
@@ -929,7 +981,7 @@ impl Workspace {
                             .flex_1()
                             .text_size(px(15.0))
                             .text_color(t.text)
-                            .child("Export"),
+                            .child(tr("Export")),
                     )
                     .child(palette::keycap(t, "Enter"))
                     .child(palette::keycap(t, "Esc")),

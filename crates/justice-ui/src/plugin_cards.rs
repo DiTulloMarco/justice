@@ -4,6 +4,7 @@
 use crate::{app::Workspace, effects::DeviceKey, user_file};
 use gpui::Context;
 use justice_core::{EffectKind, Instrument, PluginDevice};
+use justice_i18n::{tr, tr_format};
 use justice_plugins::ParamView;
 use std::{collections::BTreeMap, io};
 
@@ -103,7 +104,7 @@ impl Workspace {
             return;
         };
         let changed = user_file::path(FILE)
-            .ok_or_else(|| io::Error::other("there is no settings folder"))
+            .ok_or_else(|| io::Error::other(tr("there is no settings folder")))
             .and_then(|path| {
                 user_file::change(&path, |cards: &mut CardChoices| {
                     match ids {
@@ -119,8 +120,10 @@ impl Workspace {
                 cx.notify();
             }
             Err(error) => self.notify_user(
-                format!(
-                    "Can't keep the card's knobs ({FILE} in Justice's settings folder): {error}"
+                tr_format!(
+                    "Can't keep the card's knobs ({file} in Justice's settings folder): {error}",
+                    file = FILE,
+                    error = error
                 ),
                 cx,
             ),

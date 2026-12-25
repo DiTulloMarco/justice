@@ -9,6 +9,7 @@ use crate::{
 };
 use gpui::{Context, SharedString};
 use justice_core::{Instrument, SubtractiveSettings, TrackId};
+use justice_i18n::{tr, tr_format};
 use serde::{Deserialize, Serialize};
 use std::{io, sync::Arc};
 
@@ -138,8 +139,12 @@ impl Workspace {
             put(presets, name, settings);
         });
         if done {
-            let what = if replaced { "Replaced" } else { "Saved" };
-            self.notify_user(format!("{what} preset “{name}”."), cx);
+            let message = if replaced {
+                tr_format!("Replaced preset “{name}”.", name = name)
+            } else {
+                tr_format!("Saved preset “{name}”.", name = name)
+            };
+            self.notify_user(message, cx);
         }
     }
 
@@ -150,7 +155,11 @@ impl Workspace {
         };
         if self.change_presets(cx, |presets| presets.retain(|p| p.name != name)) {
             self.notify_user(
-                format!("Deleted preset “{name}”. The track keeps its sound: save it again to get it back."),
+                tr_format!(
+                    "Deleted preset “{name}”. The track keeps its sound: save it again to get it \
+                     back.",
+                    name = name
+                ),
                 cx,
             );
         }
@@ -163,7 +172,7 @@ impl Workspace {
         edit: impl FnOnce(&mut Vec<UserPreset>),
     ) -> bool {
         let changed = user_file::path(FILE)
-            .ok_or_else(|| io::Error::other("there is no settings folder"))
+            .ok_or_else(|| io::Error::other(tr("there is no settings folder")))
             .and_then(|path| user_file::change(&path, edit));
         match changed {
             Ok(presets) => {
@@ -172,7 +181,15 @@ impl Workspace {
                 true
             }
             Err(error) => {
-                self.notify_user(format!("Can't read or write your presets ({FILE} in Justice's settings folder): {error}"), cx);
+                self.notify_user(
+                    tr_format!(
+                        "Can't read or write your presets ({file} in Justice's settings folder): \
+                         {error}",
+                        file = FILE,
+                        error = error
+                    ),
+                    cx,
+                );
                 false
             }
         }

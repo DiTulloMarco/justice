@@ -14,6 +14,7 @@ use gpui::{Context, Entity, Render, SharedString, Window, div, prelude::*, px};
 use justice_core::{
     Coalesce, DrumPad, DrumSettings, DrumSound, Instrument, MAX_DRUM_PADS, TrackKind,
 };
+use justice_i18n::{msg, tr, tr_format};
 use std::sync::Arc;
 
 /// A built-in plug-in.
@@ -49,10 +50,10 @@ impl PluginKind {
     /// Its name ("Reverb").
     pub(crate) fn name(self) -> &'static str {
         match self {
-            Self::Subtractive => "Subtractive",
-            Self::Drums => "Drums",
-            Self::Piano => "Piano",
-            Self::Sampler => "Sampler",
+            Self::Subtractive => msg("Subtractive"),
+            Self::Drums => msg("Drums"),
+            Self::Piano => msg("Piano"),
+            Self::Sampler => msg("Sampler"),
             Self::Effect(effect) => effect.name(),
         }
     }
@@ -80,7 +81,7 @@ pub(crate) enum Dragged {
 impl Dragged {
     fn label(&self) -> SharedString {
         match self {
-            Self::Plugin(kind) => kind.name().into(),
+            Self::Plugin(kind) => tr(kind.name()).into(),
             Self::Hosted(info) => info.name.clone().into(),
             Self::Sample(sample) => sample.name.clone().into(),
         }
@@ -242,7 +243,7 @@ impl Workspace {
         {
             self.add_plugin_track_last(kind, cx);
             self.notify_user(
-                "Return and audio tracks don't take instruments: it's on a new track.",
+                tr("Return and audio tracks don't take instruments: it's on a new track."),
                 cx,
             );
             return;
@@ -265,9 +266,9 @@ impl Workspace {
             track.name = self.free_track_name(kind.track_name());
         }
         let label = match kind {
-            PluginKind::Piano => "Load Piano",
-            PluginKind::Sampler => "Load Sampler",
-            _ => "Load Drums",
+            PluginKind::Piano => msg("Load Piano"),
+            PluginKind::Sampler => msg("Load Sampler"),
+            _ => msg("Load Drums"),
         };
         if self.set_tracks(after, label, Coalesce::No, cx) {
             self.select_track(index, cx);
@@ -285,7 +286,7 @@ impl Workspace {
             }
             PluginKind::Effect(effect) => match self.selected_track {
                 Some(index) => self.add_effect(index, effect, cx),
-                None => self.notify_user("Select a track to add the effect to.", cx),
+                None => self.notify_user(tr("Select a track to add the effect to."), cx),
             },
         }
     }
@@ -321,7 +322,7 @@ impl Workspace {
         };
         pad.sample = Some(source);
         pad.name = sample.name.clone();
-        self.set_tracks(after, "Load Sample", Coalesce::No, cx);
+        self.set_tracks(after, msg("Load Sample"), Coalesce::No, cx);
     }
 
     /// Puts a pad back on its built-in sound.
@@ -345,7 +346,7 @@ impl Workspace {
             return;
         }
         pad.name = pad.sound.name().to_owned();
-        self.set_tracks(after, "Remove Sample", Coalesce::No, cx);
+        self.set_tracks(after, msg("Remove Sample"), Coalesce::No, cx);
     }
 
     /// Adds a pad playing a sample to a drum track.
@@ -359,9 +360,10 @@ impl Workspace {
             .is_some_and(|d| d.pads.len() >= MAX_DRUM_PADS)
         {
             self.notify_user(
-                format!(
-                    "A drum machine has at most {MAX_DRUM_PADS} pads: drop the sample on a pad \
-                     to replace its sound."
+                tr_format!(
+                    "A drum machine has at most {pads} pads: drop the sample on a pad to \
+                     replace its sound.",
+                    pads = MAX_DRUM_PADS
                 ),
                 cx,
             );
@@ -380,7 +382,7 @@ impl Workspace {
             return;
         };
         drums.pads.push(pad);
-        if self.set_tracks(after, "Add Pad", Coalesce::No, cx) {
+        if self.set_tracks(after, msg("Add Pad"), Coalesce::No, cx) {
             self.select_track(index, cx);
         }
     }

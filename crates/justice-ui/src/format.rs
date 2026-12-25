@@ -4,6 +4,7 @@
 //! helpers only need to produce stable, predictable strings.
 
 use justice_core::{TICKS_PER_QUARTER, TimeSignature};
+use justice_i18n::{tr_format, tr_plural};
 
 /// Musical position as `BAR.BEAT.SIXTEENTH`, all one-based.
 #[must_use]
@@ -84,11 +85,7 @@ pub fn sample_rate(hz: u32) -> String {
 pub fn grid_step(ticks: u64, ticks_per_bar: u64) -> String {
     if ticks_per_bar > 0 && ticks >= ticks_per_bar && ticks.is_multiple_of(ticks_per_bar) {
         let bars = ticks / ticks_per_bar;
-        return if bars == 1 {
-            "1 bar".to_owned()
-        } else {
-            format!("{bars} bars")
-        };
+        return tr_plural!("{n} bar", "{n} bars", bars);
     }
     let whole = TICKS_PER_QUARTER * 4;
     // Triplets ("1/8T": three in the time of two) and dotted steps ("1/8D").
@@ -104,7 +101,7 @@ pub fn grid_step(ticks: u64, ticks_per_bar: u64) -> String {
     if ticks > 0 && whole.is_multiple_of(ticks) {
         format!("1/{}", whole / ticks)
     } else {
-        format!("{ticks} ticks")
+        tr_format!("{ticks} ticks", ticks = ticks)
     }
 }
 

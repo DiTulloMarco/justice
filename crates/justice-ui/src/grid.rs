@@ -7,6 +7,7 @@
 
 use crate::timeline::Timeline;
 use justice_core::TICKS_PER_QUARTER;
+use justice_i18n::tr;
 
 /// What sets the grid step.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -74,18 +75,18 @@ impl Division {
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
-            Self::Bar => "1 bar",
+            Self::Bar => tr("1 bar"),
             Self::Half => "1/2",
             Self::Quarter => "1/4",
             Self::Eighth => "1/8",
             Self::Sixteenth => "1/16",
             Self::ThirtySecond => "1/32",
-            Self::QuarterTriplet => "1/4 triplet",
-            Self::EighthTriplet => "1/8 triplet",
-            Self::SixteenthTriplet => "1/16 triplet",
-            Self::DottedQuarter => "1/4 dotted",
-            Self::DottedEighth => "1/8 dotted",
-            Self::DottedSixteenth => "1/16 dotted",
+            Self::QuarterTriplet => tr("1/4 triplet"),
+            Self::EighthTriplet => tr("1/8 triplet"),
+            Self::SixteenthTriplet => tr("1/16 triplet"),
+            Self::DottedQuarter => tr("1/4 dotted"),
+            Self::DottedEighth => tr("1/8 dotted"),
+            Self::DottedSixteenth => tr("1/16 dotted"),
         }
     }
 

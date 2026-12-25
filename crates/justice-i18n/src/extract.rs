@@ -63,6 +63,11 @@ pub fn texts(source: &str) -> Vec<Text> {
         };
         match (word.as_str(), second) {
             ("tr" | "msg" | "tr_format", _) => found.push((None, first.clone(), None)),
+            ("control", _) => {
+                found.push((None, first.clone(), None));
+                let name = crate::name_in(first).to_owned();
+                found.push((None, name, None));
+            }
             ("tr_in", Some(text)) => found.push((Some(first.clone()), text.clone(), None)),
             ("plural" | "tr_plural", Some(many)) => {
                 found.push((None, first.clone(), Some(many.clone())));
@@ -71,6 +76,83 @@ pub fn texts(source: &str) -> Vec<Text> {
         }
     }
     found
+}
+
+/// Calls that show a text to the user.
+const SHOWN_BY: [&str; 9] = [
+    "child",
+    "hint",
+    "help",
+    "tooltip",
+    "button",
+    "section",
+    "notify_user",
+    "notify_user_for",
+    "notify_device",
+];
+
+/// The texts of `source` that are shown as they are written, not marked for translation:
+/// given to a call that shows them, straight or through `format!`. Units and symbols
+/// ("dB", "LUFS") are the same everywhere.
+#[must_use]
+pub fn unmarked(source: &str) -> Vec<String> {
+    let code = source.split("#[cfg(test)]\nmod ").next().unwrap_or(source);
+    let mut tokens = tokens(code);
+    tokens.retain(|token| *token != Token::Mark('!'));
+    // The calls and brackets around the token: what is before each.
+    let mut around: Vec<&str> = Vec::new();
+    let mut before = "";
+    let mut found = Vec::new();
+    for token in &tokens {
+        match token {
+            Token::Mark('(' | '[' | '{') => around.push(before),
+            Token::Mark(')' | ']' | '}') => {
+                around.pop();
+            }
+            Token::Text(text) if is_prose(text) => {
+                let call = around
+                    .iter()
+                    .rev()
+                    .find(|call| !matches!(**call, "" | "format" | "into" | "to_owned"));
+                if call.is_some_and(|call| SHOWN_BY.contains(call)) {
+                    found.push(text.clone());
+                }
+            }
+            _ => {}
+        }
+        before = match token {
+            Token::Word(word) => word,
+            _ => "",
+        };
+    }
+    found
+}
+
+/// Whether a text has words to translate, outside its `{names}`. Ids ("roll-done") have no
+/// capital letter and no space; keys ("Ctrl+K") are as on the keyboard.
+fn is_prose(text: &str) -> bool {
+    let is_key = ["Ctrl+", "Shift+", "Alt+"]
+        .iter()
+        .any(|key| text.starts_with(key));
+    if is_key && !text.contains(' ') {
+        return false;
+    }
+    let mut depth = 0_usize;
+    let plain: String = text
+        .chars()
+        .filter(|c| {
+            match c {
+                '{' => depth += 1,
+                '}' => depth = depth.saturating_sub(1),
+                _ => return depth == 0,
+            }
+            false
+        })
+        .collect();
+    let word = plain
+        .split(|c: char| !c.is_alphabetic())
+        .any(|word| word.chars().count() >= 4 && word.chars().any(char::is_lowercase));
+    word && (plain.trim().contains(' ') || plain.trim().starts_with(char::is_uppercase))
 }
 
 /// Whether a part of a shortcut is something the pointer does, not a key.
@@ -242,9 +324,35 @@ mod tests { tr("in a test") }
                 (None, "{n} clip".to_owned(), Some("{n} clips".to_owned())),
             ]
         );
-        let table =
-            r#"shortcut("Mixer", "Ctrl+Drag ruler", "Move", None), entry("View", tr("Zoom"))"#;
+        let table = r#"shortcut("Mixer", "Ctrl+Drag ruler", "Move", None), entry("View", tr("Zoom")), control("Set Pad Tune")"#;
         let found: Vec<String> = texts(table).into_iter().map(|(_, text, _)| text).collect();
-        assert_eq!(found, ["Mixer", "Drag ruler", "Move", "View", "Zoom"]);
+        assert_eq!(
+            found,
+            [
+                "Mixer",
+                "Drag ruler",
+                "Move",
+                "View",
+                "Zoom",
+                "Set Pad Tune",
+                "Tune"
+            ]
+        );
+    }
+
+    #[test]
+    fn texts_shown_without_a_mark_are_found() {
+        let source = r#"
+            div().id("the-id").child("Drag the knob.").child(tr("Marked"));
+            button("open", "Save as…", true);
+            this.notify_user(format!("Saved as {}", name), cx);
+            this.notify_user(tr_format!("Saved as {name}", name = name), cx);
+            label.child(format!("{v:.1} dB")).child("LUFS").child("Ctrl+K");
+            eprintln!("Not shown here");
+        "#;
+        assert_eq!(
+            unmarked(source),
+            ["Drag the knob.", "Save as…", "Saved as {}"]
+        );
     }
 }

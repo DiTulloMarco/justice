@@ -10,6 +10,7 @@
 //! Spacing and sizes are plain constants: they do not change with the theme.
 
 use gpui::{App, Global, Pixels, Rgba, SharedString, px, rgb};
+use justice_i18n::{msg, tr, tr_format};
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -253,9 +254,9 @@ impl Theme {
     #[must_use]
     pub fn label(&self) -> SharedString {
         match &self.source {
-            Source::Builtin => "built-in theme".into(),
-            Source::File { name: Some(name) } => format!("theme: {name}").into(),
-            Source::File { name: None } => "custom theme".into(),
+            Source::Builtin => tr("built-in theme").into(),
+            Source::File { name: Some(name) } => tr_format!("theme: {name}", name = name).into(),
+            Source::File { name: None } => tr("custom theme").into(),
         }
     }
 
@@ -308,9 +309,9 @@ pub fn color_name(color: Rgba) -> &'static str {
     let (light, spread) = (f32::midpoint(max, min), max - min);
     if spread < 0.07 {
         return match light {
-            l if l < 0.2 => "Black",
-            l if l > 0.85 => "White",
-            _ => "Grey",
+            l if l < 0.2 => msg("Black"),
+            l if l > 0.85 => msg("White"),
+            _ => msg("Grey"),
         };
     }
     let sector = if max == color.r {
@@ -323,22 +324,22 @@ pub fn color_name(color: Rgba) -> &'static str {
     // Dull yellows and oranges have names of their own.
     let dark = light < 0.45;
     match sector * 60.0 {
-        h if h < 12.0 => "Red",
-        h if h < 24.0 && dark => "Rust",
-        h if h < 40.0 && dark => "Brown",
-        h if h < 40.0 => "Orange",
-        h if h < 52.0 => "Amber",
-        h if h < 82.0 && dark => "Olive",
-        h if h < 68.0 => "Yellow",
-        h if h < 82.0 => "Lime",
-        h if h < 158.0 => "Green",
-        h if h < 190.0 => "Teal",
-        h if h < 205.0 => "Cyan",
-        h if h < 250.0 => "Blue",
-        h if h < 285.0 => "Violet",
-        h if h < 320.0 => "Purple",
-        h if h < 346.0 => "Rose",
-        _ => "Red",
+        h if h < 12.0 => msg("Red"),
+        h if h < 24.0 && dark => msg("Rust"),
+        h if h < 40.0 && dark => msg("Brown"),
+        h if h < 40.0 => msg("Orange"),
+        h if h < 52.0 => msg("Amber"),
+        h if h < 82.0 && dark => msg("Olive"),
+        h if h < 68.0 => msg("Yellow"),
+        h if h < 82.0 => msg("Lime"),
+        h if h < 158.0 => msg("Green"),
+        h if h < 190.0 => msg("Teal"),
+        h if h < 205.0 => msg("Cyan"),
+        h if h < 250.0 => msg("Blue"),
+        h if h < 285.0 => msg("Violet"),
+        h if h < 320.0 => msg("Purple"),
+        h if h < 346.0 => msg("Rose"),
+        _ => msg("Red"),
     }
 }
 
@@ -362,13 +363,17 @@ pub fn color_names(colors: &[Rgba]) -> Vec<String> {
                 let other = if a == index { b } else { a };
                 let lighter = light(color) - light(&colors[other]);
                 if lighter.abs() >= 0.05 {
-                    let shade = if lighter > 0.0 { "Light" } else { "Dark" };
-                    return format!("{shade} {}", name.to_lowercase());
+                    let color = tr(name).to_lowercase();
+                    return if lighter > 0.0 {
+                        tr_format!("Light {color}", color = color)
+                    } else {
+                        tr_format!("Dark {color}", color = color)
+                    };
                 }
             }
             match alike.iter().position(|other| *other == index) {
-                Some(place) if alike.len() > 1 => format!("{name} {}", place + 1),
-                _ => name.to_owned(),
+                Some(place) if alike.len() > 1 => format!("{} {}", tr(name), place + 1),
+                _ => tr(name).to_owned(),
             }
         })
         .collect()

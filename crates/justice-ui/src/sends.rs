@@ -13,6 +13,7 @@ use gpui::{
 use justice_core::{
     Coalesce, Param, Project, SEND_OFF_DB, Track, TrackId, TrackKind, TrackSend, arrange,
 };
+use justice_i18n::{msg, tr, tr_format, tr_plural};
 
 /// Returns are lettered in project order, as on a console.
 const LETTERS: [&str; 26] = [
@@ -66,10 +67,13 @@ impl Workspace {
         let reverb = first.then(|| justice_core::EffectId::new(self.alloc_id()));
         let track = new_return(id, name.clone(), reverb);
         let after = arrange::insert_track(&self.project.tracks, index, track);
-        if self.set_tracks(after, "Add Return Track", Coalesce::No, cx) {
+        if self.set_tracks(after, msg("Add Return Track"), Coalesce::No, cx) {
             self.select_track(index, cx);
             if first {
-                self.notify_user(format!("Added {name}, with a Reverb: send to it"), cx);
+                self.notify_user(
+                    tr_format!("Added {name}, with a Reverb: send to it", name = name),
+                    cx,
+                );
             }
         }
     }
@@ -95,7 +99,7 @@ impl Workspace {
                 pre_fader: true,
             }),
         }
-        self.set_tracks(after, "Toggle Send Pre-Fader", Coalesce::No, cx);
+        self.set_tracks(after, msg("Toggle Send Pre-Fader"), Coalesce::No, cx);
     }
 }
 
@@ -133,9 +137,17 @@ fn sends_height(count: usize) -> f32 {
 /// A send's help: "Send to Reverb, before the fader: …", the tooltip up to the colon.
 fn send_text_of(to: &str, pre: bool, then: &str) -> String {
     if pre {
-        format!("Send to {to}, before the fader: the fader does not change it. {then}")
+        tr_format!(
+            "Send to {to}, before the fader: the fader does not change it. {then}",
+            to = to,
+            then = then
+        )
     } else {
-        format!("Send to {to}, after the fader: it follows the fader. {then}")
+        tr_format!(
+            "Send to {to}, after the fader: it follows the fader. {then}",
+            to = to,
+            then = then
+        )
     }
 }
 
@@ -158,9 +170,9 @@ fn send_control(
     // On a strip one short line: the letter and the level in whole dB (amber when
     // before the fader, like the arc).
     let label: SharedString = match (name, pre) {
-        (true, true) => format!("{letter} {} · pre", to.name).into(),
+        (true, true) => format!("{letter} {} · {}", to.name, tr("pre")).into(),
         (true, false) => format!("{letter} {}", to.name).into(),
-        (false, _) if level <= SEND_OFF_DB => format!("{letter} off").into(),
+        (false, _) if level <= SEND_OFF_DB => format!("{letter} {}", tr("off")).into(),
         (false, _) => format!("{letter} {:.0}", level).into(),
     };
     let hover = t.control;
@@ -226,7 +238,11 @@ fn send_control(
                 .hover(move |style| style.bg(hover))
                 .child(label)
                 .hint(
-                    send_text_of(&to.name, pre, "Click to switch; turn the knob for how much"),
+                    send_text_of(
+                        &to.name,
+                        pre,
+                        tr("Click to switch; turn the knob for how much"),
+                    ),
                     None,
                 )
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -432,11 +448,19 @@ fn more_mark(
         .hover(move |style| style.bg(hover))
         .child(format!("{} {count}", if up { "▴" } else { "▾" }))
         .hint(
-            format!(
-                "{count} more send{} {}: click, or scroll between the knobs",
-                if count == 1 { "" } else { "s" },
-                if up { "above" } else { "below" }
-            ),
+            if up {
+                tr_plural!(
+                    "{n} more send above: click, or scroll between the knobs",
+                    "{n} more sends above: click, or scroll between the knobs",
+                    count
+                )
+            } else {
+                tr_plural!(
+                    "{n} more send below: click, or scroll between the knobs",
+                    "{n} more sends below: click, or scroll between the knobs",
+                    count
+                )
+            },
             None,
         )
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -533,8 +557,8 @@ fn send_row(
                 .text_color(if pre { t.meter_warn } else { t.text_muted })
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover))
-                .child(if pre { "pre" } else { "post" })
-                .hint(send_text_of(&to.name, pre, "Click to switch"), None)
+                .child(if pre { tr("pre") } else { tr("post") })
+                .hint(send_text_of(&to.name, pre, tr("Click to switch")), None)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
@@ -573,7 +597,7 @@ pub(crate) fn sends_card(
                     .text_size(px(10.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text_muted)
-                    .child("SENDS"),
+                    .child(tr("SENDS")),
             )
             .child(div().flex().flex_wrap().gap(px(10.0)).children(controls)),
     )

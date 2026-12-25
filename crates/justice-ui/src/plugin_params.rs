@@ -12,6 +12,7 @@ use crate::app::Workspace;
 use gpui::Context;
 use justice_core::{Coalesce, Edit, Instrument, Param};
 use justice_engine::DeviceKey;
+use justice_i18n::{msg, tr_format};
 use justice_plugins::ParamView;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -474,7 +475,7 @@ impl Workspace {
                     }
                     if !changes.is_empty() {
                         let edit = Edit::SetParams {
-                            label: "Set Plug-in Controls",
+                            label: msg("Set Plug-in Controls"),
                             changes: Arc::new(changes),
                         };
                         self.commit(edit, coalesce, cx);
@@ -539,15 +540,21 @@ impl Workspace {
                 .names
                 .get(&param)
                 .cloned()
-                .unwrap_or_else(|| param.name()),
+                .unwrap_or_else(|| crate::names::param_name(param)),
             // Which return it goes to: "Send A: Reverb".
             Param::Send(_, to) => crate::sends::returns(&self.project)
                 .find(|(_, track)| track.id == to)
                 .map_or_else(
-                    || param.name(),
-                    |(letter, track)| format!("Send {letter}: {}", track.name),
+                    || crate::names::param_name(param),
+                    |(letter, track)| {
+                        tr_format!(
+                            "Send {letter}: {track}",
+                            letter = letter,
+                            track = track.name
+                        )
+                    },
                 ),
-            _ => param.name(),
+            _ => crate::names::param_name(param),
         }
     }
 }

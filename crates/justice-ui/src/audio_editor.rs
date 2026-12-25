@@ -30,6 +30,7 @@ use justice_core::{
     AudioClip, Clip, ClipId, Coalesce, CompSegment, GAIN_POINT_CEILING_DB, GAIN_POINT_FLOOR_DB,
     GainPoint, PITCH_RANGE_SEMITONES, Project, STRETCH_RANGE, TICKS_PER_QUARTER,
 };
+use justice_i18n::{msg, tr, tr_format, tr_plural};
 use std::sync::Arc;
 
 /// Height of the strip over the waveform that holds the markers' tabs.
@@ -94,9 +95,9 @@ pub enum ClipKnob {
 impl ClipKnob {
     fn label(self) -> &'static str {
         match self {
-            Self::Gain => "Clip Gain",
-            Self::Pitch => "Clip Pitch",
-            Self::Stretch => "Clip Stretch",
+            Self::Gain => msg("Clip Gain"),
+            Self::Pitch => msg("Clip Pitch"),
+            Self::Stretch => msg("Clip Stretch"),
         }
     }
 
@@ -148,9 +149,11 @@ impl ClipKnob {
 
     fn text(self, value: f64) -> String {
         match self {
-            Self::Gain => format!("{value:+.1} dB"),
-            Self::Pitch if value.fract() == 0.0 => format!("{value:+.0} st"),
-            Self::Pitch => format!("{value:+.1} st"),
+            Self::Gain => tr_format!("{value} dB", value = format!("{value:+.1}")),
+            Self::Pitch if value.fract() == 0.0 => {
+                tr_format!("{value} st", value = format!("{value:+.0}"))
+            }
+            Self::Pitch => tr_format!("{value} st", value = format!("{value:+.1}")),
             Self::Stretch => format!("×{value:.2}"),
         }
     }
@@ -182,9 +185,9 @@ fn clip_knob(
     let normalized = knob.normalized(value);
     let id = audio.id;
     let name = match knob {
-        ClipKnob::Gain => "Gain",
-        ClipKnob::Pitch => "Pitch",
-        ClipKnob::Stretch => "Stretch",
+        ClipKnob::Gain => msg("Gain"),
+        ClipKnob::Pitch => msg("Pitch"),
+        ClipKnob::Stretch => msg("Stretch"),
     };
     div()
         .id(name)
@@ -211,7 +214,7 @@ fn clip_knob(
         )
         .child(widgets::knob(
             t,
-            name,
+            tr(name),
             knob.text(value),
             normalized,
             knob != ClipKnob::Gain,
@@ -326,7 +329,7 @@ impl Props for AudioEditorProps {
                 .justify_center()
                 .text_size(px(12.0))
                 .text_color(t.text_muted)
-                .child("Double-click an audio clip to edit it here.")
+                .child(tr("Double-click an audio clip to edit it here."))
                 .into_any_element();
         };
         let audio = audio.clone();
@@ -378,11 +381,11 @@ impl Props for AudioEditorProps {
                             this.press_audio_editor(event, cx);
                         }),
                     )
-                    .help(
+                    .help(tr(
                         "Audio clip: drag the markers for its start and end, the squares at the \
                          top for its fades, the line for its volume; double-click a point \
                          removes it",
-                    )
+                    ))
                     .child(wave_canvas(
                         t,
                         &audio,
@@ -413,11 +416,11 @@ fn controls(
     let info = peaks.map(|peaks| {
         let rate = f64::from(peaks.rate);
         let length = audio.length_ticks as f64 * fpt;
-        format!(
-            "Plays {:.2} s from {:.2} s, of {:.2} s",
-            seconds(length, rate),
-            seconds(audio.offset_frames as f64, rate),
-            peaks.seconds(),
+        tr_format!(
+            "Plays {length} s from {from} s, of {whole} s",
+            length = format!("{:.2}", seconds(length, rate)),
+            from = format!("{:.2}", seconds(audio.offset_frames as f64, rate)),
+            whole = format!("{:.2}", peaks.seconds()),
         )
     });
     let shaped = !audio.gain_points.is_empty();
@@ -473,19 +476,19 @@ fn controls(
                 })
                 .text_size(px(11.0))
                 .text_color(t.text)
-                .child("Reset volume line")
+                .child(tr("Reset volume line"))
                 .when(!shaped, |button| button.opacity(0.5))
                 .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.edit_audio_clip(id, "Reset Volume", Coalesce::No, cx, |a| {
+                    this.edit_audio_clip(id, msg("Reset Volume"), Coalesce::No, cx, |a| {
                         a.gain_points.clear();
                     });
                 })),
         )
         .child(div().flex_1())
-        .child(div().text_size(px(10.0)).text_color(t.text_muted).child(
+        .child(div().text_size(px(10.0)).text_color(t.text_muted).child(tr(
             "Drag the markers to choose the part that plays. On the line: press to \
                      add a point, drag to move it, double-click to remove it.",
-        ))
+        )))
 }
 
 /// The file's waveform with the clip's part lit, its markers and its volume line.
@@ -744,14 +747,14 @@ fn follow_button(t: &Theme, ws: &WorkspaceHandle, audio: &AudioClip) -> impl Int
         .cursor_pointer()
         .text_size(px(11.0))
         .text_color(t.text)
-        .child("Follow tempo")
+        .child(tr("Follow tempo"))
         .help(if follows {
-            "Follow tempo, on: a tempo change stretches the clip, which stays on its beats"
+            tr("Follow tempo, on: a tempo change stretches the clip, which stays on its beats")
         } else {
-            "Follow tempo, off: a tempo change leaves the clip's speed and length in seconds"
+            tr("Follow tempo, off: a tempo change leaves the clip's speed and length in seconds")
         })
         .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
-            this.edit_audio_clip(id, "Follow Tempo", Coalesce::No, cx, |a| {
+            this.edit_audio_clip(id, msg("Follow Tempo"), Coalesce::No, cx, |a| {
                 a.follow_tempo = !a.follow_tempo;
             });
         }))
@@ -781,7 +784,12 @@ fn take_list(t: &Theme, ws: &WorkspaceHandle, audio: &AudioClip) -> impl IntoEle
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(t.text)
                 .truncate()
-                .child(format!("{} · {} takes", audio.name, audio.takes.len())),
+                .child(tr_plural!(
+                    "{name} · {n} take",
+                    "{name} · {n} takes",
+                    audio.takes.len() as u64,
+                    name = audio.name
+                )),
         )
         .children(audio.takes.iter().enumerate().map(|(index, take)| {
             let heard = playing.contains(&index);
@@ -812,7 +820,7 @@ fn take_list(t: &Theme, ws: &WorkspaceHandle, audio: &AudioClip) -> impl IntoEle
                         .child(take.name.clone()),
                 )
                 .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.edit_audio_clip(id, "Choose Take", Coalesce::No, cx, |a| {
+                    this.edit_audio_clip(id, msg("Choose Take"), Coalesce::No, cx, |a| {
                         a.comp_range(0, a.length_ticks, index);
                     });
                 }))
@@ -835,10 +843,10 @@ fn take_list(t: &Theme, ws: &WorkspaceHandle, audio: &AudioClip) -> impl IntoEle
         }))
         .child(follow_button(t, ws, audio))
         .child(div().flex_1())
-        .child(div().text_size(px(10.0)).text_color(t.text_muted).child(
+        .child(div().text_size(px(10.0)).text_color(t.text_muted).child(tr(
             "Click a take's lane to play it there, or drag across it to play it over \
              that range. Click a take here to play it throughout.",
-        ))
+        )))
 }
 
 /// The takes' lanes: each take's waveform over the clip's time, lit where the comp plays
@@ -1141,9 +1149,15 @@ impl Workspace {
         let into = ((g.frame_at(x) - start) / fpt).clamp(0.0, audio.length_ticks as f64);
         let index = match on_point {
             Some(index) if event.click_count >= 2 => {
-                self.edit_audio_clip(audio.id, "Remove Volume Point", Coalesce::No, cx, |a| {
-                    a.gain_points.remove(index);
-                });
+                self.edit_audio_clip(
+                    audio.id,
+                    msg("Remove Volume Point"),
+                    Coalesce::No,
+                    cx,
+                    |a| {
+                        a.gain_points.remove(index);
+                    },
+                );
                 return;
             }
             Some(index) => index,
@@ -1160,15 +1174,21 @@ impl Workspace {
                 if audio.gain_points.get(index).is_some_and(|p| p.tick == at) {
                     index
                 } else {
-                    self.edit_audio_clip(audio.id, "Add Volume Point", Coalesce::No, cx, |a| {
-                        a.gain_points.insert(
-                            index,
-                            GainPoint {
-                                tick: at,
-                                db: level - a.gain_db,
-                            },
-                        );
-                    });
+                    self.edit_audio_clip(
+                        audio.id,
+                        msg("Add Volume Point"),
+                        Coalesce::No,
+                        cx,
+                        |a| {
+                            a.gain_points.insert(
+                                index,
+                                GainPoint {
+                                    tick: at,
+                                    db: level - a.gain_db,
+                                },
+                            );
+                        },
+                    );
                     // The drag that follows is part of the same step.
                     self.drag = Some(Drag::Audio {
                         what: AudioDrag::Point(index),
@@ -1227,7 +1247,7 @@ impl Workspace {
                     AudioDrag::Start => {
                         let new_start = frame.clamp(0.0, (end - shortest).max(0.0)).round();
                         let moved_ticks = (new_start - start) / fpt;
-                        self.edit_audio_clip(audio.id, "Clip Start", coalesce, cx, |a| {
+                        self.edit_audio_clip(audio.id, msg("Clip Start"), coalesce, cx, |a| {
                             a.length_ticks = ((end - new_start) / fpt).round().max(1.0) as u64;
                             // Its takes and comp move with it.
                             a.shift_start_by(
@@ -1243,7 +1263,7 @@ impl Workspace {
                     }
                     AudioDrag::End => {
                         let new_end = frame.clamp(start + shortest, g.frames);
-                        self.edit_audio_clip(audio.id, "Clip End", coalesce, cx, |a| {
+                        self.edit_audio_clip(audio.id, msg("Clip End"), coalesce, cx, |a| {
                             a.length_ticks = ((new_end - start) / fpt).round().max(1.0) as u64;
                         })
                     }
@@ -1251,7 +1271,11 @@ impl Workspace {
                         // From the clip's edge to the pointer, never into the other fade.
                         let per_ms = frames_per_ms(&self.project, &audio);
                         let whole = (end - start) / per_ms;
-                        let label = if fade_in { "Fade In" } else { "Fade Out" };
+                        let label = if fade_in {
+                            msg("Fade In")
+                        } else {
+                            msg("Fade Out")
+                        };
                         self.edit_audio_clip(audio.id, label, coalesce, cx, |a| {
                             let other = if fade_in { a.fade_out_ms } else { a.fade_in_ms };
                             let from_edge = if fade_in { frame - start } else { end - frame };
@@ -1285,9 +1309,15 @@ impl Workspace {
                         let db = (g.level_at(y) - audio.gain_db)
                             .clamp(GAIN_POINT_FLOOR_DB, GAIN_POINT_CEILING_DB);
                         let db = (db * 10.0).round() / 10.0;
-                        self.edit_audio_clip(audio.id, "Move Volume Point", coalesce, cx, |a| {
-                            a.gain_points[index] = GainPoint { tick, db };
-                        })
+                        self.edit_audio_clip(
+                            audio.id,
+                            msg("Move Volume Point"),
+                            coalesce,
+                            cx,
+                            |a| {
+                                a.gain_points[index] = GainPoint { tick, db };
+                            },
+                        )
                     }
                     AudioDrag::Knob { .. } | AudioDrag::Comp { .. } => false,
                 }
@@ -1402,7 +1432,7 @@ impl Workspace {
             .into_iter()
             .find(|(from, to, _)| (*from..*to).contains(&tick))
             .map_or((0, audio.length_ticks), |(from, to, _)| (from, to));
-        let changed = self.edit_audio_clip(audio.id, "Comp", Coalesce::No, cx, |a| {
+        let changed = self.edit_audio_clip(audio.id, msg("Comp"), Coalesce::No, cx, |a| {
             a.comp_range(from, to, take);
         });
         self.drag = Some(Drag::Audio {
@@ -1452,7 +1482,7 @@ impl Workspace {
         } else {
             Coalesce::No
         };
-        let changed = self.edit_audio_clip(audio.id, "Comp", coalesce, cx, |a| {
+        let changed = self.edit_audio_clip(audio.id, msg("Comp"), coalesce, cx, |a| {
             a.comp = base;
             a.comp_range(from, to, take);
         });
@@ -1468,12 +1498,12 @@ impl Workspace {
     /// take stays: a notice says so.
     pub(crate) fn remove_take(&mut self, id: ClipId, index: usize, cx: &mut Context<'_, Self>) {
         let mut removed = false;
-        self.edit_audio_clip(id, "Remove Take", Coalesce::No, cx, |a| {
+        self.edit_audio_clip(id, msg("Remove Take"), Coalesce::No, cx, |a| {
             removed = a.remove_take(index);
             a.settle_single_take();
         });
         if !removed {
-            self.notify_user("A clip keeps at least one take.", cx);
+            self.notify_user(tr("A clip keeps at least one take."), cx);
         }
     }
 

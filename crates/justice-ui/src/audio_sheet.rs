@@ -16,6 +16,7 @@ use gpui::{
     prelude::*, px,
 };
 use justice_audio::{AudioDeviceInfo, AudioError, BUFFER_CHOICES, InputChannels, InputDeviceInfo};
+use justice_i18n::{tr, tr_format, tr_plural};
 use std::time::{Duration, Instant};
 
 /// Open sheet state: the devices found when it opened.
@@ -41,13 +42,23 @@ const INPUT_METER_FALL_DB: f32 = 24.0;
 fn input_trouble(name: &str, error: &AudioError) -> String {
     match error {
         AudioError::DeviceNotFound(_) => {
-            format!("Input {name} is not connected; the input is off. Playback carries on.")
+            tr_format!(
+                "Input {name} is not connected; the input is off. Playback carries on.",
+                name = name
+            )
         }
         AudioError::InputRate { .. } | AudioError::InputChannels { .. } => {
-            format!("The input is off: {error}. Playback carries on.")
+            tr_format!(
+                "The input is off: {error}. Playback carries on.",
+                error = error
+            )
         }
         _ => {
-            format!("Input {name} did not open, so the input is off: {error}. Playback carries on.")
+            tr_format!(
+                "Input {name} did not open, so the input is off: {error}. Playback carries on.",
+                name = name,
+                error = error
+            )
         }
     }
 }
@@ -58,12 +69,15 @@ pub(crate) fn output_trouble(
     error: &AudioError,
 ) -> String {
     match (error, settings.device.as_deref()) {
-        (AudioError::DeviceNotFound(_), Some(id)) => format!(
-            "{} is not connected: Justice stays silent until it is back, or until you choose \
-             another output in Audio settings (Ctrl+,).",
-            settings.name_of(id)
+        (AudioError::DeviceNotFound(_), Some(id)) => tr_format!(
+            "{device} is not connected: Justice stays silent until it is back, or until you \
+             choose another output in Audio settings (Ctrl+,).",
+            device = settings.name_of(id)
         ),
-        _ => format!("No audio output, playback is silent: {error}"),
+        _ => tr_format!(
+            "No audio output, playback is silent: {error}",
+            error = error
+        ),
     }
 }
 
@@ -97,10 +111,10 @@ impl Workspace {
         let Some(id) = self.chosen_device_away() else {
             return true;
         };
-        let notice = format!(
-            "{} is not available, so nothing would be heard. Connect it, or choose another \
-             output in Audio settings (Ctrl+,).",
-            self.audio_settings.name_of(id)
+        let notice = tr_format!(
+            "{device} is not available, so nothing would be heard. Connect it, or choose \
+             another output in Audio settings (Ctrl+,).",
+            device = self.audio_settings.name_of(id)
         );
         self.notify_device(notice, cx);
         false
@@ -130,7 +144,9 @@ impl Workspace {
                 && devices.iter().any(|device| device.id == chosen)
             {
                 let notice = match this.restart_audio() {
-                    Ok(name) => format!("{name} is back; Justice plays on it again."),
+                    Ok(name) => {
+                        tr_format!("{name} is back; Justice plays on it again.", name = name)
+                    }
                     Err(error) => output_trouble(&this.audio_settings, &error),
                 };
                 this.notify_device(notice, cx);
@@ -156,10 +172,10 @@ impl Workspace {
         if let Some(input) = audio.close_lost_input() {
             audio.input_error = Some(AudioError::DeviceNotFound(input.device.id.clone()));
             audio.input_error_shown = true;
-            let notice = format!(
-                "Input {} was disconnected; the input is off until it is back. Playback \
+            let notice = tr_format!(
+                "Input {device} was disconnected; the input is off until it is back. Playback \
                  carries on.",
-                input.device.name
+                device = input.device.name
             );
             self.notify_device(notice, cx);
             return;
@@ -275,9 +291,9 @@ impl Workspace {
                     return;
                 }
                 let notice = match audio.open_input(&settings) {
-                    Ok(()) => format!(
-                        "Input {} is back; recording from it.",
-                        this.audio_settings.name_of(&id)
+                    Ok(()) => tr_format!(
+                        "Input {device} is back; recording from it.",
+                        device = this.audio_settings.name_of(&id)
                     ),
                     Err(error) => {
                         audio.input_error_shown = true;
@@ -330,7 +346,10 @@ impl Workspace {
         self.audio_settings.input.device = id;
         self.audio_settings.input.channels = channels;
         if let Err(error) = self.audio_settings.save() {
-            self.notify_user(format!("Audio settings not saved: {error}"), cx);
+            self.notify_user(
+                tr_format!("Audio settings not saved: {error}", error = error),
+                cx,
+            );
         }
         let settings = self.audio_settings.input.clone();
         let Some(audio) = self.transport.audio_mut() else {
@@ -398,7 +417,10 @@ impl Workspace {
     /// Saves the settings and restarts the engine on them.
     fn apply_audio_settings(&mut self, cx: &mut Context<'_, Self>) {
         if let Err(error) = self.audio_settings.save() {
-            self.notify_user(format!("Audio settings not saved: {error}"), cx);
+            self.notify_user(
+                tr_format!("Audio settings not saved: {error}", error = error),
+                cx,
+            );
         }
         if let Err(error) = self.restart_audio() {
             let notice = output_trouble(&self.audio_settings, &error);
@@ -447,7 +469,7 @@ impl Workspace {
         let running_info = running.map(|audio| &audio.stream.device);
         let away = self.chosen_device_away();
         let default_name = devices.iter().find(|device| device.is_default).map_or_else(
-            || "Follows the system output".to_owned(),
+            || tr("Follows the system output").to_owned(),
             |device| device.name.clone(),
         );
         // Output device: follow the system default, or a fixed device.
@@ -455,7 +477,7 @@ impl Workspace {
             device_row(
                 t,
                 "audio-device-default".into(),
-                "System default".into(),
+                tr("System default").into(),
                 default_name.into(),
                 self.audio_settings.device.is_none(),
             )
@@ -465,12 +487,12 @@ impl Workspace {
         for (index, device) in devices.iter().enumerate() {
             let id = device.id.clone();
             let mut detail = if device.is_default {
-                format!("{} · default", device.id)
+                tr_format!("{device} · default", device = device.id)
             } else {
                 device.id.clone()
             };
             if away == Some(device.id.as_str()) {
-                detail = "Connected again · switching to it…".to_owned();
+                detail = tr("Connected again · switching to it…").to_owned();
             }
             device_rows.push(
                 device_row(
@@ -495,18 +517,24 @@ impl Workspace {
                     t,
                     "audio-device-missing".into(),
                     self.audio_settings.name_of(chosen).to_owned().into(),
-                    "Not connected · silent until it is plugged in, or another is chosen".into(),
+                    tr("Not connected · silent until it is plugged in, or another is chosen")
+                        .into(),
                     true,
                 )
                 .into_any_element(),
             );
         }
         if sheet.devices.is_none() {
-            device_rows.push(note(t, "Looking for devices…".to_owned()).into_any_element());
+            device_rows.push(note(t, tr("Looking for devices…").to_owned()).into_any_element());
         }
         if let Some(Err(error)) = &sheet.devices {
-            device_rows
-                .push(note(t, format!("Could not list devices: {error}")).into_any_element());
+            device_rows.push(
+                note(
+                    t,
+                    tr_format!("Could not list devices: {error}", error = error),
+                )
+                .into_any_element(),
+            );
         }
 
         // Buffer sizes the running device accepts, each with its latency.
@@ -520,7 +548,10 @@ impl Workspace {
                 t,
                 ("audio-buffer", frames as usize).into(),
                 frames.to_string(),
-                format!("{:.1} ms", f64::from(frames) * 1_000.0 / rate),
+                tr_format!(
+                    "{ms} ms",
+                    ms = format!("{:.1}", f64::from(frames) * 1_000.0 / rate)
+                ),
                 selected,
                 allowed,
             )
@@ -545,7 +576,7 @@ impl Workspace {
                     ("audio-rate", hz as usize).into(),
                     format!("{}", f64::from(hz) / 1_000.0),
                     if project {
-                        "kHz · project".to_owned()
+                        tr("kHz · project").to_owned()
                     } else {
                         "kHz".to_owned()
                     },
@@ -562,22 +593,34 @@ impl Workspace {
 
         // Device name on the left, shortened if it must be; the numbers always fit.
         let (status_name, status_numbers) = match (running, config) {
-            (Some(audio), Some(config)) => (
-                audio.stream.device.name.clone(),
-                format!(
-                    "{} Hz · {} frames ({:.1} ms) · {} dropouts{}",
+            (Some(audio), Some(config)) => (audio.stream.device.name.clone(), {
+                let (rate, frames, ms, dropouts) = (
                     config.sample_rate.get(),
                     config.buffer_frames,
-                    config.buffer_millis(),
+                    format!("{:.1}", config.buffer_millis()),
                     audio.engine.telemetry().xruns(),
-                    match justice_plugins::remote::late_blocks() {
-                        0 => String::new(),
-                        late => format!(" · {late} late plug-in blocks"),
-                    },
-                ),
-            ),
+                );
+                match justice_plugins::remote::late_blocks() {
+                    0 => tr_format!(
+                        "{rate} Hz · {frames} frames ({ms} ms) · {dropouts} dropouts",
+                        rate = rate,
+                        frames = frames,
+                        ms = ms,
+                        dropouts = dropouts
+                    ),
+                    late => tr_format!(
+                        "{rate} Hz · {frames} frames ({ms} ms) · {dropouts} dropouts · \
+                             {late} late plug-in blocks",
+                        rate = rate,
+                        frames = frames,
+                        ms = ms,
+                        dropouts = dropouts,
+                        late = late
+                    ),
+                }
+            }),
             _ => (
-                "No audio output: playback is silent.".to_owned(),
+                tr("No audio output: playback is silent.").to_owned(),
                 String::new(),
             ),
         };
@@ -592,16 +635,16 @@ impl Workspace {
             .min_h(px(0.0))
             .pb(px(10.0))
             .overflow_y_scroll()
-            .child(palette::group_heading(t, "Output device"))
+            .child(palette::group_heading(t, tr("Output device")))
             .children(device_rows)
-            .child(palette::group_heading(t, "Buffer size (frames)"))
+            .child(palette::group_heading(t, tr("Buffer size (frames)")))
             .child(choice_row().children(buffers))
-            .child(palette::group_heading(t, "Sample rate"))
+            .child(palette::group_heading(t, tr("Sample rate")))
             .child(choice_row().children(rates))
             .child(note(
                 t,
-                "Smaller buffers answer faster but need more CPU; raise it if you hear dropouts. \
-                 Settings are kept per device."
+                tr("Smaller buffers answer faster but need more CPU; raise it if you hear dropouts. \
+                 Settings are kept per device.")
                     .to_owned(),
             ))
             .children(input_rows);
@@ -645,7 +688,7 @@ impl Workspace {
                             .flex_1()
                             .text_size(px(15.0))
                             .text_color(t.text)
-                            .child("Audio"),
+                            .child(tr("Audio")),
                     )
                     .child(palette::keycap(t, "Esc"))
                     .child(palette::close_button(t, "audio-close").on_click(
@@ -710,12 +753,12 @@ impl Workspace {
             _ => &[],
         };
         let mut rows = vec![
-            palette::group_heading(t, "Input device").into_any_element(),
+            palette::group_heading(t, tr("Input device")).into_any_element(),
             device_row(
                 t,
                 "audio-input-none".into(),
-                "None".into(),
-                "Justice opens no input".into(),
+                tr("None").into(),
+                tr("Justice opens no input").into(),
                 chosen.is_none(),
             )
             .on_click(cx.listener(|this, _, _, cx| {
@@ -725,21 +768,29 @@ impl Workspace {
         ];
         for (index, input) in inputs.iter().enumerate() {
             let is_chosen = chosen == Some(input.id.as_str());
-            let mut detail = format!(
-                "{} · {} channel{}",
-                input.id,
-                input.channels,
-                if input.channels == 1 { "" } else { "s" }
-            );
-            if input.is_default {
-                detail.push_str(" · default");
-            }
+            let channels = u64::from(input.channels);
+            let mut detail = if input.is_default {
+                tr_plural!(
+                    "{device} · {n} channel · default",
+                    "{device} · {n} channels · default",
+                    channels,
+                    device = input.id
+                )
+            } else {
+                tr_plural!(
+                    "{device} · {n} channel",
+                    "{device} · {n} channels",
+                    channels,
+                    device = input.id
+                )
+            };
             if is_chosen && let Some(error) = error {
                 detail = match error {
                     AudioError::DeviceNotFound(_) => {
-                        "Not connected · Justice opens it again when it is plugged in".to_owned()
+                        tr("Not connected · Justice opens it again when it is plugged in")
+                            .to_owned()
                     }
-                    _ => format!("Off: {error}"),
+                    _ => tr_format!("Off: {error}", error = error),
                 };
             }
             let id = input.id.clone();
@@ -773,17 +824,21 @@ impl Workspace {
                     t,
                     "audio-input-missing".into(),
                     self.audio_settings.name_of(chosen).to_owned().into(),
-                    "Not connected · Justice opens it again when it is plugged in".into(),
+                    tr("Not connected · Justice opens it again when it is plugged in").into(),
                     true,
                 )
                 .into_any_element(),
             );
         }
         match &sheet.inputs {
-            None => rows.push(note(t, "Looking for inputs…".to_owned()).into_any_element()),
-            Some(Err(error)) => {
-                rows.push(note(t, format!("Could not list inputs: {error}")).into_any_element())
-            }
+            None => rows.push(note(t, tr("Looking for inputs…").to_owned()).into_any_element()),
+            Some(Err(error)) => rows.push(
+                note(
+                    t,
+                    tr_format!("Could not list inputs: {error}", error = error),
+                )
+                .into_any_element(),
+            ),
             Some(Ok(_)) => {}
         }
 
@@ -794,7 +849,7 @@ impl Workspace {
             .map(|input| input.channels)
             .or(open.map(|input| input.device.channels));
         if let (Some(id), Some(count)) = (chosen, count) {
-            rows.push(palette::group_heading(t, "Input channels").into_any_element());
+            rows.push(palette::group_heading(t, tr("Input channels")).into_any_element());
             let current = self.audio_settings.input.channels;
             let chips = InputChannels::choices(count).into_iter().map(|channels| {
                 let selected = channels == current;
@@ -842,12 +897,15 @@ impl Workspace {
                 offset_ms: 0.0,
             });
             let measuring = self.is_measuring();
-            rows.push(palette::group_heading(t, "Recording offset").into_any_element());
+            rows.push(palette::group_heading(t, tr("Recording offset")).into_any_element());
             let steps = [-5.0_f32, -1.0, 0.0, 1.0, 5.0].into_iter().map(|step| {
                 let (value, detail) = if step == 0.0 {
-                    (format!("{offset:+.0} ms"), "reset".to_owned())
+                    (
+                        tr_format!("{ms} ms", ms = format!("{offset:+.0}")),
+                        tr("reset").to_owned(),
+                    )
                 } else {
-                    (format!("{step:+.0}"), "ms".to_owned())
+                    (format!("{step:+.0}"), tr("ms").to_owned())
                 };
                 let id = id.clone();
                 choice(
@@ -867,7 +925,10 @@ impl Workspace {
                     };
                     input.set_offset_ms(&id, ms);
                     if let Err(error) = this.audio_settings.save() {
-                        this.notify_user(format!("Audio settings not saved: {error}"), cx);
+                        this.notify_user(
+                            tr_format!("Audio settings not saved: {error}", error = error),
+                            cx,
+                        );
                     }
                     cx.notify();
                 }))
@@ -881,11 +942,11 @@ impl Workspace {
                             t,
                             "audio-measure-latency".into(),
                             if measuring {
-                                "Measuring…".to_owned()
+                                tr("Measuring…").to_owned()
                             } else {
-                                "Measure latency".to_owned()
+                                tr("Measure latency").to_owned()
                             },
-                            "plays 5 chirps".to_owned(),
+                            tr("plays 5 chirps").to_owned(),
                             measuring,
                             true,
                         )
@@ -894,35 +955,37 @@ impl Workspace {
                     .into_any_element(),
             );
             rows.push(
-                note(
-                    t,
-                    format!(
-                        "Takes are moved back by the devices' round trip: {:.1} ms ({}). {}",
-                        round_trip * 1_000.0,
-                        if measured.is_some() {
-                            "measured by loopback"
-                        } else {
-                            "estimated: measure for accuracy"
-                        },
-                        if measured.is_some() {
-                            "If takes still sound late, lower the offset; early, raise it. \
-                             Measure latency plays 5 short chirps on the output (-12 dB)."
-                        } else {
-                            "To measure, connect the output to the input (a cable, or the \
-                             microphone at a speaker) and press Measure latency: it plays 5 \
-                             short chirps on the output (-12 dB), so mind your headphones."
-                        }
-                    ),
-                )
+                note(t, {
+                    let ms = format!("{:.1}", round_trip * 1_000.0);
+                    if measured.is_some() {
+                        tr_format!(
+                            "Takes are moved back by the devices' round trip: {ms} ms \
+                                 (measured by loopback). If takes still sound late, lower the \
+                                 offset; early, raise it. Measure latency plays 5 short chirps \
+                                 on the output (-12 dB).",
+                            ms = ms
+                        )
+                    } else {
+                        tr_format!(
+                            "Takes are moved back by the devices' round trip: {ms} ms \
+                                 (estimated: measure for accuracy). To measure, connect the \
+                                 output to the input (a cable, or the microphone at a speaker) \
+                                 and press Measure latency: it plays 5 short chirps on the \
+                                 output (-12 dB), so mind your headphones.",
+                            ms = ms
+                        )
+                    }
+                })
                 .into_any_element(),
             );
             rows.push(input_meter(t, input.channels.width(), sheet.input_level));
             rows.push(
                 note(
                     t,
-                    format!(
-                        "Recording from {} at {} Hz, the output's rate.",
-                        input.device.name, input.sample_rate
+                    tr_format!(
+                        "Recording from {device} at {rate} Hz, the output's rate.",
+                        device = input.device.name,
+                        rate = input.sample_rate
                     ),
                 )
                 .into_any_element(),
@@ -959,9 +1022,9 @@ fn input_meter(t: &Theme, width: usize, level: [f32; 2]) -> AnyElement {
     };
     let peak = level[..width].iter().copied().fold(0.0_f32, f32::max);
     let readout = if peak < 1.0e-6 {
-        "−∞ dB".to_owned()
+        tr("−∞ dB").to_owned()
     } else {
-        format!("{:.0} dB", 20.0 * peak.log10())
+        tr_format!("{db} dB", db = format!("{:.0}", 20.0 * peak.log10()))
     };
     div()
         .id("audio-input-meter")
@@ -981,7 +1044,7 @@ fn input_meter(t: &Theme, width: usize, level: [f32; 2]) -> AnyElement {
         .child(
             div()
                 .flex_none()
-                .w(px(52.0))
+                .min_w(px(52.0))
                 .text_size(px(10.0))
                 .font_family(theme::mono_font())
                 .text_color(t.text_muted)

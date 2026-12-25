@@ -28,6 +28,7 @@ use gpui::{Bounds, ContentMask, Context, Rgba, Window, canvas, point, prelude::*
 use justice_core::{
     AudioClip, AudioTake, Clip, ClipId, Coalesce, Edit, TrackId, TrackKind, arrange,
 };
+use justice_i18n::{msg, tr, tr_format};
 use std::collections::BTreeSet;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
@@ -381,7 +382,7 @@ impl Workspace {
         let players = self.armed_for_notes();
         if armed.is_empty() && players.is_empty() {
             self.notify_user(
-                "Arm a track (●) to record on it. Ctrl+Shift+T adds an audio track.",
+                tr("Arm a track (●) to record on it. Ctrl+Shift+T adds an audio track."),
                 cx,
             );
             return;
@@ -420,11 +421,14 @@ impl Workspace {
             return false;
         };
         let Some(audio) = self.transport.audio() else {
-            self.notify_user("No audio output, so nothing can be recorded.", cx);
+            self.notify_user(tr("No audio output, so nothing can be recorded."), cx);
             return false;
         };
         let Some(input) = audio.input.as_ref() else {
-            self.notify_user("Choose an input in Audio settings (Ctrl+,) to record.", cx);
+            self.notify_user(
+                tr("Choose an input in Audio settings (Ctrl+,) to record."),
+                cx,
+            );
             return false;
         };
         let width = input.channels.width();
@@ -434,13 +438,13 @@ impl Workspace {
             None => match recordings_dir() {
                 Some(folder) => (folder, false),
                 None => {
-                    self.notify_user("No folder to record into (no home folder).", cx);
+                    self.notify_user(tr("No folder to record into (no home folder)."), cx);
                     return false;
                 }
             },
         };
         if let Err(error) = std::fs::create_dir_all(&folder) {
-            self.notify_user(format!("Could not record: {error}"), cx);
+            self.notify_user(tr_format!("Could not record: {error}", error = error), cx);
             return false;
         }
         let name = take_name(&folder, &first.1);
@@ -460,7 +464,11 @@ impl Workspace {
             Ok(wav) => wav,
             Err(error) => {
                 self.notify_user(
-                    format!("Could not record into {}: {error}", path.display()),
+                    tr_format!(
+                        "Could not record into {file}: {error}",
+                        file = path.display(),
+                        error = error
+                    ),
                     cx,
                 );
                 return false;
@@ -477,7 +485,7 @@ impl Workspace {
         let writer = match writer {
             Ok(writer) => writer,
             Err(error) => {
-                self.notify_user(format!("Could not record: {error}"), cx);
+                self.notify_user(tr_format!("Could not record: {error}", error = error), cx);
                 return false;
             }
         };
@@ -624,9 +632,10 @@ impl Workspace {
             Ok(frames) => frames,
             Err(error) => {
                 self.notify_user(
-                    format!(
-                        "Recording stopped: {error}. What was recorded is in {}.",
-                        take.path.display()
+                    tr_format!(
+                        "Recording stopped: {error}. What was recorded is in {file}.",
+                        error = error,
+                        file = take.path.display()
                     ),
                     cx,
                 );
@@ -635,16 +644,16 @@ impl Workspace {
         };
         let Some(timed) = take.timed.take().or_else(|| self.time_take()) else {
             self.notify_user(
-                format!(
-                    "The take could not be placed in the song. It is in {}.",
-                    take.path.display()
+                tr_format!(
+                    "The take could not be placed in the song. It is in {file}.",
+                    file = take.path.display()
                 ),
                 cx,
             );
             return;
         };
         let (Some(timing), true) = (timed.timing, frames > 0) else {
-            self.notify_user("Nothing was recorded.", cx);
+            self.notify_user(tr("Nothing was recorded."), cx);
             return;
         };
         let (rate, dropped) = (timing.rate, timed.dropped);
@@ -656,10 +665,10 @@ impl Workspace {
         }
         if dropped > 0 {
             self.notify_user(
-                format!(
-                    "The take lost {:.0} ms of audio: the computer could not write it to \
+                tr_format!(
+                    "The take lost {ms} ms of audio: the computer could not write it to \
                      disk fast enough.",
-                    dropped as f64 * 1_000.0 / rate
+                    ms = format!("{:.0}", dropped as f64 * 1_000.0 / rate)
                 ),
                 cx,
             );
@@ -700,9 +709,9 @@ impl Workspace {
     ) {
         let Some((buffer, peaks)) = read else {
             self.notify_user(
-                format!(
-                    "The take in {} could not be read back.",
-                    take.path.display()
+                tr_format!(
+                    "The take in {file} could not be read back.",
+                    file = take.path.display()
                 ),
                 cx,
             );
@@ -734,9 +743,9 @@ impl Workspace {
         let Some(span) = span else {
             self.notify_user(
                 if punch.is_some() {
-                    "The take did not reach the punch range."
+                    tr("The take did not reach the punch range.")
                 } else {
-                    "The take ended before the song's start."
+                    tr("The take ended before the song's start.")
                 },
                 cx,
             );
@@ -841,9 +850,9 @@ impl Workspace {
         }
         if placed.is_empty() {
             self.notify_user(
-                format!(
-                    "Nothing of the take could be placed; it is in {}.",
-                    take.path.display()
+                tr_format!(
+                    "Nothing of the take could be placed; it is in {file}.",
+                    file = take.path.display()
                 ),
                 cx,
             );
@@ -860,7 +869,7 @@ impl Workspace {
         let (label, coalesce) = if untouched {
             (crate::note_take::RECORD_NOTES, Coalesce::WithPrevious)
         } else {
-            ("Record", Coalesce::No)
+            (msg("Record"), Coalesce::No)
         };
         // The new clips are selected, unless a time range was since the take ended: Delete,
         // meant for the range, must not remove the recording.
@@ -869,22 +878,27 @@ impl Workspace {
         }
         if over_pitched {
             self.notify_user(
-                "The clip there has its pitch changed, so the take replaced that part instead \
+                tr(
+                    "The clip there has its pitch changed, so the take replaced that part instead \
                  of joining its takes. Undo (Ctrl+Z) brings it back.",
+                ),
                 cx,
             );
         } else if passes_placed > 1 {
             self.notify_user(
-                format!(
-                    "{passes_placed} takes recorded, stacked under the clip: click one to play it."
+                tr_format!(
+                    "{passes_placed} takes recorded, stacked under the clip: click one to play it.",
+                    passes_placed = passes_placed
                 ),
                 cx,
             );
         } else if landing.estimated && !self.estimated_noted {
             self.estimated_noted = true;
             self.notify_user(
-                "The take was placed using an estimated latency. For accuracy, connect the \
+                tr(
+                    "The take was placed using an estimated latency. For accuracy, connect the \
                  output to the input and use Measure latency in Audio settings (Ctrl+,).",
+                ),
                 cx,
             );
         }
@@ -900,8 +914,10 @@ impl Workspace {
                 Some(range) => punch_range(range),
                 None => {
                     self.notify_user(
-                        "Nothing to punch: double-click on the timeline and drag to select \
+                        tr(
+                            "Nothing to punch: double-click on the timeline and drag to select \
                          a range.",
+                        ),
                         cx,
                     );
                     return;
@@ -915,7 +931,7 @@ impl Workspace {
     pub(crate) fn set_punch_from_selection(&mut self, cx: &mut Context<'_, Self>) {
         match self.selection.and_then(punch_range) {
             Some(range) => self.set_punch(Some(range), cx),
-            None => self.notify_user("Select a time range to punch in and out over.", cx),
+            None => self.notify_user(tr("Select a time range to punch in and out over."), cx),
         }
     }
 
@@ -925,9 +941,9 @@ impl Workspace {
             self.commit(Edit::SetPunch { before, after }, Coalesce::No, cx);
             self.notify_user(
                 if after.is_some() {
-                    "Punch on: recording keeps only the punch range."
+                    tr("Punch on: recording keeps only the punch range.")
                 } else {
-                    "Punch off"
+                    tr("Punch off")
                 },
                 cx,
             );
@@ -939,9 +955,9 @@ impl Workspace {
         self.loop_takes = !self.loop_takes;
         self.notify_user(
             if self.loop_takes {
-                "Loop recording on: each pass of the loop is a take."
+                tr("Loop recording on: each pass of the loop is a take.")
             } else {
-                "Loop recording off: recording plays straight on past the loop."
+                tr("Loop recording off: recording plays straight on past the loop.")
             },
             cx,
         );

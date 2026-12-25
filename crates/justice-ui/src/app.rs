@@ -1898,9 +1898,10 @@ impl Workspace {
                     lost = lost,
                     name = name
                 ),
-                Err(error) => format!(
-                    "{lost} was disconnected; playback stopped. {}",
-                    crate::audio_sheet::output_trouble(&self.audio_settings, &error)
+                Err(error) => tr_format!(
+                    "{lost} was disconnected; playback stopped. {trouble}",
+                    lost = lost,
+                    trouble = crate::audio_sheet::output_trouble(&self.audio_settings, &error)
                 ),
             };
             self.notify_device(notice, cx);
@@ -2012,7 +2013,7 @@ impl Workspace {
     fn track_was_chosen(&mut self, cx: &mut Context<'_, Self>) -> bool {
         if self.selected_to_play {
             self.notify_user(
-                "Nothing is selected: click a track's name first to delete or duplicate it.",
+                tr("Nothing is selected: click a track's name first to delete or duplicate it."),
                 cx,
             );
         }
@@ -2301,7 +2302,7 @@ impl Workspace {
                     this.after_project_change(position, Scope::ALL);
                     this.remember_project();
                     this.history.mark_saved();
-                    this.notify_user(format!("Saved as {}", root.display()), cx);
+                    this.notify_user(tr_format!("Saved as {place}", place = root.display()), cx);
                     if let Some(next) = this.after_save.take() {
                         this.go_on(next, cx);
                     }
@@ -2763,7 +2764,7 @@ impl Workspace {
             ),
             entry(
                 "Edit",
-                "Loops Follow the Tempo".into(),
+                tr("Loops Follow the Tempo").into(),
                 Command::LoopsFollowTempo,
                 true,
             ),

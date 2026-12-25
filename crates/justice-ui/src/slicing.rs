@@ -8,6 +8,7 @@ use justice_core::{
     AudioClip, Clip, ClipId, Coalesce, FIRST_SLICE_KEY, Instrument, MAX_SLICES, MidiClip, Note,
     NoteId, Param, SamplerParam, SamplerSettings, SliceBy, Track, TrackId,
 };
+use justice_i18n::{msg, tr, tr_format, tr_plural};
 use std::{collections::BTreeSet, sync::Arc};
 
 /// How readily a rise in level counts as a hit when an audio clip is sliced: the Sampler's
@@ -192,7 +193,10 @@ impl Workspace {
             let Some(hits) =
                 hits_in_clip(audio, frames_per_tick, near, |file| self.onsets_of(file))
             else {
-                self.notify_user("The audio is still being read: try again in a moment.", cx);
+                self.notify_user(
+                    tr("The audio is still being read: try again in a moment."),
+                    cx,
+                );
                 return;
             };
             if !hits.is_empty() {
@@ -202,7 +206,7 @@ impl Workspace {
         }
         let count: usize = cuts.iter().map(|(_, hits)| hits.len()).sum();
         if count == 0 {
-            self.notify_user("No hits found inside the clip to cut at.", cx);
+            self.notify_user(tr("No hits found inside the clip to cut at."), cx);
             return;
         }
         let mut next = self.project.next_id;
@@ -226,9 +230,8 @@ impl Workspace {
             }
         }
         Arc::make_mut(&mut self.project).next_id = next;
-        if self.set_tracks(tracks, "Slice at Hits", Coalesce::No, cx) {
-            let plural = if count == 1 { "" } else { "s" };
-            self.notify_user(format!("Cut at {count} hit{plural}"), cx);
+        if self.set_tracks(tracks, msg("Slice at Hits"), Coalesce::No, cx) {
+            self.notify_user(tr_plural!("Cut at {n} hit", "Cut at {n} hits", count), cx);
         }
     }
 
@@ -251,14 +254,17 @@ impl Workspace {
             let peaks = self.waveforms.get(&file)?;
             Some((self.onsets_of(&file)?, peaks.frames, peaks.rate))
         }) else {
-            self.notify_user("The audio is still being read: try again in a moment.", cx);
+            self.notify_user(
+                tr("The audio is still being read: try again in a moment."),
+                cx,
+            );
             return;
         };
         let Some((sampler, times)) =
             sliced_sampler(&audio, self.frames_per_tick(), &onsets, frames, rate as f32)
         else {
             self.notify_user(
-                "Several takes play in this clip: slice at hits instead.",
+                tr("Several takes play in this clip: slice at hits instead."),
                 cx,
             );
             return;
@@ -301,7 +307,7 @@ impl Workspace {
             }
         }
         let after = justice_core::arrange::insert_track(&tracks, index + 1, track);
-        if self.set_tracks(after, "Slice to Sampler", Coalesce::No, cx) {
+        if self.set_tracks(after, msg("Slice to Sampler"), Coalesce::No, cx) {
             if let Some(index) = self.project.tracks.iter().position(|t| t.id == track_id) {
                 self.select_track(index, cx);
             }
@@ -309,7 +315,11 @@ impl Workspace {
             self.open_clip(track_id, made, cx);
             let last = slice_key(FIRST_SLICE_KEY, count.saturating_sub(1));
             self.notify_device(
-                format!("Sliced into {count}, on keys C4 to {last}. The audio clip is muted."),
+                tr_format!(
+                    "Sliced into {count}, on keys C4 to {last}. The audio clip is muted.",
+                    count = count,
+                    last = last
+                ),
                 cx,
             );
         }
@@ -326,7 +336,10 @@ impl Workspace {
             .get(&sampler.sample)
             .map(|peaks| peaks.frames as f64 / f64::from(peaks.rate.max(1)))
         else {
-            self.notify_device("The sample is still being read: try again in a moment.", cx);
+            self.notify_device(
+                tr("The sample is still being read: try again in a moment."),
+                cx,
+            );
             return;
         };
         // Tuned up, a slice plays faster and is over sooner.
@@ -377,7 +390,7 @@ impl Workspace {
             muted: false,
         });
         let after = justice_core::arrange::add_clip(&self.project.tracks, index, clip);
-        if self.set_tracks(after, "Clip from Slices", Coalesce::No, cx) {
+        if self.set_tracks(after, msg("Clip from Slices"), Coalesce::No, cx) {
             self.clips.selection = Arc::new(std::collections::BTreeSet::from([id]));
             self.open_clip(track, id, cx);
         }
@@ -450,7 +463,7 @@ impl Workspace {
             return;
         };
         let slices = self.make_slices(sampler);
-        self.edit_sampler(index, "Slice Sample", coalesce, cx, |sampler| {
+        self.edit_sampler(index, msg("Slice Sample"), coalesce, cx, |sampler| {
             sampler.slices = slices;
         });
     }
@@ -472,14 +485,14 @@ impl Workspace {
         let sampler = self.sampler_at(index)?;
         // Equal slices follow Start and End too; slices at hits keep their places.
         let label = match which {
-            SamplerParam::Sensitivity | SamplerParam::Slices => "Slice Sample",
+            SamplerParam::Sensitivity | SamplerParam::Slices => msg("Slice Sample"),
             SamplerParam::Start | SamplerParam::End
                 if sampler.slice && sampler.slice_by == SliceBy::Equal =>
             {
                 if which == SamplerParam::Start {
-                    "Set Sample Start"
+                    msg("Set Sample Start")
                 } else {
-                    "Set Sample End"
+                    msg("Set Sample End")
                 }
             }
             _ => return None,
@@ -502,7 +515,11 @@ impl Workspace {
         };
         let on = !sampler.slice;
         let slices = (on && sampler.slices.is_empty()).then(|| self.make_slices(sampler));
-        let label = if on { "Slice Sample" } else { "Stop Slicing" };
+        let label = if on {
+            msg("Slice Sample")
+        } else {
+            msg("Stop Slicing")
+        };
         self.edit_sampler(index, label, Coalesce::No, cx, |sampler| {
             sampler.slice = on;
             if let Some(slices) = slices {
@@ -516,7 +533,7 @@ impl Workspace {
             let first = slice_key(sampler.first_slice_key(), 0);
             let last = slice_key(sampler.first_slice_key(), count.saturating_sub(1));
             self.notify_device(
-                format!("Sliced into {count}: {first} to {last} each play one slice. Drag a marker to move it; double-click to add or remove one."),
+                tr_format!("Sliced into {count}: {first} to {last} each play one slice. Drag a marker to move it; double-click to add or remove one.", count = count, first = first, last = last),
                 cx,
             );
         }
@@ -524,7 +541,7 @@ impl Workspace {
 
     /// Cuts at transients or into equal parts, and cuts again that way.
     pub(crate) fn set_slice_by(&mut self, index: usize, by: SliceBy, cx: &mut Context<'_, Self>) {
-        if self.edit_sampler(index, "Slice Sample", Coalesce::No, cx, |sampler| {
+        if self.edit_sampler(index, msg("Slice Sample"), Coalesce::No, cx, |sampler| {
             sampler.slice_by = by;
         }) {
             self.reslice(index, Coalesce::WithPrevious, cx);
@@ -540,7 +557,7 @@ impl Workspace {
         coalesce: Coalesce,
         cx: &mut Context<'_, Self>,
     ) -> bool {
-        self.edit_sampler(index, "Move Slice", coalesce, cx, |sampler| {
+        self.edit_sampler(index, msg("Move Slice"), coalesce, cx, |sampler| {
             let slices = &mut sampler.slices;
             if marker >= slices.len() {
                 return;
@@ -567,19 +584,25 @@ impl Workspace {
         };
         let near = marker_near(&sampler.slices, at, grab);
         if near.is_none() && sampler.slices.len() >= MAX_SLICES {
-            self.notify_device(format!("A sampler holds at most {MAX_SLICES} slices."), cx);
+            self.notify_device(
+                tr_format!(
+                    "A sampler holds at most {slices} slices.",
+                    slices = MAX_SLICES
+                ),
+                cx,
+            );
             return;
         }
         let at = at.clamp(0.0, 0.999);
         match near {
             Some(_) if sampler.slices.len() <= 1 => {}
             Some(marker) => {
-                self.edit_sampler(index, "Remove Slice", Coalesce::No, cx, |sampler| {
+                self.edit_sampler(index, msg("Remove Slice"), Coalesce::No, cx, |sampler| {
                     sampler.slices.remove(marker);
                 });
             }
             None => {
-                self.edit_sampler(index, "Add Slice", Coalesce::No, cx, |sampler| {
+                self.edit_sampler(index, msg("Add Slice"), Coalesce::No, cx, |sampler| {
                     let place = sampler.slices.partition_point(|marker| *marker < at);
                     let clear =
                         |other: Option<&f32>| other.is_none_or(|m| (m - at).abs() >= MIN_SLICE);

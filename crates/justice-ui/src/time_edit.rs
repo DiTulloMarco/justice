@@ -5,6 +5,7 @@
 use crate::app::Workspace;
 use gpui::Context;
 use justice_core::{Coalesce, Edit, Project, sections};
+use justice_i18n::tr;
 use std::sync::Arc;
 
 /// A time selection in whole ticks, or `None` when it is empty.
@@ -24,7 +25,7 @@ impl Workspace {
         let range = self.selection.and_then(whole);
         if range.is_none() {
             self.notify_user(
-                "Select a time range first: double-click on the ruler and drag.",
+                tr("Select a time range first: double-click on the ruler and drag."),
                 cx,
             );
         }
@@ -56,7 +57,7 @@ impl Workspace {
         if self.edit_time(cx, |project, alloc| sections::delete(project, range, alloc)) {
             self.set_selection(None);
             self.notify_user(
-                "Deleted the selected time from every track. Ctrl+Z brings it back.",
+                tr("Deleted the selected time from every track. Ctrl+Z brings it back."),
                 cx,
             );
         }
@@ -88,12 +89,18 @@ impl Workspace {
         make: impl FnOnce(&Project, &mut dyn FnMut() -> u64) -> Option<Edit>,
     ) -> bool {
         if self.take.is_some() || self.note_take.is_some() {
-            self.notify_user("Stop recording before changing the song's time.", cx);
+            self.notify_user(
+                tr("The song's time can change once the recording has ended and is saved."),
+                cx,
+            );
             return false;
         }
         if self.takes_placing > 0 {
             // It lands where it was recorded: the time must not move under it.
-            self.notify_user("The recording is being placed: try again in a moment.", cx);
+            self.notify_user(
+                tr("The recording is being placed: try again in a moment."),
+                cx,
+            );
             return false;
         }
         let mut next = self.project.next_id;
@@ -103,7 +110,7 @@ impl Workspace {
         });
         let Some(edit) = edit else {
             self.notify_user(
-                "Nothing to change: the song has nothing there or after.",
+                tr("Nothing to change: the song has nothing there or after."),
                 cx,
             );
             return false;

@@ -37,7 +37,7 @@ pub fn duplicate(
     }
     edit(
         project,
-        "Duplicate Time",
+        justice_i18n::msg("Duplicate Time"),
         (from, to),
         tracks,
         |lane| {
@@ -73,7 +73,7 @@ pub fn delete(
     }
     edit(
         project,
-        "Delete Time",
+        justice_i18n::msg("Delete Time"),
         (from, to),
         tracks,
         |lane| {
@@ -108,7 +108,7 @@ pub fn insert(
     }
     edit(
         project,
-        "Insert Time",
+        justice_i18n::msg("Insert Time"),
         (at, at + length),
         tracks,
         |lane| {

@@ -12,6 +12,7 @@ use gpui::{
     Size, Window, div, hsla, point, prelude::*, px,
 };
 use justice_core::{Coalesce, Note, NoteId, TICKS_PER_QUARTER, notes};
+use justice_i18n::{msg, tr, tr_format, tr_plural};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -43,7 +44,7 @@ impl Workspace {
             return;
         };
         if self.piano.selection.is_empty() {
-            self.notify_user("Select the notes to roll first.", cx);
+            self.notify_user(tr("Select the notes to roll first."), cx);
             return;
         }
         self.roll = Some(RollPanel {
@@ -106,7 +107,7 @@ impl Workspace {
         };
         // Out of the way meanwhile: the panel's own change is not someone else's.
         self.roll = None;
-        let changed = self.set_piano_notes(after, "Roll Notes", coalesce, cx);
+        let changed = self.set_piano_notes(after, msg("Roll Notes"), coalesce, cx);
         if changed {
             self.piano.selection = Arc::new(pieces);
         }
@@ -211,7 +212,7 @@ impl Workspace {
             }))
             .child(crate::widgets::knob(
                 t,
-                "Repeats",
+                tr("Repeats"),
                 format!("×{repeats}"),
                 normalized,
                 false,
@@ -272,7 +273,7 @@ impl Workspace {
                             .flex_1()
                             .text_size(px(12.0))
                             .text_color(t.text)
-                            .child("Roll"),
+                            .child(tr("Roll")),
                     )
                     .child(crate::palette::keycap(t, "Esc")),
             )
@@ -284,10 +285,11 @@ impl Workspace {
                         .gap(px(2.0))
                         .text_size(px(11.0))
                         .text_color(t.text_muted)
-                        .child(format!(
-                            "{} note{} into {repeats}",
+                        .child(tr_plural!(
+                            "{n} note into {repeats}",
+                            "{n} notes into {repeats}",
                             panel.chosen.len(),
-                            if panel.chosen.len() == 1 { "" } else { "s" }
+                            repeats = repeats
                         ))
                         .when(!each.is_empty(), |column| {
                             column.child(
@@ -303,7 +305,7 @@ impl Workspace {
                 div()
                     .text_size(px(10.0))
                     .text_color(t.text_muted)
-                    .child("Drag the knob or scroll over it."),
+                    .child(tr("Drag the knob or scroll over it.")),
             )
             .child(
                 div()
@@ -311,11 +313,11 @@ impl Workspace {
                     .justify_end()
                     .gap(px(6.0))
                     .child(
-                        button("roll-reset", "Reset", false)
+                        button("roll-reset", tr("Reset"), false)
                             .on_click(cx.listener(|this, _, _, cx| this.set_roll_repeats(1, cx))),
                     )
                     .child(
-                        button("roll-done", "Done", true)
+                        button("roll-done", tr("Done"), true)
                             .on_click(cx.listener(|this, _, _, cx| this.close_roll_panel(cx))),
                     ),
             );
@@ -348,9 +350,9 @@ fn kept_inside(at: Point<Pixels>, window: Size<Pixels>) -> Point<Pixels> {
 fn note_value(ticks: u64) -> String {
     let whole = 4 * TICKS_PER_QUARTER;
     if ticks > 0 && whole.is_multiple_of(ticks) {
-        format!("1/{} each", whole / ticks)
+        tr_format!("1/{n} each", n = whole / ticks)
     } else {
-        format!("{ticks} ticks each")
+        tr_format!("{ticks} ticks each", ticks = ticks)
     }
 }
 

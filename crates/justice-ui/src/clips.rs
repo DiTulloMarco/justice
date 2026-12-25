@@ -16,6 +16,7 @@ use justice_core::{
     Clip, ClipId, Coalesce, Edit, GainPoint, Instrument, MidiClip, Track, TrackId, TrackKind,
     arrange,
 };
+use justice_i18n::{msg, tr, tr_format, tr_plural};
 use std::{collections::BTreeSet, sync::Arc};
 
 /// Whether a track name was given automatically ("Synth 2", "Drums 1", "Acid 3"), so
@@ -422,7 +423,7 @@ impl Workspace {
             selection = track.clips.iter().map(Clip::id).collect();
         }
         if !self.split_clips(&selection, at, cx) {
-            self.notify_user("No clip to split at the playhead.", cx);
+            self.notify_user(tr("No clip to split at the playhead."), cx);
         }
     }
 
@@ -453,7 +454,7 @@ impl Workspace {
         let mut selected = (*self.clips.selection).clone();
         selected.extend(made);
         self.clips.selection = Arc::new(selected);
-        self.set_tracks(after, "Split Clips", Coalesce::No, cx);
+        self.set_tracks(after, msg("Split Clips"), Coalesce::No, cx);
         true
     }
 
@@ -498,7 +499,7 @@ impl Workspace {
 
     /// Flattens an audio clip's volume line back to 0 dB (its menu).
     pub(crate) fn reset_volume_line(&mut self, id: ClipId, cx: &mut Context<'_, Self>) {
-        self.set_volume_line(id, 0.0, Vec::new(), "Reset Volume", cx);
+        self.set_volume_line(id, 0.0, Vec::new(), msg("Reset Volume"), cx);
     }
 
     /// A press on a lane: on a clip, select it and start moving or resizing it. Returns false
@@ -625,12 +626,12 @@ impl Workspace {
                     self.clips.copying = true;
                 }
                 let label = if self.clips.copying {
-                    "Duplicate Clips"
+                    msg("Duplicate Clips")
                 } else {
-                    "Move Clips"
+                    msg("Move Clips")
                 };
                 if !arrange::lanes_take_clips(&base, &self.clips.selection, lanes) {
-                    self.notify_user("Return tracks don't play clips.", cx);
+                    self.notify_user(tr("Return tracks don't play clips."), cx);
                 }
                 (
                     arrange::move_clips(&base, &self.clips.selection, ticks, lanes),
@@ -643,7 +644,7 @@ impl Workspace {
                 let min = if free { 1 } else { self.grid_step() };
                 (
                     arrange::resize_clips(&base, &self.clips.selection, ticks, min),
-                    "Resize Clips",
+                    msg("Resize Clips"),
                 )
             }
             ClipDrag::TrimStart => {
@@ -658,7 +659,7 @@ impl Workspace {
                         min,
                         self.frames_per_tick(),
                     ),
-                    "Trim Clips",
+                    msg("Trim Clips"),
                 )
             }
             ClipDrag::Stretch => {
@@ -667,7 +668,7 @@ impl Workspace {
                 let min = if free { 1 } else { self.grid_step() };
                 (
                     arrange::stretch_clips(&base, &self.clips.selection, ticks, min),
-                    "Stretch Clips",
+                    msg("Stretch Clips"),
                 )
             }
         };
@@ -756,7 +757,7 @@ impl Workspace {
         } else {
             Coalesce::No
         };
-        if self.set_tracks(after, "Create Clip", coalesce, cx) {
+        if self.set_tracks(after, msg("Create Clip"), coalesce, cx) {
             self.clips.selection = Arc::new(BTreeSet::from([id]));
             self.drag = Some(Drag::DrawClip {
                 lane,
@@ -883,7 +884,7 @@ impl Workspace {
             muted: false,
         });
         let after = arrange::add_clip(&self.project.tracks, lane, clip);
-        if self.set_tracks(after, "Create Clip", Coalesce::No, cx) {
+        if self.set_tracks(after, msg("Create Clip"), Coalesce::No, cx) {
             self.clips.selection = Arc::new(BTreeSet::from([id]));
             self.select_track(lane, cx);
             self.open_clip(track.id, id, cx);
@@ -900,9 +901,9 @@ impl Workspace {
         if self.set_tracks(
             after,
             if count == 1 {
-                "Delete Clip"
+                msg("Delete Clip")
             } else {
-                "Delete Clips"
+                msg("Delete Clips")
             },
             Coalesce::No,
             cx,
@@ -945,7 +946,7 @@ impl Workspace {
             });
         Arc::make_mut(&mut self.project).next_id = next;
         let after = self.clear_under(&after, &copies);
-        if self.set_tracks(after, "Duplicate Clips", Coalesce::No, cx) {
+        if self.set_tracks(after, msg("Duplicate Clips"), Coalesce::No, cx) {
             // Scrolled just enough to show the copies.
             let span = self
                 .project
@@ -973,7 +974,7 @@ impl Workspace {
         let name = self.free_track_name("Track");
         let track = Track::new(TrackId::new(self.alloc_id()), name, TrackKind::Instrument);
         let after = arrange::insert_track(&self.project.tracks, index, track);
-        if self.set_tracks(after, "Add Track", Coalesce::No, cx) {
+        if self.set_tracks(after, msg("Add Track"), Coalesce::No, cx) {
             self.select_track(index, cx);
         }
     }
@@ -984,7 +985,7 @@ impl Workspace {
         let name = self.free_track_name("Audio");
         let track = Track::new(TrackId::new(self.alloc_id()), name, TrackKind::Audio);
         let after = arrange::insert_track(&self.project.tracks, index, track);
-        if self.set_tracks(after, "Add Audio Track", Coalesce::No, cx) {
+        if self.set_tracks(after, msg("Add Audio Track"), Coalesce::No, cx) {
             self.select_track(index, cx);
         }
     }
@@ -1017,7 +1018,7 @@ impl Workspace {
             .clips
             .push(Clip::Midi(MidiClip::new(clip, "Pattern", 0, length)));
         let after = arrange::insert_track(&self.project.tracks, index, track);
-        if !self.set_tracks(after, "Add Track", Coalesce::No, cx) {
+        if !self.set_tracks(after, msg("Add Track"), Coalesce::No, cx) {
             return None;
         }
         self.select_track(index, cx);
@@ -1036,7 +1037,7 @@ impl Workspace {
         let id = TrackId::new(self.alloc_id());
         let track = Track::instrument(id, name, instrument);
         let after = arrange::insert_track(&self.project.tracks, index, track);
-        if self.set_tracks(after, "Add Track", Coalesce::No, cx) {
+        if self.set_tracks(after, msg("Add Track"), Coalesce::No, cx) {
             self.select_track(index, cx);
             // The sequencer would go on showing another track's steps.
             if self.panels.is_visible(crate::panels::PanelId::Sequencer) {
@@ -1100,7 +1101,7 @@ impl Workspace {
                 Arc::make_mut(track).name = name;
             }
         }
-        self.set_tracks(after, "Load Preset", Coalesce::No, cx);
+        self.set_tracks(after, msg("Load Preset"), Coalesce::No, cx);
     }
 
     /// The factory preset the selected track's instrument matches exactly, if any.
@@ -1133,11 +1134,15 @@ impl Workspace {
             after = arrange::remove_track(&after, *id);
         }
         let left = after.len();
-        if self.set_tracks(after, "Delete Tracks", Coalesce::No, cx) {
+        if self.set_tracks(after, msg("Delete Tracks"), Coalesce::No, cx) {
             self.also_selected = Arc::default();
             let count = doomed.len();
             self.notify_user(
-                format!("Deleted {count} tracks. Ctrl+Z brings them back."),
+                tr_plural!(
+                    "Deleted {n} track. Ctrl+Z brings it back.",
+                    "Deleted {n} tracks. Ctrl+Z brings them back.",
+                    count
+                ),
                 cx,
             );
             if left > 0 {
@@ -1191,13 +1196,16 @@ impl Workspace {
         };
         let after = arrange::remove_track(&self.project.tracks, track.id);
         let left = after.len();
-        if self.set_tracks(after, "Delete Track", Coalesce::No, cx) {
+        if self.set_tracks(after, msg("Delete Track"), Coalesce::No, cx) {
             if left > 0 {
                 self.select_track(index.min(left - 1), cx);
             }
             let name = &track.name;
             self.notify_user(
-                format!("Deleted the track \u{201c}{name}\u{201d}. Ctrl+Z brings it back."),
+                tr_format!(
+                    "Deleted the track “{name}”. Ctrl+Z brings it back.",
+                    name = name
+                ),
                 cx,
             );
         }
@@ -1227,9 +1235,9 @@ impl Workspace {
             Coalesce::No
         };
         let label = if ids.len() == 1 {
-            "Move Track"
+            msg("Move Track")
         } else {
-            "Move Tracks"
+            msg("Move Tracks")
         };
         if self.set_tracks(after, label, coalesce, cx) {
             self.last_track_move = Some(std::time::Instant::now());
@@ -1272,9 +1280,9 @@ impl Workspace {
             .map(|track| track.id);
         let after = arrange::place_tracks(&self.project.tracks, &ids, at);
         let label = if ids.len() == 1 {
-            "Move Track"
+            msg("Move Track")
         } else {
-            "Move Tracks"
+            msg("Move Tracks")
         };
         if self.set_tracks(after, label, Coalesce::No, cx) {
             self.selected_track =
@@ -1291,7 +1299,7 @@ impl Workspace {
                 Arc::make_mut(slot).color = Some(color);
             }
         }
-        self.set_tracks(after, "Track Colour", Coalesce::No, cx);
+        self.set_tracks(after, msg("Track Colour"), Coalesce::No, cx);
     }
 
     /// The selected tracks when several are (the main one and the Shift-selected ones);
@@ -1391,10 +1399,10 @@ impl Workspace {
             return false;
         };
         let label = match (solo, on) {
-            (false, true) => "Mute Tracks",
-            (false, false) => "Unmute Tracks",
-            (true, true) => "Solo Tracks",
-            (true, false) => "Unsolo Tracks",
+            (false, true) => msg("Mute Tracks"),
+            (false, false) => msg("Unmute Tracks"),
+            (true, true) => msg("Solo Tracks"),
+            (true, false) => msg("Unsolo Tracks"),
         };
         self.set_tracks(after, label, Coalesce::No, cx);
         true
@@ -1465,9 +1473,9 @@ impl Workspace {
             after = arrange::insert_track(&after, at, copy);
         }
         let label = if copies.len() == 1 {
-            "Duplicate Track"
+            msg("Duplicate Track")
         } else {
-            "Duplicate Tracks"
+            msg("Duplicate Tracks")
         };
         if !self.set_tracks(after, label, Coalesce::No, cx) {
             return;
@@ -1485,7 +1493,7 @@ impl Workspace {
         if self.menu.take().is_some() {
             // Escape closes an open menu first.
         } else if self.midi.learning.take().is_some() {
-            self.notify_user("MIDI Learn cancelled.", cx);
+            self.notify_user(tr("MIDI Learn cancelled."), cx);
         } else if self.has_selected_notes() {
             self.piano.selection = Arc::default();
         } else if !self.clips.selection.is_empty() {
@@ -1534,7 +1542,11 @@ impl Workspace {
         } else {
             Coalesce::No
         };
-        let label = if fade_in { "Fade In" } else { "Fade Out" };
+        let label = if fade_in {
+            msg("Fade In")
+        } else {
+            msg("Fade Out")
+        };
         let changed = self.edit_audio_clip(clip, label, coalesce, cx, |audio| {
             let length_ms = audio.length_ticks as f64 / per_ms;
             if fade_in {
@@ -1590,7 +1602,7 @@ impl Workspace {
             let peak = task.await;
             this.update(cx, |this, cx| {
                 let Some(peak) = peak.filter(|peak| *peak > 1e-6) else {
-                    this.notify_user("Nothing to normalize: the clip is silent", cx);
+                    this.notify_user(tr("Nothing to normalize: the clip is silent"), cx);
                     return;
                 };
                 let highest = audio
@@ -1602,16 +1614,20 @@ impl Workspace {
                 let wanted = -0.3 - 20.0 * peak.log10() - line;
                 let (low, high) = crate::audio_editor::GAIN_RANGE;
                 let gain = wanted.clamp(low, high);
-                this.edit_audio_clip(clip, "Normalize Clip", Coalesce::No, cx, |audio| {
+                this.edit_audio_clip(clip, msg("Normalize Clip"), Coalesce::No, cx, |audio| {
                     audio.gain_db = gain;
                 });
                 let message = if gain < wanted {
-                    format!(
-                        "Normalized to the most clip gain, {gain:+.1} dB: it peaks at {:.1} dB",
-                        wanted.mul_add(-1.0, gain) - 0.3
+                    tr_format!(
+                        "Normalized to the most clip gain, {gain} dB: it peaks at {peak} dB",
+                        gain = format!("{gain:+.1}"),
+                        peak = format!("{:.1}", wanted.mul_add(-1.0, gain) - 0.3)
                     )
                 } else {
-                    format!("Normalized: clip gain {gain:+.1} dB, peaking at -0.3 dB")
+                    tr_format!(
+                        "Normalized: clip gain {gain} dB, peaking at -0.3 dB",
+                        gain = format!("{gain:+.1}")
+                    )
                 };
                 this.notify_user(message, cx);
             })

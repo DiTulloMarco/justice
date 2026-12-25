@@ -15,6 +15,7 @@ use gpui::{
     AnyElement, BoxShadow, Context, FontWeight, MouseButton, Pixels, Point, ScrollStrategy,
     SharedString, UniformListScrollHandle, Window, div, hsla, point, prelude::*, px, uniform_list,
 };
+use justice_i18n::{msg, tr, tr_format};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::PathBuf};
 
@@ -195,18 +196,25 @@ pub(crate) fn builtin_key(effect: EffectType) -> String {
 
 /// How well `choice` fits every word of `query` (lowercase); lower is better, `None` not.
 fn fit(choice: &Choice, query: &str) -> Option<u32> {
+    // The English and the translated name both match: the list shows the translation,
+    // and a search typed from habit or the manual finds the English.
     let name = choice.name.to_lowercase();
+    let shown = crate::browser::shown(&choice.name).to_lowercase();
     let maker = choice.maker.to_lowercase();
-    let group = choice.group.to_lowercase();
+    let group = format!(
+        "{} {}",
+        choice.group.to_lowercase(),
+        crate::browser::shown(&choice.group).to_lowercase()
+    );
     query.split_whitespace().try_fold(0, |total, word| {
-        let worst = if name.starts_with(word) {
+        let worst = if name.starts_with(word) || shown.starts_with(word) {
             0
-        } else if name
-            .split([' ', '-', '_'])
-            .any(|part| part.starts_with(word))
-        {
+        } else if [&name, &shown].into_iter().any(|name| {
+            name.split([' ', '-', '_'])
+                .any(|part| part.starts_with(word))
+        }) {
             1
-        } else if name.contains(word) {
+        } else if name.contains(word) || shown.contains(word) {
             2
         } else if group.contains(word) || maker.contains(word) {
             3
@@ -254,7 +262,7 @@ fn rows_for(
         let mut starred: Vec<&Choice> = choices.iter().filter(|c| c.pinned).collect();
         starred.sort_by_key(|choice| choice.name.to_lowercase());
         if !starred.is_empty() {
-            rows.push(Row::Heading("Starred"));
+            rows.push(Row::Heading(msg("Starred")));
             rows.extend(starred.into_iter().cloned().map(Row::Effect));
         }
     }
@@ -264,7 +272,7 @@ fn rows_for(
         .map(|choice| Row::Effect(choice.clone()))
         .collect();
     if !recent.is_empty() {
-        rows.push(Row::Heading("Recent"));
+        rows.push(Row::Heading(msg("Recent")));
         rows.extend(recent);
     }
     groups_rows(choices, mode, open, rows)
@@ -279,7 +287,10 @@ fn groups_rows(
 ) -> Vec<Row> {
     let sections: &[(bool, &'static str, &'static str)] = match mode {
         Mode::Effects => &[(false, "", "e")],
-        Mode::All => &[(true, "Instruments", "i"), (false, "Effects", "e")],
+        Mode::All => &[
+            (true, msg("Instruments"), "i"),
+            (false, msg("Effects"), "e"),
+        ],
     };
     for &(instrument, title, prefix) in sections {
         let mut groups: Vec<(&(usize, String), &SharedString)> = choices
@@ -764,9 +775,9 @@ impl Workspace {
                                 .top(px(0.0))
                                 .text_color(t.text_muted)
                                 .child(if all {
-                                    "Search plug-ins: name, maker or type"
+                                    tr("Search plug-ins: name, maker or type")
                                 } else {
-                                    "Search effects"
+                                    tr("Search effects")
                                 }),
                         )
                     }),
@@ -817,9 +828,9 @@ impl Workspace {
                             .text_size(px(12.0))
                             .text_color(t.text_muted)
                             .child(if all {
-                                "No plug-in fits. Esc closes the list."
+                                tr("No plug-in fits. Esc closes the list.")
                             } else {
-                                "No effect fits. Esc closes the list."
+                                tr("No effect fits. Esc closes the list.")
                             }),
                     )
                 } else {
@@ -861,13 +872,16 @@ impl Workspace {
             .and_then(|index| self.project.tracks.get(index))
             .map(|track| track.name.clone());
         let text = match track {
-            Some(name) => format!(
+            Some(name) => tr_format!(
                 "Enter or click: instruments load on {name}, effects join its devices.  \
-                 ☆ keeps a plug-in in the browser.  Esc closes."
+                 ☆ keeps a plug-in in the browser.  Esc closes.",
+                name = name
             ),
-            None => "Enter or click: an instrument on a new track; select a track for \
-                     effects.  ☆ keeps a plug-in in the browser.  Esc closes."
-                .to_owned(),
+            None => tr(
+                "Enter or click: an instrument on a new track; select a track for \
+                        effects.  ☆ keeps a plug-in in the browser.  Esc closes.",
+            )
+            .to_owned(),
         };
         div()
             .flex_none()
@@ -914,7 +928,7 @@ fn row_view(
             .text_size(px(10.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(t.text_muted)
-            .child(*name)
+            .child(tr(name))
             .into_any_element(),
         Row::Group {
             name, count, open, ..
@@ -940,7 +954,7 @@ fn row_view(
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text)
                 .child(icons::icon(chevron, 10.0, t.text_muted))
-                .child(widgets::line(name.clone()))
+                .child(widgets::line(crate::browser::shown(name)))
                 .child(
                     div()
                         .flex_none()
@@ -974,7 +988,7 @@ fn row_view(
                 // only at the end of their names.
                 .text_size(px(12.0))
                 .text_color(t.text)
-                .child(widgets::line(choice.name.clone()))
+                .child(widgets::line(crate::browser::shown(&choice.name)))
                 .child(
                     div()
                         .flex_none()
@@ -1023,9 +1037,9 @@ fn star(t: &Theme, index: usize, starred: bool, cx: &Context<'_, Workspace>) -> 
         .hover(move |style| style.bg(hover))
         .child(if starred { "★" } else { "☆" })
         .help(if starred {
-            "Starred: the browser lists it. Click to take the star away"
+            tr("Starred: the browser lists it. Click to take the star away")
         } else {
-            "Star: the browser lists it, and it comes first here"
+            tr("Star: the browser lists it, and it comes first here")
         })
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |this, _, _, cx| {

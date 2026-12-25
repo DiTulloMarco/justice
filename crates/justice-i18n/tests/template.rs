@@ -1,7 +1,7 @@
 //! `languages/justice.pot` lists every text of the interface: `make texts` writes it.
 
 use justice_i18n::Catalog;
-use justice_i18n::extract::{Text, texts, write_po};
+use justice_i18n::extract::{Text, texts, unmarked, write_po};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -96,4 +96,25 @@ fn the_template_has_every_text() {
     if let Some(path) = std::env::var_os("JUSTICE_TEST_LANGUAGE") {
         std::fs::write(path, test_language).expect("the test language is written");
     }
+}
+
+#[test]
+fn every_text_the_interface_shows_is_marked() {
+    let mut files = Vec::new();
+    sources(&root().join("crates/justice-ui/src"), &mut files);
+    let mut missed = Vec::new();
+    for file in files {
+        let source = std::fs::read_to_string(&file).expect("a source file");
+        let name = file.file_name().unwrap_or_default().display().to_string();
+        missed.extend(
+            unmarked(&source)
+                .into_iter()
+                .map(|text| format!("{name}: {text}")),
+        );
+    }
+    assert!(
+        missed.is_empty(),
+        "these texts cannot be translated (docs/translating.md: tr or tr_format!):\n{}",
+        missed.join("\n")
+    );
 }

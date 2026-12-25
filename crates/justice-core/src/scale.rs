@@ -1,5 +1,6 @@
 //! A project's musical scale: a root and a mode. The piano roll highlights its notes.
 
+use justice_i18n::msg;
 use serde::{Deserialize, Serialize};
 
 /// The pattern of a scale, from its root.
@@ -41,18 +42,18 @@ impl Mode {
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
-            Self::Major => "Major",
-            Self::Minor => "Minor",
-            Self::Dorian => "Dorian",
-            Self::Phrygian => "Phrygian",
-            Self::Lydian => "Lydian",
-            Self::Mixolydian => "Mixolydian",
-            Self::Locrian => "Locrian",
-            Self::HarmonicMinor => "Harmonic minor",
-            Self::MelodicMinor => "Melodic minor",
-            Self::MajorPentatonic => "Major pentatonic",
-            Self::MinorPentatonic => "Minor pentatonic",
-            Self::Blues => "Blues",
+            Self::Major => msg("Major"),
+            Self::Minor => msg("Minor"),
+            Self::Dorian => msg("Dorian"),
+            Self::Phrygian => msg("Phrygian"),
+            Self::Lydian => msg("Lydian"),
+            Self::Mixolydian => msg("Mixolydian"),
+            Self::Locrian => msg("Locrian"),
+            Self::HarmonicMinor => msg("Harmonic minor"),
+            Self::MelodicMinor => msg("Melodic minor"),
+            Self::MajorPentatonic => msg("Major pentatonic"),
+            Self::MinorPentatonic => msg("Minor pentatonic"),
+            Self::Blues => msg("Blues"),
         }
     }
 

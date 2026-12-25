@@ -18,6 +18,7 @@ use gpui::{
     prelude::*, px,
 };
 use justice_core::{Coalesce, Effect, EffectId, EffectKind, Instrument, PluginDevice, TrackKind};
+use justice_i18n::{msg, tr, tr_format, tr_plural};
 use justice_plugins::{ParamView, PluginHost, PluginInfo, PluginKind};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -342,9 +343,10 @@ impl Workspace {
                         .map(|(_, path)| path.display().to_string())
                         .collect();
                     this.notify_user(
-                        format!(
-                            "These plug-ins crashed while being scanned: {}. The others were                              found. Block them in Settings → Plug-ins….",
-                            names.join(", ")
+                        tr_format!(
+                            "These plug-ins crashed while being scanned: {plugins}. The others \
+                             were found. Block them in Settings → Plug-ins….",
+                            plugins = names.join(", ")
                         ),
                         cx,
                     );
@@ -364,11 +366,12 @@ impl Workspace {
                             }
                             if failed.len() > this.hosted.failed.len() {
                                 this.notify_user(
-                                    format!(
-                                        "{} plug-in file{} couldn't be loaded: see why in \
+                                    tr_plural!(
+                                        "{n} plug-in file couldn't be loaded: see why in \
                                          Settings → Plug-ins…",
-                                        failed.len(),
-                                        if failed.len() == 1 { "" } else { "s" }
+                                        "{n} plug-in files couldn't be loaded: see why in \
+                                         Settings → Plug-ins…",
+                                        failed.len()
                                     ),
                                     cx,
                                 );
@@ -386,9 +389,7 @@ impl Workspace {
                                 .cloned()
                                 .collect();
                             whole.append(&mut found);
-                            whole.sort_by(|a, b| {
-                                a.name.to_lowercase().cmp(&b.name.to_lowercase())
-                            });
+                            whole.sort_by_key(|a| a.name.to_lowercase());
                             found = whole;
                             if let Err(error) = justice_plugins::save_cache(&found) {
                                 eprintln!("justice: plug-in list not saved: {error}");
@@ -595,10 +596,13 @@ impl Workspace {
             });
             let title = match (device, track) {
                 (Some(device), Some(track)) => format!("{} — {}", device.name, track.name),
-                _ => "Plugin".to_owned(),
+                _ => tr("Plug-in").to_owned(),
             };
             if let Err(error) = self.hosted.host.open_editor(key, &title) {
-                self.notify_user(format!("The editor did not open: {error}"), cx);
+                self.notify_user(
+                    tr_format!("The editor did not open: {error}", error = error),
+                    cx,
+                );
             }
         }
         self.hosted.invalidate();
@@ -627,8 +631,10 @@ impl Workspace {
                 let Some(index) = instrument_track else {
                     if index.is_some() {
                         self.notify_user(
-                            "Return and audio tracks don't take instruments: it's on a new \
+                            tr(
+                                "Return and audio tracks don't take instruments: it's on a new \
                              track.",
+                            ),
                             cx,
                         );
                     }
@@ -642,14 +648,14 @@ impl Workspace {
                 if crate::clips::is_automatic_name(&track.name, &self.user_presets) {
                     track.name = self.free_track_name(&info.name);
                 }
-                if self.set_tracks(after, "Load Plugin", Coalesce::No, cx) {
+                if self.set_tracks(after, msg("Load Plugin"), Coalesce::No, cx) {
                     self.select_track(index, cx);
                     self.panels.show(crate::panels::PanelId::Devices);
                 }
             }
             PluginKind::Effect => {
                 let Some(index) = index.or(self.selected_track) else {
-                    self.notify_user("Select a track to add the effect to.", cx);
+                    self.notify_user(tr("Select a track to add the effect to."), cx);
                     return;
                 };
                 if index >= self.project.tracks.len() {
@@ -661,7 +667,7 @@ impl Workspace {
                     .effects
                     .push(Effect::new(id, EffectKind::Plugin(device)));
                 self.recent_effects.remember(info.id.clone());
-                if self.set_tracks(after, "Add Effect", Coalesce::No, cx) {
+                if self.set_tracks(after, msg("Add Effect"), Coalesce::No, cx) {
                     self.select_track(index, cx);
                     self.show_new_device(id, cx);
                     // As for a built-in one: the Channel panel shows it folded where it was
@@ -767,30 +773,33 @@ pub(crate) fn plugin_body(
     };
     let Some(view) = view.filter(|view| view.running) else {
         let text = if view.is_some_and(|view| !view.installed) {
-            format!(
-                "{} is not installed, so this device is silent. Its settings are kept.",
-                device.name
+            tr_format!(
+                "{device} is not installed, so this device is silent. Its settings are kept.",
+                device = device.name
             )
         } else {
             match view.and_then(|view| view.failure.as_deref()) {
-                Some(reason) => format!("{reason}. This device is silent."),
-                None => format!("{} did not start; this device is silent.", device.name),
+                Some(reason) => tr_format!("{reason}. This device is silent.", reason = reason),
+                None => tr_format!(
+                    "{device} did not start; this device is silent.",
+                    device = device.name
+                ),
             }
         };
         if view.and_then(|view| view.failure.as_deref()) == Some(justice_plugins::SAFE_MODE) {
             return body
                 .child(note(
                     if START_SAFE.load(std::sync::atomic::Ordering::Relaxed) {
-                        format!(
-                            "Safe mode: {} is not loaded, so this device is silent. Its \
+                        tr_format!(
+                            "Safe mode: {device} is not loaded, so this device is silent. Its \
                              settings are kept.",
-                            device.name
+                            device = device.name
                         )
                     } else {
-                        format!(
-                            "{} waits for your answer to the recovery banner above. Its \
+                        tr_format!(
+                            "{device} waits for your answer to the recovery banner above. Its \
                              settings are kept.",
-                            device.name
+                            device = device.name
                         )
                     },
                 ))
@@ -798,7 +807,7 @@ pub(crate) fn plugin_body(
                     button(
                         t,
                         ("plugin-load", crate::dock::device_number(key)),
-                        "Load plug-ins",
+                        tr("Load plug-ins"),
                     )
                     .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
@@ -817,7 +826,7 @@ pub(crate) fn plugin_body(
                 button(
                     t,
                     ("plugin-manage", crate::dock::device_number(key)),
-                    "Plug-in manager…",
+                    tr("Plug-in manager…"),
                 )
                 .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
@@ -836,7 +845,7 @@ pub(crate) fn plugin_body(
                         button(
                             t,
                             ("plugin-reload", crate::dock::device_number(key)),
-                            "Reload",
+                            tr("Reload"),
                         )
                         .on_click(ws.listener(
                             move |this, _: &ClickEvent, _, cx| {
@@ -849,7 +858,7 @@ pub(crate) fn plugin_body(
                         button(
                             t,
                             ("plugin-block", crate::dock::device_number(key)),
-                            "Block plug-in",
+                            tr("Block plug-in"),
                         )
                         .on_click(ws.listener(
                             move |this, _: &ClickEvent, _, cx| {
@@ -864,7 +873,7 @@ pub(crate) fn plugin_body(
             button(
                 t,
                 ("plugin-rescan", crate::dock::device_number(key)),
-                "Scan again",
+                tr("Scan again"),
             )
             .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.rescan_plugins(cx))),
         );
@@ -877,8 +886,9 @@ pub(crate) fn plugin_body(
             ("plugin-offer", crate::dock::device_number(key)),
             format!("+ {}", elide(name, 20)),
         )
-        .help(format!(
-            "Add “{name}”: a knob here for the control last moved in the editor"
+        .help(tr_format!(
+            "Add “{name}”: a knob here for the control last moved in the editor",
+            name = name
         ))
         .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
             cx.stop_propagation();
@@ -888,9 +898,9 @@ pub(crate) fn plugin_body(
     let mut body = body;
     if view.editor {
         let label = match (view.editor_open, view.editor_hidden) {
-            (true, false) => "Close editor",
-            (true, true) => "Show editor",
-            _ => "Open editor",
+            (true, false) => tr("Close editor"),
+            (true, true) => tr("Show editor"),
+            _ => tr("Open editor"),
         };
         let editor = button(t, ("plugin-editor", crate::dock::device_number(key)), label).on_click(
             ws.listener(move |this, _: &ClickEvent, _, cx| {
@@ -924,9 +934,10 @@ pub(crate) fn plugin_body(
                 .flex()
                 .justify_center()
                 .child(widgets::knob(t, label, text, normalized, false))
-                .help(format!(
-                    "{}: {}. Right-click for its automation, or to take it off the card",
-                    param.name, param.text
+                .help(tr_format!(
+                    "{name}: {value}. Right-click for its automation, or to take it off the card",
+                    name = param.name,
+                    value = param.text
                 ))
                 .on_mouse_down(
                     MouseButton::Left,
@@ -959,22 +970,27 @@ pub(crate) fn plugin_body(
     );
     // One line: a second does not fit under two rows of knobs. The help bar has the rest.
     let hidden = view.total > view.params.len();
-    let shown = format!("{} of {} shown", view.params.len(), view.total);
+    let shown = tr_format!(
+        "{shown} of {total} shown",
+        shown = view.params.len(),
+        total = view.total
+    );
     if hidden && view.editor {
         body = body.child(
-            note("Turn a knob in its window to add it.".to_owned()).help(format!(
-                "Parameters: {shown}; turn a knob in the plug-in's window to add it to this card"
+            note(tr("Turn a knob in its window to add it.").to_owned()).help(tr_format!(
+                "Parameters: {shown}; turn a knob in the plug-in's window to add it to this card",
+                shown = shown
             )),
         );
     } else if hidden {
         body = body.child(note(format!("{shown}.")));
     } else if view.total == 0 {
-        body = body.child(note("No parameters to show here.".to_owned()));
+        body = body.child(note(tr("No parameters to show here.").to_owned()));
     }
     // With every knob taken off there is none to right-click for this.
     if view.params.is_empty() && view.total > 0 {
         let id = ("plugin-usual-card", crate::dock::device_number(key));
-        let first = button(t, id, "Show the first parameters").on_click(ws.listener(
+        let first = button(t, id, tr("Show the first parameters")).on_click(ws.listener(
             move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
                 this.choose_card(key, None, cx);

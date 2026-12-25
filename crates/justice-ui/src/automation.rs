@@ -24,12 +24,13 @@ use gpui::{
     App, Bounds, Context, MouseMoveEvent, Pixels, Rgba, Window, fill, point, px, quad, size,
 };
 use justice_core::{AutomationLane, Coalesce, Param, Project, Track, TrackId};
+use justice_i18n::msg;
 use std::{collections::HashMap, sync::Arc};
 
 /// How close, in pixels, a press must be to a point to take it.
 const POINT_GRAB: f32 = 7.0;
 /// The label of an edit that puts a point.
-const PUT: &str = "Automate";
+const PUT: &str = msg("Automate");
 /// Pixels of drag that bend a segment from straight to its steepest curve.
 const BEND_DRAG: f32 = 60.0;
 /// The value area's inset from the lane's top and bottom.
@@ -428,7 +429,7 @@ impl Workspace {
             if after.len() != before.len() {
                 self.commit(
                     justice_core::Edit::SetMasterAutomation {
-                        label: "Clear Automation",
+                        label: msg("Clear Automation"),
                         before,
                         after,
                     },
@@ -449,7 +450,7 @@ impl Workspace {
         let before = track.automation.len();
         track.automation.retain(|lane| lane.param != param);
         if track.automation.len() != before {
-            self.set_tracks(after, "Clear Automation", Coalesce::No, cx);
+            self.set_tracks(after, msg("Clear Automation"), Coalesce::No, cx);
         }
     }
 
@@ -555,7 +556,7 @@ impl Workspace {
                 self.edit_lane(
                     lane_index,
                     param,
-                    "Remove Automation Point",
+                    msg("Remove Automation Point"),
                     Coalesce::No,
                     cx,
                     |lane| {
@@ -635,7 +636,7 @@ impl Workspace {
         // A point just put is dragged on in the same undo step, so under the same label.
         let label = match self.history.undo_label() {
             Some(PUT) if committed => PUT,
-            _ => "Move Automation Point",
+            _ => msg("Move Automation Point"),
         };
         self.edit_lane(lane_index, param, label, coalesce, cx, |lane| {
             let moved = lane.points.remove(index);
@@ -675,7 +676,7 @@ impl Workspace {
                 self.edit_lane(
                     lane_index,
                     param,
-                    "Straighten Automation",
+                    msg("Straighten Automation"),
                     Coalesce::No,
                     cx,
                     |lane| lane.points[start].curve = 0.0,
@@ -731,9 +732,16 @@ impl Workspace {
         } else {
             Coalesce::No
         };
-        self.edit_lane(lane_index, param, "Bend Automation", coalesce, cx, |lane| {
-            lane.points[index].curve = curve;
-        });
+        self.edit_lane(
+            lane_index,
+            param,
+            msg("Bend Automation"),
+            coalesce,
+            cx,
+            |lane| {
+                lane.points[index].curve = curve;
+            },
+        );
         self.drag = Some(Drag::AutomationBend {
             lane: lane_index,
             param,

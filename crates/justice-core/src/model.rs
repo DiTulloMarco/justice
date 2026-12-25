@@ -5,6 +5,7 @@
 
 use crate::ids::{ClipId, DeviceId, EffectId, NoteId, TrackId};
 use crate::time::{SampleRate, TICKS_PER_QUARTER, Tempo, TimeSignature, ticks_to_frames};
+use justice_i18n::msg;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -199,14 +200,14 @@ impl DrumSound {
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Kick => "Kick",
-            Self::Snare => "Snare",
-            Self::Clap => "Clap",
-            Self::ClosedHat => "Closed Hat",
-            Self::OpenHat => "Open Hat",
-            Self::LowTom => "Low Tom",
-            Self::HighTom => "High Tom",
-            Self::Rim => "Rim",
+            Self::Kick => msg("Kick"),
+            Self::Snare => msg("Snare"),
+            Self::Clap => msg("Clap"),
+            Self::ClosedHat => msg("Closed Hat"),
+            Self::OpenHat => msg("Open Hat"),
+            Self::LowTom => msg("Low Tom"),
+            Self::HighTom => msg("High Tom"),
+            Self::Rim => msg("Rim"),
         }
     }
 
@@ -506,9 +507,9 @@ impl PluginFormat {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Clap => "CLAP",
-            Self::Vst3 => "VST3",
-            Self::Vst2 => "VST2",
+            Self::Clap => msg("CLAP"),
+            Self::Vst3 => msg("VST3"),
+            Self::Vst2 => msg("VST2"),
         }
     }
 }
@@ -602,15 +603,24 @@ impl EffectKind {
     #[must_use]
     pub fn name(&self) -> &str {
         match self {
-            Self::Eq(_) => "EQ",
-            Self::Compressor(_) => "Compressor",
-            Self::Delay(_) => "Delay",
-            Self::Reverb(_) => "Reverb",
-            Self::Filter(_) => "Filter",
-            Self::Saturation(_) => "Saturation",
-            Self::Chorus(_) => "Chorus",
             Self::Plugin(plugin) => &plugin.name,
+            _ => self.built_in_name().unwrap_or_default(),
         }
+    }
+
+    /// A built-in effect's name, which can be translated; a plugin's cannot.
+    #[must_use]
+    pub const fn built_in_name(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::Eq(_) => msg("EQ"),
+            Self::Compressor(_) => msg("Compressor"),
+            Self::Delay(_) => msg("Delay"),
+            Self::Reverb(_) => msg("Reverb"),
+            Self::Filter(_) => msg("Filter"),
+            Self::Saturation(_) => msg("Saturation"),
+            Self::Chorus(_) => msg("Chorus"),
+            Self::Plugin(_) => return None,
+        })
     }
 }
 
@@ -1778,9 +1788,9 @@ impl Monitor {
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
-            Self::Off => "Off",
-            Self::Auto => "Auto",
-            Self::On => "On",
+            Self::Off => msg("Off"),
+            Self::Auto => msg("Auto"),
+            Self::On => msg("On"),
         }
     }
 }

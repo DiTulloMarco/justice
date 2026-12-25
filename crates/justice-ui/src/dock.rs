@@ -24,6 +24,7 @@ use gpui::{
     ScrollHandle, SharedString, Stateful, StyleRefinement, Window, canvas, div, prelude::*, px,
 };
 use justice_core::{Coalesce, Edit, Instrument, Param, Project, SynthParam, Track, TrackId};
+use justice_i18n::{msg, tr, tr_format, tr_plural};
 
 impl Workspace {
     /// A panel's content, independent of where it is shown.
@@ -181,9 +182,9 @@ impl Workspace {
                         SharedString::from(format!("place-{}", id.title())),
                         if floating { Icon::Dock } else { Icon::Float },
                         if floating {
-                            "Dock"
+                            tr("Dock")
                         } else {
-                            "Float over the window"
+                            tr("Float over the window")
                         },
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -196,7 +197,7 @@ impl Workspace {
                     t,
                     SharedString::from(format!("close-{}", id.title())),
                     Icon::Close,
-                    "Close",
+                    tr("Close"),
                 )
                 .on_click(cx.listener(
                     move |this, event: &ClickEvent, window, cx| {
@@ -254,7 +255,10 @@ impl Workspace {
             let current = id == active;
             div()
                 .id(SharedString::from(format!("tab-{}", id.title())))
-                .help(format!("{}: click to show it here", id.title()))
+                .help(tr_format!(
+                    "{panel}: click to show it here",
+                    panel = tr(id.title())
+                ))
                 .flex()
                 .items_center()
                 .h_full()
@@ -269,7 +273,7 @@ impl Workspace {
                     this.panels.show(id);
                     cx.notify();
                 }))
-                .child(id.title())
+                .child(tr(id.title()))
         }));
 
         Some(
@@ -475,7 +479,7 @@ impl Workspace {
                             .text_size(px(11.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if front { t.text } else { t.text_muted })
-                            .child(id.title())
+                            .child(tr(id.title()))
                     })
                     .child(
                         div()
@@ -540,7 +544,7 @@ pub(crate) fn mute_solo(index: usize, track: &Track, t: &Theme, ws: &WorkspaceHa
         .child(
             widgets::chip(("mute", index), t, "M", mute, t.meter_warn)
                 .hint(
-                    "Mute: silences the track. With several tracks selected, all of them",
+                    tr("Mute: silences the track. With several tracks selected, all of them"),
                     None,
                 )
                 .cursor_pointer()
@@ -562,7 +566,7 @@ pub(crate) fn mute_solo(index: usize, track: &Track, t: &Theme, ws: &WorkspaceHa
         .child(
             widgets::chip(("solo", index), t, "S", solo, t.accent)
                 .hint(
-                    "Solo: only soloed tracks are heard. With several tracks selected, all of them",
+                    tr("Solo: only soloed tracks are heard. With several tracks selected, all of them"),
                     None,
                 )
                 .cursor_pointer()
@@ -893,12 +897,12 @@ impl Props for MasterProps {
                     .child(div().flex_none().h(px(3.0)).w_full().bg(t.text_muted))
                     .child(strip_name(
                         t,
-                        "Master",
+                        tr("Master"),
                         div()
                             .h(px(widgets::PAN_KNOB_SIZE))
                             .flex()
                             .items_center()
-                            .child("Out"),
+                            .child(tr("Out")),
                         None,
                     ))
                     // The room the strips give their sends and effects, so that its fader
@@ -925,7 +929,7 @@ impl Props for MasterProps {
                     .child(
                         div().flex().gap(px(3.0)).child(
                             widgets::chip("limiter", t, "L", master.limiter_enabled, t.accent)
-.hint("Limiter: keeps the song's peaks under -1 dB, so that it never distorts", None)
+.hint(tr("Limiter: keeps the song's peaks under -1 dB, so that it never distorts"), None)
                                 .cursor_pointer()
                                 .on_click(ws.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
@@ -1181,7 +1185,7 @@ fn power_button(t: &Theme, ws: &WorkspaceHandle, project: &Project, key: DeviceK
         ("device-power", device_number(key)),
         Icon::Power,
         if on { t.accent } else { t.text_disabled },
-        if on { "Turn off" } else { "Turn on" },
+        if on { tr("Turn off") } else { tr("Turn on") },
     )
     .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
         cx.stop_propagation();
@@ -1242,7 +1246,7 @@ fn device_card(
                 ("device-fold", number),
                 Icon::ChevronDown,
                 t.text_muted,
-                "Fold",
+                tr("Fold"),
             )
             .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
@@ -1284,7 +1288,7 @@ fn device_card(
                     ("effect-left", number),
                     Icon::ArrowLeft,
                     t.text_muted,
-                    "Move earlier",
+                    tr("Move earlier"),
                 )
                 .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
@@ -1297,7 +1301,7 @@ fn device_card(
                     ("effect-right", number),
                     Icon::ArrowRight,
                     t.text_muted,
-                    "Move later",
+                    tr("Move later"),
                 )
                 .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
@@ -1310,7 +1314,7 @@ fn device_card(
                     ("effect-remove", number),
                     Icon::Close,
                     t.text_muted,
-                    "Remove",
+                    tr("Remove"),
                 )
                 .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
@@ -1325,8 +1329,10 @@ fn device_card(
                 ("instrument-remove", number),
                 Icon::Close,
                 t.text_muted,
-                "Remove instrument: the track keeps its clips and effects, and is silent until \
+                tr(
+                    "Remove instrument: the track keeps its clips and effects, and is silent until \
                  you load another",
+                ),
             )
             .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
@@ -1459,7 +1465,7 @@ fn preset_button(
                 div()
                     .text_size(px(10.0))
                     .text_color(t.text_muted)
-                    .child("Name, then Enter"),
+                    .child(tr("Name, then Enter")),
             )
             .into_any_element();
     }
@@ -1473,11 +1479,13 @@ fn preset_button(
         });
     let name = settings
         .and_then(|settings| presets.own.name_of(settings))
-        .unwrap_or_else(|| "Custom".into());
+        .unwrap_or_else(|| tr("Custom").into());
     let hover = t.border;
     div()
         .id("preset-button")
-        .help("Preset: click to load a sound, or to save this one as your own")
+        .help(tr(
+            "Preset: click to load a sound, or to save this one as your own",
+        ))
         .flex()
         .items_center()
         .gap(px(5.0))
@@ -1521,8 +1529,8 @@ fn subtractive_card(
         ws,
         project,
         (track, None),
-        "Subtractive",
-        "INSTRUMENT",
+        tr("Subtractive"),
+        tr("INSTRUMENT"),
         Some(preset_button(t, ws, project, track, presets_open, presets)),
     )
     .child(
@@ -1531,45 +1539,40 @@ fn subtractive_card(
             .flex_1()
             .child(section(
                 t,
-                "OSC",
+                tr("OSC"),
                 vec![
-                    controls::selector(
-                        t,
-                        ws,
-                        project,
-                        p(SynthParam::Waveform),
-                        "Wave",
-                        &["Sine", "Saw", "Square", "Tri"],
-                    ),
-                    knob(SynthParam::Octave, "Octave", |v| format!("{v:+.0}")),
-                    knob(SynthParam::Detune, "Detune", |v| format!("{v:+.0} ct")),
-                    knob(SynthParam::PulseWidth, "PW", |v| {
+                    controls::selector(t, ws, project, p(SynthParam::Waveform), tr("Wave"), &WAVES),
+                    knob(SynthParam::Octave, tr("Octave"), |v| format!("{v:+.0}")),
+                    knob(SynthParam::Detune, tr("Detune"), |v| format!("{v:+.0} ct")),
+                    knob(SynthParam::PulseWidth, tr("PW"), |v| {
                         format!("{:.0}%", v * 100.0)
                     }),
                 ],
             ))
             .child(section(
                 t,
-                "FILTER",
+                tr("FILTER"),
                 vec![
                     controls::selector(
                         t,
                         ws,
                         project,
                         p(SynthParam::FilterKind),
-                        "Type",
-                        &["LP", "BP", "HP"],
+                        tr("Type"),
+                        &FILTERS,
                     ),
-                    knob(SynthParam::Cutoff, "Cutoff", |v| format::hertz(v as f32)),
-                    knob(SynthParam::Resonance, "Res", |v| format!("{v:.2}")),
-                    knob(SynthParam::EnvAmount, "Env", |v| {
+                    knob(SynthParam::Cutoff, tr("Cutoff"), |v| {
+                        format::hertz(v as f32)
+                    }),
+                    knob(SynthParam::Resonance, tr("Res"), |v| format!("{v:.2}")),
+                    knob(SynthParam::EnvAmount, tr("Env"), |v| {
                         format!("{:+.0}%", v * 100.0)
                     }),
                 ],
             ))
             .child(section(
                 t,
-                "AMP ENV",
+                tr("AMP ENV"),
                 vec![
                     knob(SynthParam::AmpAttack, "A", millis),
                     knob(SynthParam::AmpDecay, "D", millis),
@@ -1579,7 +1582,7 @@ fn subtractive_card(
             ))
             .child(section(
                 t,
-                "FILTER ENV",
+                tr("FILTER ENV"),
                 vec![
                     knob(SynthParam::FilterAttack, "A", millis),
                     knob(SynthParam::FilterDecay, "D", millis),
@@ -1590,10 +1593,10 @@ fn subtractive_card(
             .child(
                 section(
                     t,
-                    "OUT",
+                    tr("OUT"),
                     vec![
-                        knob(SynthParam::Gain, "Gain", |v| format::decibels(v as f32)),
-                        knob(SynthParam::Voices, "Voices", |v| format!("{v:.0}")),
+                        knob(SynthParam::Gain, tr("Gain"), |v| format::decibels(v as f32)),
+                        knob(SynthParam::Voices, tr("Voices"), |v| format!("{v:.0}")),
                     ],
                 )
                 .border_r_0(),
@@ -1850,12 +1853,21 @@ fn sampler_card(
                 .text_size(px(10.0))
                 .text_color(t.text_muted)
                 .child(if sampler.sample.is_empty() {
-                    "Drop a sample here"
+                    tr("Drop a sample here")
                 } else {
-                    "File not found: drop a sample here"
+                    tr("File not found: drop a sample here")
                 })
         });
-    device_card(t, ws, project, (track, None), "Sampler", "INSTRUMENT", None).child(
+    device_card(
+        t,
+        ws,
+        project,
+        (track, None),
+        tr("Sampler"),
+        tr("INSTRUMENT"),
+        None,
+    )
+    .child(
         div()
             .flex()
             .flex_1()
@@ -1886,20 +1898,19 @@ fn sampler_card(
                                     .child(name),
                             )
                             .child(
-                                text_chip(t, ("sampler-slice", index), "Slice", slicing).on_click(
-                                    ws.listener(move |this, _, _, cx| {
+                                text_chip(t, ("sampler-slice", index), tr("Slice"), slicing)
+                                    .on_click(ws.listener(move |this, _, _, cx| {
                                         this.toggle_slicing(index, cx);
-                                    }),
-                                ),
+                                    })),
                             ),
                     )
                     .child(wave),
             )
             .child(section(
                 t,
-                "REGION",
+                tr("REGION"),
                 vec![
-                    knob(justice_core::SamplerParam::Start, "Start", percent),
+                    knob(justice_core::SamplerParam::Start, tr("Start"), percent),
                     knob(justice_core::SamplerParam::End, "End", percent),
                 ],
             ))
@@ -1915,22 +1926,22 @@ fn sampler_card(
                         knob(justice_core::SamplerParam::Sensitivity, "Sens.", percent)
                     }
                     justice_core::SliceBy::Equal => {
-                        knob(justice_core::SamplerParam::Slices, "Slices", |v| {
+                        knob(justice_core::SamplerParam::Slices, tr("Slices"), |v| {
                             format!("{}", v.round())
                         })
                     }
                 };
                 card.child(section(
                     t,
-                    "SLICE",
+                    tr("SLICE"),
                     vec![
                         div()
                             .flex()
                             .flex_col()
                             .justify_center()
                             .gap(px(4.0))
-                            .child(pick("Hits", justice_core::SliceBy::Transients))
-                            .child(pick("Equal", justice_core::SliceBy::Equal))
+                            .child(pick(tr("Hits"), justice_core::SliceBy::Transients))
+                            .child(pick(tr("Equal"), justice_core::SliceBy::Equal))
                             .into_any_element(),
                         amount,
                         div()
@@ -1938,8 +1949,8 @@ fn sampler_card(
                             .flex_col()
                             .justify_center()
                             .child(
-                                text_chip(t, ("slices-to-clip", index), "Make clip", false)
-                                    .help("Make clip: a clip that plays the slices in order")
+                                text_chip(t, ("slices-to-clip", index), tr("Make clip"), false)
+                                    .help(tr("Make clip: a clip that plays the slices in order"))
                                     .on_click(ws.listener(move |this, _, _, cx| {
                                         this.clip_from_slices(index, cx);
                                     })),
@@ -1950,19 +1961,19 @@ fn sampler_card(
             })
             .child(section(
                 t,
-                "PLAY",
+                tr("PLAY"),
                 (!slicing)
                     .then(|| {
-                        knob(justice_core::SamplerParam::Root, "Root", |v| {
+                        knob(justice_core::SamplerParam::Root, tr("Root"), |v| {
                             crate::computer_keys::pitch_name(v.round() as u8)
                         })
                     })
                     .into_iter()
                     .chain([
-                        knob(justice_core::SamplerParam::Tune, "Tune", |v| {
+                        knob(justice_core::SamplerParam::Tune, tr("Tune"), |v| {
                             format!("{v:+.2} st")
                         }),
-                        knob(justice_core::SamplerParam::Gain, "Gain", |v| {
+                        knob(justice_core::SamplerParam::Gain, tr("Gain"), |v| {
                             format::decibels(v as f32)
                         }),
                     ])
@@ -1972,20 +1983,20 @@ fn sampler_card(
                 let key = |v: f64| crate::computer_keys::pitch_name(v.round() as u8);
                 card.child(section(
                     t,
-                    "KEYS",
+                    tr("KEYS"),
                     vec![
-                        knob(justice_core::SamplerParam::LowKey, "Low", key),
-                        knob(justice_core::SamplerParam::HighKey, "High", key),
+                        knob(justice_core::SamplerParam::LowKey, tr("Low"), key),
+                        knob(justice_core::SamplerParam::HighKey, tr("High"), key),
                     ],
                 ))
             })
             .child(
                 section(
                     t,
-                    "ENVELOPE",
+                    tr("ENVELOPE"),
                     vec![
-                        knob(justice_core::SamplerParam::Attack, "Attack", millis),
-                        knob(justice_core::SamplerParam::Release, "Release", millis),
+                        knob(justice_core::SamplerParam::Attack, tr("Attack"), millis),
+                        knob(justice_core::SamplerParam::Release, tr("Release"), millis),
                     ],
                 )
                 .border_r_0(),
@@ -2015,7 +2026,7 @@ fn drums_card(
             Some(path) => std::path::Path::new(path)
                 .file_name()
                 .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned()),
-            None => format!("Built-in {}", settings.sound.name()),
+            None => tr_format!("Built-in {sound}", sound = tr(settings.sound.name())),
         };
         div()
             .flex()
@@ -2113,19 +2124,27 @@ fn drums_card(
                 div()
                     .flex()
                     .gap(px(2.0))
-                    .child(knob(justice_core::DrumParam::Level, "Level", |v| {
+                    .child(knob(justice_core::DrumParam::Level, tr("Level"), |v| {
                         format::decibels(v as f32)
                     }))
-                    .child(knob(justice_core::DrumParam::Tune, "Tune", |v| {
+                    .child(knob(justice_core::DrumParam::Tune, tr("Tune"), |v| {
                         format!("{v:+.1} st")
                     }))
-                    .child(knob(justice_core::DrumParam::Decay, "Decay", |v| {
+                    .child(knob(justice_core::DrumParam::Decay, tr("Decay"), |v| {
                         format!("{:.0}%", v * 100.0)
                     })),
             )
     });
-    device_card(t, ws, project, (track, None), "Drums", "INSTRUMENT", None)
-        .child(div().flex().flex_1().children(pads))
+    device_card(
+        t,
+        ws,
+        project,
+        (track, None),
+        tr("Drums"),
+        tr("INSTRUMENT"),
+        None,
+    )
+    .child(div().flex().flex_1().children(pads))
 }
 
 fn millis(value: f64) -> String {
@@ -2148,7 +2167,7 @@ fn effects_slot(
     div()
         .id("add-effect")
         .relative()
-        .help("Add effect: at the end of this track's chain")
+        .help(tr("Add effect: at the end of this track's chain"))
         .child(crate::effect_picker::report_bounds(bounds))
         .flex()
         .flex_col()
@@ -2165,7 +2184,12 @@ fn effects_slot(
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
         .child(crate::icons::icon(Icon::Plus, 16.0, ink))
-        .child(div().text_size(px(10.0)).text_color(ink).child("Effect"))
+        .child(
+            div()
+                .text_size(px(10.0))
+                .text_color(ink)
+                .child(tr("Effect")),
+        )
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(ws.listener(|this, event: &ClickEvent, window, cx| {
             let from = crate::effect_picker::AddButton::Devices;
@@ -2370,13 +2394,12 @@ fn channel_strip(
                         .text_size(px(9.0))
                         .text_color(t.text_muted)
                         .when(effect_badge(count, rows, hint), |slot| {
-                            slot.child(format!("{count} fx")).help(if count == 1 {
-                                "1 effect on this track: the Devices panel shows it".to_owned()
-                            } else {
-                                format!(
-                                    "{count} effects on this track: the Devices panel shows them"
-                                )
-                            })
+                            slot.child(tr_format!("{count} fx", count = count))
+                                .help(tr_plural!(
+                                    "{n} effect on this track: the Devices panel shows it",
+                                    "{n} effects on this track: the Devices panel shows them",
+                                    count
+                                ))
                         }),
                 )
                 .child(controls::pan_knob(
@@ -2423,11 +2446,7 @@ fn channel_strip(
                             .text_size(px(9.0))
                             .text_color(t.text_muted)
                             .text_center()
-                            .child(if count == 1 {
-                                SharedString::from("1 effect")
-                            } else {
-                                SharedString::from(format!("{count} effects"))
-                            }),
+                            .child(tr_plural!("{n} effect", "{n} effects", count)),
                     )
                 }),
         )
@@ -2477,7 +2496,7 @@ fn strip_effects(t: &Theme, ws: &WorkspaceHandle, track: &Track, shown: usize) -
                     .whitespace_nowrap()
                     .overflow_hidden()
                     .text_ellipsis()
-                    .child(SharedString::from(effect.kind.name().to_owned())),
+                    .child(SharedString::from(crate::names::effect_name(&effect.kind))),
             )
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
@@ -2500,7 +2519,7 @@ fn strip_effects(t: &Theme, ws: &WorkspaceHandle, track: &Track, shown: usize) -
                     .text_size(px(9.0))
                     .text_color(t.text_muted)
                     .text_center()
-                    .child(format!("+{more} more")),
+                    .child(tr_format!("+{more} more", more = more)),
             )
         })
 }
@@ -2730,6 +2749,11 @@ impl Props for DevicesProps {
     }
 }
 
+/// The synth's waveforms; the selector shows them translated.
+const WAVES: [&str; 4] = [msg("Sine"), msg("Saw"), msg("Square"), msg("Tri")];
+/// The synth's filter types.
+const FILTERS: [&str; 3] = [msg("LP"), msg("BP"), msg("HP")];
+
 #[allow(clippy::too_many_arguments)]
 fn device_chain(
     t: &Theme,
@@ -2750,16 +2774,16 @@ fn device_chain(
         return div()
             .id("device-chain")
             .size_full()
-            .child(empty_hint(t, "Select a track to see its devices."));
+            .child(empty_hint(t, tr("Select a track to see its devices.")));
     };
     let index = selected.unwrap_or(0);
 
     let instrument_key = (track.id, None);
     let instrument_title: SharedString = match &track.instrument {
-        Some(Instrument::Subtractive(_)) => "Subtractive".into(),
-        Some(Instrument::Drums(_)) => "Drums".into(),
-        Some(Instrument::Sampler(_)) => "Sampler".into(),
-        Some(Instrument::Piano(_)) => "Piano".into(),
+        Some(Instrument::Subtractive(_)) => tr("Subtractive").into(),
+        Some(Instrument::Drums(_)) => tr("Drums").into(),
+        Some(Instrument::Sampler(_)) => tr("Sampler").into(),
+        Some(Instrument::Piano(_)) => tr("Piano").into(),
         Some(Instrument::Plugin(device)) => device.name.clone().into(),
         None => "".into(),
     };
@@ -2786,10 +2810,16 @@ fn device_chain(
                 waveforms,
                 sample_wave,
             ),
-            Some(Instrument::Piano(_)) => {
-                device_card(t, ws, project, instrument_key, "Piano", "INSTRUMENT", None)
-                    .child(crate::effects::piano_body(t, ws, project, track.id))
-            }
+            Some(Instrument::Piano(_)) => device_card(
+                t,
+                ws,
+                project,
+                instrument_key,
+                tr("Piano"),
+                tr("INSTRUMENT"),
+                None,
+            )
+            .child(crate::effects::piano_body(t, ws, project, track.id)),
             Some(Instrument::Plugin(device)) => device_card(
                 t,
                 ws,
@@ -2807,14 +2837,18 @@ fn device_chain(
                 plugins.get(&instrument_key),
             )),
             None if track.kind == justice_core::TrackKind::Audio => {
-                empty_slot(t, "Audio track", "Plays its audio clips")
+                empty_slot(t, tr("Audio track"), tr("Plays its audio clips"))
             }
             None if track.kind == justice_core::TrackKind::Bus => empty_slot(
                 t,
-                "Return track",
-                "Plays what tracks send it, through these effects",
+                tr("Return track"),
+                tr("Plays what tracks send it, through these effects"),
             ),
-            None => empty_slot(t, "No instrument", "Instruments come from the browser"),
+            None => empty_slot(
+                t,
+                tr("No instrument"),
+                tr("Instruments come from the browser"),
+            ),
         }
         .into_any_element()
     };
@@ -2829,7 +2863,7 @@ fn device_chain(
         .child(instrument);
     for effect in &track.effects {
         let key = (track.id, Some(effect.id));
-        let name = SharedString::from(effect.kind.name().to_owned());
+        let name = SharedString::from(crate::names::effect_name(&effect.kind));
         let card = if folded.contains(&key) {
             folded_card(t, ws, project, key, name)
         } else if let justice_core::EffectKind::Plugin(device) = &effect.kind {
@@ -2843,7 +2877,7 @@ fn device_chain(
                 ))
                 .into_any_element()
         } else {
-            device_card(t, ws, project, key, name, "EFFECT", None)
+            device_card(t, ws, project, key, name, tr("EFFECT"), None)
                 .child(crate::effects::effect_body(
                     t, ws, project, track.id, effect, false,
                 ))
@@ -2902,7 +2936,7 @@ fn notes_button(
         ))
         // How many notes the commands act on, when not all of them.
         .when(selected > 0, |button| button.child(selected.to_string()))
-        .hint("Edit the notes: quantize, legato, roll…", None)
+        .hint(tr("Edit the notes: quantize, legato, roll…"), None)
         .on_click(
             ws.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 this.toggle_menu(crate::menu::MenuKind::Notes, event, window, cx);

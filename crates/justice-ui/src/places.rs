@@ -9,6 +9,7 @@
 
 use crate::{app::Workspace, samples::SampleFile};
 use gpui::{Context, PathPromptOptions, Pixels};
+use justice_i18n::{msg, tr, tr_format};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -225,7 +226,7 @@ pub(crate) struct Place {
 pub(crate) fn places(settings: &BrowserSettings) -> Vec<Place> {
     let library = crate::samples::folder().map(|path| Place {
         path,
-        name: "Library".to_owned(),
+        name: msg("Library").to_owned(),
         linked: false,
     });
     library
@@ -535,7 +536,7 @@ impl Workspace {
             files: false,
             directories: true,
             multiple: true,
-            prompt: Some("Link".into()),
+            prompt: Some(tr("Link").into()),
         });
         cx.spawn(async move |this, cx| {
             let result = picked.await;
@@ -543,9 +544,10 @@ impl Workspace {
                 Ok(Ok(Some(folders))) => this.link_folders(&folders, cx),
                 Ok(Ok(None)) => {}
                 Ok(Err(error)) => this.notify_user(
-                    format!(
+                    tr_format!(
                         "The folder picker did not open ({error}). You can drop a folder on the \
-                         browser from your file manager instead."
+                         browser from your file manager instead.",
+                        error = error
                     ),
                     cx,
                 ),
@@ -574,7 +576,10 @@ impl Workspace {
             _ => crate::browser::BrowserFilter::Samples,
         };
         self.refresh_places();
-        self.notify_user(format!("Linked {}.", linked.join(", ")), cx);
+        self.notify_user(
+            tr_format!("Linked {folders}.", folders = linked.join(", ")),
+            cx,
+        );
     }
 
     /// Removes a linked folder from the browser (its files stay where they are).
@@ -583,7 +588,10 @@ impl Workspace {
         self.save_browser_settings();
         self.refresh_places();
         self.notify_user(
-            format!("Unlinked {}. Its files are untouched.", folder_name(folder)),
+            tr_format!(
+                "Unlinked {folder}. Its files are untouched.",
+                folder = folder_name(folder)
+            ),
             cx,
         );
     }
@@ -595,8 +603,10 @@ impl Workspace {
         self.link_folders(&folders, cx);
         if folders.is_empty() && !files.is_empty() {
             self.notify_user(
-                "Drop audio files on the timeline or the track list to use them; drop a \
+                tr(
+                    "Drop audio files on the timeline or the track list to use them; drop a \
                  folder here to browse it.",
+                ),
                 cx,
             );
         }
@@ -639,7 +649,7 @@ impl Workspace {
             .audio()
             .map(|audio| audio.engine.sample_rate().get())
         else {
-            self.notify_user("No audio device: samples cannot be previewed.", cx);
+            self.notify_user(tr("No audio device: samples cannot be previewed."), cx);
             return;
         };
         self.previewing = Some(sample.path.clone());
@@ -671,7 +681,14 @@ impl Workspace {
                     }
                     Err(error) => {
                         this.previewing = None;
-                        this.notify_user(format!("{name} could not be read: {error}"), cx);
+                        this.notify_user(
+                            tr_format!(
+                                "{name} could not be read: {error}",
+                                name = name,
+                                error = error
+                            ),
+                            cx,
+                        );
                     }
                 }
             })
@@ -780,14 +797,14 @@ impl Workspace {
         }
         if !unreadable.is_empty() {
             self.notify_user(
-                format!(
-                    "Justice cannot read {}: it reads WAV, FLAC, MP3, OGG, M4A/AAC and AIFF.",
-                    unreadable.join(", ")
+                tr_format!(
+                    "Justice cannot read {files}: it reads WAV, FLAC, MP3, OGG, M4A/AAC and AIFF.",
+                    files = unreadable.join(", ")
                 ),
                 cx,
             );
         } else if folders > 0 && samples.is_empty() {
-            self.notify_user("Drop a folder on the browser to link it.", cx);
+            self.notify_user(tr("Drop a folder on the browser to link it."), cx);
         }
         samples
     }

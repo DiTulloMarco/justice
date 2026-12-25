@@ -11,6 +11,7 @@ use gpui::{
     ClickEvent, Context, Div, FontWeight, MouseButton, PathPromptOptions, SharedString, div,
     prelude::*, px,
 };
+use justice_i18n::{tr, tr_format, tr_plural};
 use justice_plugins::manager::{PluginSettings, Status};
 use justice_plugins::{PluginFormat, PluginInfo, PluginKind};
 use std::path::PathBuf;
@@ -42,7 +43,10 @@ impl Workspace {
         if let Some(path) = crate::hosted::plugin_settings_path()
             && let Err(error) = self.hosted.settings.save(&path)
         {
-            self.notify_user(format!("Plug-in settings not saved: {error}"), cx);
+            self.notify_user(
+                tr_format!("Plug-in settings not saved: {error}", error = error),
+                cx,
+            );
         }
         self.hosted.listed = Arc::new(self.hosted.settings.listed(&catalog));
         self.hosted.host.set_settings(self.hosted.settings.clone());
@@ -97,11 +101,11 @@ impl Workspace {
         };
         self.change_plugin_settings(cx, |settings, catalog| settings.block(&info, catalog));
         self.notify_user(
-            format!(
-                "{} ({}) is blocked: it will not load or be scanned again. Its other formats \
-                 stay. Unblock it in the plug-in manager (Settings → Plug-ins…).",
-                info.name,
-                info.format.label()
+            tr_format!(
+                "{plugin} ({format}) is blocked: it will not load or be scanned again. Its other \
+                 formats stay. Unblock it in the plug-in manager (Settings → Plug-ins…).",
+                plugin = info.name,
+                format = info.format.label()
             ),
             cx,
         );
@@ -131,7 +135,7 @@ impl Workspace {
             files: false,
             directories: true,
             multiple: true,
-            prompt: Some("Add".into()),
+            prompt: Some(tr("Add").into()),
         });
         cx.spawn(async move |this, cx| {
             let result = picked.await;
@@ -149,7 +153,10 @@ impl Workspace {
                 }
                 Ok(Ok(None)) | Err(_) => {}
                 Ok(Err(error)) => {
-                    this.notify_user(format!("The folder picker did not open ({error})."), cx);
+                    this.notify_user(
+                        tr_format!("The folder picker did not open ({error}).", error = error),
+                        cx,
+                    );
                 }
             })
             .ok();
@@ -178,8 +185,12 @@ impl Workspace {
             .into_iter()
             .filter(|used| used.name == info.name && used.format == info.format.label())
             .map(|used| match used.effect {
-                None => format!("{} (instrument)", used.track),
-                Some(index) => format!("{} (effect {})", used.track, index + 1),
+                None => tr_format!("{track} (instrument)", track = used.track),
+                Some(index) => tr_format!(
+                    "{track} (effect {number})",
+                    track = used.track,
+                    number = index + 1
+                ),
             })
             .collect()
     }
@@ -211,15 +222,15 @@ impl Workspace {
                         .flex_1()
                         .text_size(px(11.0))
                         .text_color(t.text_muted)
-                        .child(format!(
-                            "{count} plug-in{}{}",
-                            if count == 1 { "" } else { "s" },
-                            if first { " · preferred" } else { "" }
-                        )),
+                        .child(if first {
+                            tr_plural!("{n} plug-in · preferred", "{n} plug-ins · preferred", count)
+                        } else {
+                            tr_plural!("{n} plug-in", "{n} plug-ins", count)
+                        }),
                 )
                 .when(!first, |row| {
                     row.child(
-                        button(t, ("plugins-prefer", format as usize), "Prefer").on_click(
+                        button(t, ("plugins-prefer", format as usize), tr("Prefer")).on_click(
                             cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.prefer_format(format, cx);
                             }),
@@ -263,16 +274,22 @@ impl Workspace {
                                 .h(px(15.0))
                                 .text_size(px(10.0))
                                 .text_color(t.text_muted)
-                                .child(crate::widgets::line(format!(
-                                    "Also: {}",
-                                    standard.join(", ")
+                                .child(crate::widgets::line(tr_format!(
+                                    "Also: {folders}",
+                                    folders = standard.join(", ")
                                 ))),
                         )
                         .child(
-                            button(t, ("plugins-add-folder", format as usize), "Add folder…")
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            button(
+                                t,
+                                ("plugins-add-folder", format as usize),
+                                tr("Add folder…"),
+                            )
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _, cx| {
                                     this.add_plugin_folder(format, cx);
-                                })),
+                                },
+                            )),
                         ),
                 )
                 .children(extra.iter().enumerate().map(|(index, folder)| {
@@ -293,7 +310,7 @@ impl Workspace {
                             button(
                                 t,
                                 ("plugins-remove-folder", format as usize * 1000 + index),
-                                "Remove",
+                                tr("Remove"),
                             )
                             .on_click(cx.listener(
                                 move |this, _: &ClickEvent, _, cx| {
@@ -317,38 +334,37 @@ impl Workspace {
                 info.name.to_lowercase(),
             )
         });
-        let plugins = sorted.into_iter().enumerate().map(|(index, info)| {
-            let status = settings.status(info, catalog);
-            let uses = self.plugin_uses(info);
-            let id = info.id.clone();
-            let path = info.path.clone();
-            let detail = [info.vendor.as_str(), info.version.as_str()]
-                .into_iter()
-                .filter(|part| !part.is_empty())
-                .collect::<Vec<_>>()
-                .join(" · ");
-            plugin_row(t, info, status, detail, &uses)
-                .child(
-                    button(t, ("plugins-rescan", index), "Rescan").on_click(cx.listener(
-                        move |this, _: &ClickEvent, _, cx| {
+        let plugins =
+            sorted.into_iter().enumerate().map(|(index, info)| {
+                let status = settings.status(info, catalog);
+                let uses = self.plugin_uses(info);
+                let id = info.id.clone();
+                let path = info.path.clone();
+                let detail = [info.vendor.as_str(), info.version.as_str()]
+                    .into_iter()
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                plugin_row(t, info, status, detail, &uses)
+                    .child(button(t, ("plugins-rescan", index), tr("Rescan")).on_click(
+                        cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.scan_plugins(Some(path.clone()), cx);
-                        },
-                    )),
-                )
-                .child(
-                    toggle(
-                        t,
-                        ("plugins-toggle", index),
-                        !settings.disabled.contains(&info.id),
+                        }),
+                    ))
+                    .child(
+                        toggle(
+                            t,
+                            ("plugins-toggle", index),
+                            !settings.disabled.contains(&info.id),
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| {
+                                this.toggle_plugin(id.clone(), cx);
+                            },
+                        )),
                     )
-                    .on_click(cx.listener(
-                        move |this, _: &ClickEvent, _, cx| {
-                            this.toggle_plugin(id.clone(), cx);
-                        },
-                    )),
-                )
-                .into_any_element()
-        });
+                    .into_any_element()
+            });
         let blocked = settings.blocked.iter().enumerate().map(|(index, blocked)| {
             let path = blocked.path.clone();
             row(t)
@@ -375,7 +391,7 @@ impl Workspace {
                 )
                 .child(status_tag(t, Status::Blocked))
                 .child(
-                    button(t, ("plugins-unblock", index), "Unblock").on_click(cx.listener(
+                    button(t, ("plugins-unblock", index), tr("Unblock")).on_click(cx.listener(
                         move |this, _: &ClickEvent, _, cx| {
                             this.unblock_plugin(path.clone(), cx);
                         },
@@ -408,14 +424,14 @@ impl Workspace {
                             .flex_none()
                             .text_size(px(10.0))
                             .text_color(t.record)
-                            .child("Crashed the scan"),
+                            .child(tr("Crashed the scan")),
                     )
                     .child(
-                        button(t, ("plugins-block-crashed", index), "Block").on_click(cx.listener(
-                            move |this, _: &ClickEvent, _, cx| {
+                        button(t, ("plugins-block-crashed", index), tr("Block")).on_click(
+                            cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.block_crashed_library(format, block_path.clone(), cx);
-                            },
-                        )),
+                            }),
+                        ),
                     )
                     .into_any_element()
             });
@@ -459,44 +475,46 @@ impl Workspace {
             .pb(px(14.0))
             .overflow_y_scroll()
             .when(has_crashed, |body| {
-                body.child(palette::group_heading(t, "Crashed while scanning"))
+                body.child(palette::group_heading(t, tr("Crashed while scanning")))
                     .children(crashed)
             })
-            .child(palette::group_heading(t, "Formats"))
+            .child(palette::group_heading(t, tr("Formats")))
             .children(formats)
             .child(crate::audio_sheet::note(
                 t,
-                "A plug-in installed in several formats is listed once, in the preferred one. \
-                 A format turned off is neither listed nor loaded."
-                    .to_owned(),
+                tr(
+                    "A plug-in installed in several formats is listed once, in the preferred one. \
+                 A format turned off is neither listed nor loaded.",
+                )
+                .to_owned(),
             ))
-            .child(palette::group_heading(t, "Folders"))
+            .child(palette::group_heading(t, tr("Folders")))
             .children(folders)
-            .child(palette::group_heading(t, "Plug-ins"))
+            .child(palette::group_heading(t, tr("Plug-ins")))
             .when(empty, |body| {
                 body.child(crate::audio_sheet::note(
                     t,
-                    "No plug-ins found yet. Rescan, or add the folder they are installed in."
+                    tr("No plug-ins found yet. Rescan, or add the folder they are installed in.")
                         .to_owned(),
                 ))
             })
             .children(plugins)
             .children(blocked)
             .when(has_failed, |body| {
-                body.child(palette::group_heading(t, "Couldn't be loaded"))
+                body.child(palette::group_heading(t, tr("Couldn't be loaded")))
                     .children(failed)
             });
 
         let status_text: SharedString = if self.hosted.scanning {
-            "Scanning…".into()
+            tr("Scanning…").into()
         } else {
-            format!(
-                "{} plug-ins · {} listed · {} blocked · {} couldn't be loaded",
-                catalog.len(),
-                self.hosted.listed.len(),
-                settings.blocked.len(),
-                self.hosted.failed.len()
-            )
+            [
+                tr_plural!("{n} plug-in", "{n} plug-ins", catalog.len()),
+                tr_format!("{n} listed", n = self.hosted.listed.len()),
+                tr_format!("{n} blocked", n = settings.blocked.len()),
+                tr_format!("{n} couldn't be loaded", n = self.hosted.failed.len()),
+            ]
+            .join(" · ")
             .into()
         };
         let card = div()
@@ -533,7 +551,7 @@ impl Workspace {
                             .flex_1()
                             .text_size(px(15.0))
                             .text_color(t.text)
-                            .child("Plug-ins"),
+                            .child(tr("Plug-ins")),
                     )
                     .child(palette::keycap(t, "Esc"))
                     .child(palette::close_button(t, "plugins-close").on_click(
@@ -559,7 +577,7 @@ impl Workspace {
                             .text_color(t.text_muted)
                             .child(status_text),
                     )
-                    .child(button(t, "plugins-rescan-all", "Rescan all").on_click(
+                    .child(button(t, "plugins-rescan-all", tr("Rescan all")).on_click(
                         cx.listener(|this, _: &ClickEvent, _, cx| this.rescan_plugins(cx)),
                     )),
             );
@@ -655,7 +673,10 @@ fn plugin_row(
                             .h(px(15.0))
                             .text_size(px(10.0))
                             .text_color(t.accent)
-                            .child(crate::widgets::line(format!("Used on {}", uses.join(", ")))),
+                            .child(crate::widgets::line(tr_format!(
+                                "Used on {tracks}",
+                                tracks = uses.join(", ")
+                            ))),
                     )
                 }),
         )
@@ -665,8 +686,8 @@ fn plugin_row(
                 .text_size(px(10.0))
                 .text_color(t.text_muted)
                 .child(match info.kind {
-                    PluginKind::Instrument => "Instrument",
-                    PluginKind::Effect => "Effect",
+                    PluginKind::Instrument => tr("Instrument"),
+                    PluginKind::Effect => tr("Effect"),
                 }),
         )
         .child(
@@ -728,5 +749,5 @@ fn toggle(t: &Theme, id: impl Into<gpui::ElementId>, on: bool) -> gpui::Stateful
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(if on { t.on_accent } else { t.text_muted })
         .cursor_pointer()
-        .child(if on { "On" } else { "Off" })
+        .child(if on { tr("On") } else { tr("Off") })
 }

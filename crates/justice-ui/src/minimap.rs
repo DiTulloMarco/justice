@@ -17,6 +17,7 @@ use gpui::{
     prelude::*, px, quad, size,
 };
 use justice_core::TICKS_PER_QUARTER;
+use justice_i18n::tr;
 
 /// Height of a minimap strip.
 pub(crate) const HEIGHT: f32 = 22.0;
@@ -118,9 +119,11 @@ pub(crate) fn strip(
         .relative()
         .help(match which {
             Minimap::Arrangement => {
-                "Overview: the whole song. Drag the box to scroll, its ends to zoom"
+                tr("Overview: the whole song. Drag the box to scroll, its ends to zoom")
             }
-            Minimap::Piano => "Overview: the whole clip. Drag the box to scroll, its ends to zoom",
+            Minimap::Piano => {
+                tr("Overview: the whole clip. Drag the box to scroll, its ends to zoom")
+            }
         })
         .border_b_1()
         .border_color(t.border)

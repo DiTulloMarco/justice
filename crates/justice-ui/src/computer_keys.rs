@@ -21,6 +21,7 @@
 
 use crate::app::Workspace;
 use gpui::{Context, KeyDownEvent, KeyUpEvent, Window};
+use justice_i18n::{tr, tr_format};
 use std::{collections::HashMap, time::Duration};
 
 /// How long a released key waits before its note stops, in case it was auto-repeat.
@@ -172,12 +173,12 @@ impl Workspace {
             self.release_computer_keys();
         }
         let message = if self.keys.enabled {
-            format!(
-                "Computer keyboard on from {}: \\ to . and Q to P the white keys, S to ; and 2 to 0 the black, − = octave, [ ] velocity. Ctrl+M turns it off.",
-                pitch_name(self.keys.base)
+            tr_format!(
+                "Computer keyboard on from {note}: \\ to . and Q to P the white keys, S to ; and 2 to 0 the black, − = octave, [ ] velocity. Ctrl+M turns it off.",
+                note = pitch_name(self.keys.base)
             )
         } else {
-            "Computer keyboard off.".to_owned()
+            tr("Computer keyboard off.").to_owned()
         };
         self.notify_user(message, cx);
         cx.notify();
@@ -259,7 +260,10 @@ impl Workspace {
                     (self.keys.base + 12).min(HIGHEST_BASE)
                 };
                 let base = self.keys.base;
-                self.notify_user(format!("Keyboard from {}", pitch_name(base)), cx);
+                self.notify_user(
+                    tr_format!("Keyboard from {note}", note = pitch_name(base)),
+                    cx,
+                );
             }
             "[" | "]" => {
                 cx.stop_propagation();
@@ -269,7 +273,7 @@ impl Workspace {
                     self.keys.velocity.saturating_add(VELOCITY_STEP).min(127)
                 };
                 let velocity = self.keys.velocity;
-                self.notify_user(format!("Velocity {velocity}"), cx);
+                self.notify_user(tr_format!("Velocity {velocity}", velocity = velocity), cx);
             }
             _ => {}
         }

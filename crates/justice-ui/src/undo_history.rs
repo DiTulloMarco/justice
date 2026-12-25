@@ -9,6 +9,7 @@ use crate::{
 };
 use gpui::{ClickEvent, Context, Div, MouseButton, Window, div, prelude::*, px};
 use justice_core::Place;
+use justice_i18n::{tr, tr_format};
 
 /// What a row of the list is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,7 +54,7 @@ fn rows(done: &[String], undone: &[String]) -> Vec<Row> {
     }));
     rows.push(Row {
         state: 0,
-        label: "Start of the history".to_owned(),
+        label: tr("Start of the history").to_owned(),
         kind: if done.is_empty() {
             Kind::Current
         } else {
@@ -66,10 +67,16 @@ fn rows(done: &[String], undone: &[String]) -> Vec<Row> {
 /// A step's name in the list, with where it acted: whole sentences with named values,
 /// for translation. The label itself stays English for the code that compares it.
 fn name((label, place): &justice_core::Step) -> String {
+    let label = tr(label);
     match place {
-        None => (*label).to_owned(),
-        Some(Place::Bar(bar)) => format!("{label}, bar {bar}"),
-        Some(Place::Bars(first, last)) => format!("{label}, bars {first}\u{2013}{last}"),
+        None => label.to_owned(),
+        Some(Place::Bar(bar)) => tr_format!("{label}, bar {bar}", label = label, bar = bar),
+        Some(Place::Bars(first, last)) => tr_format!(
+            "{label}, bars {first}–{last}",
+            label = label,
+            first = first,
+            last = last
+        ),
         Some(Place::Track(track)) => format!("{label}, {track}"),
     }
 }
@@ -178,7 +185,7 @@ impl Workspace {
                             .flex_1()
                             .text_size(px(14.0))
                             .text_color(t.text)
-                            .child("Undo History"),
+                            .child(tr("Undo History")),
                     )
                     .child(palette::keycap(t, "Esc"))
                     .child(palette::close_button(t, "undo-history-close").on_click(
@@ -202,7 +209,9 @@ impl Workspace {
                     .py(px(8.0))
                     .text_size(px(11.0))
                     .text_color(t.text_muted)
-                    .child("A click goes to that step, undoing or redoing the ones between."),
+                    .child(tr(
+                        "A click goes to that step, undoing or redoing the ones between.",
+                    )),
             );
         Some(
             div()

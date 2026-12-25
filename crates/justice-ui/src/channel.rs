@@ -23,6 +23,7 @@ use gpui::{
 use justice_core::{
     Coalesce, Effect, EffectId, EffectKind, EffectParam, EqSettings, Param, Track, TrackId,
 };
+use justice_i18n::{msg, tr};
 use std::{collections::HashMap, sync::Arc};
 
 /// What the panel left of the arrangement shows.
@@ -70,14 +71,14 @@ impl Band {
 
     fn name(self) -> &'static str {
         match self {
-            Self::LowCut => "Low cut",
-            Self::Low => "Low shelf",
-            Self::Bell1 => "Bell 1",
-            Self::Bell2 => "Bell 2",
-            Self::Mid => "Mid",
-            Self::Bell3 => "Bell 3",
-            Self::High => "High shelf",
-            Self::HighCut => "High cut",
+            Self::LowCut => tr("Low cut"),
+            Self::Low => tr("Low shelf"),
+            Self::Bell1 => tr("Bell 1"),
+            Self::Bell2 => tr("Bell 2"),
+            Self::Mid => tr("Mid"),
+            Self::Bell3 => tr("Bell 3"),
+            Self::High => tr("High shelf"),
+            Self::HighCut => tr("High cut"),
         }
     }
 
@@ -85,14 +86,14 @@ impl Band {
     /// the low shelf, "LC" for the low cut).
     fn tag(self) -> &'static str {
         match self {
-            Self::LowCut => "LC",
+            Self::LowCut => tr("LC"),
             Self::Low => "L",
             Self::Bell1 => "1",
             Self::Bell2 => "2",
             Self::Mid => "M",
             Self::Bell3 => "3",
             Self::High => "H",
-            Self::HighCut => "HC",
+            Self::HighCut => tr("HC"),
         }
     }
 
@@ -154,7 +155,7 @@ impl Band {
 /// A cut's frequency, or that it is off.
 pub(crate) fn low_cut(hz: f64) -> String {
     if hz <= f64::from(EqSettings::LOW_CUT_OFF) {
-        "Off".to_owned()
+        tr("Off").to_owned()
     } else {
         format::hertz(hz as f32)
     }
@@ -162,7 +163,7 @@ pub(crate) fn low_cut(hz: f64) -> String {
 
 pub(crate) fn high_cut(hz: f64) -> String {
     if hz >= f64::from(EqSettings::HIGH_CUT_OFF) {
-        "Off".to_owned()
+        tr("Off").to_owned()
     } else {
         format::hertz(hz as f32)
     }
@@ -247,7 +248,7 @@ impl Props for ChannelProps {
                 .p(px(12.0))
                 .text_size(px(11.0))
                 .text_color(t.text_muted)
-                .child("Select a track to see its EQ, effects and fader.")
+                .child(tr("Select a track to see its EQ, effects and fader."))
                 .into_any_element();
         };
         div()
@@ -268,7 +269,7 @@ impl Props for ChannelProps {
                     .flex_col()
                     .flex_none()
                     .gap(px(3.0))
-                    .child(heading(t, "EFFECTS"))
+                    .child(heading(t, tr("EFFECTS")))
                     .children(
                         track
                             .effects
@@ -302,10 +303,10 @@ impl ChannelProps {
             .border_t_1()
             .border_color(t.border)
             .when(!sends.is_empty(), |mix| {
-                mix.child(heading(t, "SENDS"))
+                mix.child(heading(t, tr("SENDS")))
                     .child(div().flex().flex_col().gap(px(2.0)).children(sends))
             })
-            .child(heading(t, "MIX"))
+            .child(heading(t, tr("MIX")))
             .child(
                 div()
                     .flex()
@@ -406,7 +407,7 @@ impl ChannelProps {
                     .text_size(px(11.0))
                     .text_color(t.text_muted)
                     .hover(move |style| style.bg(hover))
-                    .child("Click to add an EQ")
+                    .child(tr("Click to add an EQ"))
                     .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
                         this.add_effect(index, EffectType::Eq, cx);
                     })),
@@ -497,7 +498,7 @@ impl ChannelProps {
             .get(&(track, Some(id)))
             .is_some_and(|view| view.editor);
         let drop_tint = widgets::menu_open(t);
-        let (name, theme) = (effect.kind.name().to_owned(), t.clone());
+        let (name, theme) = (crate::names::effect_name(&effect.kind), t.clone());
         let row = div()
             .id(key("effect"))
             .on_drag(crate::drag::DraggedEffect(track, id), move |_, _, _, cx| {
@@ -510,17 +511,19 @@ impl ChannelProps {
             .px(px(3.0))
             .cursor_pointer()
             .help(if has_window {
-                "Effect: click to show or hide its controls, double-click for its window; drag \
-                 to move it in the chain"
+                tr(
+                    "Effect: click to show or hide its controls, double-click for its window; drag \
+                 to move it in the chain",
+                )
             } else {
-                "Effect: click to show or hide its knobs; drag to move it in the chain"
+                tr("Effect: click to show or hide its knobs; drag to move it in the chain")
             })
             .child(
                 button(
                     "power",
                     Icon::Power,
                     if on { t.accent } else { t.text_disabled },
-                    if on { "Turn off" } else { "Turn on" },
+                    if on { tr("Turn off") } else { tr("Turn on") },
                 )
                 .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
@@ -545,10 +548,10 @@ impl ChannelProps {
                     .h_full()
                     .text_size(px(12.0))
                     .text_color(if on { t.text } else { t.text_muted })
-                    .child(widgets::line(effect.kind.name().to_owned())),
+                    .child(widgets::line(crate::names::effect_name(&effect.kind))),
             )
             .child(
-                button("earlier", Icon::ArrowUp, t.text_muted, "Move earlier").on_click(
+                button("earlier", Icon::ArrowUp, t.text_muted, tr("Move earlier")).on_click(
                     ws.listener(move |this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         this.move_effect(track, id, -1, cx);
@@ -556,15 +559,15 @@ impl ChannelProps {
                 ),
             )
             .child(
-                button("later", Icon::ArrowDown, t.text_muted, "Move later").on_click(ws.listener(
-                    move |this, _: &ClickEvent, _, cx| {
+                button("later", Icon::ArrowDown, t.text_muted, tr("Move later")).on_click(
+                    ws.listener(move |this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         this.move_effect(track, id, 1, cx);
-                    },
-                )),
+                    }),
+                ),
             )
             .child(
-                button("remove", Icon::Close, t.text_muted, "Remove").on_click(ws.listener(
+                button("remove", Icon::Close, t.text_muted, tr("Remove")).on_click(ws.listener(
                     move |this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         this.remove_effect(track, id, cx);
@@ -678,7 +681,7 @@ fn add_effect(t: &Theme, ws: &WorkspaceHandle, open: bool, bounds: BoundsCell) -
         .when(open, |row| row.bg(widgets::menu_open(t)))
         .hover(move |style| style.bg(hover))
         .child(icons::icon(Icon::Plus, 12.0, ink))
-        .child("Add effect")
+        .child(tr("Add effect"))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(ws.listener(|this, event: &ClickEvent, window, cx| {
             let from = crate::effect_picker::AddButton::Channel;
@@ -910,8 +913,8 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(12.0))
-            .child(tab("Browser", LeftTab::Browser))
-            .child(tab("Channel", LeftTab::Channel))
+            .child(tab(tr("Browser"), LeftTab::Browser))
+            .child(tab(tr("Channel"), LeftTab::Channel))
     }
 
     /// The band whose handle is nearest a point on the curve, and where that handle is.
@@ -992,7 +995,7 @@ impl Workspace {
         } else {
             Coalesce::No
         };
-        drag.committed |= self.set_params(&values, "Set EQ Band", coalesce, cx);
+        drag.committed |= self.set_params(&values, msg("Set EQ Band"), coalesce, cx);
         self.drag = Some(Drag::EqBand(drag));
     }
 }

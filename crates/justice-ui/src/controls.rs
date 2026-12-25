@@ -23,6 +23,7 @@ use gpui::{
     prelude::*,
 };
 use justice_core::{Coalesce, Edit, Param, Project};
+use justice_i18n::{msg, tr};
 use std::time::{Duration, Instant};
 use std::{cell::Cell, rc::Rc};
 
@@ -165,8 +166,7 @@ pub(crate) fn selector(
     let value = param.get(project).unwrap_or(spec.default);
     let name = names
         .get((value - spec.min).round() as usize)
-        .copied()
-        .unwrap_or("?");
+        .map_or("?", |name| tr(name));
     let on_down = ws.listener(move |this, event: &MouseDownEvent, _, cx| {
         cx.stop_propagation();
         if event.click_count == 1 {
@@ -518,7 +518,7 @@ impl Workspace {
         if let Param::TrackVolume(track) = param
             && let Some(tracks) = self.group_volume(track, after - before)
         {
-            return self.set_tracks(tracks, "Set Track Volumes", coalesce, cx);
+            return self.set_tracks(tracks, msg("Set Track Volumes"), coalesce, cx);
         }
         if let Some(changed) = self.set_param_and_reslice(param, after, coalesce, cx) {
             return changed;

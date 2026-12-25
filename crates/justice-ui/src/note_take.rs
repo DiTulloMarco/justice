@@ -8,13 +8,14 @@ use gpui::Context;
 use justice_core::{
     Clip, ClipId, Coalesce, MidiClip, Note, NoteId, Track, TrackId, TrackKind, arrange,
 };
+use justice_i18n::{msg, tr, tr_plural};
 use std::{sync::Arc, time::Instant};
 
 /// A note played this shortly before the loop comes round and held into it was meant for
 /// its first beat, seconds.
 const EARLY: f64 = 0.06;
 /// The undo step of recorded notes; audio recorded with them joins it.
-pub(crate) const RECORD_NOTES: &str = "Record Notes";
+pub(crate) const RECORD_NOTES: &str = msg("Record Notes");
 /// Buffers between a block's rendering and its sound. The callback runs outside the sound
 /// server's own thread, so its block leaves in the next cycle and is heard in the one after:
 /// measured on PipeWire, the same at 64, 512 and 2048 frames.
@@ -357,13 +358,19 @@ impl Workspace {
         }
         if lost > 0 {
             self.notify_user(
-                format!("{lost} notes played over an audio clip were left out."),
+                tr_plural!(
+                    "{n} note played over an audio clip was left out.",
+                    "{n} notes played over an audio clip were left out.",
+                    lost
+                ),
                 cx,
             );
         } else if count == 0 {
             self.notify_user(
-                "No notes were recorded: play the armed track with a MIDI keyboard, or turn \
-                 the computer keyboard on (Ctrl+M).",
+                tr(
+                    "No notes were recorded: play the armed track with a MIDI keyboard, or turn \
+                     the computer keyboard on (Ctrl+M).",
+                ),
                 cx,
             );
         }
@@ -371,10 +378,10 @@ impl Workspace {
             arrange::returns_last(&mut tracks);
             let before = self.project.tracks.clone();
             // As an audio take's: the clips that got the notes are selected, so Delete takes
-            // them and not the track; unless a time range has the keys.
+            // them and not the track; unless a time range has the keys. A clip that was there
+            // before is not: Delete would take its older notes too.
             if self.set_tracks(tracks, RECORD_NOTES, Coalesce::No, cx) && !self.range_active {
-                self.clips.selection =
-                    Arc::new(changed_clips(&before, &self.project.tracks).collect());
+                self.clips.selection = Arc::new(new_clips(&before, &self.project.tracks).collect());
             }
         }
         cx.notify();
@@ -382,8 +389,8 @@ impl Workspace {
     }
 }
 
-/// The clips of `after` that `before` does not have as they are.
-fn changed_clips<'a>(
+/// The clips of `after` that are not in `before`.
+fn new_clips<'a>(
     before: &'a [Arc<Track>],
     after: &'a [Arc<Track>],
 ) -> impl Iterator<Item = justice_core::ClipId> + 'a {
@@ -392,8 +399,8 @@ fn changed_clips<'a>(
         track
             .clips
             .iter()
-            .filter(move |clip| !old.is_some_and(|old| old.clips.contains(clip)))
             .map(Clip::id)
+            .filter(move |id| !old.is_some_and(|old| old.clips.iter().any(|clip| clip.id() == *id)))
     })
 }
 
@@ -402,7 +409,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_take_selects_only_the_clips_that_got_its_notes() {
+    fn a_take_selects_only_the_clips_it_made() {
         let clip = |id, start| {
             let id = justice_core::ClipId::new(id);
             Clip::Midi(justice_core::MidiClip::new(id, "Notes", start, 3840))
@@ -415,9 +422,9 @@ mod tests {
         }
         track.clips.push(clip(4, 7680));
         let after = vec![Arc::new(track)];
-        let ids: Vec<_> = changed_clips(&before, &after).collect();
-        assert_eq!(ids, [3, 4].map(justice_core::ClipId::new));
-        assert_eq!(changed_clips(&after, &after).count(), 0);
+        let ids: Vec<_> = new_clips(&before, &after).collect();
+        assert_eq!(ids, [justice_core::ClipId::new(4)]);
+        assert_eq!(new_clips(&after, &after).count(), 0);
     }
 
     fn note(start: u64, length: u64, pitch: u8) -> Recorded {

@@ -54,6 +54,27 @@ pub const fn msg(text: &'static str) -> &'static str {
     text
 }
 
+/// [`msg`] for the undo step of a control: "Set Drive". The translators get the control's own
+/// name, "Drive", too: see [`control_name`].
+#[must_use]
+pub const fn control(step: &'static str) -> &'static str {
+    step
+}
+
+/// The control's name in its undo step: "Set Drive" is "Drive", "Set Pad Tune" is "Tune".
+#[must_use]
+pub fn control_name(step: &'static str) -> &'static str {
+    name_in(step)
+}
+
+fn name_in(step: &str) -> &str {
+    let name = step
+        .strip_prefix("Set ")
+        .or_else(|| step.strip_prefix("Toggle "))
+        .unwrap_or(step);
+    name.strip_prefix("Pad ").unwrap_or(name)
+}
+
 /// `text` in the language in use, where the same English word means different things:
 /// `context` tells the translator which ("the musical key", "a key of the keyboard").
 #[must_use]

@@ -509,7 +509,7 @@ impl Workspace {
                         action: MenuAction::Normalize(id),
                     });
                     items.push(MenuItem {
-                        label: "Loops Follow the Tempo".into(),
+                        label: tr("Loops Follow the Tempo").into(),
                         hint: None,
                         checked: false,
                         separated: false,
@@ -628,7 +628,7 @@ impl Workspace {
                     )];
                     items.extend(Mode::ALL.iter().enumerate().map(|(index, &mode)| {
                         item(
-                            mode.name().to_owned(),
+                            tr(mode.name()).to_owned(),
                             current.is_some_and(|scale| scale.mode == mode),
                             index == 0,
                             Some(Scale { root, mode }),
@@ -762,7 +762,7 @@ impl Workspace {
                     } else {
                         tr("Learn MIDI").into()
                     },
-                    hint: Some(param.label().trim_start_matches("Set ").to_owned().into()),
+                    hint: Some(crate::names::param_name(param).into()),
                     checked: learning,
                     separated: false,
                     enabled: true,

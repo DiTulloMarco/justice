@@ -21,6 +21,7 @@ use gpui::{
     prelude::*, px,
 };
 use justice_core::{Coalesce, Edit, Tempo, TimeSignature, arrange};
+use justice_i18n::{msg, tr, tr_format, tr_plural};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -296,7 +297,7 @@ impl TopBarProps {
                 .when(open, |part| part.bg(widgets::menu_open(t)))
                 .when(!open, |part| part.hover(move |style| style.bg(hover)))
                 .child(text)
-                .help("Key: the song's scale; the piano roll marks its notes")
+                .help(tr("Key: the song's scale; the piano roll marks its notes"))
                 .on_click(ws.listener(move |this, event: &ClickEvent, window, cx| {
                     this.toggle_menu(kind, event, window, cx);
                 }))
@@ -305,7 +306,7 @@ impl TopBarProps {
         match self.scale {
             None => row.child(part(
                 "scale-mode",
-                "Key".to_owned(),
+                tr("Key").to_owned(),
                 MenuKind::ScaleMode,
                 true,
             )),
@@ -363,7 +364,7 @@ impl TopBarProps {
                         15.0,
                         if open { t.accent } else { t.text_muted },
                     ))
-                    .hint("Menu and settings", None)
+                    .hint(tr("Menu and settings"), None)
                     .on_click(ws.listener(|this, event: &ClickEvent, window, cx| {
                         this.toggle_menu(crate::menu::MenuKind::App, event, window, cx);
                     })),
@@ -387,7 +388,7 @@ impl TopBarProps {
                                 .size(px(6.0))
                                 .rounded_full()
                                 .bg(t.accent)
-                                .hint("Unsaved changes", Some(Command::Save)),
+                                .hint(tr("Unsaved changes"), Some(Command::Save)),
                         )
                     })
                     .child(widgets::line(self.name.clone())),
@@ -405,14 +406,17 @@ impl TopBarProps {
                     .border_color(t.accent)
                     .text_size(px(10.0))
                     .flex_none()
-                    .help(format!("Computer keyboard: plays notes ({label})"))
+                    .help(tr_format!(
+                        "Computer keyboard: plays notes ({label})",
+                        label = label
+                    ))
                     .child(icons::icon(Icon::Keyboard, 13.0, t.accent))
                     .when(!fit.compact, |chip| {
                         chip.child(
                             div()
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(t.accent)
-                                .child("KEYS"),
+                                .child(tr("KEYS")),
                         )
                         .child(
                             div()
@@ -475,7 +479,7 @@ impl TopBarProps {
                             Icon::Stop,
                             None,
                             (
-                                "Stop: a second click goes back to the start",
+                                tr("Stop: a second click goes back to the start"),
                                 Command::ReturnToStart,
                             ),
                         )
@@ -494,7 +498,7 @@ impl TopBarProps {
                             Icon::Play,
                             self.playing.then_some(t.accent),
                             (
-                                "Play: from the start marker; again to stop",
+                                tr("Play: from the start marker; again to stop"),
                                 Command::PlayStop,
                             ),
                         )
@@ -508,7 +512,7 @@ impl TopBarProps {
                             Icon::Record,
                             self.record_armed.then_some(t.recording),
                             (
-                                "Record: onto the armed (●) tracks; again to stop",
+                                tr("Record: onto the armed (●) tracks; again to stop"),
                                 Command::ToggleRecord,
                             ),
                         )
@@ -535,9 +539,9 @@ impl TopBarProps {
                                 .text_size(px(9.0))
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(lit.unwrap_or(t.text_muted))
-                                .child("PUNCH")
+                                .child(tr("PUNCH"))
                                 .hint(
-                                    "Punch: record only inside the loop range",
+                                    tr("Punch: record only inside the loop range"),
                                     Some(Command::TogglePunch),
                                 )
                                 .on_click(ws.listener(|this, _, window, cx| {
@@ -551,7 +555,7 @@ impl TopBarProps {
                             Icon::Loop,
                             self.looping.then_some(t.accent),
                             (
-                                "Loop: the selected time or clips, else the whole song",
+                                tr("Loop: the selected time or clips, else the whole song"),
                                 Command::ToggleLoop,
                             ),
                         )
@@ -565,7 +569,7 @@ impl TopBarProps {
                             Icon::Metronome,
                             self.metronome.then_some(t.accent),
                             (
-                                "Metronome: a click on every beat while playing",
+                                tr("Metronome: a click on every beat while playing"),
                                 Command::ToggleMetronome,
                             ),
                         )
@@ -705,18 +709,18 @@ impl TopBarProps {
             .border_color(if active { t.accent } else { t.canvas })
             .hover(|style| style.bg(t.control))
             .help(match field {
-                Field::Tempo => {
+                Field::Tempo => tr(
                     "Tempo: beats per minute. Drag up or down (Shift: 0.01 steps), scroll, or \
-                     double-click to type it"
-                }
-                Field::Numerator => {
+                     double-click to type it",
+                ),
+                Field::Numerator => tr(
                     "Time signature: beats in a bar. Drag up or down, scroll, or double-click to \
-                     type it"
-                }
-                Field::Denominator => {
+                     type it",
+                ),
+                Field::Denominator => tr(
                     "Time signature: the note that is one beat. Drag up or down, scroll, or \
-                     double-click to type it"
-                }
+                     double-click to type it",
+                ),
             })
             .cursor(CursorStyle::ResizeUpDown)
             .text_size(px(16.0))
@@ -820,7 +824,9 @@ impl Props for ClockProps {
     fn render(&self, t: &Theme, ws: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
         div()
             .id("time-display")
-            .help("Position: where playback is. Click to switch between bars and time")
+            .help(tr(
+                "Position: where playback is. Click to switch between bars and time",
+            ))
             .flex()
             .items_center()
             .size_full()
@@ -879,7 +885,9 @@ fn tap_dot(t: &Theme, tapping: bool) -> Stateful<Div> {
                         .group_hover("tap-tempo", move |style| style.border_color(hover))
                 }),
         )
-        .help("Tap tempo: opens a pad; tap the beat on it, or on any key, to set the tempo")
+        .help(tr(
+            "Tap tempo: opens a pad; tap the beat on it, or on any key, to set the tempo",
+        ))
         .group("tap-tempo")
 }
 
@@ -942,25 +950,29 @@ impl Workspace {
         let text = text.replace(',', ".");
         let Ok(value) = text.parse::<f64>() else {
             if !text.is_empty() {
-                self.notify_user(format!("“{text}” is not a number"), cx);
+                self.notify_user(tr_format!("“{text}” is not a number", text = text), cx);
             }
             return;
         };
         let value = match field {
             Field::Tempo if !(Tempo::MIN..=Tempo::MAX).contains(&value) => {
                 self.notify_user(
-                    format!("Tempo goes from {} to {} BPM", Tempo::MIN, Tempo::MAX),
+                    tr_format!(
+                        "Tempo goes from {least} to {most} BPM",
+                        least = Tempo::MIN,
+                        most = Tempo::MAX
+                    ),
                     cx,
                 );
                 return;
             }
             Field::Numerator if !(1.0..=32.0).contains(&value) || value.fract() != 0.0 => {
-                self.notify_user("Beats per bar go from 1 to 32", cx);
+                self.notify_user(tr("Beats per bar go from 1 to 32"), cx);
                 return;
             }
             Field::Denominator => {
                 let Some(index) = DENOMINATORS.iter().position(|d| f64::from(*d) == value) else {
-                    self.notify_user("The beat note is 1, 2, 4, 8, 16 or 32", cx);
+                    self.notify_user(tr("The beat note is 1, 2, 4, 8, 16 or 32"), cx);
                     return;
                 };
                 index as f64
@@ -1069,7 +1081,7 @@ impl Workspace {
         let made = arrange::follow_tempo(&base, from, after);
         let clips = (!same(&tracks, &made)).then(|| {
             Box::new(Edit::SetTracks {
-                label: "Set Tempo",
+                label: msg("Set Tempo"),
                 before: tracks,
                 after: made.clone(),
             })
@@ -1091,28 +1103,29 @@ impl Workspace {
 /// The notice for `still` audio clips keeping their speed through a tempo change, `loops`
 /// of them whole loops: one whole sentence per case, for translation.
 fn keeps_speed(still: usize, loops: usize) -> String {
-    match (still, loops) {
-        (_, 0) if still == 1 => {
-            "1 audio clip keeps its speed; Follow tempo is in the clip editor".to_owned()
-        }
-        (_, 0) => {
-            format!("{still} audio clips keep their speed; Follow tempo is in the clip editor")
-        }
-        (1, _) => "1 audio clip keeps its speed, but it is a loop: Loops Follow the Tempo \
-                   stretches it onto the bars"
-            .to_owned(),
-        _ if loops == still => format!(
-            "{still} audio clips keep their speed, but they are loops: Loops Follow the \
-             Tempo stretches them onto the bars"
-        ),
-        (_, 1) => format!(
-            "{still} audio clips keep their speed; 1 of them is a loop: Loops Follow the \
-             Tempo stretches it onto the bars"
-        ),
-        _ => format!(
-            "{still} audio clips keep their speed; {loops} of them are loops: Loops Follow \
-             the Tempo stretches them onto the bars"
-        ),
+    if loops == 0 {
+        tr_plural!(
+            "{n} audio clip keeps its speed; Follow tempo is in the clip editor",
+            "{n} audio clips keep their speed; Follow tempo is in the clip editor",
+            still
+        )
+    } else if loops == still {
+        tr_plural!(
+            "{n} audio clip keeps its speed, but it is a loop: Loops Follow the Tempo \
+             stretches it onto the bars",
+            "{n} audio clips keep their speed, but they are loops: Loops Follow the Tempo \
+             stretches them onto the bars",
+            still
+        )
+    } else {
+        tr_plural!(
+            "{still} audio clips keep their speed; {n} of them is a loop: Loops Follow the \
+             Tempo stretches it onto the bars",
+            "{still} audio clips keep their speed; {n} of them are loops: Loops Follow the \
+             Tempo stretches them onto the bars",
+            loops,
+            still = still
+        )
     }
 }
 
@@ -1151,7 +1164,7 @@ fn panel_button(t: &Theme, id: PanelId, icon: Icon, visible: bool) -> Stateful<D
             17.0,
             if visible { t.accent } else { t.text_muted },
         ))
-        .hint(id.title(), Some(Command::TogglePanel(id)))
+        .hint(tr(id.title()), Some(Command::TogglePanel(id)))
 }
 
 fn cpu_meter(t: &Theme, percent: Option<u32>) -> Div {
@@ -1168,14 +1181,16 @@ fn cpu_meter(t: &Theme, percent: Option<u32>) -> Div {
         .flex_col()
         .gap(px(3.0))
         .w(px(56.0))
-        .help("CPU: how much of the computer Justice uses. Near 100% the sound may break up")
+        .help(tr(
+            "CPU: how much of the computer Justice uses. Near 100% the sound may break up",
+        ))
         .child(
             div()
                 .flex()
                 .justify_between()
                 .text_size(px(9.0))
                 .text_color(t.text_muted)
-                .child("CPU")
+                .child(tr("CPU"))
                 .child(
                     div()
                         .font_family(theme::mono_font())

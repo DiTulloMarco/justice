@@ -8,6 +8,7 @@ use crate::theme::{self, Theme};
 use crate::widgets;
 use gpui::{AnyElement, Bounds, Context, Pixels, div, prelude::*, px};
 use justice_core::{Coalesce, Param};
+use justice_i18n::tr_format;
 
 /// How a control writes its value.
 pub(crate) type Format = fn(f64) -> String;
@@ -159,7 +160,7 @@ impl Workspace {
                 self.set_param(param, value, Coalesce::No, cx);
             }
             None => self.notify_user(
-                format!("\u{201c}{}\u{201d} is not a value", text.trim()),
+                tr_format!("“{text}” is not a value", text = text.trim()),
                 cx,
             ),
         }

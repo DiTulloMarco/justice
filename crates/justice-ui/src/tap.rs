@@ -12,6 +12,7 @@ use gpui::{
     hsla, point, prelude::*, px,
 };
 use justice_core::Coalesce;
+use justice_i18n::{tr, tr_plural};
 use std::time::{Duration, Instant};
 
 /// Taps further apart than this start a new series (and a new undo step).
@@ -188,9 +189,8 @@ impl Workspace {
                     .text_size(px(10.0))
                     .text_color(t.text_muted)
                     .child(match taps {
-                        0 => "tap in time".to_owned(),
-                        1 => "1 tap".to_owned(),
-                        n => format!("{n} taps"),
+                        0 => tr("tap in time").to_owned(),
+                        n => tr_plural!("{n} tap", "{n} taps", n),
                     }),
             );
         let panel = div()
@@ -224,7 +224,7 @@ impl Workspace {
                             .flex_1()
                             .text_size(px(12.0))
                             .text_color(t.text)
-                            .child("Tap tempo"),
+                            .child(tr("Tap tempo")),
                     )
                     .child(crate::palette::keycap(t, "Esc")),
             )
@@ -234,7 +234,7 @@ impl Workspace {
                     .px(px(2.0))
                     .text_size(px(10.0))
                     .text_color(t.text_muted)
-                    .child("Any key, a MIDI note, or the pad"),
+                    .child(tr("Any key, a MIDI note, or the pad")),
             );
         Some(
             div()

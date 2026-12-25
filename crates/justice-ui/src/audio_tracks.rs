@@ -14,6 +14,7 @@ use justice_core::{
     AudioClip, Clip, ClipId, Coalesce, Instrument, SamplerSettings, Track, TrackId, TrackKind,
     arrange,
 };
+use justice_i18n::{msg, tr, tr_format, tr_plural};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -29,11 +30,11 @@ impl Workspace {
             self.project.ticks_per_bar() as f64 / justice_core::TICKS_PER_QUARTER as f64;
         let loops = crate::loops::unfollowing_loops(&self.project.tracks, now, &tempos, bar_beats);
         if loops.is_empty() {
-            self.notify_user("No audio clip that keeps its speed is a whole loop", cx);
+            self.notify_user(tr("No audio clip that keeps its speed is a whole loop"), cx);
             return;
         }
         let after = crate::loops::follow(&self.project.tracks, &loops, now);
-        self.set_tracks(after, "Loops Follow the Tempo", Coalesce::No, cx);
+        self.set_tracks(after, msg("Loops Follow the Tempo"), Coalesce::No, cx);
     }
 
     /// Where a sample path as the project stores it is on disk.
@@ -82,7 +83,7 @@ impl Workspace {
                 Ok(_) => format!("samples/{name}"),
                 Err(error) => {
                     self.notify_user(
-                        format!("Could not copy the sample into the project ({error}); linked it instead."),
+                        tr_format!("Could not copy the sample into the project ({error}); linked it instead.", error = error),
                         cx,
                     );
                     linked
@@ -185,7 +186,11 @@ impl Workspace {
             return;
         }
         if jobs.len() > 1 || jobs.iter().any(|(sample, ..)| is_long(&sample.path)) {
-            self.notify_user(format!("Reading {}…", reading_label(&jobs)), cx);
+            let notice = match jobs.as_slice() {
+                [(sample, ..)] => tr_format!("Reading {file}…", file = sample.name),
+                _ => tr_plural!("Reading {n} file…", "Reading {n} files…", jobs.len()),
+            };
+            self.notify_user(notice, cx);
         }
         let task = cx.background_executor().spawn(async move {
             jobs.into_iter()
@@ -228,7 +233,10 @@ impl Workspace {
             // Read once: its length sizes the clip, it is the clip's waveform, and the
             // engine plays it without reading it again.
             let Some((buffer, peaks)) = read else {
-                self.notify_user(format!("{} could not be read.", sample.name), cx);
+                self.notify_user(
+                    tr_format!("{file} could not be read.", file = sample.name),
+                    cx,
+                );
                 continue;
             };
             if let Some(audio) = self.transport.audio_mut() {
@@ -248,10 +256,12 @@ impl Workspace {
                         if (shortest..=longest).contains(&stretch) {
                             if (stretch - 1.0).abs() > 1e-9 {
                                 self.notify_user(
-                                    format!(
-                                        "{} is a loop at {made:.0} BPM: stretched to {bpm:.0} and \
+                                    tr_format!(
+                                        "{file} is a loop at {made} BPM: stretched to {bpm} and \
                                          following the tempo",
-                                        sample.name
+                                        file = sample.name,
+                                        made = format!("{made:.0}"),
+                                        bpm = format!("{bpm:.0}")
                                     ),
                                     cx,
                                 );
@@ -309,9 +319,9 @@ impl Workspace {
         };
         self.waveforms = crate::waveform::Waveforms(Arc::new(waveforms));
         let label = if placed.len() == 1 {
-            "Add Audio Clip"
+            msg("Add Audio Clip")
         } else {
-            "Add Audio Clips"
+            msg("Add Audio Clips")
         };
         if self.set_tracks(tracks, label, Coalesce::No, cx) {
             self.clips.selection = Arc::new(placed.iter().map(|(id, _)| *id).collect());
@@ -343,9 +353,9 @@ impl Workspace {
             return;
         }
         let label = if samples.len() == 1 {
-            "Add Sampler Track"
+            msg("Add Sampler Track")
         } else {
-            "Add Sampler Tracks"
+            msg("Add Sampler Tracks")
         };
         if self.set_tracks(tracks, label, Coalesce::No, cx) {
             self.select_track(first, cx);
@@ -369,7 +379,7 @@ impl Workspace {
             return;
         };
         sampler.sample = source;
-        self.set_tracks(after, "Load Sample", Coalesce::No, cx);
+        self.set_tracks(after, msg("Load Sample"), Coalesce::No, cx);
     }
 }
 
@@ -386,12 +396,4 @@ const LONG_FILE_BYTES: u64 = 8 * 1024 * 1024;
 
 fn is_long(path: &std::path::Path) -> bool {
     std::fs::metadata(path).is_ok_and(|meta| meta.len() > LONG_FILE_BYTES)
-}
-
-/// "Song.wav" or "3 files", for the "Reading…" notice.
-fn reading_label(jobs: &[(SampleFile, String, std::path::PathBuf)]) -> String {
-    match jobs {
-        [(sample, ..)] => sample.name.clone(),
-        _ => format!("{} files", jobs.len()),
-    }
 }

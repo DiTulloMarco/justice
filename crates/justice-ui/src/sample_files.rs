@@ -13,6 +13,7 @@
 use crate::app::Workspace;
 use gpui::Context;
 use justice_core::{Coalesce, Edit, Project};
+use justice_i18n::{msg, tr_format, tr_plural};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 #[cfg(test)]
@@ -101,7 +102,7 @@ impl Workspace {
             let before = self.project.tracks.clone();
             self.commit(
                 Edit::SetTracks {
-                    label: "Find Moved Samples",
+                    label: msg("Find Moved Samples"),
                     before,
                     after: after.tracks,
                 },
@@ -111,31 +112,28 @@ impl Workspace {
         }
         let mut message = String::new();
         if !found.is_empty() {
-            message = format!(
-                "Found {} moved sample{} in your folders; save to keep them with the project.",
-                found.len(),
-                if found.len() == 1 { "" } else { "s" }
+            message = tr_plural!(
+                "Found {n} moved sample in your folders; save to keep it with the project.",
+                "Found {n} moved samples in your folders; save to keep them with the project.",
+                found.len()
             );
         }
         if !still_missing.is_empty() {
             let shown: Vec<&str> = still_missing.iter().take(3).map(String::as_str).collect();
             let more = still_missing.len().saturating_sub(shown.len());
-            message = format!(
-                "{message}{}{} sample{} missing: {}{}",
-                if message.is_empty() { "" } else { " " },
+            let mut names = shown.join(", ");
+            if more > 0 {
+                names = tr_format!("{names} and {more} more", names = names, more = more);
+            }
+            if !message.is_empty() {
+                message.push(' ');
+            }
+            message.push_str(&tr_plural!(
+                "{n} sample is missing: {names}",
+                "{n} samples are missing: {names}",
                 still_missing.len(),
-                if still_missing.len() == 1 {
-                    " is"
-                } else {
-                    "s are"
-                },
-                shown.join(", "),
-                if more > 0 {
-                    format!(" and {more} more")
-                } else {
-                    String::new()
-                },
-            );
+                names = names
+            ));
         }
         self.notify_device(message, cx);
     }

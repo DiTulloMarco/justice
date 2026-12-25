@@ -237,7 +237,7 @@ fn text_of(param: Param, moves: &str) -> String {
         Param::Effect(_, _, param) => effect_text(param),
         Param::Drum(..) | Param::Plugin(..) => "",
     };
-    let name = param.name();
+    let name = crate::names::param_name(param);
     if what.is_empty() {
         format!("{name}: {moves}")
     } else {

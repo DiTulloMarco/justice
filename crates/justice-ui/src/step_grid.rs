@@ -24,6 +24,7 @@ use gpui::{
 use justice_core::{
     ClipId, Coalesce, DrumSettings, MidiClip, Note, NoteId, Project, TICKS_PER_QUARTER, TrackId,
 };
+use justice_i18n::{msg, tr};
 use std::time::{Duration, Instant};
 
 /// Ticks in one step: a sixteenth note.
@@ -89,7 +90,7 @@ impl Props for SequencerProps {
                 .justify_center()
                 .text_size(px(12.0))
                 .text_color(t.text_muted)
-                .child("Double-click a drum track's clip to edit its steps.")
+                .child(tr("Double-click a drum track's clip to edit its steps."))
                 .into_any_element(),
         }
     }
@@ -107,8 +108,10 @@ pub(crate) struct StepState {
 }
 
 /// The help bar's text over the steps, as `press_step`, `sweep_step` and `scroll_step` do.
-const STEPS_HELP: &str = "Steps: click one to set or clear it (it plays), drag across to set or \
-     clear the others alike; scroll over a set step for its velocity";
+const STEPS_HELP: &str = msg(
+    "Steps: click one to set or clear it (it plays), drag across to set or clear the others \
+     alike; scroll over a set step for its velocity",
+);
 
 /// How much of the text colour shades every other beat's empty steps.
 const BEAT_SHADE: f32 = 0.12;
@@ -196,7 +199,7 @@ pub(crate) fn view(
                 .items_center()
                 .text_size(px(10.0))
                 .text_color(t.text_muted)
-                .child("STEPS"),
+                .child(tr("STEPS")),
         )
         .children((0..steps).map(|step| {
             let label = if step % per_bar == 0 {
@@ -256,7 +259,7 @@ pub(crate) fn view(
                     div()
                         .text_size(px(9.0))
                         .text_color(if lit { t.on_accent } else { t.text_muted })
-                        .child("SAMPLE"),
+                        .child(tr("SAMPLE")),
                 )
             })
             .drag_over::<Dragged>(move |style, dragged, _, _| match dragged {
@@ -349,7 +352,7 @@ pub(crate) fn view(
                     .flex_1()
                     .min_w(px(0.0))
                     .h_full()
-                    .help(STEPS_HELP)
+                    .help(tr(STEPS_HELP))
                     .children(cells),
             )
     });
@@ -551,7 +554,7 @@ impl Workspace {
                 notes.remove(index);
             }
         }
-        self.set_step_notes(notes, "Edit Steps", coalesce, cx)
+        self.set_step_notes(notes, msg("Edit Steps"), coalesce, cx)
     }
 
     /// A press on a step: flips it, and sweeping with the button down sets others the same.
@@ -645,7 +648,7 @@ impl Workspace {
             _ => Coalesce::No,
         };
         self.sequencer.steps.wheel = Some((pad, step, now));
-        self.set_step_notes(notes, "Set Velocity", coalesce, cx);
+        self.set_step_notes(notes, msg("Set Velocity"), coalesce, cx);
     }
 }
 

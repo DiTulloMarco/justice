@@ -1,5 +1,6 @@
 //! Small lists the user makes, kept as JSON in Justice's settings folder.
 
+use justice_i18n::tr;
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
     io,
@@ -15,7 +16,7 @@ pub(crate) fn path(name: &str) -> Option<PathBuf> {
 pub(crate) fn read<T: DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
     match std::fs::read_to_string(path) {
         Ok(text) => serde_json::from_str(&text)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "the file isn't valid")),
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, tr("the file isn't valid"))),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(T::default()),
         Err(error) => Err(error),
     }

@@ -18,6 +18,7 @@
 use crate::app::Workspace;
 use crate::theme::{self, Theme};
 use gpui::{ClickEvent, Context, Div, SharedString, div, prelude::*, px};
+use justice_i18n::{tr, tr_format, tr_plural};
 use justice_project::ProjectStore;
 use justice_project::unsaved::{UnsavedBackups, new_session_name};
 use serde::{Deserialize, Serialize};
@@ -243,7 +244,7 @@ pub(crate) fn find_offer(crashed: &[Crashed]) -> Option<Offer> {
                 .ok()?;
             Some(Offer {
                 project: None,
-                name: "An unsaved project".to_owned(),
+                name: tr("An unsaved project").to_owned(),
                 backup: backup.clone(),
                 written,
             })
@@ -260,13 +261,11 @@ pub(crate) fn ago(time: SystemTime) -> String {
     let minutes = seconds / 60;
     match minutes {
         // Counted, so that several within a minute can be told apart.
-        0 if seconds == 0 => "just now".to_owned(),
-        0 if seconds == 1 => "a second ago".to_owned(),
-        0 => format!("{seconds} seconds ago"),
-        1 => "a minute ago".to_owned(),
-        2..=89 => format!("{minutes} minutes ago"),
-        90..=2879 => format!("{} hours ago", (minutes + 30) / 60),
-        _ => format!("{} days ago", minutes / 1440),
+        0 if seconds == 0 => tr("just now").to_owned(),
+        0 => tr_plural!("{n} second ago", "{n} seconds ago", seconds),
+        1..=89 => tr_plural!("{n} minute ago", "{n} minutes ago", minutes),
+        90..=2879 => tr_plural!("{n} hour ago", "{n} hours ago", (minutes + 30) / 60),
+        _ => tr_plural!("{n} day ago", "{n} days ago", minutes / 1440),
     }
 }
 
@@ -309,7 +308,10 @@ impl Workspace {
         let mut project = (*self.project).clone();
         self.hosted.host.store_states(&mut project);
         if let Err(error) = unsaved_backups().write(&self.autosave.session, &project) {
-            self.notify_user(format!("The automatic backup failed: {error}"), cx);
+            self.notify_user(
+                tr_format!("The automatic backup failed: {error}", error = error),
+                cx,
+            );
         }
     }
 
@@ -381,7 +383,10 @@ impl Workspace {
             this.update(cx, |this, cx| {
                 this.autosave.running = false;
                 if let Err(error) = result {
-                    this.notify_user(format!("The automatic backup failed: {error}"), cx);
+                    this.notify_user(
+                        tr_format!("The automatic backup failed: {error}", error = error),
+                        cx,
+                    );
                 }
             })
             .ok();
@@ -424,7 +429,7 @@ impl Workspace {
         };
         if self.history.is_dirty() {
             self.notify_user(
-                "Save or undo your changes first: opening the backup starts Justice again.",
+                tr("Save or undo your changes first: opening the backup starts Justice again."),
                 cx,
             );
             return;
@@ -443,7 +448,10 @@ impl Workspace {
         let started = command.spawn();
         match started {
             Ok(_) => cx.quit(),
-            Err(error) => self.notify_user(format!("Could not open the backup: {error}"), cx),
+            Err(error) => self.notify_user(
+                tr_format!("Could not open the backup: {error}", error = error),
+                cx,
+            ),
         }
     }
 
@@ -484,23 +492,26 @@ impl Workspace {
         let offer = self.recovery.as_ref()?;
         let when = ago(offer.written);
         let text = SharedString::from(match &offer.project {
-            Some(_) if self.offer_is_here() => format!(
-                "Justice closed unexpectedly. “{}” has an automatic backup from {when} with \
-                 changes that were not saved.",
-                offer.name
+            Some(_) if self.offer_is_here() => tr_format!(
+                "Justice closed unexpectedly. “{name}” has an automatic backup from {when} \
+                 with changes that were not saved.",
+                name = offer.name,
+                when = when
             ),
-            Some(_) => format!(
-                "Justice closed unexpectedly while another project, “{}”, was open. Its \
+            Some(_) => tr_format!(
+                "Justice closed unexpectedly while another project, “{name}”, was open. Its \
                  automatic backup from {when} has changes that were not saved.",
-                offer.name
+                name = offer.name,
+                when = when
             ),
-            None => format!(
+            None => tr_format!(
                 "Justice closed unexpectedly while an unsaved project was open. Its automatic \
-                 backup is from {when}."
+                 backup is from {when}.",
+                when = when
             ),
         });
         let text = if self.plugins_held_for_offer() {
-            SharedString::from(format!("{text} Plug-ins wait until you choose."))
+            SharedString::from(format!("{text} {}", tr("Plug-ins wait until you choose.")))
         } else {
             text
         };
@@ -553,19 +564,19 @@ impl Workspace {
                                 .text_color(t.text)
                                 .child(text),
                         )
-                        .child(
-                            button("recovery-open", "Open backup", true).on_click(cx.listener(
-                                |this, _: &ClickEvent, _, cx| {
-                                    this.restore_offer(false, cx);
-                                },
-                            )),
-                        )
-                        .child(button("recovery-safe", "Without plug-ins", false).on_click(
+                        .child(button("recovery-open", tr("Open backup"), true).on_click(
                             cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.restore_offer(true, cx);
+                                this.restore_offer(false, cx);
                             }),
                         ))
-                        .child(button("recovery-dismiss", "Not now", false).on_click(
+                        .child(
+                            button("recovery-safe", tr("Without plug-ins"), false).on_click(
+                                cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.restore_offer(true, cx);
+                                }),
+                            ),
+                        )
+                        .child(button("recovery-dismiss", tr("Not now"), false).on_click(
                             cx.listener(|this, _: &ClickEvent, _, cx| this.dismiss_offer(cx)),
                         )),
                 ),

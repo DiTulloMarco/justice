@@ -10,6 +10,7 @@
 use crate::app::Workspace;
 use gpui::Context;
 use justice_core::{Coalesce, Edit, MidiMapping, Param};
+use justice_i18n::{msg, tr_format};
 use justice_midi::{LiveMidi, MidiEventKind, MidiMessage};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -107,7 +108,10 @@ impl Workspace {
         match message {
             MidiMessage::Connected(name) => {
                 self.notify_user(
-                    format!("MIDI: {name} connected. It plays the selected track."),
+                    tr_format!(
+                        "MIDI: {name} connected. It plays the selected track.",
+                        name = name
+                    ),
                     cx,
                 );
                 self.midi.sources.push(name);
@@ -115,7 +119,7 @@ impl Workspace {
             MidiMessage::Disconnected(name) => {
                 self.midi.sources.retain(|source| *source != name);
                 self.release_midi_source(&name);
-                self.notify_user(format!("MIDI: {name} disconnected."), cx);
+                self.notify_user(tr_format!("MIDI: {name} disconnected.", name = name), cx);
             }
             MidiMessage::Event { source, kind, at } => self.on_midi_event(source, kind, at, cx),
         }
@@ -215,14 +219,16 @@ impl Workspace {
     /// Waits for a controller to bind to `param`.
     pub(crate) fn learn_midi(&mut self, param: Param, cx: &mut Context<'_, Self>) {
         self.midi.learning = Some(param);
-        let what = param.label().trim_start_matches("Set ");
+        let what = crate::names::param_name(param);
         let message = if self.midi.sources.is_empty() {
-            format!(
-                "MIDI Learn: {what}. Connect a MIDI controller and move a knob or fader on it. Esc cancels."
+            tr_format!(
+                "MIDI Learn: {what}. Connect a MIDI controller and move a knob or fader on it. Esc cancels.",
+                what = what
             )
         } else {
-            format!(
-                "MIDI Learn: move a knob or fader on your controller to bind it to {what}. Esc cancels."
+            tr_format!(
+                "MIDI Learn: move a knob or fader on your controller to bind it to {what}. Esc cancels.",
+                what = what
             )
         };
         self.notify_device(message, cx);
@@ -238,7 +244,7 @@ impl Workspace {
             .collect();
         self.commit(
             Edit::SetMidiMap {
-                label: "Forget MIDI",
+                label: msg("Forget MIDI"),
                 before,
                 after,
             },
@@ -262,16 +268,21 @@ impl Workspace {
         });
         self.commit(
             Edit::SetMidiMap {
-                label: "Learn MIDI",
+                label: msg("Learn MIDI"),
                 before,
                 after,
             },
             Coalesce::No,
             cx,
         );
-        let what = param.label().trim_start_matches("Set ");
+        let what = crate::names::param_name(param);
         self.notify_user(
-            format!("{what} follows CC {controller} on channel {}.", channel + 1),
+            tr_format!(
+                "{what} follows CC {controller} on channel {channel}.",
+                what = what,
+                controller = controller,
+                channel = channel + 1
+            ),
             cx,
         );
     }

@@ -19,6 +19,7 @@ use gpui::{
     Pixels, Rgba, SharedString, TextRun, Window, div, fill, point, prelude::*, px,
 };
 use justice_core::{AudioClip, Clip, ClipId, Coalesce, Track, TrackId};
+use justice_i18n::{msg, tr, tr_format, tr_plural};
 use std::{collections::BTreeSet, sync::Arc};
 
 /// Height of a take's strip.
@@ -82,12 +83,14 @@ pub(crate) fn sound_line(
         .text_size(px(11.0))
         .text_color(t.text)
         .hover(move |style| style.text_color(hover))
-        .help("Takes: click to show or hide this track's recordings under its clips")
+        .help(tr(
+            "Takes: click to show or hide this track's recordings under its clips",
+        ))
         .flex()
         .items_center()
         .gap(px(4.0))
         .child(crate::icons::icon(mark, 11.0, t.text))
-        .child(format!("{takes} takes"))
+        .child(tr_plural!("{n} take", "{n} takes", takes))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
             cx.stop_propagation();
@@ -102,8 +105,10 @@ pub(crate) fn sound_line(
 }
 
 /// What the bar says over the strips.
-pub(crate) const HELP: &str = "Take: click to play it here, between the nearest cuts; drag to \
-     play it over that stretch only (Alt: off the grid); right-click to delete it";
+pub(crate) const HELP: &str = msg(
+    "Take: click to play it here, between the nearest cuts; drag to play it over that stretch \
+     only (Alt: off the grid); right-click to delete it",
+);
 
 /// How far the pointer may move and still be a click, pixels.
 const CLICK_SLOP: f32 = 3.0;
@@ -349,7 +354,7 @@ impl Workspace {
         else {
             return;
         };
-        self.edit_audio_clip(clip, "Pick Take", Coalesce::No, cx, |audio| {
+        self.edit_audio_clip(clip, msg("Pick Take"), Coalesce::No, cx, |audio| {
             if moved {
                 let pick = TakePick {
                     clip,
@@ -401,10 +406,16 @@ impl Workspace {
         });
         if let Some((take, name)) = &picked {
             let action = MenuAction::DeleteTake(id, *take);
-            items.push(item(format!("Delete “{name}”"), None, false, true, action));
+            items.push(item(
+                tr_format!("Delete “{name}”", name = name),
+                None,
+                false,
+                true,
+                action,
+            ));
         }
         items.push(item(
-            "Delete takes not playing".to_owned(),
+            tr("Delete takes not playing").to_owned(),
             Some(format!("{idle} {}", if idle == 1 { "take" } else { "takes" }).into()),
             picked.is_none(),
             idle > 0,
@@ -433,10 +444,13 @@ impl Workspace {
                 }
             }
         }
-        if removed > 0 && self.set_tracks(after, "Delete Takes", Coalesce::No, cx) {
-            let takes = if removed == 1 { "take" } else { "takes" };
+        if removed > 0 && self.set_tracks(after, msg("Delete Takes"), Coalesce::No, cx) {
             self.notify_user(
-                format!("Deleted {removed} {takes} not playing. Ctrl+Z brings them back."),
+                tr_plural!(
+                    "Deleted {n} take not playing. Ctrl+Z brings it back.",
+                    "Deleted {n} takes not playing. Ctrl+Z brings them back.",
+                    removed
+                ),
                 cx,
             );
             self.scroll_tracks(0.0);

@@ -20,6 +20,7 @@ use gpui::{
     point, prelude::*, px, size,
 };
 use justice_core::{Clip, ClipId, Coalesce};
+use justice_i18n::{msg, tr};
 use std::{collections::BTreeSet, sync::Arc};
 
 /// What a press in the arrangement's lanes does.
@@ -48,9 +49,9 @@ impl Tool {
 
     fn tip(self) -> &'static str {
         match self {
-            Self::Pointer => "Pointer: select, move, draw",
-            Self::Slice => "Slice",
-            Self::Mute => "Mute",
+            Self::Pointer => tr("Pointer: select, move, draw"),
+            Self::Slice => tr("Slice"),
+            Self::Mute => tr("Mute"),
         }
     }
 }
@@ -294,7 +295,7 @@ impl Workspace {
         } else {
             Coalesce::No
         };
-        self.set_tracks(after, "Slice Clips", coalesce, cx);
+        self.set_tracks(after, msg("Slice Clips"), coalesce, cx);
     }
 
     /// A slice drag: the clips of each lane the pointer reaches are cut at the same place.
@@ -375,7 +376,11 @@ impl Workspace {
         if !changed {
             return;
         }
-        let label = if muted { "Mute Clips" } else { "Unmute Clips" };
+        let label = if muted {
+            msg("Mute Clips")
+        } else {
+            msg("Unmute Clips")
+        };
         let coalesce = if join {
             Coalesce::WithPrevious
         } else {
@@ -475,7 +480,7 @@ impl Workspace {
             return;
         }
         Arc::make_mut(&mut self.project).next_id = next;
-        self.set_piano_notes(after, "Slice Notes", joined(join), cx);
+        self.set_piano_notes(after, msg("Slice Notes"), joined(join), cx);
     }
 
     /// A slice drag over the piano roll: the rows the pointer reaches are cut there too.
@@ -540,7 +545,11 @@ impl Workspace {
         for note in after.iter_mut().filter(|note| note.id == id) {
             note.muted = muted;
         }
-        let label = if muted { "Mute Notes" } else { "Unmute Notes" };
+        let label = if muted {
+            msg("Mute Notes")
+        } else {
+            msg("Unmute Notes")
+        };
         self.set_piano_notes(after, label, joined(join), cx);
     }
 }

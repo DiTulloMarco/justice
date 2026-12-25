@@ -39,7 +39,11 @@ use justice_core::{
     ClipId, Coalesce, Edit, MidiClip, Note, NoteId, TICKS_PER_QUARTER, TrackId,
     notes::{self, DEFAULT_VELOCITY, MAX_PITCH},
 };
+use justice_i18n::{msg, tr, tr_plural};
 use std::{collections::BTreeSet, rc::Rc, sync::Arc};
+
+/// The undo step of a drawn note; its drag is known by it.
+const DRAW_NOTE: &str = msg("Draw Note");
 
 /// Width of the keyboard column.
 pub(crate) const KEYS_WIDTH: f32 = 44.0;
@@ -335,7 +339,7 @@ impl Props for PianoProps {
                 .justify_center()
                 .text_size(px(12.0))
                 .text_color(t.text_muted)
-                .child("Double-click a MIDI clip to edit its notes.")
+                .child(tr("Double-click a MIDI clip to edit its notes."))
                 .into_any_element();
         };
         let scene = Scene {
@@ -358,11 +362,15 @@ impl Props for PianoProps {
         let hit_scene = Rc::clone(&scene);
         let edge_cursor = self.edge_cursor.clone();
         let help = if self.selection.is_empty() {
-            "Notes: click to draw one, drag to set its length; drag a note's right end to change its \
-             length; Shift+drag selects; right-click deletes"
+            tr(
+                "Notes: click to draw one, drag to set its length; drag a note's right end to change its \
+             length; Shift+drag selects; right-click deletes",
+            )
         } else {
-            "Notes: some are selected, so a click beside them lets them go; a drag draws a new \
-             note, and Shift+drag selects others"
+            tr(
+                "Notes: some are selected, so a click beside them lets them go; a drag draws a new \
+             note, and Shift+drag selects others",
+            )
         };
         // Only the pointer resizes notes.
         let resizes = self.tool == crate::tools::Tool::Pointer;
@@ -860,7 +868,7 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
         paint_text(
             window,
             cx,
-            "VEL",
+            tr("VEL"),
             &mono,
             px(9.0),
             t.text_muted,
@@ -1278,9 +1286,9 @@ impl Workspace {
                         grab_start: note.start_tick,
                         grab_end: end,
                         label: if on_edge {
-                            "Resize Notes"
+                            msg("Resize Notes")
                         } else {
-                            "Move Notes"
+                            msg("Move Notes")
                         },
                         committed: false,
                     });
@@ -1317,7 +1325,7 @@ impl Workspace {
                         anchor_pitch: pitch,
                         grab_start: 0,
                         grab_end: 0,
-                        label: "Draw Note",
+                        label: DRAW_NOTE,
                         committed: false,
                     });
                 } else {
@@ -1353,7 +1361,7 @@ impl Workspace {
                     anchor_pitch: 0,
                     grab_start: note.start_tick,
                     grab_end: note.start_tick,
-                    label: "Set Velocity",
+                    label: msg("Set Velocity"),
                     committed: false,
                 });
                 self.drag_piano_to(event.position, free, false, cx);
@@ -1394,7 +1402,7 @@ impl Workspace {
         let length = self.piano.last_length.max(1);
         let drawn = Note::new(id, pitch, DEFAULT_VELOCITY, start, length);
         let after = notes::add(&notes, drawn, NO_END);
-        self.set_piano_notes(after.clone(), "Draw Note", Coalesce::No, cx);
+        self.set_piano_notes(after.clone(), DRAW_NOTE, Coalesce::No, cx);
         self.audition(Some(pitch));
         self.piano.selection = Arc::new(BTreeSet::from([id]));
         self.piano.base = Some(Arc::new(after));
@@ -1404,7 +1412,7 @@ impl Workspace {
             anchor_pitch: pitch,
             grab_start: start,
             grab_end: start + length,
-            label: "Draw Note",
+            label: DRAW_NOTE,
             committed: true,
         });
     }
@@ -1436,7 +1444,7 @@ impl Workspace {
             BTreeSet::from([id])
         };
         let after = notes::remove(&clip.notes, &doomed);
-        self.set_piano_notes(after, "Delete Notes", Coalesce::No, cx);
+        self.set_piano_notes(after, msg("Delete Notes"), Coalesce::No, cx);
         let remaining: BTreeSet<_> = self.piano.selection.difference(&doomed).copied().collect();
         self.piano.selection = Arc::new(remaining);
         cx.notify();
@@ -1452,7 +1460,7 @@ impl Workspace {
             return;
         };
         let after = notes::remove(&clip.notes, &self.piano.selection);
-        self.set_piano_notes(after, "Delete Notes", Coalesce::No, cx);
+        self.set_piano_notes(after, msg("Delete Notes"), Coalesce::No, cx);
         self.piano.selection = Arc::default();
         cx.notify();
     }
@@ -1485,9 +1493,9 @@ impl Workspace {
         let ticks = steps * self.piano_step() as i64;
         let after = notes::shift(&clip.notes, &self.piano.selection, ticks, semitones, NO_END);
         let label = if semitones == 0 {
-            "Move Notes"
+            msg("Move Notes")
         } else {
-            "Transpose Notes"
+            msg("Transpose Notes")
         };
         self.set_piano_notes(after, label, Coalesce::No, cx);
         self.reveal_selected_notes();
@@ -1518,9 +1526,9 @@ impl Workspace {
         let ticks = steps * self.piano_step() as i64;
         let after = notes::shift(&clip.notes, &all, ticks, semitones, NO_END);
         let label = if semitones == 0 {
-            "Move Notes"
+            msg("Move Notes")
         } else {
-            "Transpose Notes"
+            msg("Transpose Notes")
         };
         self.set_piano_notes(after, label, Coalesce::No, cx);
         true
@@ -1548,7 +1556,7 @@ impl Workspace {
             next - 1
         });
         Arc::make_mut(&mut self.project).next_id = next;
-        if self.set_piano_notes(after, "Duplicate Notes", Coalesce::No, cx) {
+        if self.set_piano_notes(after, msg("Duplicate Notes"), Coalesce::No, cx) {
             self.piano.selection = Arc::new(copies);
         }
         true
@@ -1564,8 +1572,8 @@ impl Workspace {
         };
         let before = clip.notes.len();
         let after = notes::quantize(&clip.notes, &self.piano.selection, self.piano_step());
-        if !self.set_piano_notes(after, "Quantize Notes", Coalesce::No, cx) {
-            self.notify_user("Already on the grid", cx);
+        if !self.set_piano_notes(after, msg("Quantize Notes"), Coalesce::No, cx) {
+            self.notify_user(tr("Already on the grid"), cx);
             return;
         }
         let kept = self
@@ -1573,10 +1581,13 @@ impl Workspace {
             .map_or(before, |(_, clip)| clip.notes.len());
         match before.saturating_sub(kept) {
             0 => {}
-            1 => self.notify_user("1 note merged with one at the same place", cx),
             merged => {
                 self.notify_user(
-                    format!("{merged} notes merged with ones at the same place"),
+                    tr_plural!(
+                        "{n} note merged with one at the same place",
+                        "{n} notes merged with ones at the same place",
+                        merged
+                    ),
                     cx,
                 );
             }
@@ -1595,21 +1606,21 @@ impl Workspace {
         let (after, label, unchanged) = match edit {
             NoteEdit::QuantizeLengths => (
                 notes::quantize_lengths(&clip.notes, selection, self.piano_step()),
-                "Quantize Note Lengths",
-                "Lengths already on the grid",
+                msg("Quantize Note Lengths"),
+                tr("Lengths already on the grid"),
             ),
             NoteEdit::Legato => (
                 notes::legato(&clip.notes, selection),
-                "Legato",
-                "Already legato",
+                msg("Legato"),
+                tr("Already legato"),
             ),
             NoteEdit::Velocity(delta) => (
                 notes::nudge_velocity(&clip.notes, selection, delta),
-                "Set Velocity",
+                msg("Set Velocity"),
                 if delta > 0 {
-                    "Velocity already at its highest"
+                    tr("Velocity already at its highest")
                 } else {
-                    "Velocity already at its lowest"
+                    tr("Velocity already at its lowest")
                 },
             ),
         };
@@ -1677,7 +1688,7 @@ impl Workspace {
             self.piano.selection = Arc::new(BTreeSet::from([id]));
         }
         if let Drag::Notes {
-            label: "Draw Note", ..
+            label: DRAW_NOTE, ..
         } = drag
         {
             // A drawn note is selected only while it is dragged: the next click on
@@ -1869,7 +1880,7 @@ impl Workspace {
         let label = if self.piano.copies.is_empty() {
             label
         } else {
-            "Duplicate Notes"
+            msg("Duplicate Notes")
         };
         if self.set_piano_notes(after, label, coalesce, cx) {
             self.drag = Some(Drag::Notes {

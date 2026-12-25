@@ -22,6 +22,7 @@ use gpui::{
 };
 use justice_core::Project;
 use justice_core::scale::{Mode, Scale};
+use justice_i18n::{tr, tr_format};
 use std::path::PathBuf;
 
 /// The name template when none is set.
@@ -96,7 +97,7 @@ impl Values {
     /// The ones Preferences shows a template with: always the same, whatever is open.
     fn example() -> Self {
         Self {
-            name: "My project".to_owned(),
+            name: tr("My project").to_owned(),
             bpm: "120".to_owned(),
             scale: "Am".to_owned(),
             date: "2026-01-31".to_owned(),
@@ -452,12 +453,15 @@ impl Workspace {
         };
         if name.is_empty() {
             self.save_panel = Some(panel);
-            self.notify_user("Give the project a name to save it.", cx);
+            self.notify_user(tr("Give the project a name to save it."), cx);
             return;
         }
         if let Err(error) = std::fs::create_dir_all(&panel.folder) {
             self.save_panel = Some(panel);
-            self.notify_user(format!("Cannot use that folder: {error}"), cx);
+            self.notify_user(
+                tr_format!("Cannot use that folder: {error}", error = error),
+                cx,
+            );
             return;
         }
         self.save_into(panel.folder.join(name), false, cx);
@@ -471,7 +475,7 @@ impl Workspace {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Choose".into()),
+            prompt: Some(tr("Choose").into()),
         });
         cx.spawn(async move |this, cx| {
             let result = picked.await;
@@ -495,7 +499,7 @@ impl Workspace {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Choose".into()),
+            prompt: Some(tr("Choose").into()),
         });
         cx.spawn(async move |this, cx| {
             let result = picked.await;
@@ -685,7 +689,7 @@ impl Workspace {
             .into_iter()
             .map(|word| {
                 let value = if word == "name" {
-                    "My song".to_owned()
+                    tr("My song").to_owned()
                 } else {
                     label(&word)
                 };
@@ -694,7 +698,7 @@ impl Workspace {
             .collect();
         let example = render(&template, &example_inputs, &Values::example());
         vec![
-            palette::group_heading(t, "Save folder").into_any_element(),
+            palette::group_heading(t, tr("Save folder")).into_any_element(),
             div()
                 .flex()
                 .items_center()
@@ -710,27 +714,33 @@ impl Workspace {
                         .text_color(t.text)
                         .child(folder.display().to_string()),
                 )
-                .child(button(t, "prefs-save-folder", "Change…", false).on_click(
-                    cx.listener(|this, _: &ClickEvent, _, cx| this.pick_default_save_folder(cx)),
-                ))
+                .child(
+                    button(t, "prefs-save-folder", tr("Change…"), false).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.pick_default_save_folder(cx)
+                        }),
+                    ),
+                )
                 .when(custom, |row| {
                     row.child(
-                        button(t, "prefs-save-folder-reset", "Reset", false).on_click(cx.listener(
-                            |this, _: &ClickEvent, _, cx| {
+                        button(t, "prefs-save-folder-reset", tr("Reset"), false).on_click(
+                            cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.set_default_save_folder(None, cx);
-                            },
-                        )),
+                            }),
+                        ),
                     )
                 })
                 .into_any_element(),
             note(
                 t,
-                "Where Save as… puts new projects (each in its own folder). Save as… can still \
-                 pick another folder for one project."
-                    .to_owned(),
+                tr(
+                    "Where Save as… puts new projects (each in its own folder). Save as… can \
+                    still pick another folder for one project.",
+                )
+                .to_owned(),
             )
             .into_any_element(),
-            palette::group_heading(t, "Project name").into_any_element(),
+            palette::group_heading(t, tr("Project name")).into_any_element(),
             div()
                 .mx(px(16.0))
                 .child(
@@ -749,15 +759,17 @@ impl Workspace {
                 .mt(px(6.0))
                 .text_size(px(11.0))
                 .text_color(t.text_muted)
-                .child(format!("Example: {example}"))
+                .child(tr_format!("Example: {example}", example = example))
                 .into_any_element(),
             note(
                 t,
-                "The name Save as… suggests. {input.name} (or any {input.word}) is asked for in \
-                 the save panel; {project.bpm}, {project.scale}, {project.date} and \
-                 {project.name} come from the project. Parts left empty are dropped with their \
-                 \" - \"."
-                    .to_owned(),
+                tr(
+                    "The name Save as… suggests. {input.name} (or any {input.word}) is asked for \
+                    in the save panel; {project.bpm}, {project.scale}, {project.date} and \
+                    {project.name} come from the project. Parts left empty are dropped with \
+                    their \" - \".",
+                )
+                .to_owned(),
             )
             .into_any_element(),
         ]
@@ -827,7 +839,7 @@ impl Workspace {
                             .flex_1()
                             .text_size(px(14.0))
                             .text_color(t.text)
-                            .child("Save project"),
+                            .child(tr("Save project")),
                     )
                     .child(palette::keycap(t, "Esc")),
             )
@@ -843,7 +855,7 @@ impl Workspace {
                             .flex_none()
                             .text_size(px(12.0))
                             .text_color(t.text_muted)
-                            .child("Folder"),
+                            .child(tr("Folder")),
                     )
                     .child(
                         div()
@@ -855,7 +867,7 @@ impl Workspace {
                             .text_color(t.text)
                             .child(place),
                     )
-                    .child(button(t, "save-folder", "Change…", false).on_click(
+                    .child(button(t, "save-folder", tr("Change…"), false).on_click(
                         cx.listener(|this, _: &ClickEvent, _, cx| this.pick_save_panel_folder(cx)),
                     )),
             )
@@ -872,7 +884,7 @@ impl Workspace {
                         div()
                             .text_size(px(10.0))
                             .text_color(t.text_muted)
-                            .child("SAVED AS"),
+                            .child(tr("SAVED AS")),
                     )
                     .child(
                         div()
@@ -885,7 +897,7 @@ impl Workspace {
                             })
                             .truncate()
                             .child(if name.is_empty() {
-                                "type a name".to_owned()
+                                tr("type a name").to_owned()
                             } else {
                                 format!("{name}/{name}.jstc")
                             }),
@@ -896,9 +908,9 @@ impl Workspace {
                                 .text_size(px(11.0))
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(t.meter_warn)
-                                .child(
+                                .child(tr(
                                     "A project of this name is there: saving asks to replace it.",
-                                ),
+                                )),
                         )
                     }),
             )
@@ -907,11 +919,11 @@ impl Workspace {
                     .flex()
                     .justify_end()
                     .gap(px(8.0))
-                    .child(button(t, "save-cancel", "Cancel", false).on_click(
+                    .child(button(t, "save-cancel", tr("Cancel"), false).on_click(
                         cx.listener(|this, _: &ClickEvent, _, cx| this.close_save_panel(cx)),
                     ))
                     .child(
-                        button(t, "save-confirm", "Save", !name.is_empty()).on_click(
+                        button(t, "save-confirm", tr("Save"), !name.is_empty()).on_click(
                             cx.listener(|this, _: &ClickEvent, _, cx| this.confirm_save_panel(cx)),
                         ),
                     ),

@@ -7,6 +7,7 @@ use crate::app::Workspace;
 use gpui::Context;
 use justice_audio::MeasuredRoundTrip;
 use justice_engine::loopback::{self, RoundTrip};
+use justice_i18n::{tr, tr_format};
 use std::time::{Duration, Instant};
 
 /// How long past the signal's length a measurement waits for the input before giving up.
@@ -53,15 +54,15 @@ impl Workspace {
             return;
         }
         if self.transport.is_playing() || self.take.is_some() {
-            self.notify_user("Stop playback to measure the latency.", cx);
+            self.notify_user(tr("Stop playback to measure the latency."), cx);
             return;
         }
         let Some(audio) = self.transport.audio_mut() else {
-            self.notify_user("No audio output to measure.", cx);
+            self.notify_user(tr("No audio output to measure."), cx);
             return;
         };
         let Some(input) = audio.input.as_ref() else {
-            self.notify_user("Choose an input to measure the latency.", cx);
+            self.notify_user(tr("Choose an input to measure the latency."), cx);
             return;
         };
         let rate = audio.stream.config.sample_rate.get();
@@ -118,9 +119,11 @@ impl Workspace {
                     )
             });
         let interrupted = if !same || measuring.ring.is_abandoned() {
-            Some("Measuring stopped: the audio devices changed. Measure again.")
+            Some(tr(
+                "Measuring stopped: the audio devices changed. Measure again.",
+            ))
         } else if self.transport.is_playing() || self.take.is_some() {
-            Some("Measuring stopped: playback started.")
+            Some(tr("Measuring stopped: playback started."))
         } else {
             None
         };
@@ -159,7 +162,7 @@ impl Workspace {
         cx.notify();
         if !done {
             self.notify_user_for(
-                "No input arrived while measuring: check the input in Audio settings.",
+                tr("No input arrived while measuring: check the input in Audio settings."),
                 Duration::from_secs(6),
                 cx,
             );
@@ -198,31 +201,35 @@ impl Workspace {
                 let ms = setup.ms;
                 self.audio_settings.input.set_measured(setup);
                 if let Err(error) = self.audio_settings.save() {
-                    self.notify_user(format!("Audio settings not saved: {error}"), cx);
+                    self.notify_user(
+                        tr_format!("Audio settings not saved: {error}", error = error),
+                        cx,
+                    );
                 }
-                format!(
-                    "Round trip measured by loopback: {ms:.1} ms ({} chirps within {:.2} ms). \
+                tr_format!(
+                    "Round trip measured by loopback: {ms} ms ({count} chirps within {spread} ms). \
                      Takes on this setup are placed with it.",
-                    loopback::CHIRPS,
-                    spread / rate * 1_000.0
+                    ms = format!("{ms:.1}"),
+                    count = loopback::CHIRPS,
+                    spread = format!("{:.2}", spread / rate * 1_000.0)
                 )
             }
-            RoundTrip::Found { .. } | RoundTrip::Unreliable { .. } => {
-                let spread = match result {
-                    RoundTrip::Unreliable { spread } => format!(
-                        " (the chirps came back {:.1} ms apart)",
-                        spread / rate * 1_000.0
-                    ),
-                    _ => String::new(),
-                };
-                format!(
-                    "The measurement is unreliable{spread}: connect the output to the input \
-                     with a cable, or hold the microphone to a speaker, and measure again."
-                )
-            }
-            RoundTrip::NotHeard => "The chirps were not heard back: connect the output to the \
-                                    input, turn the input up, and measure again."
-                .to_owned(),
+            RoundTrip::Found { .. } => tr(
+                "The measurement is unreliable: connect the output to the input with a cable, \
+                 or hold the microphone to a speaker, and measure again.",
+            )
+            .to_owned(),
+            RoundTrip::Unreliable { spread } => tr_format!(
+                "The measurement is unreliable (the chirps came back {spread} ms apart): \
+                 connect the output to the input with a cable, or hold the microphone to a \
+                 speaker, and measure again.",
+                spread = format!("{:.1}", spread / rate * 1_000.0)
+            ),
+            RoundTrip::NotHeard => tr(
+                "The chirps were not heard back: connect the output to the input, turn the \
+                 input up, and measure again.",
+            )
+            .to_owned(),
         };
         self.notify_user_for(message, Duration::from_secs(8), cx);
         cx.notify();

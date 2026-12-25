@@ -21,6 +21,7 @@ use gpui::{
     AnyElement, App, ClickEvent, Div, ExternalPaths, FontWeight, MouseButton, SharedString,
     Stateful, Window, canvas, div, prelude::*, px,
 };
+use justice_i18n::{msg, tr, tr_format};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -120,10 +121,10 @@ impl BrowserFilter {
 
     fn label(self) -> &'static str {
         match self {
-            Self::All => "All",
-            Self::Instruments => "Instruments",
-            Self::Effects => "Effects",
-            Self::Samples => "Samples",
+            Self::All => msg("All"),
+            Self::Instruments => msg("Instruments"),
+            Self::Effects => msg("Effects"),
+            Self::Samples => msg("Samples"),
         }
     }
 
@@ -161,23 +162,23 @@ struct Plugin {
 /// Built-in instruments. Installed instruments (CLAP, VST3, VST2) are listed with them.
 const PLUGINS: [Plugin; 4] = [
     Plugin {
-        name: "Subtractive",
-        group: "Synths",
+        name: msg("Subtractive"),
+        group: msg("Synths"),
         plugin: PluginKind::Subtractive,
     },
     Plugin {
-        name: "Piano",
-        group: "Keys",
+        name: msg("Piano"),
+        group: msg("Keys"),
         plugin: PluginKind::Piano,
     },
     Plugin {
-        name: "Drums",
-        group: "Drums",
+        name: msg("Drums"),
+        group: msg("Drums"),
         plugin: PluginKind::Drums,
     },
     Plugin {
-        name: "Sampler",
-        group: "Samplers",
+        name: msg("Sampler"),
+        group: msg("Samplers"),
         plugin: PluginKind::Sampler,
     },
 ];
@@ -187,38 +188,38 @@ const EFFECTS: [Plugin; 7] = {
     use crate::effects::EffectType;
     [
         Plugin {
-            name: "EQ",
-            group: "EQ",
+            name: msg("EQ"),
+            group: msg("EQ"),
             plugin: PluginKind::Effect(EffectType::Eq),
         },
         Plugin {
-            name: "Compressor",
-            group: "Dynamics",
+            name: msg("Compressor"),
+            group: msg("Dynamics"),
             plugin: PluginKind::Effect(EffectType::Compressor),
         },
         Plugin {
-            name: "Delay",
-            group: "Delay",
+            name: msg("Delay"),
+            group: msg("Delay"),
             plugin: PluginKind::Effect(EffectType::Delay),
         },
         Plugin {
-            name: "Reverb",
-            group: "Reverb",
+            name: msg("Reverb"),
+            group: msg("Reverb"),
             plugin: PluginKind::Effect(EffectType::Reverb),
         },
         Plugin {
-            name: "Filter",
-            group: "Filter",
+            name: msg("Filter"),
+            group: msg("Filter"),
             plugin: PluginKind::Effect(EffectType::Filter),
         },
         Plugin {
-            name: "Saturation",
-            group: "Distortion",
+            name: msg("Saturation"),
+            group: msg("Distortion"),
             plugin: PluginKind::Effect(EffectType::Saturation),
         },
         Plugin {
-            name: "Chorus",
-            group: "Modulation",
+            name: msg("Chorus"),
+            group: msg("Modulation"),
             plugin: PluginKind::Effect(EffectType::Chorus),
         },
     ]
@@ -230,20 +231,20 @@ const BUILT_IN_MAKER: &str = "Justice";
 /// Instrument types, in the order their groups are listed, each with the words in a
 /// plug-in's feature tags that put it there.
 const INSTRUMENT_TYPES: [(&str, &[&str]); 4] = [
-    ("Drums", &["drum", "drums", "percussion"]),
-    ("Samplers", &["sampler", "sample"]),
-    ("Keys", &["piano", "keys", "organ", "ep"]),
+    (msg("Drums"), &["drum", "drums", "percussion"]),
+    (msg("Samplers"), &["sampler", "sample"]),
+    (msg("Keys"), &["piano", "keys", "organ", "ep"]),
     (
-        "Synths",
+        msg("Synths"),
         &["synth", "synthesizer", "synthesiser", "generator"],
     ),
 ];
 
 /// Effect types, likewise. The first match wins: an analyser tagged "utility" is analysis.
 const EFFECT_TYPES: [(&str, &[&str]); 11] = [
-    ("EQ", &["eq", "equalizer", "equaliser"]),
+    (msg("EQ"), &["eq", "equalizer", "equaliser"]),
     (
-        "Dynamics",
+        msg("Dynamics"),
         &[
             "dynamics",
             "compressor",
@@ -254,10 +255,10 @@ const EFFECT_TYPES: [(&str, &[&str]); 11] = [
             "transient",
         ],
     ),
-    ("Reverb", &["reverb", "room", "hall"]),
-    ("Delay", &["delay", "echo"]),
+    (msg("Reverb"), &["reverb", "room", "hall"]),
+    (msg("Delay"), &["delay", "echo"]),
     (
-        "Modulation",
+        msg("Modulation"),
         &[
             "modulation",
             "chorus",
@@ -268,7 +269,7 @@ const EFFECT_TYPES: [(&str, &[&str]); 11] = [
         ],
     ),
     (
-        "Distortion",
+        msg("Distortion"),
         &[
             "distortion",
             "saturation",
@@ -280,23 +281,45 @@ const EFFECT_TYPES: [(&str, &[&str]); 11] = [
             "lofi",
         ],
     ),
-    ("Filter", &["filter"]),
-    ("Pitch", &["pitch", "shifter", "harmonizer", "tuner"]),
+    (msg("Filter"), &["filter"]),
+    (msg("Pitch"), &["pitch", "shifter", "harmonizer", "tuner"]),
     (
-        "Analysis",
+        msg("Analysis"),
         &[
             "analyzer", "analyser", "analysis", "meter", "scope", "spectrum",
         ],
     ),
-    ("Mastering", &["mastering"]),
+    (msg("Mastering"), &["mastering"]),
     (
-        "Utility",
+        msg("Utility"),
         &["utility", "tools", "tool", "mixing", "spatial", "surround"],
     ),
 ];
 
+/// The group of plug-ins whose maker is not given.
+const UNKNOWN_MAKER: &str = msg("Unknown maker");
+
+/// `name` as shown: translated when it is one of the browser's own texts (a built-in's
+/// name, a group, "built-in"), as it is otherwise (a plug-in's or maker's name). Rows and
+/// groups keep the English, which ids and the saved open groups are made of.
+pub(crate) fn shown(name: &str) -> String {
+    let own = PLUGINS
+        .iter()
+        .chain(&EFFECTS)
+        .flat_map(|plugin| [plugin.name, plugin.group])
+        .chain(
+            INSTRUMENT_TYPES
+                .iter()
+                .chain(&EFFECT_TYPES)
+                .map(|(group, _)| *group),
+        )
+        .chain([OTHER, UNKNOWN_MAKER, msg("built-in")])
+        .find(|own| *own == name);
+    own.map_or_else(|| name.to_owned(), |own| tr(own).to_owned())
+}
+
 /// The group a plug-in gets for anything its tags do not place.
-const OTHER: &str = "Other";
+const OTHER: &str = msg("Other");
 
 /// An installed plug-in's type, from its feature tags ("audio-effect", "Fx|Delay"…).
 pub(crate) fn hosted_type(info: &justice_plugins::PluginInfo) -> &'static str {
@@ -355,7 +378,7 @@ pub(crate) fn hosted_group(
 ) -> (String, (usize, String)) {
     let group = match by {
         GroupBy::Type => hosted_type(info).to_owned(),
-        GroupBy::Maker if info.vendor.trim().is_empty() => "Unknown maker".to_owned(),
+        GroupBy::Maker if info.vendor.trim().is_empty() => UNKNOWN_MAKER.to_owned(),
         GroupBy::Maker => info.vendor.clone(),
     };
     let section = match info.kind {
@@ -381,8 +404,8 @@ enum Section {
 impl Section {
     fn title(self) -> &'static str {
         match self {
-            Self::Instruments => "Instruments",
-            Self::Effects => "Effects",
+            Self::Instruments => msg("Instruments"),
+            Self::Effects => msg("Effects"),
         }
     }
 
@@ -473,10 +496,15 @@ impl BrowserProps {
         };
         let builtin = builtins
             .iter()
-            .filter(|plugin| matches(plugin.name) || matches(plugin.group))
+            .filter(|plugin| {
+                matches(plugin.name)
+                    || matches(plugin.group)
+                    || matches(tr(plugin.name))
+                    || matches(tr(plugin.group))
+            })
             .map(|plugin| Row {
                 name: plugin.name.into(),
-                detail: "built-in".into(),
+                detail: msg("built-in").into(),
                 group: match by {
                     GroupBy::Type => plugin.group.to_owned(),
                     GroupBy::Maker => BUILT_IN_MAKER.to_owned(),
@@ -501,7 +529,7 @@ impl BrowserProps {
                 detail: info.format.label().into(),
                 group: match by {
                     GroupBy::Type => hosted_type(info).to_owned(),
-                    GroupBy::Maker if info.vendor.trim().is_empty() => "Unknown maker".to_owned(),
+                    GroupBy::Maker if info.vendor.trim().is_empty() => UNKNOWN_MAKER.to_owned(),
                     GroupBy::Maker => info.vendor.clone(),
                 },
                 action: Action::Hosted(info.clone()),
@@ -637,7 +665,7 @@ impl BrowserProps {
             t,
             section.icon(),
             hue,
-            section.title(),
+            tr(section.title()),
             Some(total),
             (!searching).then_some((ws, key, open)),
         ));
@@ -654,7 +682,16 @@ impl BrowserProps {
             out.entry(
                 id,
                 group_header(
-                    t, ws, size, &key, &name, count, open, searching, hue, focused,
+                    t,
+                    ws,
+                    size,
+                    &key,
+                    &shown(&name),
+                    count,
+                    open,
+                    searching,
+                    hue,
+                    focused,
                 ),
             );
             if open {
@@ -676,19 +713,28 @@ impl BrowserProps {
         }
         let hint = match (section, &self.target) {
             (Section::Instruments, Some(track)) if !self.target_plays => {
-                format!("{track} takes effects, not instruments.  Double-click: on a new track.")
+                tr_format!(
+                    "{track} takes effects, not instruments.  Double-click: on a new track.",
+                    track = track
+                )
             }
             (Section::Instruments, Some(track)) => {
-                format!("Double-click: load on {track}.  +: on a new track.  Or drag onto a track.")
+                tr_format!(
+                    "Double-click: load on {track}.  +: on a new track.  Or drag onto a track.",
+                    track = track
+                )
             }
             (Section::Instruments, None) => {
-                "Double-click to add a track playing it, or drag onto a track.".to_owned()
+                tr("Double-click to add a track playing it, or drag onto a track.").to_owned()
             }
             (Section::Effects, Some(track)) => {
-                format!("Double-click: add to {track}'s devices.  Or drag onto a track.")
+                tr_format!(
+                    "Double-click: add to {track}'s devices.  Or drag onto a track.",
+                    track = track
+                )
             }
             (Section::Effects, None) => {
-                "Select a track, then double-click to add it; or drag onto a track.".to_owned()
+                tr("Select a track, then double-click to add it; or drag onto a track.").to_owned()
             }
         };
         out.push(note(t, hint));
@@ -699,10 +745,10 @@ impl BrowserProps {
         let id = plugin_id(&row);
         let focused = self.cursor.as_ref() == Some(&id);
         let cursor = id.clone();
-        let base = item(t, self.settings.row_size, row.name)
+        let base = item(t, self.settings.row_size, shown(&row.name))
             .pl(px(8.0))
             .when(focused, |row| cursor_style(t, row))
-            .child(format_tag(t, row.detail))
+            .child(format_tag(t, shown(&row.detail).into()))
             .on_mouse_down(
                 MouseButton::Left,
                 ws.listener(move |this, _, _, _| {
@@ -776,7 +822,7 @@ impl BrowserProps {
                 t,
                 Icon::Wave,
                 Hue::Sample,
-                "Samples",
+                tr("Samples"),
                 Some(found.len()),
                 None,
             ));
@@ -798,7 +844,7 @@ impl BrowserProps {
             t,
             Icon::Wave,
             Hue::Sample,
-            "Samples",
+            tr("Samples"),
             None,
             Some((ws, "samples", open)),
         ));
@@ -815,7 +861,12 @@ impl BrowserProps {
                     t,
                     ws,
                     self.settings.row_size,
-                    &place.name,
+                    // The user's folders keep their names.
+                    if place.linked {
+                        &place.name
+                    } else {
+                        tr("Library")
+                    },
                     &place.path,
                     0,
                     open,
@@ -831,7 +882,7 @@ impl BrowserProps {
         // One line: the whole of it is the help bar's over a sample (SAMPLE_HELP).
         out.push(note(
             t,
-            "Click to hear, double-click to add, or drag into the song.",
+            tr("Click to hear, double-click to add, or drag into the song."),
         ));
     }
 
@@ -848,7 +899,7 @@ impl BrowserProps {
         };
         if entries.is_empty() {
             out.push(
-                note(t, "No folders or audio files here.")
+                note(t, tr("No folders or audio files here."))
                     .pl(px(INDENT * depth as f32 + 18.0))
                     .pt(px(2.0)),
             );
@@ -1007,7 +1058,7 @@ impl BrowserProps {
                 let cursor = sample_id(&sample.path);
                 ws.listener(move |this, _, _, _| this.browser_cursor = Some(cursor.clone()))
             })
-            .help(SAMPLE_HELP)
+            .help(tr(SAMPLE_HELP))
             .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
                 this.click_sample(&clicked, event.click_count(), cx);
             }))
@@ -1015,10 +1066,12 @@ impl BrowserProps {
 }
 
 /// The help bar over a sample: what the Samples list's one line under it only begins.
-const SAMPLE_HELP: &str = "Sample: click to hear it, again from the start; double-click adds it \
+const SAMPLE_HELP: &str = msg(
+    "Sample: click to hear it, again from the start; double-click adds it \
      to the arrangement or a new sampler, as Preferences say; drag it onto the timeline for an \
      audio clip, the track list for a sampler or a drum pad. Files and folders can be dropped \
-     here; arrow keys move through the list once clicked, Enter adds";
+     here; arrow keys move through the list once clicked, Enter adds",
+);
 
 /// Indent per folder level.
 const INDENT: f32 = 12.0;
@@ -1058,8 +1111,10 @@ impl Props for BrowserProps {
                 rows.push(
                     note(
                         t,
-                        "No installed plug-ins found. Justice looks for CLAP, VST3 and VST2 \
+                        tr(
+                            "No installed plug-ins found. Justice looks for CLAP, VST3 and VST2 \
                          plug-ins in ~/.clap, ~/.vst3, ~/.vst and /usr/lib/{clap,vst3,vst}.",
+                        ),
                     )
                     .into_any_element(),
                 );
@@ -1081,10 +1136,10 @@ impl Props for BrowserProps {
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
                     .child(crate::icons::icon(Icon::Search, 12.0, t.accent))
-                    .child("Scan for plug-ins again")
+                    .child(tr("Scan for plug-ins again"))
                     .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
                         this.rescan_plugins(cx);
-                        this.notify_user("Scanning for plug-ins…", cx);
+                        this.notify_user(tr("Scanning for plug-ins…"), cx);
                     }))
                     .into_any_element(),
             );
@@ -1102,7 +1157,7 @@ impl Props for BrowserProps {
                     .text_color(t.text_muted)
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
-                    .child("Manage plug-ins…")
+                    .child(tr("Manage plug-ins…"))
                     .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
                         this.open_plugin_manager(cx);
                     }))
@@ -1113,7 +1168,10 @@ impl Props for BrowserProps {
             self.samples_section(t, ws, searching, &matches, &mut rows);
         }
         if rows.elements.is_empty() && searching {
-            rows.push(note(t, format!("Nothing matches “{}”.", self.query)));
+            rows.push(note(
+                t,
+                tr_format!("Nothing matches “{query}”.", query = self.query),
+            ));
         }
 
         *self.row_index.0.borrow_mut() = std::mem::take(&mut rows.index);
@@ -1135,11 +1193,11 @@ impl Props for BrowserProps {
         div()
             .id("browser")
             .relative()
-            .help(
+            .help(tr(
                 "Browser: double-click an instrument to load it on the selected track (+ on a \
                  new one) or an effect to add it to the track's devices, or drag either onto a \
                  track; click a sample to hear it, drag it into the song",
-            )
+            ))
             .flex()
             .flex_col()
             .size_full()
@@ -1167,7 +1225,7 @@ impl Props for BrowserProps {
             ))
             .child(div().flex().gap(px(2.0)).px(px(8.0)).pb(px(8.0)).children(
                 BrowserFilter::ALL.into_iter().map(|filter| {
-                    chip(t, filter.label(), filter == self.filter, filter.hue())
+                    chip(t, tr(filter.label()), filter == self.filter, filter.hue())
                         .id(filter.label())
                         .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
                             this.browser_filter = filter;
@@ -1187,7 +1245,7 @@ impl Props for BrowserProps {
                         .pb(px(8.0))
                         .text_size(px(10.5))
                         .text_color(t.text_muted)
-                        .child("Group by")
+                        .child(tr("Group by"))
                         .child(
                             div()
                                 .flex()
@@ -1202,8 +1260,8 @@ impl Props for BrowserProps {
                                         segment(
                                             t,
                                             match choice {
-                                                GroupBy::Type => "Type",
-                                                GroupBy::Maker => "Maker",
+                                                GroupBy::Type => tr("Type"),
+                                                GroupBy::Maker => tr("Maker"),
                                             },
                                             choice == by,
                                         )
@@ -1244,9 +1302,9 @@ pub(crate) fn star_button(
         .hover(move |style| style.bg(hover))
         .child(if starred { "★" } else { "☆" })
         .help(if starred {
-            "Starred: stays in the browser. Click to take the star away"
+            tr("Starred: stays in the browser. Click to take the star away")
         } else {
-            "Star: keep this plug-in in the browser"
+            tr("Star: keep this plug-in in the browser")
         })
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
@@ -1273,12 +1331,12 @@ fn all_plugins_row(t: &Theme, ws: &WorkspaceHandle, count: usize) -> Stateful<Di
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
         .child(crate::icons::icon(Icon::Search, 12.0, t.accent))
-        .child(div().flex_1().child("All plug-ins…"))
+        .child(div().flex_1().child(tr("All plug-ins…")))
         .child(pill(t, count.to_string()))
-        .help(
+        .help(tr(
             "All plug-ins: every installed plug-in, to search, star and add. The browser lists \
              only the starred and recent ones",
-        )
+        ))
         .on_click(ws.listener(|this, _: &ClickEvent, window, cx| {
             this.open_plugin_picker(window, cx);
         }))
@@ -1487,7 +1545,7 @@ fn link_row(t: &Theme, ws: &WorkspaceHandle) -> Stateful<Div> {
         .text_size(px(11.0))
         .text_color(t.accent)
         .child(crate::icons::icon(Icon::Plus, 12.0, t.accent))
-        .child("Link a folder…")
+        .child(tr("Link a folder…"))
         .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.prompt_link_folder(cx)))
 }
 
@@ -1537,7 +1595,7 @@ fn search_field(
                         .child(crate::widgets::edited_text(t, typed, 14.0))
                 })
                 .when(empty && !focused, |row| {
-                    row.text_color(t.text_muted).child("Search")
+                    row.text_color(t.text_muted).child(tr("Search"))
                 }),
         )
         .when(focused, |field| {
@@ -1624,7 +1682,7 @@ fn add_button(
             t.text_muted,
         ))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .help("New track: a new track playing it")
+        .help(tr("New track: a new track playing it"))
         .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
             cx.stop_propagation();
             // The row stays the one just used, not the one pressed before.

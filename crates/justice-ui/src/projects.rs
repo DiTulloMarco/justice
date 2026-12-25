@@ -186,31 +186,34 @@ enum Answer {
     SaveAsThen,
 }
 
-/// The unsaved-changes question's buttons for each way in: going on without saving,
-/// saving first, and what going on is, for the detail ("Save them before quitting?").
+/// The unsaved-changes question's buttons for each way in: going on without saving and
+/// saving first; and the question itself ("Save them before quitting?").
 /// Replace and Repair ask questions of their own, with their own buttons.
 fn question_labels(opening: &Opening) -> (&'static str, &'static str, String) {
-    let open = |verb: String| ("Open without saving", "Save and open", verb);
+    let open = |question: String| (tr("Open without saving"), tr("Save and open"), question);
     match opening {
         Opening::New => (
-            "Start without saving",
-            "Save and start new",
-            "starting a new project".to_owned(),
+            tr("Start without saving"),
+            tr("Save and start new"),
+            tr("Save them before starting a new project?").to_owned(),
         ),
         Opening::Project(path) | Opening::Replace(path) | Opening::Repair(path, _) => {
-            open(format!("opening {}", project_name(path)))
+            open(tr_format!(
+                "Save them before opening {name}?",
+                name = project_name(path)
+            ))
         }
-        Opening::Unsaved(_) => open("opening the unsaved session".to_owned()),
-        Opening::Recover(_) => open("opening the backup".to_owned()),
+        Opening::Unsaved(_) => open(tr("Save them before opening the unsaved session?").to_owned()),
+        Opening::Recover(_) => open(tr("Save them before opening the backup?").to_owned()),
         Opening::Restore(_) => (
-            "Restore without saving",
-            "Save and restore",
-            "restoring the backup".to_owned(),
+            tr("Restore without saving"),
+            tr("Save and restore"),
+            tr("Save them before restoring the backup?").to_owned(),
         ),
         Opening::Quit => (
-            "Quit without saving",
-            "Save and quit",
-            "quitting".to_owned(),
+            tr("Quit without saving"),
+            tr("Save and quit"),
+            tr("Save them before quitting?").to_owned(),
         ),
     }
 }
@@ -229,7 +232,7 @@ impl Workspace {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Open".into()),
+            prompt: Some(tr("Open").into()),
         });
         cx.spawn(async move |this, cx| {
             let result = picked.await;
@@ -241,7 +244,10 @@ impl Workspace {
                 }
                 Ok(Ok(None)) | Err(_) => {}
                 Ok(Err(error)) => {
-                    this.notify_user(format!("The file picker did not open ({error})."), cx);
+                    this.notify_user(
+                        tr_format!("The file picker did not open ({error}).", error = error),
+                        cx,
+                    );
                 }
             });
         })
@@ -341,7 +347,9 @@ impl Workspace {
                 };
                 match store.restore_backup(&backup) {
                     Ok(_) => self.reopen_on(&Opening::Project(store.root().to_path_buf()), cx),
-                    Err(error) => self.notify_user(format!("Restore failed: {error}"), cx),
+                    Err(error) => {
+                        self.notify_user(tr_format!("Restore failed: {error}", error = error), cx)
+                    }
                 }
             }
             Opening::Quit => cx.quit(),
@@ -364,7 +372,10 @@ impl Workspace {
         match repaired {
             Ok(target) => self.request_opening(Opening::Project(target), cx),
             Err(error) => {
-                self.notify_user(format!("It could not be repaired: {error}"), cx);
+                self.notify_user(
+                    tr_format!("It could not be repaired: {error}", error = error),
+                    cx,
+                );
             }
         }
     }
@@ -408,16 +419,16 @@ impl Workspace {
         };
         let (title, detail, buttons) = match opening {
             Opening::Repair(path, error) => (
-                format!("\u{201c}{}\u{201d} cannot be opened.", project_name(path)),
-                format!(
-                    "{}. Justice can read what it still can and save it as \u{201c}{}\u{201d} \
+                tr_format!("“{name}” cannot be opened.", name = project_name(path)),
+                tr_format!(
+                    "{error}. Justice can read what it still can and save it as “{name}” \
                      beside it. The original is not changed.",
-                    sentence(error),
-                    repaired_name(path)
+                    error = sentence(error),
+                    name = repaired_name(path)
                 ),
                 vec![
-                    button("open-cancel", "Cancel".into(), false, Answer::Cancel),
-                    button("open-discard", "Repair".into(), true, Answer::GoOn),
+                    button("open-cancel", tr("Cancel").into(), false, Answer::Cancel),
+                    button("open-discard", tr("Repair").into(), true, Answer::GoOn),
                 ],
             ),
             Opening::Replace(root) => {
@@ -428,39 +439,41 @@ impl Workspace {
                     .parent()
                     .map_or_else(String::new, |parent| parent.display().to_string());
                 (
-                    format!("\u{201c}{name}\u{201d} already exists."),
-                    format!(
+                    tr_format!("“{name}” already exists.", name = name),
+                    tr_format!(
                         "A project of that name is in {place}. Replace it with this one? Its \
-                         current version is kept in its backups folder."
+                         current version is kept in its backups folder.",
+                        place = place
                     ),
                     vec![
-                        button("open-cancel", "Cancel".into(), false, Answer::Cancel),
-                        button("open-discard", "Replace".into(), true, Answer::GoOn),
+                        button("open-cancel", tr("Cancel").into(), false, Answer::Cancel),
+                        button("open-discard", tr("Replace").into(), true, Answer::GoOn),
                     ],
                 )
             }
             _ => {
-                let (go_on, save_label, verb) = question_labels(opening);
+                let (go_on, save_label, question) = question_labels(opening);
                 let mut buttons = vec![
-                    button("open-cancel", "Cancel".into(), false, Answer::Cancel),
+                    button("open-cancel", tr("Cancel").into(), false, Answer::Cancel),
                     button("open-discard", go_on.into(), false, Answer::GoOn),
                 ];
                 buttons.push(if saveable {
                     button("open-save", save_label.into(), true, Answer::SaveThen)
                 } else {
-                    button("open-save", "Save as…".into(), true, Answer::SaveAsThen)
+                    button("open-save", tr("Save as…").into(), true, Answer::SaveAsThen)
                 });
                 let detail = if saveable {
-                    format!("Save them before {verb}?")
+                    question
                 } else {
-                    format!(
+                    tr(
                         "It has never been saved. Save as… asks for a name and a folder, then \
-                         goes on; {verb} without saving keeps it for a while under Recent \
-                         projects → Unsaved sessions."
+                         goes on. Without saving, it is kept for a while under Recent \
+                         projects → Unsaved sessions.",
                     )
+                    .to_owned()
                 };
                 (
-                    format!("{} has unsaved changes.", self.project.name),
+                    tr_format!("{name} has unsaved changes.", name = self.project.name),
                     detail,
                     buttons,
                 )
@@ -567,7 +580,10 @@ impl Workspace {
         }
         match command.spawn() {
             Ok(_) => cx.quit(),
-            Err(error) => self.notify_user(format!("Could not open the project: {error}"), cx),
+            Err(error) => self.notify_user(
+                tr_format!("Could not open the project: {error}", error = error),
+                cx,
+            ),
         }
     }
 
@@ -838,14 +854,20 @@ mod tests {
     fn the_question_says_what_happens_next() {
         let song = PathBuf::from("/music/Song.jstc");
         let backup = PathBuf::from("/music/backups/b.jstc.gz");
-        let open = |verb: &str| ("Open without saving", "Save and open", verb.to_owned());
+        let open = |verb: &str| {
+            (
+                "Open without saving",
+                "Save and open",
+                format!("Save them before {verb}?"),
+            )
+        };
         let cases = [
             (
                 Opening::New,
                 (
                     "Start without saving",
                     "Save and start new",
-                    "starting a new project".to_owned(),
+                    "Save them before starting a new project?".to_owned(),
                 ),
             ),
             (Opening::Project(song), open("opening Song")),
@@ -859,7 +881,7 @@ mod tests {
                 (
                     "Restore without saving",
                     "Save and restore",
-                    "restoring the backup".to_owned(),
+                    "Save them before restoring the backup?".to_owned(),
                 ),
             ),
             (
@@ -867,7 +889,7 @@ mod tests {
                 (
                     "Quit without saving",
                     "Save and quit",
-                    "quitting".to_owned(),
+                    "Save them before quitting?".to_owned(),
                 ),
             ),
         ];

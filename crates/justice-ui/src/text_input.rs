@@ -7,6 +7,7 @@
 use crate::app::Workspace;
 use gpui::{Context, Keystroke, SharedString, Window};
 use justice_core::{Coalesce, TrackId};
+use justice_i18n::msg;
 use std::sync::Arc;
 
 /// What the text being edited is for.
@@ -263,7 +264,7 @@ impl Workspace {
                         && track.name != name
                     {
                         Arc::make_mut(track).name = name.to_owned();
-                        self.set_tracks(after, "Rename Track", Coalesce::No, cx);
+                        self.set_tracks(after, msg("Rename Track"), Coalesce::No, cx);
                     }
                 }
             }

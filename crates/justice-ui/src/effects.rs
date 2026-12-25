@@ -14,6 +14,7 @@ use justice_core::{
     Coalesce, CompressorSettings, DelaySettings, Effect, EffectId, EffectKind, EffectParam,
     EqSettings, Param, PianoParam, Project, ReverbSettings, TrackId,
 };
+use justice_i18n::{msg, tr, tr_format};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -75,16 +76,21 @@ impl EffectType {
 
     pub(crate) fn name(self) -> &'static str {
         match self {
-            Self::Eq => "EQ",
-            Self::Compressor => "Compressor",
-            Self::Delay => "Delay",
-            Self::Reverb => "Reverb",
-            Self::Filter => "Filter",
-            Self::Saturation => "Saturation",
-            Self::Chorus => "Chorus",
+            Self::Eq => msg("EQ"),
+            Self::Compressor => msg("Compressor"),
+            Self::Delay => msg("Delay"),
+            Self::Reverb => msg("Reverb"),
+            Self::Filter => msg("Filter"),
+            Self::Saturation => msg("Saturation"),
+            Self::Chorus => msg("Chorus"),
         }
     }
 }
+
+/// The delay's ping-pong choices; the selector shows them translated.
+const OFF_ON: [&str; 2] = [msg("Off"), msg("On")];
+/// The filter's types.
+const FILTER_TYPES: [&str; 3] = [msg("Low"), msg("Band"), msg("High")];
 
 impl Workspace {
     /// Adds an effect at the end of a track's chain and shows it, in the Channel panel or
@@ -106,7 +112,7 @@ impl Workspace {
         Arc::make_mut(&mut after[index])
             .effects
             .push(Effect::new(id, kind));
-        if self.set_tracks(after, "Add Effect", Coalesce::No, cx) {
+        if self.set_tracks(after, msg("Add Effect"), Coalesce::No, cx) {
             self.select_track(index, cx);
             self.show_new_device(id, cx);
             // The Channel panel shows the chain too: leave the bottom dock as it is. There the
@@ -124,7 +130,7 @@ impl Workspace {
         id: EffectId,
         cx: &mut Context<'_, Self>,
     ) {
-        self.edit_chain(track, "Remove Effect", cx, |effects| {
+        self.edit_chain(track, msg("Remove Effect"), cx, |effects| {
             effects.retain(|effect| effect.id != id);
         });
     }
@@ -147,7 +153,7 @@ impl Workspace {
         {
             slot.name = self.free_track_name("Track");
         }
-        self.set_tracks(after, "Remove Instrument", Coalesce::No, cx);
+        self.set_tracks(after, msg("Remove Instrument"), Coalesce::No, cx);
     }
 
     /// Moves an effect `by` places along its chain.
@@ -158,7 +164,7 @@ impl Workspace {
         by: isize,
         cx: &mut Context<'_, Self>,
     ) {
-        self.edit_chain(track, "Move Effect", cx, |effects| {
+        self.edit_chain(track, msg("Move Effect"), cx, |effects| {
             if let Some(from) = effects.iter().position(|effect| effect.id == id) {
                 let to = from.saturating_add_signed(by).min(effects.len() - 1);
                 let effect = effects.remove(from);
@@ -176,7 +182,7 @@ impl Workspace {
         cx: &mut Context<'_, Self>,
     ) {
         let crate::drag::DraggedEffect(track, id) = dragged;
-        self.edit_chain(track, "Move Effect", cx, |effects| {
+        self.edit_chain(track, msg("Move Effect"), cx, |effects| {
             let place = |id| effects.iter().position(|effect| effect.id == id);
             if let (Some(from), Some(to)) = (place(id), place(onto)) {
                 let effect = effects.remove(from);
@@ -230,145 +236,164 @@ pub(crate) fn effect_body(
     let sections: Vec<(&'static str, Vec<AnyElement>)> = match &effect.kind {
         EffectKind::Eq(_) => vec![
             (
-                "CUTS",
+                msg("CUTS"),
                 vec![
-                    knob(EffectParam::EqLowCut, "Low", crate::channel::low_cut),
-                    knob(EffectParam::EqHighCut, "High", crate::channel::high_cut),
+                    knob(EffectParam::EqLowCut, tr("Low"), crate::channel::low_cut),
+                    knob(EffectParam::EqHighCut, tr("High"), crate::channel::high_cut),
                 ],
             ),
             (
-                "LOW",
+                msg("LOW"),
                 vec![
-                    knob(EffectParam::EqLowGain, "Gain", gain),
-                    knob(EffectParam::EqLowFreq, "Freq", hertz),
+                    knob(EffectParam::EqLowGain, tr("Gain"), gain),
+                    knob(EffectParam::EqLowFreq, tr("Freq"), hertz),
                 ],
             ),
             (
-                "BELL 1",
+                msg("BELL 1"),
                 vec![
-                    knob(EffectParam::EqBell1Gain, "Gain", gain),
-                    knob(EffectParam::EqBell1Freq, "Freq", hertz),
+                    knob(EffectParam::EqBell1Gain, tr("Gain"), gain),
+                    knob(EffectParam::EqBell1Freq, tr("Freq"), hertz),
                     knob(EffectParam::EqBell1Q, "Q", |v| format!("{v:.2}")),
                 ],
             ),
             (
-                "BELL 2",
+                msg("BELL 2"),
                 vec![
-                    knob(EffectParam::EqBell2Gain, "Gain", gain),
-                    knob(EffectParam::EqBell2Freq, "Freq", hertz),
+                    knob(EffectParam::EqBell2Gain, tr("Gain"), gain),
+                    knob(EffectParam::EqBell2Freq, tr("Freq"), hertz),
                     knob(EffectParam::EqBell2Q, "Q", |v| format!("{v:.2}")),
                 ],
             ),
             (
-                "MID",
+                msg("MID"),
                 vec![
-                    knob(EffectParam::EqMidGain, "Gain", gain),
-                    knob(EffectParam::EqMidFreq, "Freq", hertz),
+                    knob(EffectParam::EqMidGain, tr("Gain"), gain),
+                    knob(EffectParam::EqMidFreq, tr("Freq"), hertz),
                     knob(EffectParam::EqMidQ, "Q", |v| format!("{v:.2}")),
                 ],
             ),
             (
-                "BELL 3",
+                msg("BELL 3"),
                 vec![
-                    knob(EffectParam::EqBell3Gain, "Gain", gain),
-                    knob(EffectParam::EqBell3Freq, "Freq", hertz),
+                    knob(EffectParam::EqBell3Gain, tr("Gain"), gain),
+                    knob(EffectParam::EqBell3Freq, tr("Freq"), hertz),
                     knob(EffectParam::EqBell3Q, "Q", |v| format!("{v:.2}")),
                 ],
             ),
             (
-                "HIGH",
+                msg("HIGH"),
                 vec![
-                    knob(EffectParam::EqHighGain, "Gain", gain),
-                    knob(EffectParam::EqHighFreq, "Freq", hertz),
+                    knob(EffectParam::EqHighGain, tr("Gain"), gain),
+                    knob(EffectParam::EqHighFreq, tr("Freq"), hertz),
                 ],
             ),
         ],
         EffectKind::Compressor(_) => vec![
             (
-                "DETECT",
+                msg("DETECT"),
                 vec![
-                    knob(EffectParam::CompThreshold, "Thresh", gain),
-                    knob(EffectParam::CompRatio, "Ratio", |v| format!("{v:.1}:1")),
+                    knob(EffectParam::CompThreshold, tr("Thresh"), gain),
+                    knob(EffectParam::CompRatio, tr("Ratio"), |v| format!("{v:.1}:1")),
                 ],
             ),
             (
-                "TIME",
+                msg("TIME"),
                 vec![
-                    knob(EffectParam::CompAttack, "Attack", millis),
-                    knob(EffectParam::CompRelease, "Release", millis),
+                    knob(EffectParam::CompAttack, tr("Attack"), millis),
+                    knob(EffectParam::CompRelease, tr("Release"), millis),
                 ],
             ),
-            ("OUT", vec![knob(EffectParam::CompMakeup, "Makeup", gain)]),
+            (
+                msg("OUT"),
+                vec![knob(EffectParam::CompMakeup, tr("Makeup"), gain)],
+            ),
         ],
         EffectKind::Delay(_) => vec![
             (
-                "ECHO",
+                msg("ECHO"),
                 vec![
-                    knob(EffectParam::DelayTime, "Time", millis),
-                    knob(EffectParam::DelayFeedback, "Feedback", percent),
+                    knob(EffectParam::DelayTime, tr("Time"), millis),
+                    knob(EffectParam::DelayFeedback, tr("Feedback"), percent),
                     controls::selector(
                         t,
                         ws,
                         project,
                         p(EffectParam::DelayPingPong),
-                        "Ping-pong",
-                        &["Off", "On"],
+                        tr("Ping-pong"),
+                        &OFF_ON,
                     ),
                 ],
             ),
-            ("OUT", vec![knob(EffectParam::DelayMix, "Mix", percent)]),
+            (
+                msg("OUT"),
+                vec![knob(EffectParam::DelayMix, tr("Mix"), percent)],
+            ),
         ],
         EffectKind::Reverb(_) => vec![
             (
-                "ROOM",
+                msg("ROOM"),
                 vec![
-                    knob(EffectParam::ReverbSize, "Size", percent),
-                    knob(EffectParam::ReverbDamping, "Damping", percent),
-                    knob(EffectParam::ReverbPredelay, "Pre-delay", millis),
+                    knob(EffectParam::ReverbSize, tr("Size"), percent),
+                    knob(EffectParam::ReverbDamping, tr("Damping"), percent),
+                    knob(EffectParam::ReverbPredelay, tr("Pre-delay"), millis),
                 ],
             ),
-            ("OUT", vec![knob(EffectParam::ReverbMix, "Mix", percent)]),
+            (
+                msg("OUT"),
+                vec![knob(EffectParam::ReverbMix, tr("Mix"), percent)],
+            ),
         ],
         EffectKind::Filter(_) => vec![
             (
-                "FILTER",
+                msg("FILTER"),
                 vec![
                     controls::selector(
                         t,
                         ws,
                         project,
                         p(EffectParam::FilterType),
-                        "Type",
-                        &["Low", "Band", "High"],
+                        tr("Type"),
+                        &FILTER_TYPES,
                     ),
-                    knob(EffectParam::FilterCutoff, "Cutoff", hertz),
-                    knob(EffectParam::FilterResonance, "Res", |v| format!("{v:.2}")),
+                    knob(EffectParam::FilterCutoff, tr("Cutoff"), hertz),
+                    knob(EffectParam::FilterResonance, tr("Res"), |v| {
+                        format!("{v:.2}")
+                    }),
                 ],
             ),
-            ("OUT", vec![knob(EffectParam::FilterMix, "Mix", percent)]),
+            (
+                msg("OUT"),
+                vec![knob(EffectParam::FilterMix, tr("Mix"), percent)],
+            ),
         ],
         EffectKind::Saturation(_) => vec![
             (
-                "DRIVE",
-                vec![knob(EffectParam::SaturationDrive, "Drive", gain)],
+                msg("DRIVE"),
+                vec![knob(EffectParam::SaturationDrive, tr("Drive"), gain)],
             ),
             (
-                "OUT",
+                msg("OUT"),
                 vec![
-                    knob(EffectParam::SaturationOutput, "Output", gain),
-                    knob(EffectParam::SaturationMix, "Mix", percent),
+                    knob(EffectParam::SaturationOutput, tr("Output"), gain),
+                    knob(EffectParam::SaturationMix, tr("Mix"), percent),
                 ],
             ),
         ],
         EffectKind::Chorus(_) => vec![
             (
-                "SWEEP",
+                msg("SWEEP"),
                 vec![
-                    knob(EffectParam::ChorusRate, "Rate", |v| format!("{v:.2} Hz")),
-                    knob(EffectParam::ChorusDepth, "Depth", percent),
+                    knob(EffectParam::ChorusRate, tr("Rate"), |v| {
+                        tr_format!("{value} Hz", value = format!("{v:.2}"))
+                    }),
+                    knob(EffectParam::ChorusDepth, tr("Depth"), percent),
                 ],
             ),
-            ("OUT", vec![knob(EffectParam::ChorusMix, "Mix", percent)]),
+            (
+                msg("OUT"),
+                vec![knob(EffectParam::ChorusMix, tr("Mix"), percent)],
+            ),
         ],
         // A plugin's card body is `hosted::plugin_body`.
         EffectKind::Plugin(_) => Vec::new(),
@@ -383,7 +408,7 @@ pub(crate) fn effect_body(
                 .into_iter()
                 .enumerate()
                 .map(|(index, (label, controls))| {
-                    let section = crate::dock::section(t, label, controls);
+                    let section = crate::dock::section(t, tr(label), controls);
                     let last = index + 1 == count;
                     section
                         .when(stacked || last, Styled::border_r_0)
@@ -407,26 +432,30 @@ pub(crate) fn piano_body(
         .flex_1()
         .child(crate::dock::section(
             t,
-            "SOUND",
+            tr("SOUND"),
             vec![
-                knob(PianoParam::Tone, "Tone", |v| {
+                knob(PianoParam::Tone, tr("Tone"), |v| {
                     if v.abs() < 0.005 {
-                        "Neutral".to_owned()
+                        tr("Neutral").to_owned()
                     } else if v < 0.0 {
-                        format!("Mellow {:.0}", -v * 100.0)
+                        tr_format!("Mellow {amount}", amount = format!("{:.0}", -v * 100.0))
                     } else {
-                        format!("Bright {:.0}", v * 100.0)
+                        tr_format!("Bright {amount}", amount = format!("{:.0}", v * 100.0))
                     }
                 }),
-                knob(PianoParam::Decay, "Decay", |v| format!("{:.0}%", v * 100.0)),
-                knob(PianoParam::Release, "Release", |v| format::millis(v as f32)),
+                knob(PianoParam::Decay, tr("Decay"), |v| {
+                    format!("{:.0}%", v * 100.0)
+                }),
+                knob(PianoParam::Release, tr("Release"), |v| {
+                    format::millis(v as f32)
+                }),
             ],
         ))
         .child(
             crate::dock::section(
                 t,
-                "OUT",
-                vec![knob(PianoParam::Gain, "Gain", |v| {
+                tr("OUT"),
+                vec![knob(PianoParam::Gain, tr("Gain"), |v| {
                     format::decibels(v as f32)
                 })],
             )
