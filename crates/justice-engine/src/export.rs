@@ -7,6 +7,7 @@
 use crate::error::EngineError;
 use crate::render::{RenderStats, RenderedAudio};
 use justice_dsp::loudness::Loudness;
+use justice_i18n::{tr, tr_format};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -182,7 +183,7 @@ fn write_flac(path: &Path, audio: &RenderedAudio) -> Result<(), EngineError> {
         }
     }
     Err(EngineError::Export(
-        "FLAC: the encoded file does not decode to the audio; export a WAV instead".into(),
+        tr("FLAC: the encoded file does not decode to the audio; export a WAV instead").to_owned(),
     ))
 }
 
@@ -293,7 +294,9 @@ fn flac_holds(bytes: &[u8], samples: &[i32]) -> bool {
 
 fn write_mp3(path: &Path, audio: &RenderedAudio) -> Result<(), EngineError> {
     let encoder = mp3_encoder().ok_or_else(|| {
-        EngineError::Export("MP3 needs lame or ffmpeg installed (sudo pacman -S lame)".into())
+        EngineError::Export(
+            tr("MP3 needs lame or ffmpeg installed (sudo pacman -S lame)").to_owned(),
+        )
     })?;
     let temporary = path.with_extension("encoding.wav");
     crate::wav::write_wav(&temporary, audio)?;
@@ -314,15 +317,19 @@ fn write_mp3(path: &Path, audio: &RenderedAudio) -> Result<(), EngineError> {
     let output = command.output();
     let _ = std::fs::remove_file(&temporary);
     let output = output.map_err(|error| {
-        EngineError::Export(format!("could not run {}: {error}", encoder.display()))
+        EngineError::Export(tr_format!(
+            "could not run {program}: {error}",
+            program = encoder.display(),
+            error = error
+        ))
     })?;
     if output.status.success() {
         Ok(())
     } else {
-        Err(EngineError::Export(format!(
-            "{} failed: {}",
-            encoder.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
+        Err(EngineError::Export(tr_format!(
+            "{program} failed: {error}",
+            program = encoder.display(),
+            error = String::from_utf8_lossy(&output.stderr).trim()
         )))
     }
 }

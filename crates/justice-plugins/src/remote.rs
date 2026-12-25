@@ -25,6 +25,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use justice_engine::{
     INTERNAL_BLOCK_FRAMES, PluginEvent, PluginProcessor, PluginSlot, Start, Transport,
 };
+use justice_i18n::tr_format;
 use serde::{Deserialize, Serialize};
 use std::io::{BufReader, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
@@ -541,7 +542,10 @@ impl RemoteInstance {
         realtime: bool,
     ) -> Result<Self, PluginError> {
         let failed = |error: std::io::Error| {
-            PluginError::Start(format!("its helper did not start: {error}"))
+            PluginError::Start(tr_format!(
+                "its helper did not start: {error}",
+                error = error
+            ))
         };
         let shared = Arc::new(Shared::create().map_err(failed)?);
         let (control, theirs) = UnixStream::pair().map_err(failed)?;
@@ -620,9 +624,11 @@ impl RemoteInstance {
                 let reason = instance
                     .gone
                     .clone()
-                    .unwrap_or_else(|| "it stopped while loading".to_owned());
+                    .unwrap_or_else(|| "loading".to_owned());
                 instance.retire();
-                Err(PluginError::Start(format!("{} {reason}", info.name)))
+                Err(PluginError::Start(crate::stopped(
+                    &info.name, &reason, false,
+                )))
             }
         }
     }
@@ -754,7 +760,9 @@ impl Instance for RemoteInstance {
                 Ok(())
             }
             Some(Reply::Failed(error)) => Err(PluginError::Editor(error)),
-            _ => Err(PluginError::Editor(format!("{} crashed", self.name))),
+            _ => Err(PluginError::Editor(crate::stopped(
+                &self.name, "crashed", false,
+            ))),
         }
     }
 

@@ -33,28 +33,62 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use justice_core::{EffectKind, Instrument, PluginDevice, Project, TrackId};
 use justice_engine::{DeviceKey, PluginSlot, PluginSlots, Transport};
+use justice_i18n::{msg, tr, tr_format};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+/// "Its state could not be saved", one whole text for each of `what`: "saved", "read",
+/// "restored".
+fn state_failed(what: &str) -> &'static str {
+    match what {
+        "saved" => tr("its state could not be saved"),
+        "read" => tr("its state could not be read"),
+        _ => tr("its state could not be restored"),
+    }
+}
+
+/// A plug-in that stopped: `{name} crashed`, one whole text for each reason
+/// [`remote`] records (English, compared there); `silent` adds that its device is silent.
+pub(crate) fn stopped(name: &str, reason: &str, silent: bool) -> String {
+    match (reason, silent) {
+        ("stopped responding", false) => tr_format!("{plugin} stopped responding", plugin = name),
+        ("stopped responding", true) => tr_format!(
+            "{plugin} stopped responding; its device is silent until you reload it",
+            plugin = name
+        ),
+        ("stopped", false) => tr_format!("{plugin} stopped", plugin = name),
+        ("stopped", true) => tr_format!(
+            "{plugin} stopped; its device is silent until you reload it",
+            plugin = name
+        ),
+        ("loading", _) => tr_format!("{plugin} stopped while loading", plugin = name),
+        (_, false) => tr_format!("{plugin} crashed", plugin = name),
+        (_, true) => tr_format!(
+            "{plugin} crashed; its device is silent until you reload it",
+            plugin = name
+        ),
+    }
+}
+
 /// What can go wrong hosting a plugin.
 #[derive(Debug, thiserror::Error)]
 pub enum PluginError {
     /// The bundle could not be loaded.
-    #[error("could not load {0}")]
+    #[error("{}", tr_format!("could not load {plugin}", plugin = .0))]
     Load(String),
     /// No installed plugin has this id.
-    #[error("{0} is not installed")]
+    #[error("{}", tr_format!("{plugin} is not installed", plugin = .0))]
     NotInstalled(String),
     /// The plugin failed to start.
     #[error("{0}")]
     Start(String),
     /// Its state could not be saved or restored.
-    #[error("its state could not be {0}")]
+    #[error("{}", state_failed(.0))]
     State(&'static str),
     /// Its editor could not open.
-    #[error("its editor could not open: {0}")]
+    #[error("{}", tr_format!("its editor could not open: {error}", error = .0))]
     Editor(String),
 }
 
@@ -208,7 +242,7 @@ pub struct PluginHost {
 }
 
 /// The reason a plugin did not start in safe mode.
-pub const SAFE_MODE: &str = "Safe mode: plug-ins are not loaded";
+pub const SAFE_MODE: &str = msg("Safe mode: plug-ins are not loaded");
 
 /// Where plugins run.
 enum Isolation {
@@ -502,11 +536,10 @@ impl PluginHost {
                 && loaded.name.eq_ignore_ascii_case(&info.name)
                 && loaded.vendor.eq_ignore_ascii_case(&info.vendor)
         }) {
-            return Err(PluginError::Start(format!(
-                "{} is already open as {}: use {} here too",
-                info.name,
-                other.format.label(),
-                other.format.label()
+            return Err(PluginError::Start(tr_format!(
+                "{plugin} is already open as {format}: use {format} here too",
+                plugin = info.name,
+                format = other.format.label()
             )));
         }
         let rate = self.sample_rate;
@@ -651,7 +684,7 @@ impl PluginHost {
         self.hidden.remove(&key);
         self.loaded
             .get_mut(&key)
-            .ok_or_else(|| PluginError::Editor("the plugin is not running".into()))?
+            .ok_or_else(|| PluginError::Editor(tr("the plug-in is not running").to_owned()))?
             .instance
             .open_editor(title)
     }
@@ -708,13 +741,10 @@ impl PluginHost {
             let reason = loaded.instance.crashed().unwrap_or("crashed").to_owned();
             let state = loaded.instance.last_state();
             loaded.instance.retire();
-            self.errors.push(format!(
-                "{} {reason}; its device is silent until you reload it",
-                loaded.name
-            ));
+            self.errors.push(stopped(&loaded.name, &reason, true));
             self.failed.insert(
                 (key, loaded.plugin_id.clone()),
-                format!("{} {reason}", loaded.name),
+                stopped(&loaded.name, &reason, false),
             );
             self.crashed.insert(key, (loaded.plugin_id, state));
             tick.slots_changed = true;

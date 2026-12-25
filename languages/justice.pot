@@ -1389,6 +1389,10 @@ msgstr ""
 msgid "FILTER ENV"
 msgstr ""
 
+#: crates/justice-engine/src/export.rs
+msgid "FLAC: the encoded file does not decode to the audio; export a WAV instead"
+msgstr ""
+
 #: crates/justice-ui/src/audio_editor.rs
 #: crates/justice-ui/src/clips.rs
 msgid "Fade In"
@@ -1978,6 +1982,10 @@ msgstr ""
 msgid "MIDI Learn: {what}. Connect a MIDI controller and move a knob or fader on it. Esc cancels."
 msgstr ""
 
+#: crates/justice-midi/src/input.rs
+msgid "MIDI backend unavailable: {error}"
+msgstr ""
+
 #: crates/justice-ui/src/midi.rs
 msgid "MIDI: {name} connected. It plays the selected track."
 msgstr ""
@@ -1988,6 +1996,10 @@ msgstr ""
 
 #: crates/justice-ui/src/channel.rs
 msgid "MIX"
+msgstr ""
+
+#: crates/justice-engine/src/export.rs
+msgid "MP3 needs lame or ffmpeg installed (sudo pacman -S lame)"
 msgstr ""
 
 #: crates/justice-ui/src/export.rs
@@ -3267,6 +3279,10 @@ msgstr ""
 
 #: crates/justice-ui/src/effects.rs
 msgid "SWEEP"
+msgstr ""
+
+#: crates/justice-plugins/src/lib.rs
+msgid "Safe mode: plug-ins are not loaded"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -4705,8 +4721,16 @@ msgstr ""
 msgid "and one per track"
 msgstr ""
 
+#: crates/justice-audio/src/device.rs
+msgid "audio backend unavailable: {error}"
+msgstr ""
+
 #: crates/justice-ui/src/recovery.rs
 msgid "audio clip at the playhead"
+msgstr ""
+
+#: crates/justice-audio/src/device.rs
+msgid "audio device not found: {device}"
 msgstr ""
 
 #: crates/justice-ui/src/backups.rs
@@ -4718,6 +4742,10 @@ msgid "backup"
 msgid_plural "backups"
 msgstr[0] ""
 msgstr[1] ""
+
+#: crates/justice-project/src/error.rs
+msgid "backup not found: {folder}"
+msgstr ""
 
 #: crates/justice-ui/src/backups.rs
 msgid "before a save"
@@ -4731,6 +4759,10 @@ msgstr ""
 msgid "built-in theme"
 msgstr ""
 
+#: crates/justice-engine/src/sample.rs
+msgid "cannot decode: {error}"
+msgstr ""
+
 #: crates/justice-ui/src/palette.rs
 msgid "close"
 msgstr ""
@@ -4739,8 +4771,28 @@ msgstr ""
 msgid "commands"
 msgstr ""
 
+#: crates/justice-engine/src/error.rs
+msgid "could not allocate the render buffer"
+msgstr ""
+
 #: crates/justice-ui/src/export.rs
 msgid "could not create {folder}: {error}"
+msgstr ""
+
+#: crates/justice-plugins/src/lib.rs
+msgid "could not load {plugin}"
+msgstr ""
+
+#: crates/justice-midi/src/input.rs
+msgid "could not open MIDI device {device}: {reason}"
+msgstr ""
+
+#: crates/justice-engine/src/export.rs
+msgid "could not run {program}: {error}"
+msgstr ""
+
+#: crates/justice-audio/src/device.rs
+msgid "could not start audio stream: {error}"
 msgstr ""
 
 #: crates/justice-ui/src/theme.rs
@@ -4757,6 +4809,10 @@ msgstr ""
 
 #: crates/justice-ui/src/help.rs
 msgid "echoes go from side to side"
+msgstr ""
+
+#: crates/justice-engine/src/error.rs
+msgid "export failed: {error}"
 msgstr ""
 
 #: crates/justice-ui/src/menu.rs
@@ -4899,6 +4955,43 @@ msgstr ""
 msgid "how wide the pulse wave is: narrow is thin and nasal"
 msgstr ""
 
+#: crates/justice-project/src/error.rs
+msgid "i/o error at {path}: {error}"
+msgstr ""
+
+#: crates/justice-project/src/error.rs
+msgid "invalid project JSON: {error}"
+msgstr ""
+
+#: crates/justice-project/src/error.rs
+msgid "invalid project format: expected {expected}, found {found}"
+msgstr ""
+
+#: crates/justice-engine/src/error.rs
+#: crates/justice-project/src/error.rs
+msgid "invalid project: {error}"
+msgstr ""
+
+#: crates/justice-plugins/src/lib.rs
+msgid "its editor could not open: {error}"
+msgstr ""
+
+#: crates/justice-plugins/src/remote.rs
+msgid "its helper did not start: {error}"
+msgstr ""
+
+#: crates/justice-plugins/src/lib.rs
+msgid "its state could not be read"
+msgstr ""
+
+#: crates/justice-plugins/src/lib.rs
+msgid "its state could not be restored"
+msgstr ""
+
+#: crates/justice-plugins/src/lib.rs
+msgid "its state could not be saved"
+msgstr ""
+
 #: crates/justice-ui/src/recovery.rs
 msgid "just now"
 msgstr ""
@@ -4925,6 +5018,14 @@ msgid_plural "minutes"
 msgstr[0] ""
 msgstr[1] ""
 
+#: crates/justice-project/src/error.rs
+msgid "missing project format field"
+msgstr ""
+
+#: crates/justice-project/src/error.rs
+msgid "missing schema_version field"
+msgstr ""
+
 #: crates/justice-ui/src/palette.rs
 msgid "move"
 msgstr ""
@@ -4945,12 +5046,24 @@ msgstr ""
 msgid "ms"
 msgstr ""
 
+#: crates/justice-project/src/error.rs
+msgid "multiple .jstc documents found in {folder}"
+msgstr ""
+
 #: crates/justice-ui/src/export.rs
 msgid "needs lame"
 msgstr ""
 
 #: crates/justice-ui/src/recovery.rs
 msgid "new track's sampler"
+msgstr ""
+
+#: crates/justice-project/src/error.rs
+msgid "no .jstc document found in {folder}"
+msgstr ""
+
+#: crates/justice-engine/src/sample.rs
+msgid "no audio track"
 msgstr ""
 
 #: crates/justice-ui/src/projects.rs
@@ -4973,6 +5086,10 @@ msgstr ""
 msgid "one take only"
 msgstr ""
 
+#: crates/justice-engine/src/sample.rs
+msgid "only WAV, FLAC, MP3, OGG, M4A/AAC and AIFF files can be loaded"
+msgstr ""
+
 #: crates/justice-ui/src/menu.rs
 msgid "peak at -0.3 dB"
 msgstr ""
@@ -4987,6 +5104,18 @@ msgstr ""
 
 #: crates/justice-ui/src/sends.rs
 msgid "pre"
+msgstr ""
+
+#: crates/justice-project/src/error.rs
+msgid "project document already exists: {file}"
+msgstr ""
+
+#: crates/justice-project/src/error.rs
+msgid "project folder does not exist: {folder}"
+msgstr ""
+
+#: crates/justice-project/src/error.rs
+msgid "project name cannot be used as a file name: {name}"
 msgstr ""
 
 #: crates/justice-ui/src/help.rs
@@ -5007,6 +5136,10 @@ msgstr ""
 
 #: crates/justice-ui/src/backups.rs
 msgid "same tracks and length"
+msgstr ""
+
+#: crates/justice-engine/src/error.rs
+msgid "sample rate {rate} Hz is invalid for WAV export"
 msgstr ""
 
 #: crates/justice-ui/src/menu.rs
@@ -5065,6 +5198,10 @@ msgstr ""
 msgid "the lowest key that plays it"
 msgstr ""
 
+#: crates/justice-plugins/src/lib.rs
+msgid "the plug-in is not running"
+msgstr ""
+
 #: crates/justice-ui/src/help.rs
 msgid "the raw sound the filter then shapes"
 msgstr ""
@@ -5084,6 +5221,10 @@ msgstr ""
 
 #: crates/justice-ui/src/save_panel.rs
 msgid "type a name"
+msgstr ""
+
+#: crates/justice-project/src/error.rs
+msgid "unsupported schema version {found}; this build supports up to {supported}"
 msgstr ""
 
 #: crates/justice-ui/src/export.rs
@@ -5132,6 +5273,14 @@ msgstr ""
 
 #: crates/justice-ui/src/hosted.rs
 msgid "{device} did not start; this device is silent."
+msgstr ""
+
+#: crates/justice-audio/src/device.rs
+msgid "{device} does not record at {rate} Hz, the output's rate (inputs are not resampled)"
+msgstr ""
+
+#: crates/justice-audio/src/device.rs
+msgid "{device} has no input channel {channels}"
 msgstr ""
 
 #: crates/justice-ui/src/audio_sheet.rs
@@ -5407,6 +5556,46 @@ msgstr ""
 
 #: crates/justice-ui/src/plugin_manager.rs
 msgid "{plugin} ({format}) is blocked: it will not load or be scanned again. Its other formats stay. Unblock it in the plug-in manager (Settings → Plug-ins…)."
+msgstr ""
+
+#: crates/justice-plugins/src/lib.rs
+msgid "{plugin} crashed"
+msgstr ""
+
+#: crates/justice-plugins/src/lib.rs
+msgid "{plugin} crashed; its device is silent until you reload it"
+msgstr ""
+
+#: crates/justice-plugins/src/lib.rs
+msgid "{plugin} is already open as {format}: use {format} here too"
+msgstr ""
+
+#: crates/justice-plugins/src/lib.rs
+msgid "{plugin} is not installed"
+msgstr ""
+
+#: crates/justice-plugins/src/lib.rs
+msgid "{plugin} stopped"
+msgstr ""
+
+#: crates/justice-plugins/src/lib.rs
+msgid "{plugin} stopped responding"
+msgstr ""
+
+#: crates/justice-plugins/src/lib.rs
+msgid "{plugin} stopped responding; its device is silent until you reload it"
+msgstr ""
+
+#: crates/justice-plugins/src/lib.rs
+msgid "{plugin} stopped while loading"
+msgstr ""
+
+#: crates/justice-plugins/src/lib.rs
+msgid "{plugin} stopped; its device is silent until you reload it"
+msgstr ""
+
+#: crates/justice-engine/src/export.rs
+msgid "{program} failed: {error}"
 msgstr ""
 
 #: crates/justice-ui/src/audio_sheet.rs

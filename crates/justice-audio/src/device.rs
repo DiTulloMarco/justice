@@ -5,6 +5,7 @@
 //! the rules in `docs/real-time-safety.md`.
 
 use crate::config::{AudioConfig, AudioConfigError};
+use justice_i18n::tr_format;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -43,17 +44,17 @@ pub enum AudioError {
     #[error(transparent)]
     Config(#[from] AudioConfigError),
     /// The backend is unavailable.
-    #[error("audio backend unavailable: {0}")]
+    #[error("{}", tr_format!("audio backend unavailable: {error}", error = .0))]
     Unavailable(String),
     /// The requested device does not exist.
-    #[error("audio device not found: {0}")]
+    #[error("{}", tr_format!("audio device not found: {device}", device = .0))]
     DeviceNotFound(String),
     /// The stream could not be started.
-    #[error("could not start audio stream: {0}")]
+    #[error("{}", tr_format!("could not start audio stream: {error}", error = .0))]
     StreamStart(String),
     /// The input device does not record at the output's rate, and inputs are not
     /// resampled.
-    #[error("{device} does not record at {rate} Hz, the output's rate (inputs are not resampled)")]
+    #[error("{}", tr_format!("{device} does not record at {rate} Hz, the output's rate (inputs are not resampled)", device = device, rate = rate))]
     InputRate {
         /// The input device's name.
         device: String,
@@ -61,7 +62,7 @@ pub enum AudioError {
         rate: u32,
     },
     /// The input device does not have the channels chosen.
-    #[error("{device} has no input channel {channels}")]
+    #[error("{}", tr_format!("{device} has no input channel {channels}", device = device, channels = channels))]
     InputChannels {
         /// The input device's name.
         device: String,

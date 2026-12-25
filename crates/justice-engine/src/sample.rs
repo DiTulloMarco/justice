@@ -2,6 +2,7 @@
 //! audio thread, to stereo (or mono) at the engine's rate, and shared by reference.
 
 use justice_core::{Instrument, MAX_DRUM_PADS};
+use justice_i18n::{tr, tr_format};
 use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -94,10 +95,13 @@ pub enum SampleError {
     #[error("{0}")]
     Io(#[from] std::io::Error),
     /// Not a format Justice reads.
-    #[error("only WAV, FLAC, MP3, OGG, M4A/AAC and AIFF files can be loaded")]
+    #[error(
+        "{}",
+        tr("only WAV, FLAC, MP3, OGG, M4A/AAC and AIFF files can be loaded")
+    )]
     Unsupported,
     /// The file is damaged or in a variant the decoder does not read.
-    #[error("cannot decode: {0}")]
+    #[error("{}", tr_format!("cannot decode: {error}", error = .0))]
     Decode(String),
 }
 
@@ -196,7 +200,7 @@ fn decode_other(path: &Path, extension: &str) -> Result<(u32, Channels), SampleE
     let mut format = probed.format;
     let track = format
         .default_track()
-        .ok_or_else(|| SampleError::Decode("no audio track".into()))?;
+        .ok_or_else(|| SampleError::Decode(tr("no audio track").to_owned()))?;
     let track_id = track.id;
     let mut rate = track.codec_params.sample_rate.unwrap_or(0);
     let mut channels = track

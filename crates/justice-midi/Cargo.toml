@@ -12,6 +12,7 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+justice-i18n.workspace = true
 async-channel.workspace = true
 justice-core.workspace = true
 thiserror.workspace = true

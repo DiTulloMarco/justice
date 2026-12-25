@@ -23,6 +23,7 @@ todo = "warn"
 unimplemented = "warn"
 
 [dependencies]
+justice-i18n.workspace = true
 justice-core.workspace = true
 cpal.workspace = true
 rtrb.workspace = true

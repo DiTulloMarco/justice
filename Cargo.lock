@@ -3360,6 +3360,7 @@ dependencies = [
  "audio_thread_priority",
  "cpal",
  "justice-core",
+ "justice-i18n",
  "libc",
  "rtrb",
  "serde",
@@ -3390,6 +3391,7 @@ dependencies = [
  "hound",
  "justice-core",
  "justice-dsp",
+ "justice-i18n",
  "justice-testkit",
  "rtrb",
  "symphonia",
@@ -3408,6 +3410,7 @@ dependencies = [
  "alsa",
  "async-channel 2.5.0",
  "justice-core",
+ "justice-i18n",
  "thiserror 2.0.21",
 ]
 
@@ -3421,6 +3424,7 @@ dependencies = [
  "clack-plugin",
  "justice-core",
  "justice-engine",
+ "justice-i18n",
  "justice-test-plugin",
  "libc",
  "libloading 0.8.9",
@@ -3440,6 +3444,7 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "justice-core",
+ "justice-i18n",
  "serde",
  "serde_json",
  "tempfile",

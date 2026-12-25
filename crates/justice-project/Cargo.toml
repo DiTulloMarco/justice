@@ -12,6 +12,7 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+justice-i18n.workspace = true
 justice-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true

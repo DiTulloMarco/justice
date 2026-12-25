@@ -3,6 +3,7 @@
 //! The concrete `midir` backend will be added with the MIDI editing milestone. The abstraction
 //! exists now so the UI and the engine do not depend on a platform MIDI API.
 
+use justice_i18n::tr_format;
 use thiserror::Error;
 
 /// Information about a MIDI input device.
@@ -18,10 +19,10 @@ pub struct MidiDeviceInfo {
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum MidiInputError {
     /// The backend is unavailable.
-    #[error("MIDI backend unavailable: {0}")]
+    #[error("{}", tr_format!("MIDI backend unavailable: {error}", error = .0))]
     Unavailable(String),
     /// The device could not be opened.
-    #[error("could not open MIDI device {device}: {reason}")]
+    #[error("{}", tr_format!("could not open MIDI device {device}: {reason}", device = device, reason = reason))]
     OpenFailed {
         /// Device identifier.
         device: String,
