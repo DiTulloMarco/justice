@@ -168,6 +168,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A scroll that began on a knob turned every knob it passed: the wheel stays with the first one until it rests.
+- A plug-in's card shows its whole note and its "+" button in a low dock, and a knob's full name and value in the bar below.
 - An audio clip cut in two plays on over the cut without a short dip.
 - Scrolling the Channel panel, the devices or the mixer no longer turns the controls that pass under the pointer.
 - In a song with automation, the mixer and the devices were drawn again on every frame.

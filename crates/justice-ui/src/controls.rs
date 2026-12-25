@@ -32,9 +32,31 @@ const KNOB_TRAVEL: f32 = 200.0;
 const FINE: f64 = 10.0;
 /// Scroll steps closer together than this are one undo step.
 const WHEEL_GESTURE: Duration = Duration::from_millis(600);
-/// A panel keeps the wheel until it has rested this long, so that controls passing under the
-/// pointer are not turned.
-const PANEL_SCROLL: Duration = Duration::from_millis(400);
+/// The wheel stays with what it began on until it has rested this long.
+const WHEEL_REST: Duration = Duration::from_millis(400);
+
+/// What a turn of the wheel acts on: the control it began on, or the panel (`None`), so
+/// that controls passing under the pointer are not turned as well.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Wheel(Option<(Option<Param>, Instant)>);
+
+impl Wheel {
+    /// A turn over `target` at `now`: whether it acts there. What holds the wheel goes on
+    /// holding it, whatever it is over, until it rests.
+    fn takes(&mut self, target: Option<Param>, now: Instant) -> bool {
+        let held = self
+            .0
+            .filter(|(_, last)| now.saturating_duration_since(*last) < WHEEL_REST)
+            .map_or(target, |(owner, _)| owner);
+        self.0 = Some((held, now));
+        held == target
+    }
+
+    /// Whether the panel holds the wheel.
+    fn is_panels(&self) -> bool {
+        matches!(self.0, Some((None, _)))
+    }
+}
 /// Travel of one scroll step, for continuous parameters.
 const WHEEL_STEP: f64 = 0.02;
 
@@ -364,13 +386,17 @@ impl Workspace {
 
     /// The wheel reached a scrolling panel: no control under the pointer took it.
     pub(crate) fn note_panel_scroll(&mut self) {
-        self.last_panel_scroll = Some(Instant::now());
+        self.wheel.takes(None, Instant::now());
     }
 
-    /// Whether the wheel is in the middle of scrolling a panel.
-    pub(crate) fn panel_scrolling(&self) -> bool {
-        self.last_panel_scroll
-            .is_some_and(|at| at.elapsed() < PANEL_SCROLL)
+    /// Whether the wheel now turns `param`; false in the middle of a scroll that began on
+    /// the panel or on another control. Only the panel's own scroll goes on to it.
+    pub(crate) fn wheel_turns(&mut self, param: Param, cx: &mut Context<'_, Self>) -> bool {
+        let turns = self.wheel.takes(Some(param), Instant::now());
+        if !self.wheel.is_panels() {
+            cx.stop_propagation();
+        }
+        turns
     }
 
     /// Scrolling over a control steps it, unless the scroll began on the panel around it.
@@ -381,10 +407,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        if self.panel_scrolling() {
+        if !self.wheel_turns(param, cx) {
             return;
         }
-        cx.stop_propagation();
         let delta = event.delta.pixel_delta(window.line_height());
         let amount = f32::from(delta.y - delta.x);
         if amount == 0.0 {
@@ -477,5 +502,27 @@ impl Workspace {
             cx,
         );
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_wheel_stays_with_what_it_began_on_until_it_rests() {
+        let track = justice_core::TrackId::new(1);
+        let (a, b) = (Param::TrackVolume(track), Param::TrackPan(track));
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut wheel = Wheel::default();
+        assert!(wheel.takes(Some(a), at(0)));
+        assert!(!wheel.takes(Some(b), at(100)), "another knob passes by");
+        assert!(!wheel.is_panels(), "nor does the panel scroll");
+        assert!(!wheel.takes(None, at(400)), "the panel too");
+        assert!(wheel.takes(Some(a), at(700)), "back on the first");
+        assert!(wheel.takes(None, at(1_200)) && wheel.is_panels(), "rested");
+        assert!(!wheel.takes(Some(b), at(1_500)));
+        assert!(wheel.takes(Some(b), at(2_000)));
     }
 }

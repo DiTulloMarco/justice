@@ -393,16 +393,15 @@ impl ChannelProps {
             )
             .on_scroll_wheel(
                 ws.listener(move |this, event: &ScrollWheelEvent, window, cx| {
-                    if this.panel_scrolling() {
-                        return;
-                    }
-                    cx.stop_propagation();
                     let Some((band, ..)) = this.band_at(id, effect, event.position) else {
                         return;
                     };
                     if let Some(width) = band.width() {
-                        this.eq_band = band;
-                        this.wheel_param(Param::Effect(id, effect, width), event, window, cx);
+                        let param = Param::Effect(id, effect, width);
+                        if this.wheel_turns(param, cx) {
+                            this.eq_band = band;
+                            this.wheel_param(param, event, window, cx);
+                        }
                     }
                 }),
             );

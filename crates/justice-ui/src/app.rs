@@ -1508,8 +1508,8 @@ pub struct Workspace {
     pub(crate) tempo_gesture: Option<crate::topbar::TempoGesture>,
     /// Last scrolled parameter control, to make quick successive scrolls one undo step.
     pub(crate) last_param_wheel: Option<(Param, Instant)>,
-    /// When the wheel last scrolled a panel of controls (`controls.rs`).
-    pub(crate) last_panel_scroll: Option<Instant>,
+    /// What the current turn of the wheel acts on (`controls.rs`).
+    pub(crate) wheel: crate::controls::Wheel,
     /// Process CPU usage in percent of one core, sampled once a second.
     pub(crate) cpu_percent: Option<f32>,
     /// Audio dropouts already reported to the user.
@@ -1752,7 +1752,7 @@ impl Workspace {
             last_wheel: None,
             tempo_gesture: None,
             last_param_wheel: None,
-            last_panel_scroll: None,
+            wheel: Default::default(),
             cpu_percent: None,
             reported_xruns: 0,
             device_watch: crate::audio_sheet::DeviceWatch::default(),

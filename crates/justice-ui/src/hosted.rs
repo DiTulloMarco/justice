@@ -869,6 +869,22 @@ pub(crate) fn plugin_body(
             .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.rescan_plugins(cx))),
         );
     };
+    // In the editor button's row, so that a low dock shows it.
+    let offer = view.offered.as_ref().map(|(id, name)| {
+        let id = *id;
+        button(
+            t,
+            ("plugin-offer", crate::dock::device_number(key)),
+            format!("+ {}", elide(name, 20)),
+        )
+        .help(format!(
+            "Add “{name}”: a knob here for the control last moved in the editor"
+        ))
+        .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            this.show_on_card(key, id, cx);
+        }))
+    });
     let mut body = body;
     if view.editor {
         let label = match (view.editor_open, view.editor_hidden) {
@@ -876,14 +892,13 @@ pub(crate) fn plugin_body(
             (true, true) => "Show editor",
             _ => "Open editor",
         };
-        body = body.child(
-            button(t, ("plugin-editor", crate::dock::device_number(key)), label).on_click(
-                ws.listener(move |this, _: &ClickEvent, _, cx| {
-                    cx.stop_propagation();
-                    this.toggle_plugin_editor(key, cx);
-                }),
-            ),
+        let editor = button(t, ("plugin-editor", crate::dock::device_number(key)), label).on_click(
+            ws.listener(move |this, _: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                this.toggle_plugin_editor(key, cx);
+            }),
         );
+        body = body.child(div().flex().gap(px(6.0)).child(editor).children(offer));
     }
     let labels = knob_labels(&view.params);
     let knobs = view
@@ -909,6 +924,10 @@ pub(crate) fn plugin_body(
                 .flex()
                 .justify_center()
                 .child(widgets::knob(t, label, text, normalized, false))
+                .help(format!(
+                    "{}: {}. Right-click for its automation, or to take it off the card",
+                    param.name, param.text
+                ))
                 .on_mouse_down(
                     MouseButton::Left,
                     ws.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -938,25 +957,13 @@ pub(crate) fn plugin_body(
             .max_w(px(4.0 * 64.0))
             .children(knobs),
     );
-    if let Some((id, name)) = &view.offered {
-        let id = *id;
-        let label = format!("+ {}", elide(name, 28));
-        body = body.child(
-            button(t, ("plugin-offer", crate::dock::device_number(key)), label)
-                .help("Show on the card: a knob here for the control last moved in the editor")
-                .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
-                    cx.stop_propagation();
-                    this.show_on_card(key, id, cx);
-                })),
-        );
-    }
     let more = if view.total > view.params.len() {
         format!(
             "{} of {} shown.{}",
             view.params.len(),
             view.total,
             if view.editor {
-                " Move one in the editor to add it."
+                " Move one to add it."
             } else {
                 ""
             }
