@@ -170,6 +170,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Two takes meeting where a clip was cut cross over instead of dipping.
 - A VST3 plug-in's card follows a preset loaded in its window (Vital), within about a second.
+- The "+ Add effect" list fits the rows a search leaves, its search field staying where it is, and gets its height back when the search is cleared.
 - A plug-in's card with every knob taken off offers its first parameters again.
 - Mixer strips with five returns or more show how many effects they have ("3 fx", beside the pan knob) without taking height from the fader.
 - At narrow widths (down to 800 px) the top bar no longer cuts off its right end: spacing, the CPU meter and the least needed buttons give way first, and the transport stays whole.
@@ -178,7 +179,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Stretched audio keeps its attacks on time: they could land up to 40 ms early or 20 ms late, the more the further it was stretched.
 - A scroll that began on a knob turned every knob it passed: the wheel stays with the first one until it rests.
 - A plug-in's card shows its whole note and its "+" button in a low dock, and a knob's full name and value in the bar below.
-- A plug-in card follows a preset loaded in the plug-in's window, also for plug-ins that do not tell the host (Vital).
 - Loading a preset in a plug-in's window no longer makes one undo step per parameter, and Ctrl+Z after it no longer turns single knobs of the new preset. Linked controls moving together are one step.
 - An audio clip cut in two plays on over the cut without a short dip.
 - Scrolling the Channel panel, the devices or the mixer no longer turns the controls that pass under the pointer.

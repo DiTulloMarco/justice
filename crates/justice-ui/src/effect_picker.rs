@@ -106,7 +106,10 @@ pub(crate) struct EffectPicker {
     mode: Mode,
     anchor: Point<Pixels>,
     width: f32,
+    /// The height shown: `full`, or less while a search leaves fewer rows.
     height: f32,
+    /// The height without a search; it never shrinks under the pointer.
+    full: f32,
     /// Over its button rather than under it.
     above: bool,
     choices: Vec<Choice>,
@@ -300,6 +303,23 @@ fn rows_for(
     rows
 }
 
+/// Height of the "No effect fits" line under the search field.
+const NOTHING_FITS: f32 = 40.0;
+
+/// The effect list's height for `query` with `rows` rows: `full` without a search, else
+/// what the rows need, never more than `full`.
+fn searched_height(query: &str, rows: usize, full: f32) -> f32 {
+    if query.trim().is_empty() {
+        return full;
+    }
+    let list = if rows == 0 {
+        NOTHING_FITS
+    } else {
+        rows.min(ROWS_IN_VIEW) as f32 * ROW
+    };
+    (SEARCH_HEIGHT + list + 10.0).min(full)
+}
+
 /// The row `by` effects or groups away from `from`, going round at the ends.
 fn step(rows: &[Row], from: usize, by: isize) -> usize {
     let effects: Vec<usize> = (0..rows.len())
@@ -359,6 +379,7 @@ impl Workspace {
             anchor: point(x, y),
             width: WIDTH,
             height,
+            full: height,
             above,
             choices,
             rows,
@@ -463,6 +484,7 @@ impl Workspace {
             ),
             width,
             height,
+            full: height,
             above: false,
             choices,
             rows,
@@ -523,6 +545,12 @@ impl Workspace {
             picker.rows = rows_for(&picker.choices, mode, &recent, &picker.open, query);
             picker.selected = step(&picker.rows, 0, 0);
             picker.scroll.scroll_to_item(0, ScrollStrategy::Top);
+            // The effect list fits what a search leaves, its search field staying where it
+            // is (opened upwards too: its foot leaves the button rather than the field
+            // moving). The "All plug-ins" panel keeps its size.
+            if mode == Mode::Effects {
+                picker.height = searched_height(query, picker.rows.len(), picker.full);
+            }
         }
     }
 
@@ -576,6 +604,7 @@ impl Workspace {
             picker.anchor.y -= px(height - picker.height);
         }
         picker.height = height;
+        picker.full = height;
         if !open {
             // As much of the group as fits, its name included.
             picker
@@ -1057,6 +1086,21 @@ mod tests {
     }
 
     #[test]
+    fn a_search_fits_the_list_to_its_rows_and_clearing_it_brings_back_the_height() {
+        let full = SEARCH_HEIGHT + ROWS_IN_VIEW as f32 * ROW + 10.0;
+        assert_eq!(searched_height("", 1, full), full);
+        assert_eq!(searched_height("  ", 0, full), full);
+        assert_eq!(searched_height("rev", 1, full), SEARCH_HEIGHT + ROW + 10.0);
+        assert_eq!(
+            searched_height("zzz", 0, full),
+            SEARCH_HEIGHT + NOTHING_FITS + 10.0
+        );
+        assert_eq!(searched_height("e", 500, full), full, "never taller");
+        // A short window's list is shorter than its rows: still never taller.
+        assert_eq!(searched_height("e", 5, 100.0), 100.0);
+    }
+
+    #[test]
     fn recent_ones_come_first_then_the_groups() {
         let mut recent = RecentEffects::default();
         recent.put_first("gone".to_owned());
@@ -1161,6 +1205,7 @@ mod tests {
             anchor: point(px(0.0), px(0.0)),
             width: ALL_WIDTH,
             height: ALL_HEIGHT,
+            full: ALL_HEIGHT,
             above: false,
             choices,
             rows,
