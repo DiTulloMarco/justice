@@ -166,6 +166,28 @@ pub fn lines(
     Lines { step, fine }
 }
 
+/// `tick` on the grid as it is drawn: a fixed step too dense to draw snaps to the lines that
+/// show. Where those are close together, the bar lines pull a little further, so a time
+/// range picked with the whole song in view starts on its bar.
+#[must_use]
+pub fn snap_to_lines(
+    tick: f64,
+    mode: GridMode,
+    view: &Timeline,
+    ticks_per_beat: u64,
+    ticks_per_bar: u64,
+    min_px: f32,
+) -> f64 {
+    let step = lines(mode, view, ticks_per_beat, ticks_per_bar, min_px).step as f64;
+    let bar = ticks_per_bar.max(1) as f64;
+    let nearest_bar = (tick / bar).round() * bar;
+    let crowded = step * f64::from(view.px_per_tick) < f64::from(min_px);
+    if step < bar && crowded && (tick - nearest_bar).abs() < step * 0.9 {
+        return nearest_bar;
+    }
+    (tick / step).round() * step
+}
+
 /// The grid's name in a view's header: the division, or the step adaptive mode is showing.
 #[must_use]
 pub fn label(
@@ -212,6 +234,27 @@ mod tests {
             );
             assert_eq!(step, BEAT / 4);
         }
+    }
+
+    #[test]
+    fn a_range_snaps_to_the_lines_that_show() {
+        let snap = |tick: f64, px_per_quarter: f32| {
+            let grid = GridMode::Fixed(Division::Sixteenth);
+            snap_to_lines(tick, grid, &view(px_per_quarter), BEAT, BAR, 12.0)
+        };
+        let (beat, bar) = (BEAT as f64, BAR as f64);
+        // The whole song in view, 40 px a bar: 3 or 4 px beside bar 21 is bar 21.
+        let px = bar / 40.0;
+        assert_eq!(snap(20.0 * bar - 4.0 * px, 10.0), 20.0 * bar);
+        assert_eq!(snap(20.0 * bar + 3.0 * px, 10.0), 20.0 * bar);
+        // The middle of the bar can still be picked.
+        assert_eq!(snap(20.5 * bar + px, 10.0), 20.5 * bar);
+        // Close up, every 1/16 can.
+        assert_eq!(
+            snap(20.0 * bar + beat * 0.26, 200.0),
+            20.0 * bar + beat / 4.0
+        );
+        assert_eq!(snap(20.0 * bar + beat * 0.1, 200.0), 20.0 * bar);
     }
 
     #[test]

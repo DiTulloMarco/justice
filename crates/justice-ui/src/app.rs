@@ -3282,8 +3282,8 @@ impl Workspace {
                 // Panels under the pointer claim the keys after this (capture runs
                 // outside in).
                 // The top bar leaves them where they were: after Play or a panel's button,
-                // Ctrl+D and Delete still act on what is selected.
-                if event.position.y >= theme::TOP_BAR_HEIGHT {
+                // Ctrl+D and Delete still act on what is selected. So does a menu.
+                if event.position.y >= theme::TOP_BAR_HEIGHT && this.menu.is_none() {
                     this.pane = Pane::Elsewhere;
                 }
                 // A press anywhere else ends a sample's preview.
@@ -3769,6 +3769,7 @@ impl Render for Workspace {
                             self.timeline,
                             position,
                             self.selection,
+                            self.range_active || self.looping,
                             self.looping,
                             matches!(self.drag, Some(Drag::Select { resizing: true, .. })),
                             match &self.drag {

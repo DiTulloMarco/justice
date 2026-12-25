@@ -770,6 +770,8 @@ pub(crate) fn overlay(
     timeline: Timeline,
     tick: f64,
     selection: Option<(f64, f64)>,
+    // Whether the selection is what the keys act on (or loops); else it is drawn faintly.
+    active: bool,
     looping: bool,
     resizing: bool,
     // A Shift+drag selection box: its two corners (tick, height under the ruler) and the
@@ -788,7 +790,9 @@ pub(crate) fn overlay(
         // The selection's edges can be dragged: a thin hitbox over each shows the resize
         // cursor. They do not block the timeline's own mouse handling underneath.
         move |_, window, _| {
-            let (Some(bounds), Some((start, end))) = (prepaint_cell.get(), selection) else {
+            let (Some(bounds), Some((start, end))) =
+                (prepaint_cell.get(), selection.filter(|_| active))
+            else {
                 return Vec::new();
             };
             let width = f32::from(bounds.size.width);
@@ -819,7 +823,7 @@ pub(crate) fn overlay(
                 let x0 = timeline.tick_to_x(start).clamp(0.0, width);
                 let x1 = timeline.tick_to_x(end).clamp(0.0, width);
                 if x1 > x0 {
-                    paint_range(window, bounds, x0, x1, range, looping);
+                    paint_range(window, bounds, x0, x1, range, active, looping);
                 }
             }
             if let Some((from, to, scroll)) = clip_box {
@@ -872,9 +876,13 @@ fn paint_range(
     x0: f32,
     x1: f32,
     color: Rgba,
+    active: bool,
     looping: bool,
 ) {
-    let alpha = |a: f32| Rgba { a, ..color };
+    let alpha = |a: f32| Rgba {
+        a: if active { a } else { a * 0.35 },
+        ..color
+    };
     let left = bounds.origin.x + px(x0);
     let width = px(x1 - x0);
     let lanes_top = bounds.origin.y + theme::STRIP_HEIGHT;
@@ -906,14 +914,14 @@ impl Workspace {
         if free == self.snap {
             return tick;
         }
-        let step = crate::grid::snap_step(
+        crate::grid::snap_to_lines(
+            tick,
             self.arrangement_grid,
             &self.timeline,
             self.ticks_per_beat(),
             self.ticks_per_bar(),
             12.0,
-        ) as f64;
-        (tick / step).round() * step
+        )
     }
 
     pub(crate) fn on_timeline_scroll(
@@ -1260,7 +1268,10 @@ impl Workspace {
     /// If `x` (timeline pixels) is on an edge of the selection, the opposite edge: the one
     /// that stays while this one is dragged.
     fn selection_edge_at(&self, x: f32) -> Option<f64> {
-        let (start, end) = self.selection?;
+        // Only while it is what is selected: a range left behind must not catch presses.
+        let (start, end) = self
+            .selection
+            .filter(|_| self.range_active || self.looping)?;
         let near = |tick: f64| (self.timeline.tick_to_x(tick) - x).abs() <= EDGE_GRAB;
         // Both edges in reach (a very short selection): take the nearer one.
         match (near(start), near(end)) {

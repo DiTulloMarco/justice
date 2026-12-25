@@ -127,7 +127,13 @@ impl Workspace {
             (Clipboard::Clips(_), Pane::Panel(PanelId::PianoRoll)) => {
                 self.notify_user("Clips are copied: paste them in the arrangement.", cx);
             }
-            _ => {}
+            (Clipboard::Empty, _) => {}
+            (Clipboard::Clips(_), _) => {
+                self.notify_user("Click in the arrangement first, then paste the clips.", cx);
+            }
+            (Clipboard::Notes(_), _) => {
+                self.notify_user("Click in the piano roll first, then paste the notes.", cx);
+            }
         }
     }
 

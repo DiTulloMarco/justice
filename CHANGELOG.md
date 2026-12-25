@@ -151,6 +151,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Piano roll: a drag on empty grid always draws a note, also with notes selected; Shift- or Ctrl-drag selects by box.
 - Piano roll: dragging while drawing a note sets its length, instead of moving it.
 - The list of effects to add starts with its categories closed; the recent ones stay shown, and typing still searches everything.
 - When the chosen audio output is not connected, playback stops and Justice says so and stays silent. It no longer moves to the system output.
@@ -173,6 +174,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A time range and the start marker snap to the grid lines that show, bars first, so a range picked with the whole song in view starts on its bar.
+- A time range left behind is drawn faintly and no longer catches presses near its edges; Escape clears it.
+- Pasting right after using a menu works, and says where to click when it cannot.
 - After a crash, the backup is offered also when the project's folder holds other songs, and always for the song that was open.
 - Undoing a deleted track selects it again; a selected time range stands out more over the tracks.
 - Undoing a duplicated track selects the track it was made from, not the next one; pressing a fader, pan or send in the Mixer selects that strip. Delete can no longer remove another track than the one last touched.

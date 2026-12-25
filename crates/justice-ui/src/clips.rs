@@ -1474,8 +1474,11 @@ impl Workspace {
             self.notify_user("MIDI Learn cancelled.", cx);
         } else if self.has_selected_notes() {
             self.piano.selection = Arc::default();
-        } else {
+        } else if !self.clips.selection.is_empty() {
             self.clips.selection = Arc::default();
+        } else if !self.looping {
+            // Then the time range, unless it is the loop.
+            self.set_selection(None);
         }
         cx.notify();
     }

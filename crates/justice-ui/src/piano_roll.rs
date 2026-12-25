@@ -11,8 +11,8 @@
 //!   Ctrl+Shift-click adds a note to the selection or takes it out
 //! - drag a note: move it, and every selected note with it; Shift while dragging notes
 //!   duplicates them: the originals stay, the copies move
-//! - drag on empty grid with notes selected, or Shift- or Ctrl-drag: select the notes in a
-//!   box instead of the old ones; Ctrl+Shift-drag adds them
+//! - Shift- or Ctrl-drag on empty grid: select the notes in a box instead of the old ones;
+//!   Ctrl+Shift-drag adds them. A click there with notes selected only deselects them
 //! - drag a note's right edge: resize (column-resize cursor over the edge)
 //! - right-click a note: delete it (the whole selection if it is selected); Delete removes the
 //!   selection; Ctrl+A selects every note
@@ -1278,14 +1278,9 @@ impl Workspace {
                         },
                         committed: false,
                     });
-                } else if event.modifiers.control
-                    || event.modifiers.shift
-                    || !self.piano.selection.is_empty()
-                {
+                } else if event.modifiers.control || event.modifiers.shift {
                     // A box selects the notes it touches instead of the old ones (a click
-                    // without a drag just deselects), with or without Shift; Ctrl+Shift adds
-                    // them. With nothing selected a plain drag draws a note, so the box needs
-                    // Shift or Ctrl.
+                    // without a drag just deselects); Ctrl+Shift adds them.
                     self.piano.marquee_base = if event.modifiers.shift && event.modifiers.control {
                         Arc::clone(&self.piano.selection)
                     } else {
@@ -1306,35 +1301,21 @@ impl Workspace {
                         committed: false,
                     });
                 } else if !self.piano.selection.is_empty() {
-                    // With notes selected, a click on empty grid only deselects them: a
-                    // stray click must not leave a note behind.
+                    // With notes selected, a click on empty grid only deselects them, as in
+                    // Ableton: a stray click must not leave a note behind. A drag draws, as
+                    // it always does: the note comes once the pointer moves.
                     self.piano.selection = Arc::default();
-                } else {
-                    // Draw a note at the grid step under the pointer; while the button is
-                    // down its end follows the pointer, all as one undo step.
-                    let start = if free == self.snap {
-                        tick.floor()
-                    } else {
-                        let step = self.piano_step() as f64;
-                        (tick / step).floor() * step
-                    } as u64;
-                    let id = NoteId::new(Arc::make_mut(&mut self.project).alloc_id());
-                    let length = self.piano.last_length.max(1);
-                    let drawn = Note::new(id, pitch, DEFAULT_VELOCITY, start, length);
-                    let after = notes::add(&notes, drawn, NO_END);
-                    self.set_piano_notes(after.clone(), "Draw Note", Coalesce::No, cx);
-                    self.audition(Some(pitch));
-                    self.piano.selection = Arc::new(BTreeSet::from([id]));
-                    self.piano.base = Some(Arc::new(after));
                     self.drag = Some(Drag::Notes {
                         mode: NoteDrag::Draw,
                         anchor_tick: tick,
                         anchor_pitch: pitch,
-                        grab_start: start,
-                        grab_end: start + length,
+                        grab_start: 0,
+                        grab_end: 0,
                         label: "Draw Note",
-                        committed: true,
+                        committed: false,
                     });
+                } else {
+                    self.draw_note(tick, pitch, free, cx);
                 }
                 cx.notify();
             }
@@ -1389,6 +1370,37 @@ impl Workspace {
                 });
             }
         }
+    }
+
+    /// Draws a note at the grid step holding `tick`; while the button is down its end follows
+    /// the pointer, all as one undo step.
+    fn draw_note(&mut self, tick: f64, pitch: u8, free: bool, cx: &mut Context<'_, Self>) {
+        let Some(notes) = self.piano_clip().map(|(_, clip)| Arc::clone(&clip.notes)) else {
+            return;
+        };
+        let start = if free == self.snap {
+            tick.floor()
+        } else {
+            let step = self.piano_step() as f64;
+            (tick / step).floor() * step
+        } as u64;
+        let id = NoteId::new(Arc::make_mut(&mut self.project).alloc_id());
+        let length = self.piano.last_length.max(1);
+        let drawn = Note::new(id, pitch, DEFAULT_VELOCITY, start, length);
+        let after = notes::add(&notes, drawn, NO_END);
+        self.set_piano_notes(after.clone(), "Draw Note", Coalesce::No, cx);
+        self.audition(Some(pitch));
+        self.piano.selection = Arc::new(BTreeSet::from([id]));
+        self.piano.base = Some(Arc::new(after));
+        self.drag = Some(Drag::Notes {
+            mode: NoteDrag::Draw,
+            anchor_tick: tick,
+            anchor_pitch: pitch,
+            grab_start: start,
+            grab_end: start + length,
+            label: "Draw Note",
+            committed: true,
+        });
     }
 
     /// Right-click deletes the note under the pointer, or the selection if it is in it.
@@ -1727,6 +1739,18 @@ impl Workspace {
                 self.piano.marquee = Some(marquee);
                 self.piano.selection = Arc::new(selection);
                 cx.notify();
+            }
+            return;
+        }
+        if mode == NoteDrag::Draw && !committed {
+            // Pressed on empty grid with notes selected: a drag, so it draws.
+            let moved = self.piano_geometry().is_some_and(|(bounds, g)| {
+                let x = f32::from(position.x - bounds.origin.x);
+                (x - g.x_of(anchor_tick)).abs() >= DRAW_SLACK
+            });
+            if moved {
+                self.draw_note(anchor_tick, anchor_pitch, free, cx);
+                self.drag_piano_to(position, free, duplicate, cx);
             }
             return;
         }
