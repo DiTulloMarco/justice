@@ -828,13 +828,10 @@ impl BrowserProps {
             }
         }
         out.push(link_row(t, ws));
+        // One line: the whole of it is the help bar's over a sample (SAMPLE_HELP).
         out.push(note(
             t,
-            "Click a sample to hear it, again to hear it from the start; double-click adds it \
-             to the arrangement or a new sampler, as Preferences say. Drag it onto the timeline for an audio clip, onto the \
-             track list for a sampler, or onto a drum pad. Files and folders can be dropped \
-             here from your file manager too. Arrow keys move through the list once you click \
-             in it; Enter adds a sample or loads a plug-in.",
+            "Click to hear, double-click to add, or drag into the song.",
         ));
     }
 
@@ -1010,11 +1007,18 @@ impl BrowserProps {
                 let cursor = sample_id(&sample.path);
                 ws.listener(move |this, _, _, _| this.browser_cursor = Some(cursor.clone()))
             })
+            .help(SAMPLE_HELP)
             .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
                 this.click_sample(&clicked, event.click_count(), cx);
             }))
     }
 }
+
+/// The help bar over a sample: what the Samples list's one line under it only begins.
+const SAMPLE_HELP: &str = "Sample: click to hear it, again from the start; double-click adds it \
+     to the arrangement or a new sampler, as Preferences say; drag it onto the timeline for an \
+     audio clip, the track list for a sampler or a drum pad. Files and folders can be dropped \
+     here; arrow keys move through the list once clicked, Enter adds";
 
 /// Indent per folder level.
 const INDENT: f32 = 12.0;
