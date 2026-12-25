@@ -65,6 +65,8 @@ pub(crate) struct ArrangementProps {
     pub edge_cursor: crate::edge_cursor::EdgeCursor,
     pub lane_pictures: crate::automation::LanePictures,
     pub moving_volumes: MovingVolumes,
+    /// Where the headers' level meters are.
+    pub meters: crate::meters::MeterSlots,
     pub tool: crate::tools::Tool,
     /// The automation view: each track's shown parameter.
     pub automation: Option<Arc<Vec<justice_core::Param>>>,
@@ -99,8 +101,8 @@ impl PartialEq for MovingVolumes {
     }
 }
 
-/// Room for a volume that moves: the widest one fits.
-const MOVING_VOLUME_WIDTH: f32 = 50.0;
+/// Room for a header's volume, still or moving: the widest one fits.
+const VOLUME_WIDTH: f32 = 50.0;
 
 impl MovingVolumes {
     /// `volume` (the number to drag) with its text left for [`MovingVolumes::overlay`].
@@ -108,7 +110,6 @@ impl MovingVolumes {
         let places = self.0.clone();
         volume
             .relative()
-            .w(px(MOVING_VOLUME_WIDTH))
             .text_color(gpui::transparent_black())
             .child(
                 canvas(
@@ -145,8 +146,8 @@ impl MovingVolumes {
                             &font,
                             size,
                             color,
-                            point(bounds.right(), top),
-                            widgets::Align::Right,
+                            point(bounds.left(), top),
+                            widgets::Align::Left,
                         );
                     });
                 }
@@ -230,6 +231,7 @@ impl Props for ArrangementProps {
         let visible = rows.visible_tracks(f32::from(window.viewport_size().height));
         // The headers built again report theirs.
         self.moving_volumes.0.borrow_mut().clear();
+        self.meters.clear();
         div()
             .flex()
             .size_full()
@@ -409,12 +411,16 @@ impl ArrangementProps {
         let volume = justice_core::Param::TrackVolume(track.id);
         let volume_text =
             crate::controls::value_text(ws, project, volume, |v| format::decibels(v as f32))
-                .flex_none();
+                .flex_none()
+                .w(px(VOLUME_WIDTH));
         let volume_text = if crate::automation::is_automated(project, volume) {
             self.moving_volumes.place(track.id, volume_text)
         } else {
             volume_text
         };
+        let pan = justice_core::Param::TrackPan(track.id);
+        let pan_text =
+            crate::controls::value_text(ws, project, pan, |v| format::pan(v as f32)).flex_none();
         let subtitle = self.automation.as_ref().and_then(|shown| {
             let param = *shown.get(index)?;
             Some(automation_chip(
@@ -448,7 +454,8 @@ impl ArrangementProps {
             ),
             crate::monitoring::header_chips(index, track, t, ws),
             subtitle,
-            volume_text,
+            [volume_text, pan_text],
+            crate::meters::header_meter(t, &self.meters, index).into_any_element(),
         )
         .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
             // Picking a track sets clips and notes aside:
@@ -1698,13 +1705,16 @@ fn track_header(
     sound: AnyElement,
     chips: Div,
     subtitle: Option<AnyElement>,
-    volume: Div,
+    [volume, pan]: [Div; 2],
+    meter: AnyElement,
 ) -> gpui::Stateful<Div> {
     let color = t.track_color(track);
     let dimmed = silenced;
+    let full = height >= f32::from(theme::TRACK_ROW_HEIGHT);
 
     div()
         .id(("track-header", index))
+        .relative()
         .help(tr(
             "Track: click to select it, double-click for its devices, double-click the name to \
              rename it; drag to move it, right-click for more",
@@ -1712,12 +1722,12 @@ fn track_header(
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(10.0))
         .h(px(height))
         // The takes' strips stand under the header's own content.
         .pb(px((height - f32::from(theme::TRACK_ROW_HEIGHT)).max(0.0)))
-        .pl(px(8.0))
-        .pr(theme::PADDING)
+        .gap(px(8.0))
+        .pl(px(12.0))
+        .pr(px(4.0))
         .border_b_1()
         .border_color(t.border)
         // Selected: washed with its own colour, a gradient from the colour tab.
@@ -1732,13 +1742,14 @@ fn track_header(
             header.bg(t.panel).hover(|style| style.bg(t.elevated))
         })
         .cursor_pointer()
-        // Track colour as a rounded tab, brighter when selected.
+        // The track's colour, a stripe down the whole row.
         .child(
             div()
-                .flex_none()
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
                 .w(px(4.0))
-                .h(px(height.min(f32::from(theme::TRACK_ROW_HEIGHT)) - 20.0).max(px(16.0)))
-                .rounded(px(2.0))
                 .bg(if dimmed {
                     widgets::mix_over(t.panel, color, 0.35)
                 } else {
@@ -1751,26 +1762,28 @@ fn track_header(
                 .flex_col()
                 .flex_1()
                 .min_w(px(0.0))
-                .gap(px(3.0))
                 .child(name)
                 // A half-height row has room for the name alone.
-                .children((height >= f32::from(theme::TRACK_ROW_HEIGHT)).then(|| {
-                    match subtitle {
-                        Some(subtitle) => div().flex().child(subtitle),
-                        None => div()
+                .when(full, |column| {
+                    let line = || {
+                        div()
                             .flex()
                             .items_center()
-                            .gap(px(6.0))
+                            .w_full()
+                            .h(px(15.0))
                             .text_size(px(11.0))
                             .text_color(t.text_muted)
-                            .w_full()
-                            .h(px(16.0))
-                            .child(sound)
-                            .child(volume),
-                    }
-                })),
+                    };
+                    column
+                        .child(match subtitle {
+                            Some(subtitle) => div().flex().child(subtitle),
+                            None => line().child(sound),
+                        })
+                        .child(line().gap(px(6.0)).child(volume).child(pan))
+                }),
         )
         .child(chips)
+        .child(div().flex_none().h_full().py(px(3.0)).child(meter))
 }
 
 fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {

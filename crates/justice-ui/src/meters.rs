@@ -25,6 +25,10 @@ const LOUDNESS_ROWS: f32 = 5.0;
 const LOUDNESS_ROW: f32 = 14.0;
 const LOUDNESS_WIDTH: f32 = 70.0;
 
+/// Width of a well in a track header, and the gap between two wells anywhere.
+const HEADER_WELL: f32 = 2.0;
+const WELL_GAP: f32 = METER_WELL_STEP - METER_WELL_WIDTH;
+
 /// Lowest level shown, in dBFS; the top of a meter is +6 dBFS.
 const FLOOR_DB: f32 = -60.0;
 /// Above this the meter turns to the warning colour.
@@ -47,6 +51,11 @@ impl PartialEq for MeterSlots {
 }
 
 impl MeterSlots {
+    /// Forgets every position: the region that reports them is being built again.
+    pub(crate) fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
+
     /// Forgets the positions of the tracks `shown` turns down: a strip reports its own only
     /// when it is laid out, not when it is drawn from its cache.
     pub(crate) fn keep(&self, shown: impl Fn(usize) -> bool) {
@@ -54,6 +63,32 @@ impl MeterSlots {
             .borrow_mut()
             .retain(|key, _| [MASTER, LOUDNESS].contains(key) || shown(*key));
     }
+}
+
+/// A track header's slim meter: two empty wells as tall as the parent, filled by [`overlay`].
+pub(crate) fn header_meter(t: &Theme, slots: &MeterSlots, key: usize) -> impl IntoElement {
+    let slots = slots.0.clone();
+    let well = || div().h_full().w(px(HEADER_WELL)).bg(t.canvas);
+    div()
+        .relative()
+        .flex()
+        .flex_none()
+        .justify_between()
+        .h_full()
+        .w(px(2.0 * HEADER_WELL + WELL_GAP))
+        .child(well())
+        .child(well())
+        .child(
+            canvas(
+                move |bounds, window, _| {
+                    let clip = window.content_mask().bounds;
+                    slots.borrow_mut().insert(key, (bounds, clip));
+                },
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
 }
 
 /// Placed over a fader (`widgets::fader`), in a relatively positioned parent of the same
@@ -200,13 +235,11 @@ pub(crate) fn overlay(t: &Theme, slots: &MeterSlots, levels: &Levels) -> Canvas<
                     continue;
                 };
                 window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
+                    let (width, step) = well_places(f32::from(bounds.size.width));
                     let well = |index: f32| {
                         Bounds::new(
-                            point(
-                                bounds.origin.x + px(index * METER_WELL_STEP),
-                                bounds.origin.y,
-                            ),
-                            size(px(METER_WELL_WIDTH), bounds.size.height),
+                            point(bounds.origin.x + px(index * step), bounds.origin.y),
+                            size(px(width), bounds.size.height),
                         )
                     };
                     paint_meter(window, well(0.0), *left, &colors);
@@ -373,6 +406,12 @@ fn position(db: f32) -> f32 {
     crate::widgets::fader_position(db)
 }
 
+/// The width of each of two wells that share `width`, and how far apart they start.
+fn well_places(width: f32) -> (f32, f32) {
+    let well = (width - WELL_GAP) / 2.0;
+    (well, well + WELL_GAP)
+}
+
 fn gain_to_db(gain: f32) -> f32 {
     20.0 * gain.max(1.0e-9).log10()
 }
@@ -413,6 +452,17 @@ mod tests {
         assert_eq!(position(-60.0), 0.0);
         assert!((position(0.0) - crate::widgets::fader_position(0.0)).abs() < 1.0e-6);
         assert_eq!(position(12.0), 1.0);
+    }
+
+    #[test]
+    fn two_wells_share_the_width_they_are_given() {
+        // The mixer's, and a track header's.
+        let mixer = METER_WELL_STEP + METER_WELL_WIDTH;
+        assert_eq!(well_places(mixer), (METER_WELL_WIDTH, METER_WELL_STEP));
+        assert_eq!(
+            well_places(2.0 * HEADER_WELL + WELL_GAP),
+            (HEADER_WELL, HEADER_WELL + WELL_GAP)
+        );
     }
 
     #[test]

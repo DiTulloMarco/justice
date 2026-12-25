@@ -1607,6 +1607,7 @@ pub struct Workspace {
     /// Where the mixer laid out its meters, and the levels they show.
     pub(crate) meter_slots: MeterSlots,
     pub(crate) channel_meter: MeterSlots,
+    pub(crate) header_meters: MeterSlots,
     mixer_scroll: ScrollHandle,
     pub(crate) new_device: crate::dock::NewDevice,
     /// Last title given to the window: project name, unsaved mark.
@@ -1868,6 +1869,7 @@ impl Workspace {
             waveforms: crate::waveform::Waveforms::default(),
             meter_slots: MeterSlots::default(),
             channel_meter: MeterSlots::default(),
+            header_meters: MeterSlots::default(),
             mixer_scroll: ScrollHandle::new(),
             new_device: Default::default(),
             window_title: String::new(),
@@ -3329,6 +3331,7 @@ impl Workspace {
             take_pick: self.take_pick(),
             presets: self.user_presets.clone(),
             moving_volumes: self.moving_volumes.clone(),
+            meters: self.header_meters.clone(),
             tool: self.tool,
             automation: self.shown_lanes(),
             param_names: self.plugin_params.names.clone(),
@@ -4037,6 +4040,11 @@ impl Render for Workspace {
                         )
                         .absolute()
                         .inset_0(),
+                    )
+                    .child(
+                        meters::overlay(t, &self.header_meters, &self.levels)
+                            .absolute()
+                            .inset_0(),
                     )
                     .child(
                         self.moving_volumes_overlay(t, position)

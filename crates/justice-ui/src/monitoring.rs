@@ -136,7 +136,7 @@ pub(crate) fn header_chips(index: usize, track: &Track, t: &Theme, ws: &Workspac
     let armed = track.armed;
     let monitored = track.clone();
     let arm = widgets::chip(("arm", index), t, "●", armed, t.recording)
-        .hint(tr("Arm: Record (Ctrl+R) records on this track"), None)
+        .help(tr("Arm: Record (Ctrl+R) records on this track"))
         .cursor_pointer()
         .on_click(ws.listener(move |this, _, _, cx| {
             cx.stop_propagation();
@@ -166,7 +166,7 @@ pub(crate) fn header_chips(index: usize, track: &Track, t: &Theme, ws: &Workspac
     div().flex().flex_col().gap(px(3.0)).child(mute_solo).child(
         div().flex().gap(px(3.0)).child(arm).child(
             widgets::chip(("monitor", index), t, label, active, color)
-                .hint(monitor_text(track.monitor), None)
+                .help(monitor_text(track.monitor))
                 .cursor_pointer()
                 .on_click(ws.listener(move |this, _, _, cx| {
                     cx.stop_propagation();

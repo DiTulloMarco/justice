@@ -545,10 +545,9 @@ pub(crate) fn mute_solo(index: usize, track: &Track, t: &Theme, ws: &WorkspaceHa
         .gap(px(3.0))
         .child(
             widgets::chip(("mute", index), t, "M", mute, t.meter_warn)
-                .hint(
-                    tr("Mute: silences the track. With several tracks selected, all of them"),
-                    None,
-                )
+                .help(tr(
+                    "Mute: silences the track. With several tracks selected, all of them",
+                ))
                 .cursor_pointer()
                 .on_click(ws.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -567,10 +566,9 @@ pub(crate) fn mute_solo(index: usize, track: &Track, t: &Theme, ws: &WorkspaceHa
         )
         .child(
             widgets::chip(("solo", index), t, "S", solo, t.accent)
-                .hint(
-                    tr("Solo: only soloed tracks are heard. With several tracks selected, all of them"),
-                    None,
-                )
+                .help(tr(
+                    "Solo: only soloed tracks are heard. With several tracks selected, all of them",
+                ))
                 .cursor_pointer()
                 .on_click(ws.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
