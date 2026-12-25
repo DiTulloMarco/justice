@@ -185,6 +185,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A selected track's instrument, volume and pan stay readable on its colour wash, and the top bar's "Key" is no longer drawn in the grey of something unavailable.
 - In a light theme, waveforms are drawn darker than their clip instead of lighter, so they show, on muted clips too.
 - Preferences, Audio, Export, the plug-in manager and the other sheets scroll to their very end, and are never taller than a small window.
 - In another language, the command palette also finds commands by their English names; units, export formats and plug-in statuses are translated; and longer texts no longer push the browser's Samples button out of view.

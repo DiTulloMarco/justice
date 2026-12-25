@@ -262,6 +262,18 @@ impl Theme {
         }
     }
 
+    /// `text_muted` for a tinted surface (a selected track's wash): as strong as it must be
+    /// to keep 4.5:1 there, as `text_muted` does on the plain surfaces.
+    #[must_use]
+    pub fn muted_on(&self, surface: Rgba) -> Rgba {
+        grey(
+            with_alpha(self.text, 1.0),
+            surface,
+            self.text_muted.a,
+            READABLE,
+        )
+    }
+
     /// Human-readable description of where the palette came from.
     #[must_use]
     pub fn label(&self) -> SharedString {
@@ -840,6 +852,14 @@ blue = "#7daea3"
             let clip = theme.clip_color(index);
             let got = contrast(clip, theme.on_clip(index));
             assert!(got >= READABLE, "{name}, clip {index}: {got}");
+            // A selected track's header, washed with its colour where its texts start.
+            let wash = mix(theme.panel, clip, 0.22);
+            let ink = theme.muted_on(wash);
+            let got = on(ink, wash);
+            assert!(
+                got >= READABLE - 0.01 || ink.a >= 0.999,
+                "{name}, wash {index}: {got}"
+            );
         }
     }
 

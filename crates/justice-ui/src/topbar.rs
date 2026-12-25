@@ -290,7 +290,8 @@ impl TopBarProps {
                 .text_color(if open {
                     t.accent
                 } else if quiet {
-                    t.text_disabled
+                    // "Key" is a working control, so muted, not the disabled grey.
+                    t.text_muted
                 } else {
                     t.text
                 })
