@@ -1830,7 +1830,12 @@ impl Workspace {
         let root = workspace
             .store
             .as_ref()
-            .map(|store| store.root().to_path_buf());
+            // The document, not its folder, which may hold several; whole, as the next
+            // start may be from another directory.
+            .map(|store| {
+                let document = store.document_path();
+                std::fs::canonicalize(document).unwrap_or_else(|_| document.to_path_buf())
+            });
         let unsaved = root.is_none().then(|| workspace.unsaved_backup_path());
         let crashed = crate::recovery::begin_session(root.as_deref(), unsaved.as_deref());
         workspace.recovery = crate::recovery::find_offer(&crashed);

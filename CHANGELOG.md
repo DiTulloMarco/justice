@@ -173,6 +173,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- After a crash, the backup is offered also when the project's folder holds other songs, and always for the song that was open.
+- Undoing a deleted track selects it again; a selected time range stands out more over the tracks.
 - Undoing a duplicated track selects the track it was made from, not the next one; pressing a fader, pan or send in the Mixer selects that strip. Delete can no longer remove another track than the one last touched.
 - Ctrl+D and Delete still act on the selection after a press in the top bar.
 - A drag on an empty part of a return track selects clips by box, as on audio tracks and below the tracks; the help bar names Shift+drag for a box anywhere.

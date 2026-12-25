@@ -124,14 +124,15 @@ impl AppSettings {
 /// What a session marker records.
 #[derive(Debug, Serialize, Deserialize)]
 struct Marker {
-    /// The project folder, if the session had one (not the built-in demo).
+    /// The project's document, if the session had one (not the built-in demo). Markers of
+    /// older versions name its folder.
     project: Option<PathBuf>,
     /// Without a folder: the session's automatic backup.
     #[serde(default)]
     unsaved: Option<PathBuf>,
 }
 
-/// A session that did not end: its project folder, or its unsaved-session backup.
+/// A session that did not end: its project's document, or its unsaved-session backup.
 #[derive(Clone, Debug)]
 pub(crate) enum Crashed {
     Project(PathBuf),
@@ -212,7 +213,7 @@ pub(crate) fn end_session() {
 /// A backup offered after a crash.
 #[derive(Clone, Debug)]
 pub(crate) struct Offer {
-    /// The project folder; `None` for an unsaved session.
+    /// The project's document; `None` for an unsaved session.
     pub project: Option<PathBuf>,
     pub name: String,
     pub backup: PathBuf,
@@ -227,7 +228,7 @@ pub(crate) fn find_offer(crashed: &[Crashed]) -> Option<Offer> {
             let (store, project) = ProjectStore::open(root).ok()?;
             let (backup, written) = store.unsaved_autosave()?;
             Some(Offer {
-                project: Some(store.root().to_path_buf()),
+                project: Some(store.document_path().to_path_buf()),
                 name: project.name,
                 backup,
                 written,
@@ -457,13 +458,13 @@ impl Workspace {
         match (&self.recovery, &self.store) {
             (
                 Some(Offer {
-                    project: Some(root),
+                    project: Some(document),
                     ..
                 }),
                 Some(store),
             ) => {
                 let same = |path: &Path| std::fs::canonicalize(path).unwrap_or(path.to_path_buf());
-                same(store.root()) == same(root)
+                same(store.document_path()) == same(document)
             }
             _ => false,
         }
@@ -566,5 +567,35 @@ impl Workspace {
                         )),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_crash_offers_the_song_that_was_open_among_others_in_its_folder() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let mut project = justice_core::demo_project(
+            "First",
+            justice_core::SampleRate::default(),
+            justice_core::Tempo::new(120.0).expect("tempo"),
+        );
+        let folder = directory.path().join("Songs");
+        let first = ProjectStore::create(&folder, &project).expect("create");
+        // A second song in the same folder.
+        project.name = "Second".to_owned();
+        let second = folder.join("Second.jstc");
+        std::fs::copy(first.document_path(), &second).expect("copy");
+        let (store, _) = ProjectStore::open(&second).expect("open");
+        store.save(&project).expect("save");
+        assert!(find_offer(&[Crashed::Project(second.clone())]).is_none());
+
+        std::thread::sleep(Duration::from_millis(20));
+        store.autosave(&project).expect("autosave");
+        let offer = find_offer(&[Crashed::Project(second.clone())]).expect("an offer");
+        assert_eq!(offer.name, "Second");
+        assert_eq!(offer.project, Some(second));
     }
 }

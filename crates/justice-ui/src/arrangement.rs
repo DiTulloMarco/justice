@@ -888,7 +888,7 @@ fn paint_range(
     ));
     window.paint_quad(fill(
         Bounds::new(point(left, lanes_top), size(width, lanes_height)),
-        alpha(0.08),
+        alpha(0.14),
     ));
     for x in [left, left + width - px(1.0)] {
         window.paint_quad(fill(

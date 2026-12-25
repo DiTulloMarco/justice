@@ -272,10 +272,20 @@ fn still_selected(before: &[Arc<Track>], after: &[Arc<Track>], selected: usize) 
 }
 
 impl Workspace {
-    /// After an undo or redo changed the tracks from `before`: the same tracks stay
-    /// selected, not whichever moved into their places.
+    /// After an undo or redo changed the tracks from `before`: tracks it brought back are
+    /// selected, else the same ones as before, not whichever moved into their places.
     pub(crate) fn keep_selected_track(&mut self, before: &[Arc<Track>]) {
         let after = &self.project.tracks;
+        // Tracks that came back (an undone Delete Track, a redone Duplicate) are selected.
+        let back: Vec<usize> = (0..after.len())
+            .filter(|index| !before.iter().any(|track| track.id == after[*index].id))
+            .collect();
+        if let Some((first, rest)) = back.split_first() {
+            self.selected_track = Some(*first);
+            self.also_selected = Arc::new(rest.iter().map(|index| after[*index].id).collect());
+            self.range_active = false;
+            return;
+        }
         self.selected_track = self
             .selected_track
             .and_then(|index| still_selected(before, after, index));
