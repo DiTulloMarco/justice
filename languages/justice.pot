@@ -4655,10 +4655,6 @@ msgstr ""
 msgid "Undo {step}"
 msgstr ""
 
-#: crates/justice-ui/src/browser.rs
-msgid "Unknown maker"
-msgstr ""
-
 #: crates/justice-ui/src/places.rs
 msgid "Unlinked {folder}. Its files are untouched."
 msgstr ""

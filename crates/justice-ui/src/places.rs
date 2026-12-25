@@ -4,8 +4,8 @@
 //! creates) and the folders the user links, such as a folder of drum kits. Each is shown as
 //! a tree: a folder opens to its subfolders and the audio files in it, read when opened.
 //!
-//! Settings live in `browser.json` beside `audio.json`: how plug-ins are grouped, the linked
-//! folders, and which folders and groups are open.
+//! Settings live in `browser.json` beside `audio.json`: the linked folders, which folders
+//! are open, the entry size, and the starred and recent plug-ins.
 
 use crate::{app::Workspace, samples::SampleFile};
 use gpui::{Context, PathPromptOptions, Pixels};
@@ -14,17 +14,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-/// How installed plug-ins are grouped.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum GroupBy {
-    /// By what they are: synths, EQ, reverb…
-    #[default]
-    Type,
-    /// By who made them.
-    Maker,
-}
 
 /// A key the browser answers while it has the keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,10 +86,8 @@ impl RowSize {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct BrowserSettings {
-    /// How the "All plug-ins" panel groups them (the browser itself lists them flat). Older
-    /// files also hold `open_groups` and `closed_groups`, from when the browser had groups:
-    /// they are read past.
-    pub group_by: GroupBy,
+    // Older files also hold `group_by`, `open_groups` and `closed_groups`, from when the
+    // browser had groups: they are read past.
     /// Folders linked into the browser, in the order they were linked.
     pub folders: Vec<PathBuf>,
     /// Folders shown open.
@@ -824,7 +811,6 @@ mod tests {
         let started = left.clone().started();
         assert!(started.closed_sections.is_empty());
         assert_eq!(started.folders, left.folders);
-        assert_eq!(old.group_by, GroupBy::Maker);
         assert!(old.starred.is_empty() && old.recent_plugins.is_empty());
 
         let mut settings = BrowserSettings::default();

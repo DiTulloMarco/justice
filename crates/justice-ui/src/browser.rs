@@ -12,7 +12,7 @@ use crate::{
     arrangement::BoundsCell,
     drag::{Dragged, PluginKind},
     icons::Icon,
-    places::{BrowserSettings, Entry, GroupBy, Place, RowSize},
+    places::{BrowserSettings, Entry, Place, RowSize},
     region::{Props, WorkspaceHandle},
     samples::SampleFile,
     theme::{self, Hue, Theme},
@@ -219,9 +219,6 @@ const EFFECTS: [Plugin; 7] = {
     ]
 };
 
-/// The maker shown for built-in plug-ins.
-const BUILT_IN_MAKER: &str = "Justice";
-
 /// Instrument types, in the order their groups are listed, each with the words in a
 /// plug-in's feature tags that put it there.
 const INSTRUMENT_TYPES: [(&str, &[&str]); 4] = [
@@ -290,9 +287,6 @@ const EFFECT_TYPES: [(&str, &[&str]); 11] = [
     ),
 ];
 
-/// The group of plug-ins whose maker is not given.
-const UNKNOWN_MAKER: &str = msg("Unknown maker");
-
 /// `name` as shown: translated when it is one of the browser's own texts (a built-in's
 /// name, a group, "built-in"), as it is otherwise (a plug-in's or maker's name). Rows and
 /// groups keep the English, which ids and the saved open groups are made of.
@@ -307,7 +301,7 @@ pub(crate) fn shown(name: &str) -> String {
                 .chain(&EFFECT_TYPES)
                 .map(|(group, _)| *group),
         )
-        .chain([OTHER, UNKNOWN_MAKER, msg("built-in")])
+        .chain([OTHER, msg("built-in")])
         .find(|own| *own == name);
     own.map_or_else(|| name.to_owned(), |own| tr(own).to_owned())
 }
@@ -345,14 +339,11 @@ pub(crate) fn builtin_effect_group(effect: crate::effects::EffectType) -> &'stat
         .map_or(OTHER, |plugin| plugin.group)
 }
 
-/// Where a group sits in the list: the type order, or makers with Justice first.
-fn group_rank(group: &str, by: GroupBy, section: Section) -> (usize, String) {
-    let order: Vec<&str> = match (by, section) {
-        (GroupBy::Maker, _) => vec![BUILT_IN_MAKER],
-        (GroupBy::Type, Section::Instruments) => {
-            INSTRUMENT_TYPES.iter().map(|(name, _)| *name).collect()
-        }
-        (GroupBy::Type, Section::Effects) => EFFECT_TYPES.iter().map(|(name, _)| *name).collect(),
+/// Where a type's group sits in the "All plug-ins" panel and the effect list.
+fn group_rank(group: &str, section: Section) -> (usize, String) {
+    let order: Vec<&str> = match section {
+        Section::Instruments => INSTRUMENT_TYPES.iter().map(|(name, _)| *name).collect(),
+        Section::Effects => EFFECT_TYPES.iter().map(|(name, _)| *name).collect(),
     };
     let rank = order
         .iter()
@@ -365,27 +356,20 @@ fn group_rank(group: &str, by: GroupBy, section: Section) -> (usize, String) {
     (rank, group.to_lowercase())
 }
 
-/// An installed plug-in's group and its place among the groups, as the browser lists it.
-pub(crate) fn hosted_group(
-    info: &justice_plugins::PluginInfo,
-    by: GroupBy,
-) -> (String, (usize, String)) {
-    let group = match by {
-        GroupBy::Type => hosted_type(info).to_owned(),
-        GroupBy::Maker if info.vendor.trim().is_empty() => UNKNOWN_MAKER.to_owned(),
-        GroupBy::Maker => info.vendor.clone(),
-    };
+/// An installed plug-in's type group and its place among the groups.
+pub(crate) fn hosted_group(info: &justice_plugins::PluginInfo) -> (String, (usize, String)) {
+    let group = hosted_type(info).to_owned();
     let section = match info.kind {
         justice_plugins::PluginKind::Instrument => Section::Instruments,
         justice_plugins::PluginKind::Effect => Section::Effects,
     };
-    let rank = group_rank(&group, by, section);
+    let rank = group_rank(&group, section);
     (group, rank)
 }
 
 /// Where an effect group is listed among the effect types.
 pub(crate) fn effect_group_rank(group: &str) -> (usize, String) {
-    group_rank(group, GroupBy::Type, Section::Effects)
+    group_rank(group, Section::Effects)
 }
 
 /// The two plug-in sections.

@@ -438,10 +438,6 @@ impl Workspace {
     /// What a list in `mode` offers.
     fn picker_choices(&self, mode: Mode) -> Vec<Choice> {
         let starred = &self.browser_settings.starred;
-        let by = match mode {
-            Mode::Effects => crate::places::GroupBy::Type,
-            Mode::All => self.browser_settings.group_by,
-        };
         let builtin = EffectType::ALL
             .into_iter()
             .filter(|_| mode == Mode::Effects)
@@ -469,7 +465,7 @@ impl Workspace {
                 mode == Mode::All || info.kind == justice_plugins::PluginKind::Effect
             })
             .map(|(index, info)| {
-                let (group, rank) = crate::browser::hosted_group(info, by);
+                let (group, rank) = crate::browser::hosted_group(info);
                 Choice {
                     pick: Pick::Plugin(index),
                     key: info.id.clone(),
