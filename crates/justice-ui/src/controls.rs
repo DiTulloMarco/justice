@@ -137,7 +137,7 @@ pub(crate) fn send_knob(
             .cursor(gpui::CursorStyle::Arrow)
             .child(widgets::send_knob(
                 t,
-                spec.to_normalized(value) as f32,
+                travel_of(param, value) as f32,
                 pre_fader,
             )),
         ws,
@@ -329,30 +329,29 @@ fn bind(
         .into_any_element()
 }
 
-/// Whether `param` is shown on a fader, whose travel follows the fader's scale.
-fn on_fader(param: Param) -> bool {
-    matches!(param, Param::TrackVolume(_) | Param::MasterVolume)
-}
-
-/// A value's place on its control's travel, 0..=1: the fader's scale for volumes (finer
-/// around 0 dB), else the parameter's own.
+/// A value's place on its control's travel, 0..=1: the fader's scale for volumes and the
+/// send scale for sends (both finer around 0 dB), else the parameter's own. The values
+/// saved stay in dB: only the travel differs.
 fn travel_of(param: Param, value: f64) -> f64 {
-    if on_fader(param) {
-        f64::from(widgets::fader_position(value as f32))
-    } else {
-        param.spec().to_normalized(value)
+    match param {
+        Param::TrackVolume(_) | Param::MasterVolume => {
+            f64::from(widgets::fader_position(value as f32))
+        }
+        Param::Send(..) => f64::from(widgets::send_position(value as f32)),
+        _ => param.spec().to_normalized(value),
     }
 }
 
 /// The value at a place on the travel: the inverse of [`travel_of`].
 fn value_at(param: Param, position: f64) -> f64 {
     let spec = param.spec();
-    if on_fader(param) {
-        spec.quantize(f64::from(
-            widgets::fader_db(position.clamp(0.0, 1.0) as f32),
-        ))
-    } else {
-        spec.from_normalized(position)
+    let at = position.clamp(0.0, 1.0) as f32;
+    match param {
+        Param::TrackVolume(_) | Param::MasterVolume => {
+            spec.quantize(f64::from(widgets::fader_db(at)))
+        }
+        Param::Send(..) => spec.quantize(f64::from(widgets::send_db(at))),
+        _ => spec.from_normalized(position),
     }
 }
 

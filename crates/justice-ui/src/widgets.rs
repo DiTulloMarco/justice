@@ -532,32 +532,60 @@ fn fader_mark(db: f32) -> String {
     }
 }
 
+/// A send knob's scale, as [`FADER_TAPER`]: off at the bottom, then at once about -24 dB,
+/// the usable -12 to 0 dB in the next third of the travel, finest around 0 dB.
+const SEND_TAPER: [(f32, f32); 6] = [
+    (-60.0, 0.0),
+    (-24.0, 0.03),
+    (-12.0, 0.16),
+    (-6.0, 0.33),
+    (0.0, 0.8),
+    (6.0, 1.0),
+];
+
 /// Fader travel for a gain, 0 at -60 dB and below, 1 at +6 dB.
 #[must_use]
 pub fn fader_position(volume_db: f32) -> f32 {
-    taper(volume_db, |(db, _)| db, |(_, at)| at)
+    taper(&FADER_TAPER, volume_db, |(db, _)| db, |(_, at)| at)
 }
 
 /// The gain at a fader travel: the inverse of [`fader_position`].
 #[must_use]
 pub fn fader_db(position: f32) -> f32 {
-    taper(position, |(_, at)| at, |(db, _)| db)
+    taper(&FADER_TAPER, position, |(_, at)| at, |(db, _)| db)
 }
 
-/// Reads [`FADER_TAPER`] from one column to the other, between its points.
-fn taper(x: f32, from: impl Fn((f32, f32)) -> f32, to: impl Fn((f32, f32)) -> f32) -> f32 {
-    let first = FADER_TAPER[0];
-    let last = FADER_TAPER[FADER_TAPER.len() - 1];
+/// A send knob's travel for a level in dB, 0 at off.
+#[must_use]
+pub fn send_position(level_db: f32) -> f32 {
+    taper(&SEND_TAPER, level_db, |(db, _)| db, |(_, at)| at)
+}
+
+/// The send level at a knob travel: the inverse of [`send_position`].
+#[must_use]
+pub fn send_db(position: f32) -> f32 {
+    taper(&SEND_TAPER, position, |(_, at)| at, |(db, _)| db)
+}
+
+/// Reads a (dB, travel) table from one column to the other, between its points.
+fn taper(
+    table: &[(f32, f32)],
+    x: f32,
+    from: impl Fn((f32, f32)) -> f32,
+    to: impl Fn((f32, f32)) -> f32,
+) -> f32 {
+    let first = table[0];
+    let last = table[table.len() - 1];
     if x <= from(first) {
         return to(first);
     }
     if x >= from(last) {
         return to(last);
     }
-    let pair = FADER_TAPER
+    let pair = table
         .windows(2)
         .find(|pair| x <= from(pair[1]))
-        .unwrap_or(&FADER_TAPER[FADER_TAPER.len() - 2..]);
+        .unwrap_or(&table[table.len() - 2..]);
     let (a, b) = (pair[0], pair[1]);
     let t = (x - from(a)) / (from(b) - from(a));
     to(a) + t * (to(b) - to(a))
@@ -729,6 +757,23 @@ mod tests {
             shortened("Surge  Xtra", |t| t.chars().count() <= 7),
             "Surge…"
         );
+    }
+
+    #[test]
+    fn a_send_from_off_reaches_a_usable_level_soon() {
+        // The knob's travel is 120 px (controls::SEND_TRAVEL).
+        let px = |db: f32| send_position(db) * 120.0;
+        // The first few pixels up from off: about -24 dB.
+        assert!((send_db(4.0 / 120.0) - -23.0).abs() < 2.0);
+        // -12 dB within 40 px, and 0 dB is still finer than the rest.
+        assert!(px(-12.0) < 40.0);
+        assert!(px(-6.0) <= 40.0);
+        assert!((px(0.0) - px(-6.0)) / 6.0 > (px(-12.0) - px(-24.0)) / 12.0);
+        // Down past the end is off again, and each way round holds.
+        assert_eq!(send_db(0.0), -60.0);
+        for db in [-60.0, -30.0, -12.0, -3.0, 0.0, 6.0] {
+            assert!((send_db(send_position(db)) - db).abs() < 1e-3, "{db}");
+        }
     }
 
     #[test]
