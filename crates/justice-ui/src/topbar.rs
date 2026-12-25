@@ -996,17 +996,20 @@ impl Workspace {
                 }
                 // Once a gesture: audio that keeps its speed drifts off the beats.
                 if coalesce == Coalesce::No {
+                    let before = self.project.tempo.bpm();
+                    self.tempo_before = Some(before);
                     let still = unstretched(&self.project.tracks);
+                    let bar_beats = self.project.ticks_per_bar() as f64
+                        / justice_core::TICKS_PER_QUARTER as f64;
+                    let loops = crate::loops::unfollowing_loops(
+                        &self.project.tracks,
+                        before,
+                        &[before],
+                        bar_beats,
+                    )
+                    .len();
                     if still > 0 {
-                        let what = if still == 1 {
-                            "1 audio clip keeps its".to_owned()
-                        } else {
-                            format!("{still} audio clips keep their")
-                        };
-                        self.notify_user(
-                            format!("{what} speed; Follow tempo is in the clip editor"),
-                            cx,
-                        );
+                        self.notify_user(keeps_speed(still, loops), cx);
                     }
                 }
                 self.tempo_edit(after, coalesce)
@@ -1082,6 +1085,34 @@ impl Workspace {
             after,
             clips,
         }
+    }
+}
+
+/// The notice for `still` audio clips keeping their speed through a tempo change, `loops`
+/// of them whole loops: one whole sentence per case, for translation.
+fn keeps_speed(still: usize, loops: usize) -> String {
+    match (still, loops) {
+        (_, 0) if still == 1 => {
+            "1 audio clip keeps its speed; Follow tempo is in the clip editor".to_owned()
+        }
+        (_, 0) => {
+            format!("{still} audio clips keep their speed; Follow tempo is in the clip editor")
+        }
+        (1, _) => "1 audio clip keeps its speed, but it is a loop: Loops Follow the Tempo \
+                   stretches it onto the bars"
+            .to_owned(),
+        _ if loops == still => format!(
+            "{still} audio clips keep their speed, but they are loops: Loops Follow the \
+             Tempo stretches them onto the bars"
+        ),
+        (_, 1) => format!(
+            "{still} audio clips keep their speed; 1 of them is a loop: Loops Follow the \
+             Tempo stretches it onto the bars"
+        ),
+        _ => format!(
+            "{still} audio clips keep their speed; {loops} of them are loops: Loops Follow \
+             the Tempo stretches them onto the bars"
+        ),
     }
 }
 

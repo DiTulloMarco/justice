@@ -19,6 +19,23 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 impl Workspace {
+    /// Loops Follow the Tempo: audio clips that kept their speed but are whole loops, at
+    /// the tempo now or the one before the last change, follow it, stretched onto its
+    /// bars, as one undo step. Never done to old clips without the command.
+    pub(crate) fn loops_follow_tempo(&mut self, cx: &mut Context<'_, Self>) {
+        let now = self.project.tempo.bpm();
+        let tempos: Vec<f64> = std::iter::once(now).chain(self.tempo_before).collect();
+        let bar_beats =
+            self.project.ticks_per_bar() as f64 / justice_core::TICKS_PER_QUARTER as f64;
+        let loops = crate::loops::unfollowing_loops(&self.project.tracks, now, &tempos, bar_beats);
+        if loops.is_empty() {
+            self.notify_user("No audio clip that keeps its speed is a whole loop", cx);
+            return;
+        }
+        let after = crate::loops::follow(&self.project.tracks, &loops, now);
+        self.set_tracks(after, "Loops Follow the Tempo", Coalesce::No, cx);
+    }
+
     /// Where a sample path as the project stores it is on disk.
     pub(crate) fn resolve_sample(&self, source: &str) -> PathBuf {
         let path = Path::new(source);

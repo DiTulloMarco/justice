@@ -1451,6 +1451,9 @@ pub struct Workspace {
     pub(crate) backups: Option<crate::backups::BackupsSheet>,
     /// The Undo History sheet is open.
     pub(crate) undo_history_open: bool,
+    /// The tempo before the last tempo change (BPM), for Loops Follow the Tempo: clips
+    /// that kept their speed through it are found as loops at it.
+    pub(crate) tempo_before: Option<f64>,
     /// The save panel, while open.
     pub(crate) save_panel: Option<crate::save_panel::SavePanel>,
     /// The Roll panel, while open.
@@ -1720,6 +1723,7 @@ impl Workspace {
             save_panel: None,
             backups: None,
             undo_history_open: false,
+            tempo_before: None,
             autosave: crate::recovery::Autosave::default(),
             recovery: None,
             timeline: Timeline::new(32.0, TICKS_PER_QUARTER),
@@ -2468,6 +2472,7 @@ impl Workspace {
             Command::NewProject => self.request_new_project(cx),
             Command::Backups => self.open_backups(cx),
             Command::UndoHistory => self.open_undo_history(cx),
+            Command::LoopsFollowTempo => self.loops_follow_tempo(cx),
             Command::PluginManager => self.open_plugin_manager(cx),
             // Delete acts in the focused pane: the piano roll's selected notes; the
             // arrangement's selected clips, else its selected track.
@@ -2754,6 +2759,12 @@ impl Workspace {
                 "Edit",
                 tr("Undo History…").into(),
                 Command::UndoHistory,
+                true,
+            ),
+            entry(
+                "Edit",
+                "Loops Follow the Tempo".into(),
+                Command::LoopsFollowTempo,
                 true,
             ),
             entry(

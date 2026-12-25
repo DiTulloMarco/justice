@@ -79,8 +79,104 @@ pub(crate) fn detect(name: &str, seconds: f64, bpm: f64, bar_beats: f64) -> Loop
     Loop::No
 }
 
+/// The audio clips that keep their speed but are whole loops ([`detect`]) at one of
+/// `tempos` (BPM), each with the tempo it fits. `bar_beats` is quarter notes to the bar;
+/// `now` is the project's tempo, at which the clips' lengths in ticks are counted.
+pub(crate) fn unfollowing_loops(
+    tracks: &[std::sync::Arc<justice_core::Track>],
+    now: f64,
+    tempos: &[f64],
+    bar_beats: f64,
+) -> Vec<(justice_core::ClipId, f64)> {
+    let tick_seconds = 60.0 / (now * justice_core::TICKS_PER_QUARTER as f64);
+    tracks
+        .iter()
+        .flat_map(|track| &track.clips)
+        .filter_map(|clip| match clip {
+            justice_core::Clip::Audio(audio) if !audio.follow_tempo => Some(audio),
+            _ => None,
+        })
+        .filter_map(|audio| {
+            let seconds = audio.length_ticks as f64 * tick_seconds;
+            tempos
+                .iter()
+                .copied()
+                .find(|bpm| detect(&audio.name, seconds, *bpm, bar_beats) != Loop::No)
+                .map(|bpm| (audio.id, bpm))
+        })
+        .collect()
+}
+
+/// The tracks with `loops` (each clip and the tempo it is a loop at) following the tempo
+/// `now`: stretched to the length they had at their tempo, so they land on its bars, as
+/// one edit. A clip whose stretch would leave [`justice_core::STRETCH_RANGE`] is left.
+pub(crate) fn follow(
+    tracks: &[std::sync::Arc<justice_core::Track>],
+    loops: &[(justice_core::ClipId, f64)],
+    now: f64,
+) -> Vec<std::sync::Arc<justice_core::Track>> {
+    let mut after = tracks.to_vec();
+    for track in &mut after {
+        let touches = track
+            .clips
+            .iter()
+            .any(|clip| loops.iter().any(|(id, _)| *id == clip.id()));
+        if !touches {
+            continue;
+        }
+        for clip in &mut std::sync::Arc::make_mut(track).clips {
+            let justice_core::Clip::Audio(audio) = clip else {
+                continue;
+            };
+            let Some((_, made)) = loops.iter().find(|(id, _)| *id == audio.id) else {
+                continue;
+            };
+            let factor = made / now;
+            let stretch = audio.stretch * factor;
+            let (shortest, longest) = audio.stretch_range();
+            if !(shortest..=longest).contains(&stretch) {
+                continue;
+            }
+            audio.stretch = if (stretch - 1.0).abs() < 1e-9 {
+                1.0
+            } else {
+                stretch
+            };
+            audio.follow_tempo = true;
+            audio.scale_ticks(factor);
+        }
+    }
+    after
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_old_loop_is_found_at_the_tempo_before_and_stretched_onto_the_bars() {
+        use justice_core::{AudioClip, Clip, ClipId, Track, TrackId, TrackKind};
+        use std::sync::Arc;
+        let tpq = justice_core::TICKS_PER_QUARTER;
+        // A 2-bar loop placed at 120 BPM (8 quarters long), the tempo then set to 100:
+        // the clip kept its 4 seconds, which are 6.67 quarters at 100.
+        let mut track = Track::new(TrackId::new(1), "Drums", TrackKind::Audio);
+        let length = (8.0 * tpq as f64 * 100.0 / 120.0).round() as u64;
+        let clip = AudioClip::new(ClipId::new(2), "beat", 0, length, "beat.wav");
+        let one_shot = AudioClip::new(ClipId::new(3), "hit", 0, tpq / 3, "hit.wav");
+        track.clips = vec![Clip::Audio(clip), Clip::Audio(one_shot)];
+        let tracks = vec![Arc::new(track)];
+        let found = super::unfollowing_loops(&tracks, 100.0, &[100.0, 120.0], 4.0);
+        assert_eq!(found, [(ClipId::new(2), 120.0)]);
+        let after = super::follow(&tracks, &found, 100.0);
+        let Clip::Audio(audio) = &after[0].clips[0] else {
+            panic!("audio")
+        };
+        assert!(audio.follow_tempo);
+        assert_eq!(audio.length_ticks, 8 * tpq);
+        assert!((audio.stretch - 1.2).abs() < 1e-9);
+        // The one-shot is left as it was.
+        assert_eq!(after[0].clips[1], tracks[0].clips[1]);
+    }
+
     use super::*;
 
     #[test]

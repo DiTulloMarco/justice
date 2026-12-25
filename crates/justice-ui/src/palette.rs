@@ -117,6 +117,9 @@ pub enum Command {
     Backups,
     /// The undo history: a list of the steps, a click jumping to one.
     UndoHistory,
+    /// Audio clips that kept their speed but are whole loops follow the tempo, stretched
+    /// onto its bars, as one undo step.
+    LoopsFollowTempo,
     /// Delete the notes selected in the piano roll.
     DeleteNotes,
     /// Select every note in the piano roll.

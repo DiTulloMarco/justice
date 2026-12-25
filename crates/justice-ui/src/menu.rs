@@ -508,6 +508,15 @@ impl Workspace {
                         command: true,
                         action: MenuAction::Normalize(id),
                     });
+                    items.push(MenuItem {
+                        label: "Loops Follow the Tempo".into(),
+                        hint: None,
+                        checked: false,
+                        separated: false,
+                        enabled: true,
+                        command: true,
+                        action: MenuAction::Run(crate::palette::Command::LoopsFollowTempo),
+                    });
                 }
                 if let Some(shaped) = audio_shaped {
                     items.push(MenuItem {
