@@ -692,6 +692,7 @@ impl Workspace {
                     item("Save as…", "Ctrl+Shift+S", false, Command::SaveAs),
                     item("Export…", "Ctrl+Shift+R", false, Command::Export),
                     item("Backups…", "", false, Command::Backups),
+                    item("Undo History…", "", true, Command::UndoHistory),
                 ];
                 items.extend([
                     item("Preferences…", "Ctrl+.", true, Command::Preferences),
