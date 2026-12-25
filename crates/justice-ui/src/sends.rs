@@ -219,6 +219,9 @@ pub(crate) struct SendsScroll {
     offset: f32,
     /// The height the strips gave their sends at the last layout, shared with it; 0 before.
     view: std::rc::Rc<std::cell::Cell<f32>>,
+    /// The same by track: each strip is drawn on its own, and has to notice for itself that
+    /// its height changed.
+    heights: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<justice_core::TrackId, f32>>>,
 }
 
 impl PartialEq for SendsScroll {
@@ -308,8 +311,11 @@ pub(crate) fn strip_sends(
     }
     let height = sends_height(count);
     let view = scroll.view.clone();
-    let offset = scrolled(scroll.offset, count, view.get());
-    let (whole, above, below) = whole_sends(count, view.get(), offset);
+    let heights = scroll.heights.clone();
+    let drawn = heights.borrow().get(&track.id).copied().unwrap_or(0.0);
+    let offset = scrolled(scroll.offset, count, drawn);
+    let (whole, above, below) = whole_sends(count, drawn, offset);
+    let (id, wanted) = (track.id, scroll.offset);
     let controls = returns(project)
         .enumerate()
         .filter(|(index, _)| whole.contains(index))
@@ -342,8 +348,14 @@ pub(crate) fn strip_sends(
             canvas(
                 move |bounds, window, _| {
                     let height = f32::from(bounds.size.height);
-                    // Taller or shorter than thought: the position may not fit any more.
-                    if view.replace(height) != height && offset > 0.0 {
+                    view.set(height);
+                    heights.borrow_mut().insert(id, height);
+                    // Taller or shorter than thought: other sends may fit.
+                    let now = scrolled(wanted, count, height);
+                    if !hidden
+                        && (now != offset
+                            || whole_sends(count, height, now) != whole_sends(count, drawn, offset))
+                    {
                         window.request_animation_frame();
                     }
                 },

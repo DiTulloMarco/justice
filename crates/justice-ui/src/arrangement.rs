@@ -1350,7 +1350,10 @@ pub(crate) fn grid_button(
         .text_color(label)
         .child(crate::icons::icon(crate::icons::Icon::Magnet, 13.0, magnet))
         .child(if snap { step } else { format!("{step} · off") })
-        .hint("Grid and snapping", None)
+        .hint(
+            "Grid and snapping: the step clips and notes move by; Alt while dragging goes off it",
+            None,
+        )
         .on_click(ws.listener(move |this, event: &ClickEvent, window, cx| {
             this.toggle_menu(kind, event, window, cx);
         }))
