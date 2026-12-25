@@ -168,6 +168,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The unsaved-changes question for a new project offers "Start without saving" and "Save and start new", not "Open".
 - Stretched audio keeps its attacks on time: they could land up to 40 ms early or 20 ms late, the more the further it was stretched.
 - A scroll that began on a knob turned every knob it passed: the wheel stays with the first one until it rests.
 - A plug-in's card shows its whole note and its "+" button in a low dock, and a knob's full name and value in the bar below.

@@ -185,6 +185,35 @@ enum Answer {
     SaveAsThen,
 }
 
+/// The unsaved-changes question's buttons for each way in: going on without saving,
+/// saving first, and what going on is, for the detail ("Save them before quitting?").
+/// Replace and Repair ask questions of their own, with their own buttons.
+fn question_labels(opening: &Opening) -> (&'static str, &'static str, String) {
+    let open = |verb: String| ("Open without saving", "Save and open", verb);
+    match opening {
+        Opening::New => (
+            "Start without saving",
+            "Save and start new",
+            "starting a new project".to_owned(),
+        ),
+        Opening::Project(path) | Opening::Replace(path) | Opening::Repair(path, _) => {
+            open(format!("opening {}", project_name(path)))
+        }
+        Opening::Unsaved(_) => open("opening the unsaved session".to_owned()),
+        Opening::Recover(_) => open("opening the backup".to_owned()),
+        Opening::Restore(_) => (
+            "Restore without saving",
+            "Save and restore",
+            "restoring the backup".to_owned(),
+        ),
+        Opening::Quit => (
+            "Quit without saving",
+            "Save and quit",
+            "quitting".to_owned(),
+        ),
+    }
+}
+
 impl Workspace {
     /// Remembers the open project among the recent ones.
     pub(crate) fn remember_project(&mut self) {
@@ -410,37 +439,10 @@ impl Workspace {
                 )
             }
             _ => {
-                let (go_on, verb) = match opening {
-                    Opening::Quit => ("Quit without saving".to_owned(), "quitting".to_owned()),
-                    Opening::New => (
-                        "Open without saving".to_owned(),
-                        "starting a new project".to_owned(),
-                    ),
-                    Opening::Unsaved(_) => (
-                        "Open without saving".to_owned(),
-                        "opening the unsaved session".to_owned(),
-                    ),
-                    Opening::Recover(_) => (
-                        "Open without saving".to_owned(),
-                        "opening the backup".to_owned(),
-                    ),
-                    Opening::Restore(_) => (
-                        "Restore without saving".to_owned(),
-                        "restoring the backup".to_owned(),
-                    ),
-                    Opening::Project(path) | Opening::Replace(path) | Opening::Repair(path, _) => (
-                        "Open without saving".to_owned(),
-                        format!("opening {}", project_name(path)),
-                    ),
-                };
-                let save_label = match opening {
-                    Opening::Quit => "Save and quit",
-                    Opening::Restore(_) => "Save and restore",
-                    _ => "Save and open",
-                };
+                let (go_on, save_label, verb) = question_labels(opening);
                 let mut buttons = vec![
                     button("open-cancel", "Cancel".into(), false, Answer::Cancel),
-                    button("open-discard", go_on, false, Answer::GoOn),
+                    button("open-discard", go_on.into(), false, Answer::GoOn),
                 ];
                 buttons.push(if saveable {
                     button("open-save", save_label.into(), true, Answer::SaveThen)
@@ -804,6 +806,48 @@ mod tests {
         assert_eq!(others[0], documents[7]);
         assert_eq!(others.len(), RECENT_KEPT - 2);
         assert_eq!(project_name(&documents[7]), "P7");
+    }
+
+    #[test]
+    fn the_question_says_what_happens_next() {
+        let song = PathBuf::from("/music/Song.jstc");
+        let backup = PathBuf::from("/music/backups/b.jstc.gz");
+        let open = |verb: &str| ("Open without saving", "Save and open", verb.to_owned());
+        let cases = [
+            (
+                Opening::New,
+                (
+                    "Start without saving",
+                    "Save and start new",
+                    "starting a new project".to_owned(),
+                ),
+            ),
+            (Opening::Project(song), open("opening Song")),
+            (
+                Opening::Unsaved(backup.clone()),
+                open("opening the unsaved session"),
+            ),
+            (Opening::Recover(backup.clone()), open("opening the backup")),
+            (
+                Opening::Restore(backup),
+                (
+                    "Restore without saving",
+                    "Save and restore",
+                    "restoring the backup".to_owned(),
+                ),
+            ),
+            (
+                Opening::Quit,
+                (
+                    "Quit without saving",
+                    "Save and quit",
+                    "quitting".to_owned(),
+                ),
+            ),
+        ];
+        for (opening, labels) in cases {
+            assert_eq!(question_labels(&opening), labels, "{opening:?}");
+        }
     }
 
     #[test]
