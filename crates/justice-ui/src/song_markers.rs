@@ -89,11 +89,6 @@ pub(crate) fn hit(flags: &[Flag], x: f32) -> Option<MarkerId> {
         .map(|flag| flag.id)
 }
 
-/// Whether a flag covers some of `from..to`: a bar number there is left out.
-pub(crate) fn covers(flags: &[Flag], from: f32, to: f32) -> bool {
-    flags.iter().any(|flag| flag.x0 < to && flag.x1 > from)
-}
-
 /// Whether the pointer went far enough from the press to drag the marker.
 pub(crate) fn drag_started(press_x: f32, x: f32) -> bool {
     (x - press_x).abs() > DRAG_START
@@ -279,9 +274,14 @@ pub(crate) fn rename_field(
         div()
             .absolute()
             .left(px(x + 4.0))
-            .top(px(4.0))
+            .top_0()
             .w(px(140.0))
-            .child(crate::arrangement::rename_field(t, typed, field_bounds))
+            .child(crate::arrangement::rename_field(
+                t,
+                typed,
+                field_bounds,
+                crate::ruler::MARKER_LANE,
+            ))
             .into_any_element(),
     )
 }
@@ -643,8 +643,6 @@ mod tests {
         let flags = lay_out(&[(id(1), -20.0, 60.0), (id(2), 100.0, 40.0)]);
         assert_eq!(hit(&flags, 5.0), Some(id(1)));
         assert_eq!(hit(&flags, 50.0), None);
-        assert!(covers(&flags, 30.0, 40.0));
-        assert!(!covers(&flags, 41.0, 99.0));
     }
 
     #[test]

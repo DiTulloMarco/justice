@@ -399,7 +399,7 @@ impl ArrangementProps {
         let drop_tint = widgets::mix_over(t.panel, t.accent, 0.22);
         let renaming = self.renaming.as_ref().filter(|(id, _)| *id == track.id);
         let name = match renaming {
-            Some((_, typed)) => rename_field(t, typed, &self.field_bounds),
+            Some((_, typed)) => rename_field(t, typed, &self.field_bounds, RENAME_HEIGHT),
             None => div()
                 .flex()
                 .items_center()
@@ -825,7 +825,6 @@ pub(crate) fn overlay(
     bounds: &BoundsCell,
     edge_cursor: crate::edge_cursor::EdgeCursor,
 ) -> Canvas<Vec<Hitbox>> {
-    let muted = t.text_muted;
     let box_ink = t.text;
     let cell = bounds.0.clone();
     let prepaint_cell = bounds.0.clone();
@@ -899,7 +898,7 @@ pub(crate) fn overlay(
             }
             if let Some(plus) = marker_plus.filter(|x| (0.0..=width).contains(x)) {
                 window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                    paint_plus(window, cx, bounds, plus, muted);
+                    paint_plus(window, cx, bounds, plus, box_ink);
                 });
             }
             let x = timeline.tick_to_x(tick);
@@ -952,7 +951,7 @@ fn paint_clear(
     );
 }
 
-/// The faint "+" in the markers' lane where a click would add a marker.
+/// The "+" in the markers' lane where a click would add a marker.
 fn paint_plus(window: &mut Window, cx: &mut App, bounds: Bounds<Pixels>, x: f32, ink: Rgba) {
     let font = window.text_style().font();
     paint_text(
@@ -961,7 +960,7 @@ fn paint_plus(window: &mut Window, cx: &mut App, bounds: Bounds<Pixels>, x: f32,
         "+",
         &font,
         px(12.0),
-        with_alpha(ink, 0.45),
+        ink,
         point(bounds.origin.x + px(x), bounds.origin.y - px(1.0)),
         Align::Center,
     );
@@ -1633,26 +1632,31 @@ fn track_name(
         .into_any_element()
 }
 
+/// Height of the field that renames a track.
+pub(crate) const RENAME_HEIGHT: f32 = 20.0;
+
 /// The name being typed while a track is renamed, with a caret. Enter keeps it, Escape
 /// gives it up.
 pub(crate) fn rename_field(
     t: &Theme,
     typed: &crate::text_input::Typed,
     bounds: &BoundsCell,
+    height: f32,
 ) -> AnyElement {
     let cell = bounds.0.clone();
+    let text_size = if height < RENAME_HEIGHT { 10.0 } else { 13.0 };
     div()
         .relative()
         .flex()
         .items_center()
-        .h(px(20.0))
+        .h(px(height))
         .mx(px(-4.0))
         .px(px(4.0))
         .rounded(theme::RADIUS_SMALL)
         .bg(t.canvas)
         .border_1()
         .border_color(t.accent)
-        .text_size(px(13.0))
+        .text_size(px(text_size))
         .text_color(t.text)
         .whitespace_nowrap()
         .overflow_hidden()
@@ -1660,12 +1664,11 @@ pub(crate) fn rename_field(
         .when(typed.cursor * 2 >= typed.text.len(), |field| {
             field.justify_end()
         })
-        .child(
-            div()
-                .flex_none()
-                .min_w_full()
-                .child(widgets::edited_text(t, typed, 15.0)),
-        )
+        .child(div().flex_none().min_w_full().child(widgets::edited_text(
+            t,
+            typed,
+            text_size + 2.0,
+        )))
         .child(
             canvas(move |b, _, _| cell.set(Some(b)), |_, (), _, _| {})
                 .absolute()
@@ -2072,17 +2075,7 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                 ),
                 t.text_muted,
             ));
-            // A bar number under a flag is left out; the tick mark stays.
             let number = format!("{}", bar + 1);
-            let label_width = 6.5 * number.len() as f32;
-            if crate::song_markers::covers(
-                &scene.marker_flags.0.borrow(),
-                x + 4.0,
-                x + 4.0 + label_width,
-            ) {
-                bar += label_every;
-                continue;
-            }
             paint_text(
                 window,
                 cx,

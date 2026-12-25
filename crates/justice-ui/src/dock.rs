@@ -1460,6 +1460,7 @@ fn preset_button(
                 t,
                 typed,
                 &presets.field,
+                crate::arrangement::RENAME_HEIGHT,
             )))
             .child(
                 div()
