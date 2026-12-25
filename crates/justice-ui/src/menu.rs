@@ -222,6 +222,32 @@ impl Workspace {
         cx.notify();
     }
 
+    /// "Show automation" for a track's or a clip's menu, or "Hide" while the lanes show.
+    /// `index` is the track's.
+    fn automation_item(&self, index: usize) -> Option<MenuItem> {
+        let track = self.project.tracks.get(index)?;
+        let shown = self.automation.view;
+        Some(MenuItem {
+            label: if shown {
+                "Hide automation"
+            } else {
+                "Show automation"
+            }
+            .into(),
+            hint: crate::app::shortcut_for(crate::palette::Command::ToggleAutomation)
+                .map(Into::into),
+            checked: false,
+            separated: true,
+            enabled: true,
+            command: true,
+            action: if shown {
+                MenuAction::Run(crate::palette::Command::ToggleAutomation)
+            } else {
+                MenuAction::ShowAutomation(self.shown_param(track))
+            },
+        })
+    }
+
     fn menu_items(&self, kind: MenuKind) -> Vec<MenuItem> {
         match kind {
             MenuKind::ArrangementGrid | MenuKind::PianoGrid => {
@@ -443,6 +469,12 @@ impl Workspace {
                         action: MenuAction::ResetClipGain(id),
                     });
                 }
+                let track = self
+                    .project
+                    .tracks
+                    .iter()
+                    .position(|track| track.clips.iter().any(|clip| clip.id() == id));
+                items.extend(track.and_then(|index| self.automation_item(index)));
                 items
             }
             MenuKind::Track(index) => {
@@ -489,8 +521,10 @@ impl Workspace {
                         action: MenuAction::DeleteTrack(index),
                     },
                 ];
+                items.extend(self.automation_item(index));
                 items.extend((0..justice_core::TRACK_COLORS).map(|color| MenuItem {
-                    label: format!("Colour {}", color + 1).into(),
+                    // Named when drawn, from the theme's colour.
+                    label: "Colour".into(),
                     hint: None,
                     checked: slot == Some(usize::from(color)),
                     separated: color == 0,
@@ -1017,7 +1051,13 @@ impl Workspace {
                                     .min_w(px(0.0))
                                     .truncate()
                                     .text_color(label_color)
-                                    .child(item.label),
+                                    .child(match action {
+                                        MenuAction::TrackColor(_, color) => {
+                                            theme::color_name(t.clip_color(usize::from(color)))
+                                                .into()
+                                        }
+                                        _ => item.label,
+                                    }),
                             )
                             .children(item.hint.map(|hint| {
                                 div()

@@ -169,6 +169,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Automation is easier to find: "Show automation" is in a track's and a clip's right-click menus, and the help bar says what the toolbar's button does. A right-click beside the clips opens the track's menu.
+- Track colours have names (Blue, Teal, Olive…) instead of "Colour 1" to "Colour 6".
 - The master limiter's -1 dBTP ceiling holds on other meters too: peaks between samples were read up to 0.4 dB too low, so an export said -1.0 dBTP and measured -0.8.
 - Pointing at the step sequencer's steps says in the help bar what they do: click, drag across, and scroll for velocity.
 - The step sequencer counts 6/8, 9/8 and 12/8 in dotted quarters: its shading and beat labels group six steps, not two.

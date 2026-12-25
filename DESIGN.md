@@ -314,6 +314,7 @@ A built-in instrument modelled on struck strings rather than recordings, so it c
 | Click the time display | Switch bars ↔ minutes:seconds |
 | Click M / S | Mute / solo the track (undoable) |
 | Drag a knob, fader or pan value up/down | Change it (a send knob on a send scale: from off its first pixels reach about -24 dB, -12 dB within 20 px and -6 dB within 40 px of its 120 px, finest around 0 dB, and down past the end is off again; a volume fader on its own scale, shared with its meter and marks, finest around 0 dB: −6 to +6 dB is a third of its travel; the volume is still saved in dB); Shift for 10× finer control, switchable mid-drag; one undo step per drag. A knob's full range is 200 px of travel; a fader's cap follows the pointer |
+| Right-click a track's header, or its lane beside the clips | The track's menu: rename, duplicate, remove the instrument, delete, Show/Hide automation (also in a clip's menu), its colour, named from the theme's colour itself (`theme::color_name`) |
 | Right-click a knob, fader or selector | Its menu: Learn MIDI (then move a control on a MIDI controller; Esc cancels), Forget MIDI. A bound control shows an accent dot at its top right |
 | Scroll over a knob, fader, pan or selector | Step it (2% of the range, Shift 0.2%; one choice for selectors); quick successive scrolls are one undo step |
 | Double-click a knob, fader or pan value | Reset it to its default (0 dB for track faders, centre for pan) |

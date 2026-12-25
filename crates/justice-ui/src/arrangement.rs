@@ -1039,6 +1039,18 @@ impl Workspace {
         };
         let tick = self.timeline.x_to_tick(x).max(0.0) as u64;
         let Some(clip) = justice_core::arrange::clip_at(&self.project.tracks, lane, tick) else {
+            // Beside the clips: the track's menu, as on its header.
+            if let Some(id) = self.project.tracks.get(lane).map(|track| track.id) {
+                if !self.also_selected.contains(&id) {
+                    self.select_track(lane, cx);
+                }
+                self.open_menu_at(
+                    crate::menu::MenuKind::Track(lane),
+                    event.position,
+                    window,
+                    cx,
+                );
+            }
             return;
         };
         let id = clip.id();
@@ -2088,7 +2100,12 @@ fn automation_button(t: &Theme, ws: &WorkspaceHandle, on: bool) -> impl IntoElem
             if on { t.accent } else { t.text_muted },
         ))
         .hint(
-            "Automation",
+            if on {
+                "Automation: click to hide the lanes and edit clips again"
+            } else {
+                "Automation: click to show a lane on every track, where you draw how its volume \
+                 or another control moves over time"
+            },
             Some(crate::palette::Command::ToggleAutomation),
         )
         .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.toggle_automation_view(cx)))

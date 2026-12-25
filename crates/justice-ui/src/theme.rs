@@ -299,6 +299,49 @@ impl std::fmt::Display for ThemeError {
 
 impl std::error::Error for ThemeError {}
 
+/// What a person would call a colour: the track colours come from the desktop theme, so
+/// their names are read from the colours themselves.
+#[must_use]
+pub fn color_name(color: Rgba) -> &'static str {
+    let max = color.r.max(color.g).max(color.b);
+    let min = color.r.min(color.g).min(color.b);
+    let (light, spread) = (f32::midpoint(max, min), max - min);
+    if spread < 0.07 {
+        return match light {
+            l if l < 0.2 => "Black",
+            l if l > 0.85 => "White",
+            _ => "Grey",
+        };
+    }
+    let sector = if max == color.r {
+        ((color.g - color.b) / spread).rem_euclid(6.0)
+    } else if max == color.g {
+        (color.b - color.r) / spread + 2.0
+    } else {
+        (color.r - color.g) / spread + 4.0
+    };
+    // Dull yellows and oranges have names of their own.
+    let dark = light < 0.45;
+    match sector * 60.0 {
+        h if h < 12.0 => "Red",
+        h if h < 24.0 && dark => "Rust",
+        h if h < 40.0 && dark => "Brown",
+        h if h < 40.0 => "Orange",
+        h if h < 52.0 => "Amber",
+        h if h < 82.0 && dark => "Olive",
+        h if h < 68.0 => "Yellow",
+        h if h < 82.0 => "Lime",
+        h if h < 158.0 => "Green",
+        h if h < 190.0 => "Teal",
+        h if h < 205.0 => "Cyan",
+        h if h < 250.0 => "Blue",
+        h if h < 285.0 => "Violet",
+        h if h < 320.0 => "Purple",
+        h if h < 346.0 => "Rose",
+        _ => "Red",
+    }
+}
+
 /// The active theme.
 #[must_use]
 pub fn active(cx: &App) -> &Theme {
@@ -599,6 +642,27 @@ fn color_slot(track: &justice_core::Track) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn colours_have_the_names_people_give_them() {
+        for (color, name) in [
+            (0xff0000, "Red"),
+            (0xff8800, "Orange"),
+            (0xffff00, "Yellow"),
+            (0x808000, "Olive"),
+            (0x00c040, "Green"),
+            (0x008080, "Teal"),
+            (0x2060e0, "Blue"),
+            (0xe0508c, "Rose"),
+            (0x808080, "Grey"),
+        ] {
+            assert_eq!(color_name(rgb(color)), name, "{color:06x}");
+        }
+        // The built-in theme's six all differ.
+        let names: std::collections::BTreeSet<_> =
+            builtin_ref().clips.iter().map(|c| color_name(*c)).collect();
+        assert_eq!(names.len(), 6, "{names:?}");
+    }
 
     #[test]
     fn track_colours_that_look_alike_are_set_apart() {
