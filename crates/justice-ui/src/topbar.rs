@@ -36,7 +36,7 @@ const SIDE_WIDTH: f32 = 330.0;
 
 /// What the top bar keeps at a window width. As the window narrows, in this order: the
 /// transport stops being centred (the sides shrink to their content), the spacing
-/// tightens, the CPU meter goes, then the Step sequencer and Audio clip buttons (their
+/// tightens, the CPU meter goes, then the Drum editor and Audio clip buttons (their
 /// panels open from a clip, F8 and the palette), then the PUNCH button while it is off (it
 /// stays in the command palette), and last the keyboard chip keeps only its icon (its
 /// range in the help bar) while the name may shrink away. The name shortens with "…" all

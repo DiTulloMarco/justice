@@ -22,7 +22,7 @@ use gpui::{
     AnyElement, Context, Div, MouseButton, MouseDownEvent, Pixels, Point, ScrollWheelEvent, Window,
     div, prelude::*,
 };
-use justice_core::{Coalesce, Edit, Param, Project};
+use justice_core::{Coalesce, DrumParam, Edit, Param, Project};
 use justice_i18n::{msg, tr};
 use std::time::{Duration, Instant};
 use std::{cell::Cell, rc::Rc};
@@ -259,6 +259,46 @@ pub(crate) fn value_text(
     div().child(element)
 }
 
+/// A small slider lying down, `width` long; a double-click resets it.
+pub(crate) fn slider(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    param: Param,
+    width: f32,
+) -> AnyElement {
+    let value = param.get(project).unwrap_or(param.spec().default);
+    let at = travel_of(param, value).clamp(0.0, 1.0) as f32;
+    bind(
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .w(gpui::px(width))
+            .h(gpui::px(18.0))
+            .cursor_pointer()
+            .child(
+                div()
+                    .w_full()
+                    .h(gpui::px(6.0))
+                    .rounded(gpui::px(3.0))
+                    .bg(t.canvas)
+                    .child(
+                        div()
+                            .h_full()
+                            .w(gpui::relative(at))
+                            .rounded(gpui::px(3.0))
+                            .bg(t.text_muted),
+                    ),
+            ),
+        ws,
+        param,
+        move || width,
+        marker(t, project, param),
+        None,
+    )
+}
+
 /// Height of the number at a knob's foot.
 const KNOB_NUMBER: f32 = 15.0;
 
@@ -365,12 +405,14 @@ fn value_at(param: Param, position: f64) -> f64 {
     }
 }
 
-/// How far a drag has moved `param`, in pixels: up is more. A pan also follows the pointer
-/// sideways, as it reads: right is more.
+/// How far a drag has moved `param`, in pixels: up is more. A pan, and a pad's level (a
+/// slider lying down), also follow the pointer sideways, as they read: right is more.
 fn travelled(param: Param, from: Point<Pixels>, to: Point<Pixels>) -> f64 {
     let up = f64::from(f32::from(from.y - to.y));
     match param {
-        Param::TrackPan(_) => up + f64::from(f32::from(to.x - from.x)),
+        Param::TrackPan(_) | Param::Drum(_, _, DrumParam::Pan | DrumParam::Level) => {
+            up + f64::from(f32::from(to.x - from.x))
+        }
         _ => up,
     }
 }

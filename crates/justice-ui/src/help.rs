@@ -14,7 +14,7 @@ use gpui::{
     AnyElement, App, Hitbox, HitboxBehavior, IntoElement, MouseMoveEvent, ParentElement, Pixels,
     SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, px,
 };
-use justice_core::{EffectParam, Param, PianoParam, SamplerParam, SynthParam};
+use justice_core::{DrumParam, EffectParam, Param, PianoParam, SamplerParam, SynthParam};
 use justice_i18n::{msg, tr};
 use std::cell::RefCell;
 
@@ -249,7 +249,13 @@ fn text_of(param: Param, moves: &str) -> String {
             SamplerParam::Slices => tr("how many slices the file is cut into"),
         },
         Param::Effect(_, _, param) => effect_text(param),
-        Param::Drum(..) | Param::Plugin(..) => "",
+        Param::Drum(_, _, param) => match param {
+            DrumParam::Level => tr("how loud the pad is"),
+            DrumParam::Tune => tr("moves its pitch up or down"),
+            DrumParam::Decay => tr("how long it rings: less is shorter and drier"),
+            DrumParam::Pan => tr("where it sits between left and right"),
+        },
+        Param::Plugin(..) => "",
     };
     let name = crate::names::param_name(param);
     if what.is_empty() {

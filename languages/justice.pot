@@ -135,7 +135,12 @@ msgid "Add Marker Here"
 msgstr ""
 
 #: crates/justice-ui/src/drag.rs
+#: crates/justice-ui/src/drum_pads.rs
 msgid "Add Pad"
+msgstr ""
+
+#: crates/justice-ui/src/drum_pads.rs
+msgid "Add Pattern"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -165,6 +170,10 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Add a note to the selection"
+msgstr ""
+
+#: crates/justice-ui/src/step_grid.rs
+msgid "Add a pad: click for an empty one, or drop a sample here for one that plays it"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -401,6 +410,10 @@ msgstr ""
 msgid "Back to its height (Ctrl+Shift+F)"
 msgstr ""
 
+#: crates/justice-ui/src/drum_pads.rs
+msgid "Back to the built-in sound"
+msgstr ""
+
 #: crates/justice-ui/src/menu.rs
 msgid "Back to the first parameters"
 msgstr ""
@@ -415,6 +428,10 @@ msgstr ""
 
 #: crates/justice-ui/src/effects.rs
 msgid "Band"
+msgstr ""
+
+#: crates/justice-ui/src/step_grid.rs
+msgid "Bars"
 msgstr ""
 
 #: crates/justice-ui/src/ruler.rs
@@ -491,8 +508,12 @@ msgstr ""
 msgid "Buffer size (frames)"
 msgstr ""
 
-#: crates/justice-ui/src/dock.rs
-msgid "Built-in {sound}"
+#: crates/justice-ui/src/step_grid.rs
+msgid "Built-in"
+msgstr ""
+
+#: crates/justice-ui/src/drum_pads.rs
+msgid "Built-in sounds"
 msgstr ""
 
 #: crates/justice-core/src/model.rs
@@ -543,6 +564,14 @@ msgstr ""
 
 #: crates/justice-ui/src/channel.rs
 msgid "Channel"
+msgstr ""
+
+#: crates/justice-ui/src/step_grid.rs
+msgid "Choke"
+msgstr ""
+
+#: crates/justice-ui/src/step_grid.rs
+msgid "Choke group: a hit cuts off the other pads of its group, as a closed hat does an open one"
 msgstr ""
 
 #: crates/justice-ui/src/export.rs
@@ -597,8 +626,16 @@ msgstr ""
 msgid "Clear Selection"
 msgstr ""
 
+#: crates/justice-ui/src/drum_pads.rs
+msgid "Clear Steps"
+msgstr ""
+
 #: crates/justice-ui/src/menu.rs
 msgid "Clear automation"
+msgstr ""
+
+#: crates/justice-ui/src/drum_pads.rs
+msgid "Clear steps"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -870,8 +907,8 @@ msgid "Dark {color}"
 msgstr ""
 
 #: crates/justice-core/src/param.rs
-#: crates/justice-ui/src/dock.rs
 #: crates/justice-ui/src/effects.rs
+#: crates/justice-ui/src/step_grid.rs
 msgid "Decay"
 msgstr ""
 
@@ -915,6 +952,10 @@ msgstr ""
 #: crates/justice-ui/src/app.rs
 #: crates/justice-ui/src/piano_roll.rs
 msgid "Delete Notes"
+msgstr ""
+
+#: crates/justice-ui/src/drum_pads.rs
+msgid "Delete Pad"
 msgstr ""
 
 #: crates/justice-ui/src/take_lanes.rs
@@ -1037,6 +1078,14 @@ msgstr ""
 msgid "Dorian"
 msgstr ""
 
+#: crates/justice-ui/src/step_grid.rs
+msgid "Double"
+msgstr ""
+
+#: crates/justice-ui/src/drum_pads.rs
+msgid "Double Pattern"
+msgstr ""
+
 #: crates/justice-ui/src/app.rs
 msgid "Double-click"
 msgstr ""
@@ -1046,7 +1095,7 @@ msgid "Double-click a MIDI clip to edit its notes."
 msgstr ""
 
 #: crates/justice-ui/src/step_grid.rs
-msgid "Double-click a drum track's clip to edit its steps."
+msgid "Double-click a drum track's clip to edit its beat."
 msgstr ""
 
 #: crates/justice-ui/src/audio_editor.rs
@@ -1075,6 +1124,10 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Double-click track"
+msgstr ""
+
+#: crates/justice-ui/src/step_grid.rs
+msgid "Double: makes the pattern twice as long, the second half a copy of the first"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -1170,6 +1223,18 @@ msgstr ""
 msgid "Drop audio files on the timeline or the track list to use them; drop a folder here to browse it."
 msgstr ""
 
+#: crates/justice-ui/src/panels.rs
+msgid "Drum Editor"
+msgstr ""
+
+#: crates/justice-ui/src/dock.rs
+msgid "Drum Editor: the pads' sounds and the pattern's steps in one place (F8)"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Drum editor"
+msgstr ""
+
 #: crates/justice-ui/src/arrangement.rs
 #: crates/justice-ui/src/browser.rs
 #: crates/justice-ui/src/dock.rs
@@ -1196,6 +1261,10 @@ msgstr ""
 
 #: crates/justice-ui/src/piano_roll.rs
 msgid "Duplicate Notes"
+msgstr ""
+
+#: crates/justice-ui/src/drum_pads.rs
+msgid "Duplicate Pad"
 msgstr ""
 
 #: crates/justice-core/src/sections.rs
@@ -1483,6 +1552,22 @@ msgstr ""
 msgid "Files"
 msgstr ""
 
+#: crates/justice-ui/src/drum_pads.rs
+msgid "Fill Steps"
+msgstr ""
+
+#: crates/justice-ui/src/drum_pads.rs
+msgid "Fill every 2nd step"
+msgstr ""
+
+#: crates/justice-ui/src/drum_pads.rs
+msgid "Fill every 4th step"
+msgstr ""
+
+#: crates/justice-ui/src/drum_pads.rs
+msgid "Fill every step"
+msgstr ""
+
 #: crates/justice-ui/src/app.rs
 msgid "Fill the Arrangement with the Editor"
 msgstr ""
@@ -1635,6 +1720,10 @@ msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
 msgid "Grid and snapping: the step clips and notes move by; Alt while dragging goes off it"
+msgstr ""
+
+#: crates/justice-ui/src/drum_pads.rs
+msgid "Group {n}"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -1849,6 +1938,14 @@ msgstr ""
 msgid "Kick"
 msgstr ""
 
+#: crates/justice-ui/src/step_grid.rs
+msgid "Kit"
+msgstr ""
+
+#: crates/justice-ui/src/step_grid.rs
+msgid "Kit: loads a folder of drum samples onto the pads, each on the pad of its sound; the pattern stays"
+msgstr ""
+
 #: crates/justice-ui/src/dock.rs
 msgid "LP"
 msgstr ""
@@ -1887,16 +1984,21 @@ msgstr ""
 msgid "Legato: each selected note (or all) lasts until the next"
 msgstr ""
 
+#: crates/justice-ui/src/step_grid.rs
+msgid "Length: how many bars the pattern has. Steps past a shorter end are kept, and come back when it is longer"
+msgstr ""
+
 #: crates/justice-ui/src/piano_roll.rs
 msgid "Lengths already on the grid"
 msgstr ""
 
 #: crates/justice-core/src/param.rs
-#: crates/justice-ui/src/dock.rs
+#: crates/justice-ui/src/step_grid.rs
 msgid "Level"
 msgstr ""
 
 #: crates/justice-ui/src/browser.rs
+#: crates/justice-ui/src/drum_pads.rs
 #: crates/justice-ui/src/places.rs
 msgid "Library"
 msgstr ""
@@ -1917,6 +2019,10 @@ msgstr ""
 msgid "Link"
 msgstr ""
 
+#: crates/justice-ui/src/drum_pads.rs
+msgid "Link a folder of kits…"
+msgstr ""
+
 #: crates/justice-ui/src/browser.rs
 msgid "Link a folder…"
 msgstr ""
@@ -1927,6 +2033,10 @@ msgstr ""
 
 #: crates/justice-ui/src/drag.rs
 msgid "Load Drums"
+msgstr ""
+
+#: crates/justice-ui/src/drum_pads.rs
+msgid "Load Kit"
 msgstr ""
 
 #: crates/justice-ui/src/drag.rs
@@ -2325,6 +2435,10 @@ msgstr ""
 msgid "Mute Notes"
 msgstr ""
 
+#: crates/justice-ui/src/drum_pads.rs
+msgid "Mute Pad"
+msgstr ""
+
 #: crates/justice-core/src/edit.rs
 msgid "Mute Track"
 msgstr ""
@@ -2339,6 +2453,10 @@ msgstr ""
 
 #: crates/justice-ui/src/dock.rs
 msgid "Mute: silences the track. With several tracks selected, all of them"
+msgstr ""
+
+#: crates/justice-ui/src/step_grid.rs
+msgid "Mute: silences this pad"
 msgstr ""
 
 #: crates/justice-ui/src/save_panel.rs
@@ -2363,6 +2481,14 @@ msgstr ""
 
 #: crates/justice-ui/src/effects.rs
 msgid "Neutral"
+msgstr ""
+
+#: crates/justice-ui/src/step_grid.rs
+msgid "New Pattern"
+msgstr ""
+
+#: crates/justice-ui/src/step_grid.rs
+msgid "New Pattern: adds an empty two-bar pattern at the start"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -2487,7 +2613,9 @@ msgid "No sound"
 msgstr ""
 
 #: crates/justice-ui/src/audio_sheet.rs
+#: crates/justice-ui/src/drum_pads.rs
 #: crates/justice-ui/src/export.rs
+#: crates/justice-ui/src/step_grid.rs
 msgid "None"
 msgstr ""
 
@@ -2646,6 +2774,10 @@ msgstr ""
 msgid "Open"
 msgstr ""
 
+#: crates/justice-ui/src/dock.rs
+msgid "Open Drum Editor"
+msgstr ""
+
 #: crates/justice-core/src/model.rs
 msgid "Open Hat"
 msgstr ""
@@ -2734,12 +2866,25 @@ msgstr ""
 msgid "PW"
 msgstr ""
 
+#: crates/justice-ui/src/step_grid.rs
+msgid "Pad"
+msgstr ""
+
+#: crates/justice-ui/src/drum_pads.rs
+msgid "Pad {n}"
+msgstr ""
+
 #: crates/justice-ui/src/names.rs
 msgid "Pad {pad} {control}"
 msgstr ""
 
+#: crates/justice-ui/src/step_grid.rs
+msgid "Pad: click to choose it and see its velocities and sound below, double-click to rename it, drop a sample on it to play that; right-click for more"
+msgstr ""
+
 #: crates/justice-core/src/param.rs
 #: crates/justice-ui/src/app.rs
+#: crates/justice-ui/src/step_grid.rs
 msgid "Pan"
 msgstr ""
 
@@ -2850,6 +2995,10 @@ msgstr ""
 
 #: crates/justice-ui/src/topbar.rs
 msgid "Play: from the start marker; again to stop"
+msgstr ""
+
+#: crates/justice-ui/src/step_grid.rs
+msgid "Play: press to hear this pad"
 msgstr ""
 
 #: crates/justice-ui/src/dock.rs
@@ -3180,6 +3329,10 @@ msgstr ""
 msgid "Rename Marker"
 msgstr ""
 
+#: crates/justice-ui/src/drum_pads.rs
+msgid "Rename Pad"
+msgstr ""
+
 #: crates/justice-ui/src/text_input.rs
 msgid "Rename Track"
 msgstr ""
@@ -3364,10 +3517,6 @@ msgstr ""
 msgid "Rust"
 msgstr ""
 
-#: crates/justice-ui/src/step_grid.rs
-msgid "SAMPLE"
-msgstr ""
-
 #: crates/justice-ui/src/save_panel.rs
 msgid "SAVED AS"
 msgstr ""
@@ -3387,10 +3536,6 @@ msgstr ""
 
 #: crates/justice-ui/src/effects.rs
 msgid "SOUND"
-msgstr ""
-
-#: crates/justice-ui/src/step_grid.rs
-msgid "STEPS"
 msgstr ""
 
 #: crates/justice-ui/src/effects.rs
@@ -3706,10 +3851,6 @@ msgstr ""
 msgid "Send {letter}: {track}"
 msgstr ""
 
-#: crates/justice-ui/src/panels.rs
-msgid "Sequencer"
-msgstr ""
-
 #: crates/justice-core/src/param.rs
 msgid "Set Amp Attack"
 msgstr ""
@@ -3724,6 +3865,10 @@ msgstr ""
 
 #: crates/justice-core/src/param.rs
 msgid "Set Amp Sustain"
+msgstr ""
+
+#: crates/justice-ui/src/drum_pads.rs
+msgid "Set Choke Group"
 msgstr ""
 
 #: crates/justice-core/src/param.rs
@@ -3930,6 +4075,10 @@ msgstr ""
 msgid "Set Pad Tune"
 msgstr ""
 
+#: crates/justice-ui/src/drum_pads.rs
+msgid "Set Pattern Length"
+msgstr ""
+
 #: crates/justice-core/src/param.rs
 msgid "Set Piano Decay"
 msgstr ""
@@ -4098,6 +4247,18 @@ msgstr ""
 msgid "Several takes play in this clip: slice at hits instead."
 msgstr ""
 
+#: crates/justice-ui/src/drum_pads.rs
+msgid "Shift Steps"
+msgstr ""
+
+#: crates/justice-ui/src/drum_pads.rs
+msgid "Shift left"
+msgstr ""
+
+#: crates/justice-ui/src/drum_pads.rs
+msgid "Shift right"
+msgstr ""
+
 #: crates/justice-ui/src/app.rs
 msgid "Shift-drag, Ctrl-drag"
 msgstr ""
@@ -4212,6 +4373,10 @@ msgstr ""
 msgid "Snare"
 msgstr ""
 
+#: crates/justice-ui/src/drum_pads.rs
+msgid "Solo Pad"
+msgstr ""
+
 #: crates/justice-core/src/edit.rs
 msgid "Solo Track"
 msgstr ""
@@ -4224,8 +4389,16 @@ msgstr ""
 msgid "Solo: only soloed tracks are heard. With several tracks selected, all of them"
 msgstr ""
 
+#: crates/justice-ui/src/step_grid.rs
+msgid "Solo: only this kit's soloed pads are heard"
+msgstr ""
+
 #: crates/justice-ui/src/export.rs
 msgid "Song"
+msgstr ""
+
+#: crates/justice-ui/src/step_grid.rs
+msgid "Sound"
 msgstr ""
 
 #: crates/justice-ui/src/clips.rs
@@ -4292,8 +4465,8 @@ msgstr ""
 msgid "Stems are each track alone through its own effects and the master volume, without the master limiter, so together they add up to the mix."
 msgstr ""
 
-#: crates/justice-ui/src/app.rs
-msgid "Step sequencer"
+#: crates/justice-ui/src/step_grid.rs
+msgid "Step"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -4301,7 +4474,11 @@ msgid "Step tempo or time signature"
 msgstr ""
 
 #: crates/justice-ui/src/step_grid.rs
-msgid "Steps: click one to set or clear it (it plays), drag across to set or clear the others alike; scroll over a set step for its velocity"
+msgid "Step: how long one step of the grid is. What is set stays where it is"
+msgstr ""
+
+#: crates/justice-ui/src/step_grid.rs
+msgid "Steps: click one to set or clear it (it plays), drag across to set or clear the others alike; scroll over a set step for its velocity; right-click fills or shifts the row"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -4359,6 +4536,18 @@ msgstr ""
 msgid "Subtractive"
 msgstr ""
 
+#: crates/justice-ui/src/step_grid.rs
+msgid "Swing"
+msgstr ""
+
+#: crates/justice-ui/src/step_grid.rs
+msgid "Swing step: whether the swing moves every other 1/16 or every other 1/8. Click to change it"
+msgstr ""
+
+#: crates/justice-ui/src/step_grid.rs
+msgid "Swing: plays every other step late, for a looser beat. Drag up or down; a double-click plays straight again"
+msgstr ""
+
 #: crates/justice-ui/src/eq.rs
 msgid "Switch EQ Band"
 msgstr ""
@@ -4397,6 +4586,10 @@ msgstr ""
 
 #: crates/justice-ui/src/export.rs
 msgid "Tail"
+msgstr ""
+
+#: crates/justice-ui/src/step_grid.rs
+msgid "Take the sample off: the pad plays its built-in sound again"
 msgstr ""
 
 #: crates/justice-ui/src/take_lanes.rs
@@ -4531,8 +4724,16 @@ msgstr ""
 msgid "The take was placed using an estimated latency. For accuracy, connect the output to the input and use Measure latency in Audio settings (Ctrl+,)."
 msgstr ""
 
+#: crates/justice-ui/src/drum_pads.rs
+msgid "There is no room for a longer pattern: another clip starts before its end. Move that clip away first."
+msgstr ""
+
 #: crates/justice-ui/src/hosted.rs
 msgid "These plug-ins crashed while being scanned: {plugins}. The others were found. Block them in Settings → Plug-ins…."
+msgstr ""
+
+#: crates/justice-ui/src/step_grid.rs
+msgid "This drum track has no pattern yet."
 msgstr ""
 
 #: crates/justice-ui/src/song_markers.rs
@@ -4625,6 +4826,7 @@ msgstr ""
 
 #: crates/justice-core/src/param.rs
 #: crates/justice-ui/src/dock.rs
+#: crates/justice-ui/src/step_grid.rs
 msgid "Tune"
 msgstr ""
 
@@ -4764,6 +4966,10 @@ msgstr ""
 msgid "Values"
 msgstr ""
 
+#: crates/justice-ui/src/step_grid.rs
+msgid "Velocity"
+msgstr ""
+
 #: crates/justice-ui/src/menu.rs
 msgid "Velocity +10"
 msgstr ""
@@ -4786,6 +4992,10 @@ msgstr ""
 
 #: crates/justice-ui/src/menu.rs
 msgid "Velocity −10"
+msgstr ""
+
+#: crates/justice-ui/src/step_grid.rs
+msgid "Velocity: how hard each step of the chosen pad is hit. Drag across the bars to draw them"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -5049,6 +5259,10 @@ msgid "how long it fades in"
 msgstr ""
 
 #: crates/justice-ui/src/help.rs
+msgid "how long it rings: less is shorter and drier"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
 msgid "how long it takes to close after the key is let go"
 msgstr ""
 
@@ -5062,6 +5276,10 @@ msgstr ""
 
 #: crates/justice-ui/src/help.rs
 msgid "how long the filter takes to open"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how loud the pad is"
 msgstr ""
 
 #: crates/justice-ui/src/help.rs
@@ -5213,6 +5431,10 @@ msgstr ""
 
 #: crates/justice-ui/src/palette.rs
 msgid "move"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "moves its pitch up or down"
 msgstr ""
 
 #: crates/justice-ui/src/help.rs
@@ -5427,6 +5649,10 @@ msgstr ""
 
 #: crates/justice-ui/src/help.rs
 msgid "where in the file it starts"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "where it sits between left and right"
 msgstr ""
 
 #: crates/justice-ui/src/help.rs
@@ -5691,6 +5917,12 @@ msgstr[1] ""
 #: crates/justice-ui/src/note_take.rs
 msgid "{n} note played over an audio clip was left out."
 msgid_plural "{n} notes played over an audio clip were left out."
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/justice-ui/src/dock.rs
+msgid "{n} pad"
+msgid_plural "{n} pads"
 msgstr[0] ""
 msgstr[1] ""
 

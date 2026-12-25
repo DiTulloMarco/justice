@@ -33,6 +33,8 @@ pub(crate) enum TextTarget {
     LanguageSearch,
     /// A song marker's name, typed in its flag.
     MarkerName(justice_core::MarkerId),
+    /// A drum pad's name, by its place in the kit.
+    PadName(TrackId, usize),
 }
 
 /// A field being edited.
@@ -269,6 +271,11 @@ impl Workspace {
             TextTarget::MarkerName(id) => {
                 if keep {
                     self.finish_marker_name(id, &edit.text, cx);
+                }
+            }
+            TextTarget::PadName(track, pad) => {
+                if keep {
+                    self.finish_pad_name(track, pad, &edit.text, cx);
                 }
             }
             TextTarget::TrackName(id) => {

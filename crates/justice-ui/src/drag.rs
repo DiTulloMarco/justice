@@ -7,7 +7,7 @@
 //!   on the device chain: the end of the shown track's chain;
 //! - a sample on the timeline: an audio clip where it was dropped (`audio_tracks`);
 //!   on the track headers: a sampler track, or a new pad on a drum track's header;
-//!   on a drum pad (device card or step grid): that pad plays it.
+//!   on a drum pad (device card or drum editor): that pad plays it.
 
 use crate::{app::Workspace, samples::SampleFile, theme::Theme};
 use gpui::{Context, Entity, Render, SharedString, Window, div, prelude::*, px};
@@ -350,7 +350,12 @@ impl Workspace {
     }
 
     /// Adds a pad playing a sample to a drum track.
-    fn add_sample_pad(&mut self, index: usize, sample: &SampleFile, cx: &mut Context<'_, Self>) {
+    pub(crate) fn add_sample_pad(
+        &mut self,
+        index: usize,
+        sample: &SampleFile,
+        cx: &mut Context<'_, Self>,
+    ) {
         if self
             .project
             .tracks
@@ -388,7 +393,7 @@ impl Workspace {
     }
 
     /// The engine read the file once; read it again in case it changed or was missing.
-    fn forget_sample(&mut self, source: &str) {
+    pub(crate) fn forget_sample(&mut self, source: &str) {
         if let Some(audio) = self.transport.audio_mut() {
             audio.engine.forget_sample(source);
         }

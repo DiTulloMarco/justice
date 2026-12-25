@@ -1,63 +1,111 @@
-//! The step sequencer: how a drum track's clip is edited. A panel of its own (F8), with its
-//! own open clip, so a drum pattern and a melody can be edited side by side.
+//! The drum editor: a drum track's kit and pattern in one panel (F8), with its own open
+//! clip, so a beat and a melody can be edited side by side.
 //!
-//! A row per pad, a column per sixteenth. Click a step to turn it on or off; keep the
-//! button down and sweep to paint the same way; scroll over a step to change its velocity
-//! (brighter is louder); press a pad's name to hear it. Dropping a sample on a pad's name
-//! makes the pad play it. A step is a note on the pad's pitch, one sixteenth long, so a
-//! pattern is an ordinary MIDI clip: it moves, loops and undoes like any other.
+//! A row per pad: a button that plays it, its name and sound, mute, solo and level, then its
+//! steps. Click a step to turn it on or off; keep the button down and sweep to paint the same
+//! way; scroll over a step to change its velocity (brighter is louder). The pad whose name was
+//! clicked is the chosen one: its velocities stand under the grid as bars to draw, and its
+//! sound's fields under them. A step is a note on the pad's pitch, so a pattern is an ordinary
+//! MIDI clip: it moves, loops and undoes like any other.
+//!
+//! What the menus and buttons do is in `drum_pads.rs`. A row's steps are painted by one canvas
+//! and found from the pointer's place, not an element each: 16 pads of 128 steps stay cheap.
 
 use crate::{
     app::Workspace,
     arrangement::BoundsCell,
+    controls,
     drag::Dragged,
+    drum_pads::{Kit, StepSize},
+    format,
     help::Help as _,
+    icons::Icon,
+    menu::MenuKind,
     panels::PanelId,
     piano_roll::Target,
     region::{ProjectRef, Props, WorkspaceHandle},
+    text_input::Typed,
     theme::{self, Theme},
+    widgets,
 };
 use gpui::{
-    AnyElement, App, Canvas, Context, MouseButton, MouseMoveEvent, Rgba, ScrollWheelEvent, Window,
-    canvas, div, prelude::*, px,
+    AnyElement, App, Bounds, Canvas, ClickEvent, Context, Div, ExternalPaths, FontWeight,
+    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Rgba, ScrollWheelEvent,
+    SharedString, Stateful, Window, canvas, div, fill, point, prelude::*, px, relative, size,
 };
 use justice_core::{
-    ClipId, Coalesce, DrumSettings, MidiClip, Note, NoteId, Project, TICKS_PER_QUARTER, TrackId,
+    ClipId, Coalesce, DrumPad, DrumParam, DrumSettings, MAX_DRUM_PADS, MidiClip, Note, NoteId,
+    Param, Project, TrackId, patterns::PATTERN_BARS, swing::SwingStep,
 };
 use justice_i18n::{msg, tr};
-use std::time::{Duration, Instant};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
-/// Ticks in one step: a sixteenth note.
-pub(crate) const STEP_TICKS: u64 = TICKS_PER_QUARTER / 4;
-/// Width of the pad names column.
-pub(crate) const HEADER_WIDTH: f32 = 132.0;
-/// Height of a pad's row.
+/// Width of the pads' column, left of the steps.
+const HEADER_WIDTH: f32 = 320.0;
+/// Height of a pad's row, and the gap under it.
 const ROW_HEIGHT: f32 = 24.0;
+const ROW_GAP: f32 = 2.0;
+/// Height of the bar with the kit, step, length and swing.
+const TOOLS_HEIGHT: f32 = 30.0;
 /// Height of the step ruler.
-const RULER_HEIGHT: f32 = 20.0;
+const RULER_HEIGHT: f32 = 18.0;
+/// Height of the velocity lane, and the space its bars keep from its ends, so that the
+/// softest and the loudest are easy to reach.
+const VELOCITY_HEIGHT: f32 = 60.0;
+const VELOCITY_INSET: f32 = 5.0;
+/// Height of the chosen pad's fields.
+const FIELDS_HEIGHT: f32 = 32.0;
+/// Space right of the steps.
+const RIGHT: f32 = 8.0;
 /// Velocity of a new step.
-const STEP_VELOCITY: u8 = 100;
+pub(crate) const STEP_VELOCITY: u8 = 100;
 /// Velocity change per scroll notch.
 const VELOCITY_STEP: i16 = 8;
 /// Scrolls over the same step this close together are one undo step.
 const WHEEL_COALESCE: Duration = Duration::from_millis(600);
+/// A scroll that began on the list of pads goes on scrolling it over a set step.
+const LIST_SCROLL: Duration = Duration::from_millis(300);
+/// How much a pad that is not heard keeps of its colours.
+const SILENT: f32 = 0.35;
 
-/// The sequencer panel's state: the clip it shows, and its gestures.
+/// The drum editor's state: the clip it shows, and its gestures.
 #[derive(Default)]
 pub(crate) struct Sequencer {
     pub target: Option<Target>,
+    /// The chosen pad, by its place in the kit; past its end counts as the last.
+    pub pad: usize,
+    pub step: StepSize,
+    /// The kits found when the kit menu was last opened.
+    pub kits: Vec<Kit>,
     pub steps: StepState,
+    /// Where the steps are: the ruler over them, for their left and width.
     pub bounds: BoundsCell,
+    /// The visible part of the list of pads.
+    pub list: BoundsCell,
+    pub velocities: BoundsCell,
 }
 
-/// Props of the sequencer region.
+/// Props of the drum editor's region.
 #[derive(Clone, PartialEq)]
 pub(crate) struct SequencerProps {
     pub project: ProjectRef,
     pub target: Option<Target>,
+    pub pad: usize,
+    pub step: StepSize,
     /// Pitches sounding, one bit each: their pads light up.
     pub pressed: u128,
+    /// The pad being named, and its text so far.
+    pub renaming: Option<(usize, Typed)>,
+    pub field_bounds: BoundsCell,
+    pub open_menu: Option<MenuKind>,
+    /// With no pattern open: the selected drum track, which has none.
+    pub without_pattern: Option<usize>,
     pub bounds: BoundsCell,
+    pub list: BoundsCell,
+    pub velocities: BoundsCell,
 }
 
 impl Props for SequencerProps {
@@ -73,53 +121,79 @@ impl Props for SequencerProps {
             Some((index, clip, drums))
         });
         match found {
-            Some((index, clip, drums)) => view(
+            Some((index, clip, drums)) => Editor {
                 t,
                 ws,
-                &self.project,
+                props: self,
                 index,
+                track: self.project.tracks[index].id,
                 clip,
                 drums,
-                self.pressed,
-                &self.bounds,
-            ),
-            None => div()
-                .flex()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .text_size(px(12.0))
-                .text_color(t.text_muted)
-                .child(tr("Double-click a drum track's clip to edit its steps."))
-                .into_any_element(),
+                pad: self.pad.min(drums.pads.len().saturating_sub(1)),
+                color: t.track_color(&self.project.tracks[index]),
+            }
+            .view(),
+            None => nothing_open(t, ws, self.without_pattern),
         }
     }
 }
 
-/// The step grid's gesture state.
+/// With no pattern to show: how to open one, or a button that makes a track's first.
+fn nothing_open(t: &Theme, ws: &WorkspaceHandle, without_pattern: Option<usize>) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .size_full()
+        .items_center()
+        .justify_center()
+        .gap(px(10.0))
+        .text_size(px(12.0))
+        .text_color(t.text_muted)
+        .child(match without_pattern {
+            Some(_) => tr("This drum track has no pattern yet."),
+            None => tr("Double-click a drum track's clip to edit its beat."),
+        })
+        .children(without_pattern.map(|index| {
+            tool(t, "first-pattern", tr("New Pattern"), false)
+                .help(tr(
+                    "New Pattern: adds an empty two-bar pattern at the start",
+                ))
+                .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.add_first_pattern(index, cx);
+                }))
+        }))
+        .into_any_element()
+}
+
+/// The grid's gesture state.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct StepState {
     /// While the button is down after pressing a step: whether sweeping turns steps on.
     pub paint: Option<bool>,
     /// The step the sweep was last on: a quick one skips some, which are filled in.
     pub last: Option<(usize, usize)>,
+    /// While velocities are drawn: the step and velocity the pointer was last on, and
+    /// whether something changed yet.
+    pub drawing: Option<(usize, u8, bool)>,
     /// The last step scrolled, and when: quick scrolls over it are one undo step.
     pub wheel: Option<(usize, usize, Instant)>,
+    /// When the list of pads was last scrolled.
+    pub scrolled: Option<Instant>,
 }
 
 /// The help bar's text over the steps, as `press_step`, `sweep_step` and `scroll_step` do.
 const STEPS_HELP: &str = msg(
     "Steps: click one to set or clear it (it plays), drag across to set or clear the others \
-     alike; scroll over a set step for its velocity",
+     alike; scroll over a set step for its velocity; right-click fills or shifts the row",
 );
 
 /// How much of the text colour shades every other beat's empty steps.
 const BEAT_SHADE: f32 = 0.12;
 
-/// The steps in a beat as a musician counts it, for the sequencer's shading and labels
-/// only: in compound time (6/8, 9/8, 12/8) a beat is a dotted quarter, three of the
-/// denominator's `per_beat` steps; elsewhere (3/8, 5/8, 7/8, 3/4, 4/4) it is `per_beat`.
-fn counted_beat(numerator: u8, denominator: u8, per_beat: usize) -> usize {
+/// The ticks in a beat as a musician counts it, for the grid's shading and labels only: in
+/// compound time (6/8, 9/8, 12/8) a beat is a dotted quarter, three of the denominator's
+/// `per_beat`; elsewhere (3/8, 5/8, 7/8, 3/4, 4/4) it is `per_beat`.
+fn counted_beat(numerator: u8, denominator: u8, per_beat: u64) -> u64 {
     if denominator == 8 && numerator > 3 && numerator.is_multiple_of(3) {
         per_beat * 3
     } else {
@@ -127,292 +201,910 @@ fn counted_beat(numerator: u8, denominator: u8, per_beat: usize) -> usize {
     }
 }
 
-/// Whether `step` is in a shaded beat: the second, fourth… of each bar's beats, so a bar
+/// Whether `at` is in a shaded beat: the second, fourth… of each bar's beats, so a bar
 /// always starts unshaded (an odd count of beats, as 3/4, shades the second only).
-fn shaded(step: usize, per_beat: usize, per_bar: usize) -> bool {
-    let in_bar = step % per_bar.max(1);
+fn shaded(at: u64, per_beat: u64, per_bar: u64) -> bool {
+    let in_bar = at % per_bar.max(1);
     (in_bar / per_beat.max(1)) % 2 == 1
 }
 
-/// Number of steps a clip shows: its length in sixteenths, at least one.
-pub(crate) fn step_count(length: u64) -> usize {
-    length.div_ceil(STEP_TICKS).max(1) as usize
+/// Number of steps of `step` ticks a clip shows, at least one.
+fn step_count(length: u64, step: u64) -> usize {
+    length.div_ceil(step).max(1) as usize
+}
+
+/// The step under `x` in a grid `width` wide, the nearest one off its ends.
+fn step_under(x: f32, width: f32, steps: usize) -> usize {
+    let at = (x / width.max(1.0) * steps as f32).floor().max(0.0) as usize;
+    at.min(steps.saturating_sub(1))
+}
+
+/// The velocity at `y` in a lane `height` high.
+fn velocity_at(y: f32, height: f32) -> u8 {
+    let part = 1.0 - (y - VELOCITY_INSET) / (height - 2.0 * VELOCITY_INSET).max(1.0);
+    (1.0 + 126.0 * part.clamp(0.0, 1.0)).round() as u8
 }
 
 /// Notes in a step's cell, by index.
-fn in_cell(notes: &[Note], pitch: u8, step: usize) -> impl Iterator<Item = usize> + '_ {
-    let start = step as u64 * STEP_TICKS;
+fn in_cell(notes: &[Note], pitch: u8, at: usize, step: u64) -> impl Iterator<Item = usize> + '_ {
+    let start = at as u64 * step;
     notes.iter().enumerate().filter_map(move |(index, note)| {
-        (note.pitch == pitch && (start..start + STEP_TICKS).contains(&note.start_tick))
-            .then_some(index)
+        (note.pitch == pitch && (start..start + step).contains(&note.start_tick)).then_some(index)
     })
 }
 
 /// The velocity shown in each step of each pad: the loudest note in it.
-fn velocities(clip: &MidiClip, drums: &DrumSettings, steps: usize) -> Vec<Vec<Option<u8>>> {
+fn velocities(clip: &MidiClip, drums: &DrumSettings, step: u64) -> Vec<Vec<Option<u8>>> {
+    let steps = step_count(clip.length_ticks, step);
     let mut grid = vec![vec![None; steps]; drums.pads.len()];
     for note in clip.notes.iter() {
         let Some(pad) = drums.pad_for(note.pitch) else {
             continue;
         };
-        let step = (note.start_tick / STEP_TICKS) as usize;
-        if let Some(cell) = grid[pad].get_mut(step) {
+        if let Some(cell) = grid[pad].get_mut((note.start_tick / step) as usize) {
             *cell = Some(cell.map_or(note.velocity, |v: u8| v.max(note.velocity)));
         }
     }
     grid
 }
 
-/// The step grid for a drum clip.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn view(
-    t: &Theme,
-    ws: &WorkspaceHandle,
-    project: &Project,
-    track: usize,
-    clip: &MidiClip,
-    drums: &DrumSettings,
-    pressed: u128,
-    bounds: &BoundsCell,
-) -> AnyElement {
-    let color = t.track_color(&project.tracks[track]);
-    let steps = step_count(clip.length_ticks);
-    let per_beat = counted_beat(
-        project.time_signature.numerator(),
-        project.time_signature.denominator(),
-        (project.ticks_per_beat() / STEP_TICKS).max(1) as usize,
-    );
-    let per_bar = (project.ticks_per_bar() / STEP_TICKS).max(1) as usize;
-    let grid = velocities(clip, drums, steps);
-    let cell = bounds.0.clone();
+/// What a pad plays: its file's name, or the built-in sound.
+fn sound_name(pad: &DrumPad) -> SharedString {
+    match &pad.sample {
+        Some(path) => std::path::Path::new(path)
+            .file_name()
+            .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned())
+            .into(),
+        None => tr("Built-in").into(),
+    }
+}
 
-    let ruler = div()
+/// A small text button of the editor.
+fn tool(
+    t: &Theme,
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    lit: bool,
+) -> Stateful<Div> {
+    let hover = widgets::mix_over(t.control, t.text, 0.08);
+    div()
+        .id(id)
         .flex()
         .flex_none()
-        .h(px(RULER_HEIGHT))
-        .child(
-            div()
-                .w(px(HEADER_WIDTH))
-                .flex_none()
-                .px(px(8.0))
-                .flex()
-                .items_center()
-                .text_size(px(10.0))
-                .text_color(t.text_muted)
-                .child(tr("STEPS")),
-        )
-        .children((0..steps).map(|step| {
-            let label = if step % per_bar == 0 {
-                format!("{}", step / per_bar + 1)
-            } else if step % per_beat == 0 {
-                format!("·{}", (step % per_bar) / per_beat + 1)
-            } else {
-                String::new()
-            };
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex()
-                .items_end()
-                .pb(px(2.0))
-                .pl(px(2.0))
-                .overflow_hidden()
-                .text_size(px(10.0))
-                .text_color(if step % per_bar == 0 {
-                    t.text
-                } else {
-                    t.text_muted
-                })
-                .child(label)
-        }));
+        .items_center()
+        .gap(px(4.0))
+        .h(px(20.0))
+        .px(px(7.0))
+        .rounded(theme::RADIUS_SMALL)
+        .bg(if lit { t.accent } else { t.control })
+        .text_size(px(11.0))
+        .text_color(if lit { t.on_accent } else { t.text })
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .when(!lit, |button| button.hover(move |style| style.bg(hover)))
+        .child(label.into())
+}
 
-    let rows = drums.pads.iter().enumerate().map(|(pad, settings)| {
-        let lit = pressed & (1 << settings.pitch) != 0;
-        let pitch = settings.pitch;
-        let has_sample = settings.sample.is_some();
-        let accent = t.accent;
-        let header = div()
-            .id(("pad-name", pad))
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(6.0))
-            .w(px(HEADER_WIDTH))
-            .h_full()
-            .px(px(8.0))
-            .mr(px(2.0))
-            .rounded(theme::RADIUS_SMALL)
-            .bg(if lit { color } else { t.control })
-            .text_size(px(11.0))
-            .text_color(if lit { t.on_accent } else { t.text })
-            .cursor_pointer()
-            .child(
-                div()
-                    .flex_1()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(settings.name.clone()),
-            )
-            .when(has_sample, |row| {
-                row.child(
-                    div()
-                        .text_size(px(9.0))
-                        .text_color(if lit { t.on_accent } else { t.text_muted })
-                        .child(tr("SAMPLE")),
-                )
-            })
-            .drag_over::<Dragged>(move |style, dragged, _, _| match dragged {
-                Dragged::Sample(_) => style.border_1().border_color(accent),
-                Dragged::Plugin(_) | Dragged::Hosted(_) => style,
-            })
-            .on_drop(ws.listener(move |this, dragged: &Dragged, _, cx| {
-                if let Dragged::Sample(sample) = dragged {
-                    this.set_pad_sample(track, pad, sample, cx);
-                }
-            }))
-            .drag_over::<gpui::ExternalPaths>(move |style, _, _, _| {
-                style.border_1().border_color(accent)
-            })
-            .on_drop(
-                ws.listener(move |this, paths: &gpui::ExternalPaths, _, cx| {
-                    if let Some(sample) = this.first_dropped_sample(paths.paths(), cx) {
-                        this.set_pad_sample(track, pad, &sample, cx);
+/// A button that opens a menu.
+fn menu_tool(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    id: &'static str,
+    label: impl Into<SharedString>,
+    kind: MenuKind,
+    open: Option<MenuKind>,
+) -> Stateful<Div> {
+    tool(t, id, label, false)
+        .when(open == Some(kind), |button| {
+            button.bg(widgets::menu_open(t))
+        })
+        .child(crate::icons::icon(Icon::ChevronDown, 10.0, t.text_muted))
+        .on_click(ws.listener(move |this, event: &ClickEvent, window, cx| {
+            this.toggle_menu(kind, event, window, cx);
+        }))
+}
+
+/// Text on one line, ending in "…" where its box does.
+fn one_line(text: SharedString) -> Div {
+    div()
+        .flex()
+        .min_w(px(0.0))
+        .h(px(18.0))
+        .child(widgets::line(text))
+}
+
+fn caption(t: &Theme, text: &'static str) -> Div {
+    div()
+        .flex_none()
+        .text_size(px(11.0))
+        .text_color(t.text_muted)
+        .whitespace_nowrap()
+        .child(text)
+}
+
+/// How a step looks before anything is set in it.
+#[derive(Clone, Copy)]
+struct Cell {
+    empty: Rgba,
+    bar: bool,
+}
+
+/// One drum pattern, as drawn.
+struct Editor<'a> {
+    t: &'a Theme,
+    ws: &'a WorkspaceHandle,
+    props: &'a SequencerProps,
+    index: usize,
+    track: TrackId,
+    clip: &'a MidiClip,
+    drums: &'a DrumSettings,
+    pad: usize,
+    color: Rgba,
+}
+
+impl Editor<'_> {
+    fn project(&self) -> &Project {
+        &self.props.project
+    }
+
+    fn view(&self) -> AnyElement {
+        let (t, ws) = (self.t, self.ws);
+        let step = self.props.step.ticks();
+        let grid = velocities(self.clip, self.drums, step);
+        let (per_beat, per_bar) = self.beats();
+        let cells: Rc<Vec<Cell>> = Rc::new(
+            (0..step_count(self.clip.length_ticks, step))
+                .map(|at| {
+                    let tick = at as u64 * step;
+                    Cell {
+                        // A step of text over the control colour reads on light themes and
+                        // dark alike, and stays well under a lit step.
+                        empty: if shaded(tick, per_beat, per_bar) {
+                            widgets::mix_over(t.control, t.text, BEAT_SHADE)
+                        } else {
+                            t.control
+                        },
+                        bar: tick % per_bar < step,
                     }
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                ws.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.audition(Some(pitch));
-                    cx.notify();
-                }),
-            );
-        let cells = grid[pad].iter().enumerate().map(|(step, velocity)| {
-            // Every other beat shaded, so the beats show at a glance: a step of text over the
-            // control colour reads on light themes and dark alike, and stays well under a
-            // lit step.
-            let off = if shaded(step, per_beat, per_bar) {
-                crate::widgets::mix_over(t.control, t.text, BEAT_SHADE)
-            } else {
-                t.control
-            };
-            let fill = velocity.map_or(off, |v| {
-                let strength = 0.35 + 0.65 * f32::from(v) / 127.0;
-                Rgba {
-                    a: strength,
-                    ..color
-                }
-            });
-            div()
-                .id(("step", pad * 4096 + step))
-                .flex_1()
-                .min_w(px(0.0))
-                .h_full()
-                .p(px(1.0))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    ws.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.press_step(pad, step, cx);
-                    }),
-                )
-                .on_mouse_move(ws.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                    if event.pressed_button == Some(MouseButton::Left) {
-                        this.sweep_step(pad, step, cx);
-                    }
-                }))
-                .on_scroll_wheel(ws.listener(move |this, event: &ScrollWheelEvent, _, cx| {
-                    let delta = event.delta.pixel_delta(px(20.0)).y;
-                    let notches = if delta > px(0.0) { 1 } else { -1 };
-                    this.scroll_step(pad, step, notches, cx);
-                }))
-                .child(
-                    div()
-                        .size_full()
-                        .rounded(theme::RADIUS_SMALL)
-                        .bg(fill)
-                        .when(step % per_bar == 0, |cell| {
-                            cell.border_l_2().border_color(t.border)
-                        }),
-                )
-        });
+                })
+                .collect(),
+        );
+        let chosen = grid[self.pad].clone();
+        let list = self.props.list.0.clone();
         div()
+            .id("drum-editor")
             .flex()
-            .flex_none()
-            .h(px(ROW_HEIGHT))
-            .mb(px(2.0))
-            .child(header)
-            // One text for a row's cells: a hitbox each would cost every cell a listener.
+            .flex_col()
+            .size_full()
+            .on_mouse_up(
+                MouseButton::Left,
+                ws.listener(|this, _, _, cx| this.end_step_paint(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                ws.listener(|this, _, _, cx| this.end_step_paint(cx)),
+            )
+            .child(self.tools())
+            .child(self.ruler(per_beat, per_bar))
             .child(
                 div()
                     .relative()
                     .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .child(
+                        canvas(move |b, _, _| list.set(Some(b)), |_, (), _, _| {})
+                            .absolute()
+                            .inset_0(),
+                    )
+                    .child(
+                        div()
+                            .id("drum-pads")
+                            .flex()
+                            .flex_col()
+                            .size_full()
+                            .overflow_y_scroll()
+                            .on_scroll_wheel(ws.listener(|this, _: &ScrollWheelEvent, _, _| {
+                                this.sequencer.steps.scrolled = Some(Instant::now());
+                            }))
+                            .children(
+                                grid.into_iter()
+                                    .enumerate()
+                                    .map(|(pad, row)| self.row(pad, row, Rc::clone(&cells))),
+                            )
+                            .when(self.drums.pads.len() < MAX_DRUM_PADS, |list| {
+                                list.child(self.add_row())
+                            }),
+                    ),
+            )
+            .child(self.velocity_lane(chosen))
+            .child(self.fields())
+            .into_any_element()
+    }
+
+    /// The ticks in a counted beat and in a bar.
+    fn beats(&self) -> (u64, u64) {
+        let project = self.project();
+        let per_beat = counted_beat(
+            project.time_signature.numerator(),
+            project.time_signature.denominator(),
+            project.ticks_per_beat(),
+        );
+        (per_beat.max(1), project.ticks_per_bar().max(1))
+    }
+
+    /// The bar over the grid: kit, step size, length and swing.
+    fn tools(&self) -> Div {
+        let (t, ws, open) = (self.t, self.ws, self.props.open_menu);
+        let per_bar = self.beats().1;
+        let bars = PATTERN_BARS.into_iter().map(|bars| {
+            let lit = self.clip.length_ticks == bars * per_bar;
+            tool(t, ("pattern-bars", bars as usize), bars.to_string(), lit)
+                .help(tr(
+                    "Length: how many bars the pattern has. Steps past a shorter end are kept, \
+                     and come back when it is longer",
+                ))
+                .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.set_pattern_bars(bars, cx);
+                }))
+        });
+        let swing = self.clip.swing;
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(6.0))
+            .h(px(TOOLS_HEIGHT))
+            .px(px(8.0))
+            .overflow_hidden()
+            .child(
+                menu_tool(t, ws, "drum-kit", tr("Kit"), MenuKind::DrumKit, open).help(tr(
+                    "Kit: loads a folder of drum samples onto the pads, each on the pad of its \
+                     sound; the pattern stays",
+                )),
+            )
+            .child(div().w(px(6.0)).flex_none())
+            .child(caption(t, tr("Step")))
+            .child(
+                menu_tool(
+                    t,
+                    ws,
+                    "drum-step",
+                    self.props.step.label(),
+                    MenuKind::DrumStep,
+                    open,
+                )
+                .help(tr(
+                    "Step: how long one step of the grid is. What is set stays where it is",
+                )),
+            )
+            .child(div().w(px(6.0)).flex_none())
+            .child(caption(t, tr("Bars")))
+            .children(bars)
+            .child(
+                tool(t, "double-pattern", tr("Double"), false)
+                    .help(tr(
+                        "Double: makes the pattern twice as long, the second half a copy of the \
+                         first",
+                    ))
+                    .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.double_pattern(cx))),
+            )
+            .child(div().w(px(6.0)).flex_none())
+            .child(caption(t, tr("Swing")))
+            .child(
+                tool(
+                    t,
+                    "drum-swing",
+                    format!("{:.0}%", swing.amount * 100.0),
+                    false,
+                )
+                .min_w(px(42.0))
+                .justify_center()
+                .help(tr(
+                    "Swing: plays every other step late, for a looser beat. Drag up or down; a \
+                     double-click plays straight again",
+                ))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    ws.listener(|this, event: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.press_swing(event.position, event.click_count, cx);
+                    }),
+                ),
+            )
+            .child(
+                tool(
+                    t,
+                    "drum-swing-step",
+                    match swing.step {
+                        SwingStep::Sixteenth => "1/16",
+                        SwingStep::Eighth => "1/8",
+                    },
+                    false,
+                )
+                .text_color(t.text_muted)
+                .help(tr(
+                    "Swing step: whether the swing moves every other 1/16 or every other 1/8. \
+                     Click to change it",
+                ))
+                .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.toggle_swing_step(cx))),
+            )
+    }
+
+    /// Bar and beat numbers over the steps.
+    fn ruler(&self, per_beat: u64, per_bar: u64) -> Div {
+        let t = self.t;
+        let length = self.clip.length_ticks.max(1);
+        // The grid ends with its last whole step, which may be past the clip's end.
+        let step = self.props.step.ticks();
+        let shown = step_count(length, step) as u64 * step;
+        let marks = (0..length.div_ceil(per_beat)).map(|beat| {
+            let tick = beat * per_beat;
+            let (bar, in_bar) = (tick / per_bar, tick % per_bar);
+            (
+                tick,
+                if in_bar == 0 {
+                    format!("{}", bar + 1)
+                } else {
+                    format!("·{}", in_bar / per_beat + 1)
+                },
+                in_bar == 0,
+            )
+        });
+        let cell = self.props.bounds.0.clone();
+        div()
+            .flex()
+            .flex_none()
+            .h(px(RULER_HEIGHT))
+            .pr(px(RIGHT))
+            .child(div().flex_none().w(px(HEADER_WIDTH)))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .child(
+                        canvas(move |b, _, _| cell.set(Some(b)), |_, (), _, _| {})
+                            .absolute()
+                            .inset_0(),
+                    )
+                    .children(marks.map(|(tick, label, bar)| {
+                        div()
+                            .absolute()
+                            .left(relative(tick as f32 / shown as f32))
+                            .bottom(px(1.0))
+                            .pl(px(2.0))
+                            .text_size(px(10.0))
+                            .text_color(if bar { t.text } else { t.text_muted })
+                            .child(label)
+                    })),
+            )
+    }
+
+    /// A pad: what it is on the left, its steps on the right.
+    fn row(&self, pad: usize, row: Vec<Option<u8>>, cells: Rc<Vec<Cell>>) -> Stateful<Div> {
+        let (t, ws, index) = (self.t, self.ws, self.index);
+        let accent = t.accent;
+        let heard = self.drums.audible(pad);
+        div()
+            .id(("drum-row", pad))
+            .flex()
+            .flex_none()
+            .h(px(ROW_HEIGHT))
+            .mb(px(ROW_GAP))
+            .pr(px(RIGHT))
+            .drag_over::<Dragged>(move |style, dragged, _, _| match dragged {
+                Dragged::Sample(_) => style.bg(Rgba { a: 0.25, ..accent }),
+                Dragged::Plugin(_) | Dragged::Hosted(_) => style,
+            })
+            .on_drop(ws.listener(move |this, dragged: &Dragged, _, cx| {
+                if let Dragged::Sample(sample) = dragged {
+                    this.set_pad_sample(index, pad, sample, cx);
+                    this.choose_pad(pad, cx);
+                }
+            }))
+            .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(Rgba { a: 0.25, ..accent }))
+            .on_drop(ws.listener(move |this, paths: &ExternalPaths, _, cx| {
+                if let Some(sample) = this.first_dropped_sample(paths.paths(), cx) {
+                    this.set_pad_sample(index, pad, &sample, cx);
+                    this.choose_pad(pad, cx);
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                ws.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.choose_pad(pad, cx);
+                    this.open_menu_at(MenuKind::DrumPad(pad), event.position, window, cx);
+                }),
+            )
+            .child(self.header(pad, heard))
+            .child(
+                div()
+                    .relative()
                     .flex_1()
                     .min_w(px(0.0))
                     .h_full()
                     .help(tr(STEPS_HELP))
-                    .children(cells),
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        ws.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.press_step(pad, event.position, cx);
+                        }),
+                    )
+                    .on_mouse_move(ws.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                        if event.pressed_button == Some(MouseButton::Left) {
+                            this.sweep_step(pad, event.position, cx);
+                        }
+                    }))
+                    .on_scroll_wheel(ws.listener(move |this, event: &ScrollWheelEvent, _, cx| {
+                        let delta = event.delta.pixel_delta(px(20.0)).y;
+                        if delta != px(0.0) {
+                            let notches = if delta > px(0.0) { 1 } else { -1 };
+                            this.scroll_step(pad, event.position, notches, cx);
+                        }
+                    }))
+                    .child(steps_canvas(row, cells, self.color, t.border, heard)),
             )
-    });
+    }
 
-    div()
-        .id("step-grid")
-        .relative()
-        .flex()
-        .flex_col()
-        .size_full()
-        .pr(px(8.0))
-        .pl(px(0.0))
-        .overflow_y_scroll()
-        .on_mouse_up(
-            MouseButton::Left,
-            ws.listener(|this, _, _, cx| this.end_step_paint(cx)),
-        )
-        .on_mouse_up_out(
-            MouseButton::Left,
-            ws.listener(|this, _, _, cx| this.end_step_paint(cx)),
-        )
-        .child(
-            canvas(move |b, _, _| cell.set(Some(b)), |_, (), _, _| {})
-                .absolute()
-                .inset_0(),
-        )
-        .child(ruler)
-        .children(rows)
-        .into_any_element()
+    /// A pad's button, name, sound, mute, solo and level.
+    fn header(&self, pad: usize, heard: bool) -> Div {
+        let (t, ws, index) = (self.t, self.ws, self.index);
+        let settings = &self.drums.pads[pad];
+        let pitch = settings.pitch;
+        let lit = self.props.pressed & (1 << pitch) != 0;
+        let chosen = pad == self.pad;
+        let hover = widgets::mix_over(t.control, t.text, 0.08);
+        let ink = match (heard, chosen) {
+            (false, _) => t.text_disabled,
+            (true, true) => t.text,
+            (true, false) => t.text_muted,
+        };
+        let play = div()
+            .id(("pad-play", pad))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(20.0))
+            .rounded(theme::RADIUS_SMALL)
+            .bg(if lit { self.color } else { t.control })
+            .cursor_pointer()
+            .when(!lit, |button| button.hover(move |style| style.bg(hover)))
+            .help(tr("Play: press to hear this pad"))
+            .child(crate::icons::icon(
+                Icon::Play,
+                10.0,
+                if lit { t.on_accent } else { t.text_muted },
+            ))
+            .on_mouse_down(
+                MouseButton::Left,
+                ws.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.choose_pad(pad, cx);
+                    this.audition_on(Some(index), Some(pitch));
+                    cx.notify();
+                }),
+            );
+        let name = match &self.props.renaming {
+            Some((renamed, typed)) if *renamed == pad => div()
+                .flex_1()
+                .min_w(px(0.0))
+                .px(px(4.0))
+                .child(crate::arrangement::rename_field(
+                    t,
+                    typed,
+                    &self.props.field_bounds,
+                    18.0,
+                ))
+                .into_any_element(),
+            _ => div()
+                .id(("pad-name", pad))
+                .flex()
+                .flex_1()
+                .min_w(px(0.0))
+                .h_full()
+                .items_center()
+                .gap(px(6.0))
+                .cursor_pointer()
+                .help(tr(
+                    "Pad: click to choose it and see its velocities and sound below, double-click \
+                     to rename it, drop a sample on it to play that; right-click for more",
+                ))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    ws.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.finish_text(true, cx);
+                        if event.click_count >= 2 {
+                            this.rename_pad(pad, cx);
+                        } else {
+                            this.choose_pad(pad, cx);
+                        }
+                    }),
+                )
+                .child(
+                    one_line(settings.name.clone().into())
+                        .flex_1()
+                        .text_size(px(12.0))
+                        .text_color(ink)
+                        .when(chosen, |name| name.font_weight(FontWeight::SEMIBOLD)),
+                )
+                .child(
+                    one_line(sound_name(settings))
+                        .flex_none()
+                        .w(px(72.0))
+                        .text_size(px(10.0))
+                        .text_color(if heard { t.text_muted } else { t.text_disabled }),
+                )
+                .into_any_element(),
+        };
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(5.0))
+            .w(px(HEADER_WIDTH))
+            .h_full()
+            .pl(px(6.0))
+            .pr(px(8.0))
+            // The chosen pad is marked as a selected row is elsewhere.
+            .border_l_2()
+            .border_color(if chosen { t.accent } else { t.panel })
+            .when(chosen, |row| {
+                row.bg(widgets::mix_over(t.panel, t.accent, 0.16))
+            })
+            .child(play)
+            .child(name)
+            .child(
+                widgets::chip(("pad-mute", pad), t, "M", settings.mute, t.meter_warn)
+                    .size(px(18.0))
+                    .cursor_pointer()
+                    .help(tr("Mute: silences this pad"))
+                    .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.mute_pad(pad, cx);
+                    })),
+            )
+            .child(
+                widgets::chip(("pad-solo", pad), t, "S", settings.solo, t.accent)
+                    .size(px(18.0))
+                    .cursor_pointer()
+                    .help(tr("Solo: only this kit's soloed pads are heard"))
+                    .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.solo_pad(pad, cx);
+                    })),
+            )
+            .child(controls::slider(
+                t,
+                ws,
+                self.project(),
+                Param::Drum(self.track, pad as u8, DrumParam::Level),
+                48.0,
+            ))
+    }
+
+    /// Under the last pad: a click adds one, a sample dropped here becomes one.
+    fn add_row(&self) -> Stateful<Div> {
+        let (t, ws, index) = (self.t, self.ws, self.index);
+        let (hover, accent) = (t.control, t.accent);
+        div()
+            .id("add-pad")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(6.0))
+            .h(px(ROW_HEIGHT))
+            .w(px(HEADER_WIDTH))
+            .pl(px(12.0))
+            .rounded(theme::RADIUS_SMALL)
+            .text_size(px(11.0))
+            .text_color(t.text_muted)
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover))
+            .child(crate::icons::icon(Icon::Plus, 11.0, t.text_muted))
+            .child(tr("Pad"))
+            .help(tr(
+                "Add a pad: click for an empty one, or drop a sample here for one that plays it",
+            ))
+            .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.add_pad(cx)))
+            .drag_over::<Dragged>(move |style, dragged, _, _| match dragged {
+                Dragged::Sample(_) => style.bg(Rgba { a: 0.25, ..accent }),
+                Dragged::Plugin(_) | Dragged::Hosted(_) => style,
+            })
+            .on_drop(ws.listener(move |this, dragged: &Dragged, _, cx| {
+                if let Dragged::Sample(sample) = dragged {
+                    this.add_sample_pad(index, sample, cx);
+                }
+            }))
+    }
+
+    /// The chosen pad's velocities, a bar per step, drawn with the pointer.
+    fn velocity_lane(&self, row: Vec<Option<u8>>) -> Div {
+        let (t, ws) = (self.t, self.ws);
+        let cell = self.props.velocities.0.clone();
+        let color = self.color;
+        let ground = t.canvas;
+        div()
+            .flex()
+            .flex_none()
+            .h(px(VELOCITY_HEIGHT))
+            .pr(px(RIGHT))
+            .border_t_1()
+            .border_color(t.border)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .w(px(HEADER_WIDTH))
+                    .px(px(12.0))
+                    .items_center()
+                    .justify_end()
+                    .child(caption(t, tr("Velocity"))),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .h_full()
+                    .help(tr(
+                        "Velocity: how hard each step of the chosen pad is hit. Drag across the \
+                         bars to draw them",
+                    ))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        ws.listener(|this, event: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.sequencer.steps.drawing = None;
+                            this.draw_velocity(event.position, cx);
+                        }),
+                    )
+                    .on_mouse_move(ws.listener(|this, event: &MouseMoveEvent, _, cx| {
+                        if event.pressed_button == Some(MouseButton::Left)
+                            && this.sequencer.steps.drawing.is_some()
+                        {
+                            this.draw_velocity(event.position, cx);
+                        }
+                    }))
+                    .child(
+                        canvas(
+                            move |b, _, _| cell.set(Some(b)),
+                            move |b, (), window, _| {
+                                window.paint_quad(fill(b, ground));
+                                let room = f32::from(b.size.height) - 2.0 * VELOCITY_INSET;
+                                for (at, velocity) in row.iter().enumerate() {
+                                    let Some(velocity) = velocity else { continue };
+                                    let height = (f32::from(*velocity) / 127.0 * room).max(2.0);
+                                    let (left, width) = step_span(&b, at, row.len());
+                                    let bar = width.clamp(2.0, 14.0);
+                                    let top = f32::from(b.size.height) - VELOCITY_INSET - height;
+                                    window.paint_quad(
+                                        fill(
+                                            Bounds::new(
+                                                b.origin
+                                                    + point(
+                                                        px(left + (width - bar) / 2.0),
+                                                        px(top),
+                                                    ),
+                                                size(px(bar), px(height)),
+                                            ),
+                                            color,
+                                        )
+                                        .corner_radii(px(1.5)),
+                                    );
+                                }
+                            },
+                        )
+                        .size_full(),
+                    ),
+            )
+    }
+
+    /// The chosen pad's sound: level, tune, decay, pan, choke group and sample.
+    fn fields(&self) -> Div {
+        let (t, ws, pad) = (self.t, self.ws, self.pad);
+        let settings = &self.drums.pads[pad];
+        let field = |label: &'static str, param: DrumParam, format: fn(f64) -> String| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(5.0))
+                .child(caption(t, label))
+                .child(
+                    controls::value_text(
+                        ws,
+                        self.project(),
+                        Param::Drum(self.track, pad as u8, param),
+                        format,
+                    )
+                    .px(px(6.0))
+                    .py(px(2.0))
+                    .min_w(px(50.0))
+                    .rounded(theme::RADIUS_SMALL)
+                    .bg(t.control)
+                    .text_size(px(11.0))
+                    .text_color(t.text),
+                )
+        };
+        let choke = settings
+            .choke
+            .map_or_else(|| tr("None").to_owned(), |group| group.to_string());
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(14.0))
+            .h(px(FIELDS_HEIGHT))
+            .px(px(12.0))
+            .overflow_hidden()
+            .border_t_1()
+            .border_color(t.border)
+            .child(
+                one_line(settings.name.clone().into())
+                    .flex_none()
+                    .w(px(96.0))
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.text),
+            )
+            .child(field(tr("Level"), DrumParam::Level, |v| {
+                format::decibels(v as f32)
+            }))
+            .child(field(tr("Tune"), DrumParam::Tune, |v| {
+                format!("{v:+.1} st")
+            }))
+            .child(field(tr("Decay"), DrumParam::Decay, |v| {
+                format!("{:.0}%", v * 100.0)
+            }))
+            .child(field(tr("Pan"), DrumParam::Pan, |v| format::pan(v as f32)))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(5.0))
+                    .child(caption(t, tr("Choke")))
+                    .child(
+                        menu_tool(
+                            t,
+                            ws,
+                            "drum-choke",
+                            choke,
+                            MenuKind::DrumChoke(pad),
+                            self.props.open_menu,
+                        )
+                        .help(tr(
+                            "Choke group: a hit cuts off the other pads of its group, as a closed \
+                             hat does an open one",
+                        )),
+                    ),
+            )
+            .child(self.sample_field(pad))
+    }
+
+    /// The chosen pad's sample, with a cross that takes it off.
+    fn sample_field(&self, pad: usize) -> Div {
+        let (t, ws, index) = (self.t, self.ws, self.index);
+        let settings = &self.drums.pads[pad];
+        let hover = t.text;
+        div()
+            .flex()
+            .flex_1()
+            .items_center()
+            .min_w(px(0.0))
+            .gap(px(5.0))
+            .child(caption(t, tr("Sound")))
+            .child(
+                one_line(sound_name(settings))
+                    .flex_1()
+                    .max_w(px(160.0))
+                    .text_size(px(11.0))
+                    .text_color(t.text),
+            )
+            .when(settings.sample.is_some(), |line| {
+                line.child(
+                    div()
+                        .id("pad-clear-sample")
+                        .flex_none()
+                        .px(px(4.0))
+                        .cursor_pointer()
+                        .text_color(t.text_muted)
+                        .hover(move |style| style.text_color(hover))
+                        .child("×")
+                        .help(tr(
+                            "Take the sample off: the pad plays its built-in sound again",
+                        ))
+                        .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.clear_pad_sample(index, pad, cx);
+                        })),
+                )
+            })
+    }
 }
 
-/// The step under the playhead, highlighted over the grid during playback.
+/// Where step `at` of `steps` lies in `bounds`: its left, from theirs, and its width.
+fn step_span(bounds: &Bounds<Pixels>, at: usize, steps: usize) -> (f32, f32) {
+    let width = f32::from(bounds.size.width) / steps.max(1) as f32;
+    (at as f32 * width, width)
+}
+
+/// A pad's steps. One that is not heard is drawn faintly.
+fn steps_canvas(
+    row: Vec<Option<u8>>,
+    cells: Rc<Vec<Cell>>,
+    color: Rgba,
+    line: Rgba,
+    heard: bool,
+) -> Canvas<()> {
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            for (at, (velocity, cell)) in row.iter().zip(cells.iter()).enumerate() {
+                let (left, width) = step_span(&bounds, at, row.len());
+                let gap = if width < 6.0 { 0.5 } else { 1.0 };
+                let origin = bounds.origin + point(px(left), px(0.0));
+                let ink = velocity.map_or(cell.empty, |v| Rgba {
+                    a: (0.35 + 0.65 * f32::from(v) / 127.0) * if heard { 1.0 } else { SILENT },
+                    ..color
+                });
+                window.paint_quad(
+                    fill(
+                        Bounds::new(
+                            origin + point(px(gap), px(1.0)),
+                            size(px(width - 2.0 * gap), bounds.size.height - px(2.0)),
+                        ),
+                        ink,
+                    )
+                    .corner_radii(px(3.0_f32.min(width / 4.0))),
+                );
+                if cell.bar && at > 0 {
+                    window.paint_quad(fill(
+                        Bounds::new(
+                            origin - point(px(1.0), px(1.0)),
+                            size(px(2.0), bounds.size.height + px(ROW_GAP)),
+                        ),
+                        line,
+                    ));
+                }
+            }
+        },
+    )
+    .size_full()
+}
+
+/// The step under the playhead, highlighted over the pads during playback.
 pub(crate) fn overlay(
     t: &Theme,
     tick: f64,
     clip: Option<(u64, u64)>,
     playing: bool,
-    bounds: &BoundsCell,
+    sequencer: &Sequencer,
 ) -> Canvas<()> {
-    let cell = bounds.0.clone();
+    let (steps, list) = (sequencer.bounds.0.clone(), sequencer.list.0.clone());
+    let step = sequencer.step.ticks();
     let color = Rgba { a: 0.18, ..t.text };
     canvas(
         |_, _, _| {},
         move |_, (), window, _| {
-            let (Some(bounds), Some((start, length))) = (cell.get(), clip) else {
+            let (Some(steps), Some(list), Some((start, length))) = (steps.get(), list.get(), clip)
+            else {
                 return;
             };
             let offset = tick - start as f64;
             if !playing || offset < 0.0 || offset >= length as f64 {
                 return;
             }
-            let steps = step_count(length);
-            let width = f32::from(bounds.size.width) - HEADER_WIDTH - 8.0;
-            let step_width = width / steps as f32;
-            let step = (offset / STEP_TICKS as f64).floor() as f32;
-            let x = HEADER_WIDTH + step * step_width;
-            window.paint_quad(gpui::fill(
-                gpui::Bounds::new(
-                    bounds.origin + gpui::point(px(x), px(RULER_HEIGHT)),
-                    gpui::size(px(step_width), bounds.size.height - px(RULER_HEIGHT)),
+            let at = (offset / step as f64) as usize;
+            let (left, width) = step_span(&steps, at, step_count(length, step));
+            window.paint_quad(fill(
+                Bounds::new(
+                    point(steps.origin.x + px(left), list.origin.y),
+                    size(px(width), list.size.height),
                 ),
                 color,
             ));
@@ -433,6 +1125,24 @@ fn steps_between(from: (usize, usize), to: (usize, usize)) -> Vec<(usize, usize)
         .collect()
 }
 
+/// The velocities of the steps on a stroke's straight way `from` one `to` another, both
+/// included.
+fn velocities_between(from: (usize, u8), to: (usize, u8)) -> Vec<(usize, u8)> {
+    let far = from.0.abs_diff(to.0);
+    if far == 0 {
+        return vec![to];
+    }
+    steps_between((0, from.0), (0, to.0))
+        .into_iter()
+        .enumerate()
+        .map(|(n, (_, step))| {
+            let part = (n + 1) as f32 / far as f32;
+            let velocity = f32::from(from.1) + (f32::from(to.1) - f32::from(from.1)) * part;
+            (step, velocity.round() as u8)
+        })
+        .collect()
+}
+
 impl Workspace {
     /// The open clip, its track's index and its drum settings, when it is a drum clip.
     pub(crate) fn step_clip(&self) -> Option<(usize, &MidiClip, &DrumSettings)> {
@@ -447,7 +1157,7 @@ impl Workspace {
         Some((index, clip, drums))
     }
 
-    /// Opens a clip where it is edited: a drum track's in the step sequencer, any other in
+    /// Opens a clip where it is edited: a drum track's in the drum editor, any other in
     /// the piano roll.
     pub(crate) fn open_clip(&mut self, track: TrackId, clip: ClipId, cx: &mut Context<'_, Self>) {
         let audio = self.project.track(track).is_some_and(|t| {
@@ -472,7 +1182,7 @@ impl Workspace {
         }
     }
 
-    /// Shows a drum clip in the step sequencer, with the dock tall enough for its pads.
+    /// Shows a drum clip in the drum editor, with the dock tall enough for its pads.
     pub(crate) fn open_sequencer(
         &mut self,
         track: TrackId,
@@ -489,7 +1199,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Replaces the sequencer clip's notes as one edit.
+    /// Replaces the open pattern's notes as one edit.
     fn set_step_notes(
         &mut self,
         notes: Vec<Note>,
@@ -501,6 +1211,17 @@ impl Workspace {
             return false;
         };
         self.set_clip_notes(target, notes, label, coalesce, cx)
+    }
+
+    /// The step of the open pattern under a window position.
+    fn step_at(&self, at: Point<Pixels>) -> Option<usize> {
+        let (_, clip, _) = self.step_clip()?;
+        let bounds = self.sequencer.bounds.0.get()?;
+        Some(step_under(
+            f32::from(at.x - bounds.origin.x),
+            f32::from(bounds.size.width),
+            step_count(clip.length_ticks, self.sequencer.step.ticks()),
+        ))
     }
 
     /// Sets a step on or off; false if it already was.
@@ -518,8 +1239,9 @@ impl Workspace {
         let Some(pitch) = drums.pads.get(pad).map(|pad| pad.pitch) else {
             return false;
         };
+        let ticks = self.sequencer.step.ticks();
         let mut notes = clip.notes.as_ref().clone();
-        let found: Vec<usize> = in_cell(&notes, pitch, step).collect();
+        let found: Vec<usize> = in_cell(&notes, pitch, step, ticks).collect();
         // Already as asked: on with a note there, or off with none.
         if on != found.is_empty() {
             return false;
@@ -530,8 +1252,8 @@ impl Workspace {
                 id,
                 pitch,
                 STEP_VELOCITY,
-                step as u64 * STEP_TICKS,
-                STEP_TICKS,
+                step as u64 * ticks,
+                ticks,
             ));
             notes.sort_by_key(|note| (note.start_tick, note.pitch));
         } else {
@@ -543,14 +1265,18 @@ impl Workspace {
     }
 
     /// A press on a step: flips it, and sweeping with the button down sets others the same.
-    fn press_step(&mut self, pad: usize, step: usize, cx: &mut Context<'_, Self>) {
-        let Some((_, clip, drums)) = self.step_clip() else {
+    fn press_step(&mut self, pad: usize, at: Point<Pixels>, cx: &mut Context<'_, Self>) {
+        self.finish_text(true, cx);
+        let (Some(step), Some((_, clip, drums))) = (self.step_at(at), self.step_clip()) else {
             return;
         };
         let Some(pitch) = drums.pads.get(pad).map(|pad| pad.pitch) else {
             return;
         };
-        let on = in_cell(&clip.notes, pitch, step).next().is_none();
+        let on = in_cell(&clip.notes, pitch, step, self.sequencer.step.ticks())
+            .next()
+            .is_none();
+        self.sequencer.pad = pad;
         self.sequencer.steps.paint = Some(on);
         self.sequencer.steps.last = Some((pad, step));
         self.set_step(pad, step, on, Coalesce::No, cx);
@@ -560,17 +1286,20 @@ impl Workspace {
         cx.notify();
     }
 
-    fn sweep_step(&mut self, pad: usize, step: usize, cx: &mut Context<'_, Self>) {
-        let Some(on) = self.sequencer.steps.paint else {
+    fn sweep_step(&mut self, pad: usize, at: Point<Pixels>, cx: &mut Context<'_, Self>) {
+        let (Some(on), Some(step)) = (self.sequencer.steps.paint, self.step_at(at)) else {
             return;
         };
+        if self.sequencer.steps.last == Some((pad, step)) {
+            return;
+        }
         let from = self.sequencer.steps.last.replace((pad, step));
         for (pad, step) in steps_between(from.unwrap_or((pad, step)), (pad, step)) {
             self.set_step(pad, step, on, Coalesce::WithPrevious, cx);
         }
     }
 
-    /// With no pattern open, the sequencer shows the selected drum track's: the clip at the
+    /// With no pattern open, the drum editor shows the selected drum track's: the clip at the
     /// playhead, else its first.
     pub(crate) fn aim_sequencer(&mut self, position: f64) {
         if !self.panels.is_visible(PanelId::Sequencer) || self.step_clip().is_some() {
@@ -604,23 +1333,80 @@ impl Workspace {
 
     fn end_step_paint(&mut self, cx: &mut Context<'_, Self>) {
         self.sequencer.steps.paint = None;
+        self.sequencer.steps.drawing = None;
         self.audition(None);
         cx.notify();
     }
 
-    /// Scrolling over a step makes it louder or softer.
-    fn scroll_step(&mut self, pad: usize, step: usize, notches: i16, cx: &mut Context<'_, Self>) {
+    /// The pointer in the velocity lane: the chosen pad's steps from where it was take the
+    /// velocities on its straight way here. Steps without a hit stay empty.
+    fn draw_velocity(&mut self, at: Point<Pixels>, cx: &mut Context<'_, Self>) {
+        let (Some(step), Some(bounds), Some(pad)) = (
+            self.step_at(at),
+            self.sequencer.velocities.0.get(),
+            self.chosen_pad(),
+        ) else {
+            return;
+        };
+        let velocity = velocity_at(
+            f32::from(at.y - bounds.origin.y),
+            f32::from(bounds.size.height),
+        );
         let Some((_, clip, drums)) = self.step_clip() else {
+            return;
+        };
+        let pitch = drums.pads[pad].pitch;
+        let ticks = self.sequencer.step.ticks();
+        let mut notes = clip.notes.as_ref().clone();
+        let (from, was, committed) = self
+            .sequencer
+            .steps
+            .drawing
+            .unwrap_or((step, velocity, false));
+        for (at, velocity) in velocities_between((from, was), (step, velocity)) {
+            let found: Vec<usize> = in_cell(&notes, pitch, at, ticks).collect();
+            for index in found {
+                notes[index].velocity = velocity;
+            }
+        }
+        let coalesce = if committed {
+            Coalesce::WithPrevious
+        } else {
+            Coalesce::No
+        };
+        let changed = self.set_step_notes(notes, msg("Set Velocity"), coalesce, cx);
+        self.sequencer.steps.drawing = Some((step, velocity, committed || changed));
+    }
+
+    /// Scrolling over a step makes it louder or softer.
+    fn scroll_step(
+        &mut self,
+        pad: usize,
+        at: Point<Pixels>,
+        notches: i16,
+        cx: &mut Context<'_, Self>,
+    ) {
+        // The list of pads is being scrolled, and a set step only came under the pointer.
+        if self
+            .sequencer
+            .steps
+            .scrolled
+            .is_some_and(|last| last.elapsed() < LIST_SCROLL)
+        {
+            return;
+        }
+        let (Some(step), Some((_, clip, drums))) = (self.step_at(at), self.step_clip()) else {
             return;
         };
         let Some(pitch) = drums.pads.get(pad).map(|pad| pad.pitch) else {
             return;
         };
         let mut notes = clip.notes.as_ref().clone();
-        let found: Vec<usize> = in_cell(&notes, pitch, step).collect();
+        let found: Vec<usize> = in_cell(&notes, pitch, step, self.sequencer.step.ticks()).collect();
         if found.is_empty() {
             return;
         }
+        cx.stop_propagation();
         for index in found {
             let velocity = i16::from(notes[index].velocity) + notches * VELOCITY_STEP;
             notes[index].velocity = velocity.clamp(1, 127) as u8;
@@ -680,24 +1466,58 @@ mod tests {
     }
 
     #[test]
-    fn steps_cover_the_clip_in_sixteenths() {
-        assert_eq!(step_count(0), 1);
-        assert_eq!(step_count(STEP_TICKS * 32), 32);
-        assert_eq!(step_count(STEP_TICKS * 32 + 1), 33);
+    fn steps_cover_the_clip() {
+        let step = StepSize::Sixteenth.ticks();
+        assert_eq!(step_count(0, step), 1);
+        assert_eq!(step_count(step * 32, step), 32);
+        assert_eq!(step_count(step * 32 + 1, step), 33);
+        // A bar of 4/4 in each step size.
+        let bar = 4 * justice_core::TICKS_PER_QUARTER;
+        let counts = StepSize::ALL.map(|size| step_count(bar, size.ticks()));
+        assert_eq!(counts, [16, 32, 12]);
+    }
+
+    #[test]
+    fn the_pointer_finds_its_step_and_stays_on_the_grid() {
+        assert_eq!(step_under(0.0, 160.0, 16), 0);
+        assert_eq!(step_under(9.9, 160.0, 16), 0);
+        assert_eq!(step_under(10.0, 160.0, 16), 1);
+        assert_eq!(step_under(-5.0, 160.0, 16), 0);
+        assert_eq!(step_under(400.0, 160.0, 16), 15);
+    }
+
+    #[test]
+    fn the_velocity_lane_reaches_both_ends_before_its_edges() {
+        assert_eq!(velocity_at(VELOCITY_INSET, 60.0), 127);
+        assert_eq!(velocity_at(0.0, 60.0), 127);
+        assert_eq!(velocity_at(60.0 - VELOCITY_INSET, 60.0), 1);
+        assert_eq!(velocity_at(60.0, 60.0), 1);
+        assert_eq!(velocity_at(30.0, 60.0), 64);
+    }
+
+    #[test]
+    fn a_stroke_draws_the_velocities_it_passed() {
+        assert_eq!(velocities_between((3, 40), (3, 90)), [(3, 90)]);
+        assert_eq!(
+            velocities_between((0, 100), (4, 20)),
+            [(1, 80), (2, 60), (3, 40), (4, 20)]
+        );
+        assert_eq!(velocities_between((2, 10), (1, 30)), [(1, 30)]);
     }
 
     #[test]
     fn each_pad_shows_the_loudest_note_in_each_step() {
         let drums = DrumSettings::default();
         let kick = DrumSound::Kick.pitch();
-        let mut clip = MidiClip::new(ClipId::new(1), "Pattern", 0, STEP_TICKS * 16);
+        let step = StepSize::Sixteenth.ticks();
+        let mut clip = MidiClip::new(ClipId::new(1), "Pattern", 0, step * 16);
         clip.notes = Arc::new(vec![
-            Note::new(NoteId::new(2), kick, 60, 0, STEP_TICKS),
-            Note::new(NoteId::new(3), kick, 90, 10, STEP_TICKS),
-            Note::new(NoteId::new(4), kick, 70, STEP_TICKS * 4, STEP_TICKS),
-            Note::new(NoteId::new(5), 99, 70, 0, STEP_TICKS),
+            Note::new(NoteId::new(2), kick, 60, 0, step),
+            Note::new(NoteId::new(3), kick, 90, 10, step),
+            Note::new(NoteId::new(4), kick, 70, step * 4, step),
+            Note::new(NoteId::new(5), 99, 70, 0, step),
         ]);
-        let grid = velocities(&clip, &drums, 16);
+        let grid = velocities(&clip, &drums, step);
         assert_eq!(grid[0][0], Some(90));
         assert_eq!(grid[0][4], Some(70));
         assert_eq!(grid[0][1], None);

@@ -43,6 +43,11 @@ pub(crate) enum MenuKind {
     Automation(usize),
     /// A song marker's menu (right-click on its flag).
     Marker(justice_core::MarkerId),
+    /// The drum editor's: the kit, the step size, a pad (right-click on it), its choke group.
+    DrumKit,
+    DrumStep,
+    DrumPad(usize),
+    DrumChoke(usize),
 }
 
 /// An open menu, anchored in window coordinates at its top-left corner.
@@ -94,6 +99,8 @@ pub(crate) enum MenuAction {
     TrackColor(usize, u8),
     /// The marker menu's items, and the ruler's "Add Marker Here".
     Marker(crate::song_markers::MarkerAction),
+    /// The drum editor's menus.
+    Drums(crate::drum_pads::DrumAction),
     /// An audio clip's volume back to 0 dB.
     ResetClipGain(justice_core::ClipId),
     /// Split the selected clips at a tick.
@@ -202,6 +209,9 @@ impl Workspace {
         if let MenuKind::Automation(index) = kind {
             // The plug-ins' parameters, read now, join the list.
             self.learn_track_plugin_params(index);
+        }
+        if kind == MenuKind::DrumKit {
+            self.find_drum_kits();
         }
         {
             // Below the pointer, or above it when the window ends first; kept inside it.
@@ -813,6 +823,10 @@ impl Workspace {
                 items
             }
             MenuKind::Marker(id) => self.marker_menu(id),
+            MenuKind::DrumKit
+            | MenuKind::DrumStep
+            | MenuKind::DrumPad(_)
+            | MenuKind::DrumChoke(_) => self.drum_menu(kind),
             MenuKind::Automation(index) => {
                 let Some(track) = self.project.tracks.get(index) else {
                     // The master's row: its volume and limiter.
@@ -1044,6 +1058,7 @@ impl Workspace {
             MenuAction::DuplicateTrack(index) => self.duplicate_tracks(&[index], cx),
             MenuAction::TrackColor(index, color) => self.set_track_color(index, color, cx),
             MenuAction::Marker(action) => self.run_marker_action(action, cx),
+            MenuAction::Drums(action) => self.run_drum_action(action, cx),
             MenuAction::ForgetMidi(param) => self.forget_midi(param, cx),
             MenuAction::ShowAutomation(param) => self.show_automation(param, cx),
             MenuAction::ClearAutomation(param) => self.clear_automation(param, cx),

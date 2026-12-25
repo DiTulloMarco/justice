@@ -77,7 +77,7 @@ impl Workspace {
                     self.step_clip()
                         .map(|(_, clip, _)| (clip.start_tick, clip.length_ticks)),
                     self.transport.is_playing(),
-                    &self.sequencer.bounds,
+                    &self.sequencer,
                 );
                 div()
                     .relative()
@@ -2027,8 +2027,8 @@ fn sampler_card(
     )
 }
 
-/// The drum machine: a column per pad with its sound and three knobs. Press a pad's name
-/// to hear it; drop a sample on its sound line to play that instead.
+/// The drum machine: how many pads it has, and a button that opens the drum editor, where
+/// its sounds are set beside their steps.
 fn drums_card(
     t: &Theme,
     ws: &WorkspaceHandle,
@@ -2036,129 +2036,8 @@ fn drums_card(
     index: usize,
     track: TrackId,
     drums: &justice_core::DrumSettings,
-    two_rows: bool,
 ) -> Div {
-    let pads = drums.pads.iter().enumerate().map(|(pad, settings)| {
-        let p = |param| Param::Drum(track, pad as u8, param);
-        let knob = |param, label, format: fn(f64) -> String| {
-            controls::knob(t, ws, project, p(param), label, format)
-        };
-        let pitch = settings.pitch;
-        let accent = t.accent;
-        let hover = t.border;
-        let sound = match &settings.sample {
-            Some(path) => std::path::Path::new(path)
-                .file_name()
-                .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned()),
-            None => tr_format!("Built-in {sound}", sound = tr(settings.sound.name())),
-        };
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .gap(px(3.0))
-            // Three knobs side by side, and the padding around them.
-            .w(px(3.0 * widgets::KNOB_WIDTH + 4.0 + 12.0))
-            .px(px(6.0))
-            .py(px(4.0))
-            .border_r_1()
-            .border_color(t.border)
-            .child(
-                div()
-                    .id(("drum-pad", pad))
-                    .h(px(16.0))
-                    .px(px(4.0))
-                    .flex()
-                    .items_center()
-                    .rounded(theme::RADIUS_SMALL)
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(hover))
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text)
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(settings.name.clone())
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        ws.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.audition_on(Some(index), Some(pitch));
-                        }),
-                    )
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        ws.listener(|this, _, _, _| this.audition(None)),
-                    ),
-            )
-            .child(
-                div()
-                    .id(("drum-sound", pad))
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .h(px(16.0))
-                    .px(px(4.0))
-                    .rounded(theme::RADIUS_SMALL)
-                    .border_1()
-                    .border_color(t.border)
-                    .text_size(px(9.0))
-                    .text_color(if settings.sample.is_some() {
-                        t.text
-                    } else {
-                        t.text_muted
-                    })
-                    .drag_over::<crate::drag::Dragged>(move |style, dragged, _, _| match dragged {
-                        crate::drag::Dragged::Sample(_) => style.border_color(accent),
-                        crate::drag::Dragged::Plugin(_) | crate::drag::Dragged::Hosted(_) => style,
-                    })
-                    .on_drop(
-                        ws.listener(move |this, dragged: &crate::drag::Dragged, _, cx| {
-                            if let crate::drag::Dragged::Sample(sample) = dragged {
-                                this.set_pad_sample(index, pad, sample, cx);
-                            }
-                        }),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(sound),
-                    )
-                    .when(settings.sample.is_some(), |line| {
-                        line.child(
-                            div()
-                                .id(("drum-clear", pad))
-                                .px(px(2.0))
-                                .cursor_pointer()
-                                .text_color(t.text_muted)
-                                .hover(move |style| style.text_color(accent))
-                                .child("×")
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.clear_pad_sample(index, pad, cx);
-                                })),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(2.0))
-                    .child(knob(justice_core::DrumParam::Level, tr("Level"), |v| {
-                        format::decibels(v as f32)
-                    }))
-                    .child(knob(justice_core::DrumParam::Tune, tr("Tune"), |v| {
-                        format!("{v:+.1} st")
-                    }))
-                    .child(knob(justice_core::DrumParam::Decay, tr("Decay"), |v| {
-                        format!("{:.0}%", v * 100.0)
-                    })),
-            )
-    });
+    let hover = widgets::mix_over(t.control, t.text, 0.08);
     device_card(
         t,
         ws,
@@ -2168,30 +2047,37 @@ fn drums_card(
         tr("INSTRUMENT"),
         None,
     )
-    .when(two_rows, Styled::h_full)
     .child(
-        div().flex().flex_col().flex_1().children(
-            pad_rows(pads.collect(), two_rows)
-                .into_iter()
-                .enumerate()
-                .map(|(row, pads)| {
-                    div()
-                        .flex()
-                        .when(!two_rows, Styled::flex_1)
-                        .when(row > 0, |line| line.border_t_1().border_color(t.border))
-                        .children(pads)
-                }),
-        ),
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .gap(px(10.0))
+            .px(px(20.0))
+            .text_size(px(11.0))
+            .text_color(t.text_muted)
+            .child(tr_plural!("{n} pad", "{n} pads", drums.pads.len()))
+            .child(
+                div()
+                    .id("edit-drums")
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .rounded(theme::RADIUS_SMALL)
+                    .bg(t.control)
+                    .text_color(t.text)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover))
+                    .child(tr("Open Drum Editor"))
+                    .help(tr(
+                        "Drum Editor: the pads' sounds and the pattern's steps in one place (F8)",
+                    ))
+                    .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.edit_drum_track(index, cx);
+                    })),
+            ),
     )
-}
-
-/// `pads` in one row, or in two of which the first is the longer.
-fn pad_rows<T>(mut pads: Vec<T>, two: bool) -> Vec<Vec<T>> {
-    if !two || pads.len() < 2 {
-        return vec![pads];
-    }
-    let rest = pads.split_off(pads.len().div_ceil(2));
-    vec![pads, rest]
 }
 
 fn millis(value: f64) -> String {
@@ -2663,8 +2549,6 @@ fn new_card(t: &Theme, new: &NewDevice, card: AnyElement) -> AnyElement {
 /// Props of the device chain region: the selected track's devices.
 #[derive(Clone, PartialEq)]
 pub(crate) struct DevicesProps {
-    /// Whether the dock has the height for two rows of drum pads.
-    pub two_pad_rows: bool,
     pub project: ProjectRef,
     pub selected: Option<usize>,
     pub waveforms: crate::waveform::Waveforms,
@@ -2795,7 +2679,6 @@ impl Props for DevicesProps {
                 &self.sample_wave,
                 &self.presets,
                 &self.eq,
-                self.two_pad_rows,
             ))
             .into_any_element()
     }
@@ -2822,7 +2705,6 @@ fn device_chain(
     sample_wave: &WaveSlot,
     presets: &crate::user_presets::PresetSlot,
     eq_slot: &crate::eq::EqSlot,
-    two_pad_rows: bool,
 ) -> Stateful<Div> {
     let Some(track) = selected.and_then(|index| project.tracks.get(index)) else {
         return div()
@@ -2853,9 +2735,7 @@ fn device_chain(
                 open_menu == Some(crate::menu::MenuKind::Presets),
                 presets,
             ),
-            Some(Instrument::Drums(drums)) => {
-                drums_card(t, ws, project, index, track.id, drums, two_pad_rows)
-            }
+            Some(Instrument::Drums(drums)) => drums_card(t, ws, project, index, track.id, drums),
             Some(Instrument::Sampler(sampler)) => sampler_card(
                 t,
                 ws,
@@ -3010,7 +2890,7 @@ fn notes_button(
 
 #[cfg(test)]
 mod tests {
-    use super::{effect_badge, effect_hint, effect_rows, effects_area, pad_rows, played_from};
+    use super::{effect_badge, effect_hint, effect_rows, effects_area, played_from};
 
     #[test]
     fn every_strip_keeps_the_same_room_for_effects() {
@@ -3081,16 +2961,6 @@ mod tests {
         assert!(!effect_hint(Some(20.0), 0, 0), "no effects");
         assert!(!effect_hint(Some(40.0), 10, 1), "a row shows");
         assert!(!effect_hint(None, 10, 0), "not measured yet");
-    }
-
-    #[test]
-    fn pads_stand_in_two_rows_with_the_longer_first() {
-        assert_eq!(pad_rows(vec![1, 2, 3], false), [vec![1, 2, 3]]);
-        assert_eq!(
-            pad_rows(vec![1, 2, 3, 4, 5], true),
-            [vec![1, 2, 3], vec![4, 5]]
-        );
-        assert_eq!(pad_rows(vec![1], true), [vec![1]]);
     }
 
     #[test]

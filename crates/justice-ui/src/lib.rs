@@ -17,6 +17,7 @@ mod controls;
 mod curve;
 mod dock;
 mod drag;
+mod drum_pads;
 mod edge_cursor;
 mod editor_height;
 mod effect_picker;

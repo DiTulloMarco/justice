@@ -22,7 +22,7 @@ pub enum PanelId {
     Mixer,
     /// The notes of one MIDI clip.
     PianoRoll,
-    /// The steps of one drum clip.
+    /// The drum editor: the kit and steps of one drum clip.
     Sequencer,
     /// One audio clip's file, gain and volume line.
     AudioClip,
@@ -47,7 +47,7 @@ impl PanelId {
             Self::Devices => justice_i18n::msg("Devices"),
             Self::Mixer => justice_i18n::msg("Mixer"),
             Self::PianoRoll => justice_i18n::msg("Piano Roll"),
-            Self::Sequencer => justice_i18n::msg("Sequencer"),
+            Self::Sequencer => justice_i18n::msg("Drum Editor"),
             Self::AudioClip => justice_i18n::msg("Audio Clip"),
         }
     }
@@ -79,7 +79,7 @@ impl PanelId {
             // Ruler, velocity lane and a few rows of notes.
             Self::PianoRoll => size(px(320.0), px(200.0)),
             // The ruler and a few pads.
-            Self::Sequencer => size(px(320.0), px(160.0)),
+            Self::Sequencer => size(px(560.0), px(260.0)),
             Self::AudioClip => size(px(420.0), px(160.0)),
             Self::Browser | Self::Devices => MIN_FLOAT_SIZE,
         }
@@ -91,7 +91,7 @@ impl PanelId {
             Self::Devices => size(px(900.0), px(230.0)),
             Self::Mixer => size(px(560.0), px(260.0)),
             Self::PianoRoll => size(px(900.0), px(420.0)),
-            Self::Sequencer => size(px(900.0), px(300.0)),
+            Self::Sequencer => size(px(960.0), px(480.0)),
             Self::AudioClip => size(px(900.0), px(300.0)),
         }
     }

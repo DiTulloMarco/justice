@@ -85,7 +85,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [x] MIDI input and MIDI Learn
 - [x] Computer keyboard as MIDI input
 - [x] Synth parameter UI and presets
-- [x] Drum machine step sequencer (eight built-in sounds or samples per pad, a step grid, drag and drop from the browser)
+- [x] Drum machine and drum editor (up to 16 pads with built-in sounds or samples, kits loaded from folders, steps of 1/16, 1/32 or 1/8 triplets, velocities, swing, choke groups)
 - [x] Built-in piano (modelled strings: stretched partials, detuned unison, hammer, dampers)
 - [x] Sampler mapping and slicing
 

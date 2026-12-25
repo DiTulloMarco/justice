@@ -83,7 +83,7 @@ actions!(
         ToggleMixer,
         /// Show or hide the piano roll.
         TogglePianoRoll,
-        /// Show or hide the step sequencer.
+        /// Show or hide the drum editor.
         ToggleSequencer,
         /// Delete the selected notes, or else the selected clips.
         DeleteNotes,
@@ -482,7 +482,7 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     shortcut(
         "Panels",
         "F8",
-        "Step sequencer",
+        "Drum editor",
         Some(Command::TogglePanel(PanelId::Sequencer)),
     ),
     shortcut(
@@ -906,9 +906,14 @@ impl Scope {
             Edit::SetParam { param, .. } => match param {
                 Param::TrackVolume(_) | Param::TrackPan(_) => only(true, true, false),
                 Param::MasterVolume | Param::MasterLimiter => only(false, true, false),
-                Param::Synth(..) | Param::Drum(..) | Param::Sampler(..) | Param::Piano(..) => {
+                Param::Synth(..) | Param::Sampler(..) | Param::Piano(..) => {
                     only(false, false, true)
                 }
+                // Pads are edited beside their steps.
+                Param::Drum(..) => Self {
+                    piano: true,
+                    ..only(false, false, true)
+                },
                 // The mixer shows each effect's power.
                 Param::Effect(..) => only(false, true, true),
                 // Send knobs are on the strips and the track's device panel.
@@ -984,6 +989,13 @@ pub enum Drag {
     },
     /// A band of the EQ curve (`channel.rs`).
     EqBand(crate::eq::BandDrag),
+    /// The drum pattern's swing: the pointer and the amount at the press, and whether it
+    /// changed yet (one undo step per drag).
+    Swing {
+        from: Point<Pixels>,
+        start: f32,
+        committed: bool,
+    },
     /// A slice marker on the sampler's waveform (`slicing.rs`).
     SliceMarker {
         /// The sampler's track, and which marker.
@@ -1663,7 +1675,7 @@ pub struct Workspace {
     regions: Option<Regions>,
     /// The piano roll's clip, view and note selection.
     pub(crate) piano: crate::piano_roll::PianoRoll,
-    /// The step sequencer: its own clip, independent of the piano roll's.
+    /// The drum editor: its own clip, independent of the piano roll's.
     pub(crate) sequencer: crate::step_grid::Sequencer,
     /// The audio clip editor: its own clip.
     pub(crate) audio_editor: crate::audio_editor::AudioEditor,
@@ -3213,6 +3225,7 @@ impl Workspace {
             Drag::Value { .. } => self.drag_value(event, cx),
             Drag::Param { .. } => self.drag_param(event.position, event.modifiers.shift, cx),
             Drag::EqBand(drag) => self.drag_eq_band(drag, event, cx),
+            Drag::Swing { .. } => self.drag_swing(event.position, cx),
             Drag::SampleEdge {
                 param,
                 left,
@@ -3453,8 +3466,6 @@ impl Workspace {
             waveforms: self.waveforms.clone(),
             folded: self.folded_devices.clone(),
             eq: self.eq_slot(self.eq_large.clone()),
-            two_pad_rows: self.panels.bottom_tab() == Some(PanelId::Devices)
-                && self.dock_height() >= f32::from(theme::TWO_PAD_ROWS_HEIGHT),
             plugins: self.hosted.views.clone(),
             sample_wave: self.sample_wave.clone(),
             open_menu: self.menu.map(|menu| menu.kind),
@@ -3478,6 +3489,26 @@ impl Workspace {
         let sequencer = crate::step_grid::SequencerProps {
             project: self.project_ref(self.revisions.piano),
             target: self.sequencer.target,
+            pad: self.sequencer.pad,
+            step: self.sequencer.step,
+            renaming: self.text_edit.as_ref().and_then(|edit| match edit.target {
+                crate::text_input::TextTarget::PadName(track, pad)
+                    if self
+                        .sequencer
+                        .target
+                        .is_some_and(|open| open.track == track) =>
+                {
+                    Some((pad, edit.typed()))
+                }
+                _ => None,
+            }),
+            field_bounds: self.text_bounds.clone(),
+            open_menu: self.menu.map(|menu| menu.kind),
+            without_pattern: self
+                .selected_track
+                .filter(|&index| self.is_drum_track(index)),
+            list: self.sequencer.list.clone(),
+            velocities: self.sequencer.velocities.clone(),
             pressed: self
                 .step_clip()
                 .map_or(0, |(track, _, _)| self.pressed_pitches_on(track)),
