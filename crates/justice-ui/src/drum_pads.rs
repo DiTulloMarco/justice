@@ -282,6 +282,39 @@ fn remove_pad(track: &mut Track, pad: usize) -> bool {
     true
 }
 
+/// The pads that go when a kit is chosen that has nothing for them (`plays`, by pad): with a
+/// sample, off the built-in sounds' notes, and nothing that would be lost with it: no step
+/// in any clip, no automation and no controller (nor on a later pad). They came with another
+/// kit.
+fn left_over(
+    track: &Track,
+    map: &[justice_core::MidiMapping],
+    has_file: impl Fn(usize) -> bool,
+) -> Vec<usize> {
+    let Some(Instrument::Drums(drums)) = &track.instrument else {
+        return Vec::new();
+    };
+    let used = |pad: usize, pitch: u8| {
+        let its = |param: Param| matches!(param, Param::Drum(id, one, _) if id == track.id && usize::from(one) == pad);
+        track.automation.iter().any(|lane| its(lane.param))
+            // A controller on a later pad too: it would turn the pad that takes its place.
+            || map.iter().any(|mapping| {
+                matches!(mapping.param, Param::Drum(id, one, _)
+                    if id == track.id && usize::from(one) >= pad)
+            })
+            || track.clips.iter().any(|clip| {
+                matches!(clip, Clip::Midi(midi)
+                    if midi.notes.iter().any(|note| note.pitch == pitch))
+            })
+    };
+    (0..drums.pads.len())
+        .filter(|&index| {
+            let pad = &drums.pads[index];
+            pad.sample.is_some() && !is_factory(pad) && !has_file(index) && !used(index, pad.pitch)
+        })
+        .collect()
+}
+
 /// The start of the first clip after `start` on a track.
 fn next_start(track: &Track, start: u64) -> Option<u64> {
     track
@@ -491,10 +524,12 @@ impl Workspace {
             },
             None => Vec::new(),
         };
-        let Some((_, _, drums)) = self.step_clip() else {
+        let Some((index, _, drums)) = self.step_clip() else {
             return;
         };
         let (plays, new) = plan_kit(&drums.pads, &files);
+        let map = &self.project.midi_map;
+        let gone = left_over(&self.project.tracks[index], map, |pad| plays[pad].is_some());
         // Only the files that are played are copied into the project.
         let mut source = |this: &mut Self, file: usize| {
             let source = this.import_sample(&files[file].0, cx);
@@ -506,7 +541,9 @@ impl Workspace {
             .map(|file| file.map(|file| source(self, file)))
             .collect();
         let new: Vec<_> = new.into_iter().map(|file| source(self, file)).collect();
-        self.edit_drums(msg("Load Kit"), cx, |drums| {
+        let mut after = self.project.tracks.clone();
+        let track = Arc::make_mut(&mut after[index]);
+        if let Some(Instrument::Drums(drums)) = track.instrument.as_mut() {
             for (pad, file) in drums.pads.iter_mut().zip(plays) {
                 let neutral = DrumPad {
                     pitch: pad.pitch,
@@ -536,7 +573,12 @@ impl Workspace {
                     });
                 }
             }
-        });
+        }
+        // From the last, so that the places before stay right.
+        for &pad in gone.iter().rev() {
+            remove_pad(track, pad);
+        }
+        self.set_tracks(after, msg("Load Kit"), Coalesce::No, cx);
     }
 
     /// Looks for kits: when their menu opens, so new folders are in it.
@@ -985,6 +1027,26 @@ mod tests {
         let (plays, new) = plan_kit(&pads, &files);
         assert_eq!(plays[8], Some(0));
         assert_eq!(new, (1..8).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_new_kit_takes_the_unused_pads_of_the_one_before_with_it() {
+        let mut track = Track::new(TrackId::new(1), "Drums", TrackKind::Instrument);
+        let mut drums = DrumSettings::default();
+        for (pitch, sample) in [(60, Some("bell.wav")), (61, Some("clave.wav")), (62, None)] {
+            drums.pads.push(DrumPad {
+                pitch,
+                sample: sample.map(str::to_owned),
+                ..DrumPad::new(DrumSound::Kick)
+            });
+        }
+        track.instrument = Some(Instrument::Drums(drums));
+        let mut clip = MidiClip::new(ClipId::new(2), "Beat", 0, 960);
+        Arc::make_mut(&mut clip.notes).push(Note::new(NoteId::new(3), 61, 100, 0, 240));
+        track.clips.push(Clip::Midi(clip));
+        // The bell has no steps; the clave has one, and the last is the built-in sound.
+        assert_eq!(left_over(&track, &[], |_| false), [8]);
+        assert!(left_over(&track, &[], |pad| pad == 8).is_empty());
     }
 
     #[test]

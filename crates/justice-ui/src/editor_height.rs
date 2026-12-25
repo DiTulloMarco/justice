@@ -79,6 +79,7 @@ impl Workspace {
             return;
         }
         self.editor_filled = !self.editor_filled;
+        crate::widgets::drop_tip();
         cx.notify();
     }
 }

@@ -703,7 +703,8 @@ pub(crate) fn tip(
     let keys = command.and_then(crate::app::shortcut_for);
     move |_, cx| {
         let text = text.clone();
-        cx.new(|_| Tip { text, keys }).into()
+        let from = TIPS_FROM.load(std::sync::atomic::Ordering::Relaxed);
+        cx.new(|_| Tip { text, keys, from }).into()
     }
 }
 
@@ -711,9 +712,18 @@ pub(crate) fn tip(
 pub(crate) static NO_TIPS: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// Counts the layout moving under a pointer at rest: a tip from before does not show.
+static TIPS_FROM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Takes down the tip that shows: its button is about to move away from it.
+pub(crate) fn drop_tip() {
+    TIPS_FROM.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
 struct Tip {
     text: SharedString,
     keys: Option<&'static str>,
+    from: u32,
 }
 
 impl gpui::Render for Tip {
@@ -723,7 +733,9 @@ impl gpui::Render for Tip {
         cx: &mut gpui::Context<'_, Self>,
     ) -> impl gpui::IntoElement {
         use gpui::{ParentElement, Styled, div, px};
-        if NO_TIPS.load(std::sync::atomic::Ordering::Relaxed) {
+        if NO_TIPS.load(std::sync::atomic::Ordering::Relaxed)
+            || self.from != TIPS_FROM.load(std::sync::atomic::Ordering::Relaxed)
+        {
             return div();
         }
         let t = theme::active(cx);
