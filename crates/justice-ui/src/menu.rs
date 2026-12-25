@@ -93,6 +93,10 @@ pub(crate) enum MenuAction {
     SplitAt(u64),
     /// Mute (true) or unmute the selected clips.
     MuteSelected(bool),
+    /// Split the selected audio clips at every hit.
+    SliceAtHits,
+    /// A Sampler track that plays an audio clip's hits as slices.
+    SliceToSampler(justice_core::ClipId),
     /// Set an audio clip's gain so it peaks just under full scale.
     Normalize(justice_core::ClipId),
     /// A command, as the palette would run it.
@@ -448,6 +452,32 @@ impl Workspace {
                     items.extend(self.take_items(id));
                 }
                 if audio_shaped.is_some() {
+                    items.push(MenuItem {
+                        label: "Slice at hits".into(),
+                        hint: None,
+                        checked: false,
+                        separated: true,
+                        enabled: true,
+                        command: true,
+                        action: MenuAction::SliceAtHits,
+                    });
+                    let one_file = self.plays_one_file(id);
+                    items.push(MenuItem {
+                        label: "Slice to Sampler".into(),
+                        hint: Some(
+                            if one_file {
+                                "a key for each hit"
+                            } else {
+                                "one take only"
+                            }
+                            .into(),
+                        ),
+                        checked: false,
+                        separated: false,
+                        enabled: one_file,
+                        command: true,
+                        action: MenuAction::SliceToSampler(id),
+                    });
                     items.push(MenuItem {
                         label: "Normalize".into(),
                         hint: Some("peak at -0.3 dB".into()),
@@ -882,6 +912,8 @@ impl Workspace {
                 let selection = (*self.clips.selection).clone();
                 self.mute_clips(&selection, muted, false, cx);
             }
+            MenuAction::SliceAtHits => self.slice_clips_at_hits(cx),
+            MenuAction::SliceToSampler(id) => self.slice_to_sampler(id, cx),
             MenuAction::SplitAt(tick) => {
                 let selection = (*self.clips.selection).clone();
                 self.split_clips(&selection, tick, cx);

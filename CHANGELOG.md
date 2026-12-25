@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- An audio clip's right-click menu has "Slice at hits", which cuts it at every hit, and "Slice to Sampler", which makes a track with a key for each hit and the notes that play them in time.
 - A track's instrument can be removed: the ✕ on its card, or "Remove instrument" in the track's right-click menu. Clips and effects stay.
 - Takes on the track: recording over a clip stacks the recordings under it, with the playing one lit. Click a take to play it, drag across it to play only that stretch, split the clip to choose one for each piece, right-click to delete a take or all those not playing. The track's "takes" line folds them.
 - Recording over part of a clip, or several, keeps the audio that was there as takes; the clip is cut at the ends of what was recorded.

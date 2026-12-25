@@ -5,10 +5,74 @@
 use crate::app::Workspace;
 use gpui::Context;
 use justice_core::{
-    Clip, ClipId, Coalesce, FIRST_SLICE_KEY, Instrument, MAX_SLICES, MidiClip, Note, NoteId, Param,
-    SamplerParam, SamplerSettings, SliceBy,
+    AudioClip, Clip, ClipId, Coalesce, FIRST_SLICE_KEY, Instrument, MAX_SLICES, MidiClip, Note,
+    NoteId, Param, SamplerParam, SamplerSettings, SliceBy, Track, TrackId,
 };
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
+
+/// How readily a rise in level counts as a hit when an audio clip is sliced: the Sampler's
+/// own default.
+const CLIP_SENSITIVITY: f32 = 0.5;
+
+/// A stretch of a clip played from one file: its ticks into the clip, the file, the file's
+/// frame at the clip's start (negative: it begins later) and how much it is stretched.
+type Part<'a> = (u64, u64, &'a str, i64, f64);
+
+/// The files a clip plays, in time order: its own, or those of its comp's takes.
+fn parts(audio: &AudioClip) -> Vec<Part<'_>> {
+    if audio.takes.is_empty() {
+        return vec![(
+            0,
+            audio.length_ticks,
+            &audio.source,
+            audio.offset_frames as i64,
+            audio.stretch,
+        )];
+    }
+    crate::audio_editor::segments(audio)
+        .into_iter()
+        .filter_map(|(from, to, take)| {
+            let take = audio.takes.get(take)?;
+            Some((
+                from,
+                to,
+                take.source.as_str(),
+                take.frame_at_start(),
+                audio.take_stretch(take),
+            ))
+        })
+        .collect()
+}
+
+/// Where hits fall in a clip, in ticks from its start, none nearer than `near` to its ends
+/// or to one another. `onsets` gives a file's hits, in frames; `None` when it has not been
+/// read yet.
+fn hits_in_clip(
+    audio: &AudioClip,
+    frames_per_tick: f64,
+    near: u64,
+    onsets: impl Fn(&str) -> Option<Vec<usize>>,
+) -> Option<Vec<u64>> {
+    let mut hits = Vec::new();
+    for (from, to, source, at_start, stretch) in parts(audio) {
+        for frame in onsets(source)? {
+            let tick = (frame as f64 - at_start as f64) * stretch / frames_per_tick;
+            let tick = tick.round();
+            if tick >= from as f64 && tick < to as f64 {
+                hits.push(tick as u64);
+            }
+        }
+    }
+    let mut last = 0;
+    hits.retain(|tick| {
+        let keep = *tick >= last + near && *tick + near <= audio.length_ticks;
+        if keep {
+            last = *tick;
+        }
+        keep
+    });
+    Some(hits)
+}
 
 /// The closest two markers may be, as a fraction of the sample.
 const MIN_SLICE: f32 = 0.002;
@@ -48,7 +112,209 @@ fn slice_times(slices: &[f32], end: f32, ticks: f64) -> Vec<(u64, u64)> {
         .collect()
 }
 
+/// The sampler and the notes that play a clip's file cut at `onsets`, in the clip's own
+/// timing: (slice, start, length) in ticks from the clip's start. `frames` is the file's
+/// length. `None` when the clip plays nothing of the file.
+fn sliced_sampler(
+    audio: &AudioClip,
+    frames_per_tick: f64,
+    onsets: &[usize],
+    frames: usize,
+    rate: f32,
+) -> Option<(SamplerSettings, Vec<(u64, u64)>)> {
+    let &[(_, length, source, at_start, stretch)] = parts(audio).as_slice() else {
+        return None;
+    };
+    let ticks = |frames: f64| frames * stretch / frames_per_tick;
+    let total = frames as f64;
+    let first = at_start.max(0) as f64;
+    let last = (at_start as f64 + length as f64 * frames_per_tick / stretch).min(total);
+    if total <= 0.0 || last <= first {
+        return None;
+    }
+    let mut sampler = SamplerSettings::new(source);
+    sampler.gain_db = audio.gain_db.clamp(-60.0, 12.0);
+    sampler.start = (first / total) as f32;
+    sampler.end = (last / total) as f32;
+    sampler.slice = true;
+    sampler.slice_key = Some(FIRST_SLICE_KEY);
+    sampler.slice_sensitivity = CLIP_SENSITIVITY;
+    sampler.slices = justice_dsp::transients::slices_at(
+        onsets,
+        frames,
+        sampler.start,
+        sampler.end,
+        rate,
+        MAX_SLICES,
+    );
+    // A take whose recording begins after the clip does.
+    let lead = ticks((-at_start).max(0) as f64).round() as u64;
+    let notes = slice_times(&sampler.slices, sampler.end, ticks(total))
+        .into_iter()
+        .map(|(start, length)| (start + lead, length))
+        .collect();
+    Some((sampler, notes))
+}
+
 impl Workspace {
+    /// Where hits start in a file, in frames; `None` until its waveform has been read.
+    fn onsets_of(&self, source: &str) -> Option<Vec<usize>> {
+        let peaks = self.waveforms.get(source)?;
+        let (envelope, hop) = peaks.envelope();
+        Some(justice_dsp::transients::onsets(
+            &envelope,
+            hop,
+            peaks.rate as f32,
+            CLIP_SENSITIVITY,
+        ))
+    }
+
+    fn audio_clip(&self, id: ClipId) -> Option<(usize, &AudioClip)> {
+        let tracks = self.project.tracks.iter().enumerate();
+        tracks
+            .flat_map(|(index, track)| track.clips.iter().map(move |clip| (index, clip)))
+            .find_map(|(index, clip)| match clip {
+                Clip::Audio(audio) if audio.id == id => Some((index, audio)),
+                _ => None,
+            })
+    }
+
+    /// Splits the selected audio clips at every hit in them, as one undo step.
+    pub(crate) fn slice_clips_at_hits(&mut self, cx: &mut Context<'_, Self>) {
+        let frames_per_tick = self.frames_per_tick();
+        // Closer than 10 ms to a cut there is nothing to hear.
+        let near = (self.ticks_per_ms() * 10.0).ceil().max(1.0) as u64;
+        let mut cuts = Vec::new();
+        for id in self.clips.selection.iter() {
+            let Some((_, audio)) = self.audio_clip(*id) else {
+                continue;
+            };
+            let Some(hits) =
+                hits_in_clip(audio, frames_per_tick, near, |file| self.onsets_of(file))
+            else {
+                self.notify_user("The audio is still being read: try again in a moment.", cx);
+                return;
+            };
+            if !hits.is_empty() {
+                let start = audio.start_tick;
+                cuts.push((*id, hits.into_iter().map(|t| t + start).collect::<Vec<_>>()));
+            }
+        }
+        let count: usize = cuts.iter().map(|(_, hits)| hits.len()).sum();
+        if count == 0 {
+            self.notify_user("No hits found inside the clip to cut at.", cx);
+            return;
+        }
+        let mut next = self.project.next_id;
+        let mut tracks = self.project.tracks.clone();
+        for (id, hits) in cuts {
+            // Each cut is in the piece the one before left on its right.
+            let mut piece = id;
+            for at in hits {
+                let (after, made) = justice_core::arrange::split_clips(
+                    &tracks,
+                    &BTreeSet::from([piece]),
+                    at,
+                    || {
+                        next += 1;
+                        next - 1
+                    },
+                    frames_per_tick,
+                );
+                tracks = after;
+                piece = made.first().copied().unwrap_or(piece);
+            }
+        }
+        Arc::make_mut(&mut self.project).next_id = next;
+        if self.set_tracks(tracks, "Slice at Hits", Coalesce::No, cx) {
+            let plural = if count == 1 { "" } else { "s" };
+            self.notify_user(format!("Cut at {count} hit{plural}"), cx);
+        }
+    }
+
+    /// Whether [`Workspace::slice_to_sampler`] can take the clip: one file plays in it.
+    pub(crate) fn plays_one_file(&self, id: ClipId) -> bool {
+        self.audio_clip(id)
+            .is_some_and(|(_, audio)| parts(audio).len() == 1)
+    }
+
+    /// A new track under the clip's, with a Sampler that has a slice of its file for each
+    /// hit and a clip whose notes play them as the audio did. The audio clip is muted, or
+    /// both would sound.
+    pub(crate) fn slice_to_sampler(&mut self, id: ClipId, cx: &mut Context<'_, Self>) {
+        let Some((index, audio)) = self.audio_clip(id) else {
+            return;
+        };
+        let audio = audio.clone();
+        let file = parts(&audio).first().map(|part| part.2.to_owned());
+        let Some((onsets, frames, rate)) = file.and_then(|file| {
+            let peaks = self.waveforms.get(&file)?;
+            Some((self.onsets_of(&file)?, peaks.frames, peaks.rate))
+        }) else {
+            self.notify_user("The audio is still being read: try again in a moment.", cx);
+            return;
+        };
+        let Some((sampler, times)) =
+            sliced_sampler(&audio, self.frames_per_tick(), &onsets, frames, rate as f32)
+        else {
+            self.notify_user(
+                "Several takes play in this clip: slice at hits instead.",
+                cx,
+            );
+            return;
+        };
+        let notes: Vec<Note> = times
+            .into_iter()
+            .enumerate()
+            .map(|(slice, (at, length))| {
+                let pitch = FIRST_SLICE_KEY + slice as u8;
+                // As loud as the audio itself.
+                Note::new(NoteId::new(self.alloc_id()), pitch, 127, at, length)
+            })
+            .collect();
+        let count = notes.len();
+        let made = ClipId::new(self.alloc_id());
+        let track_id = TrackId::new(self.alloc_id());
+        let from = &self.project.tracks[index];
+        let mut track = Track::instrument(
+            track_id,
+            self.free_track_name(&format!("{} slices", audio.name)),
+            Instrument::Sampler(sampler),
+        );
+        track.volume_db = from.volume_db;
+        track.pan = from.pan;
+        track.sends.clone_from(&from.sends);
+        track.clips.push(Clip::Midi(MidiClip {
+            id: made,
+            name: audio.name.clone(),
+            start_tick: audio.start_tick,
+            length_ticks: audio.length_ticks,
+            notes: Arc::new(notes),
+            muted: false,
+        }));
+        let mut tracks = self.project.tracks.clone();
+        for clip in &mut Arc::make_mut(&mut tracks[index]).clips {
+            if let Clip::Audio(audio) = clip
+                && audio.id == id
+            {
+                audio.muted = true;
+            }
+        }
+        let after = justice_core::arrange::insert_track(&tracks, index + 1, track);
+        if self.set_tracks(after, "Slice to Sampler", Coalesce::No, cx) {
+            if let Some(index) = self.project.tracks.iter().position(|t| t.id == track_id) {
+                self.select_track(index, cx);
+            }
+            self.clips.selection = Arc::new(BTreeSet::from([made]));
+            self.open_clip(track_id, made, cx);
+            let last = slice_key(FIRST_SLICE_KEY, count.saturating_sub(1));
+            self.notify_device(
+                format!("Sliced into {count}, on keys C4 to {last}. The audio clip is muted."),
+                cx,
+            );
+        }
+    }
+
     /// A clip that plays track `index`'s slices in order, in the sample's own time: at the
     /// playhead's bar, or after the track's clips when that place is taken.
     pub(crate) fn clip_from_slices(&mut self, index: usize, cx: &mut Context<'_, Self>) {
@@ -343,6 +609,53 @@ mod tests {
         assert!(slice_times(&[], 1.0, 7_680.0).is_empty());
         // A marker at the end still gives a note that can be stored.
         assert_eq!(slice_times(&[0.0, 1.0], 1.0, 960.0)[1], (960, 1));
+    }
+
+    #[test]
+    fn hits_are_found_where_the_clip_plays_them() {
+        // 100 frames a tick; the clip starts 1,000 frames into the file.
+        let mut clip = AudioClip::new(ClipId::new(1), "Loop", 0, 100, "a.wav");
+        clip.offset_frames = 1_000;
+        let onsets = |_: &str| Some(vec![0, 1_000, 3_000, 3_050, 6_000, 10_950, 20_000]);
+        // Not before the clip, on its start, right by its end or past it; near ones once.
+        assert_eq!(hits_in_clip(&clip, 100.0, 2, onsets), Some(vec![20, 50]));
+        // Twice as long: the hits come twice as late.
+        clip.stretch = 2.0;
+        clip.length_ticks = 200;
+        assert_eq!(hits_in_clip(&clip, 100.0, 2, onsets), Some(vec![40, 100]));
+        // Not read yet is not the same as no hits.
+        assert_eq!(hits_in_clip(&clip, 100.0, 2, |_| None), None);
+    }
+
+    #[test]
+    fn hits_come_from_the_take_that_plays() {
+        let mut clip = AudioClip::new(ClipId::new(1), "Voice", 0, 100, "a.wav");
+        clip.add_take(justice_core::AudioTake::at("Take 2", "b.wav", 0), None);
+        clip.comp_range(50, 100, 0);
+        // Take 2 plays first, then take 1 from tick 50.
+        let onsets = |file: &str| {
+            Some(match file {
+                "a.wav" => vec![1_000, 7_000],
+                _ => vec![2_000, 8_000],
+            })
+        };
+        assert_eq!(hits_in_clip(&clip, 100.0, 2, onsets), Some(vec![20, 70]));
+        assert!(sliced_sampler(&clip, 100.0, &[], 10_000, 48_000.0).is_none());
+    }
+
+    #[test]
+    fn a_sliced_clip_keeps_its_timing_and_its_part_of_the_file() {
+        // Frames 48,000 to 96,000 of a 192,000-frame file, played at half speed.
+        let mut clip = AudioClip::new(ClipId::new(1), "Loop", 0, 960, "a.wav");
+        clip.offset_frames = 48_000;
+        clip.stretch = 2.0;
+        let (sampler, notes) =
+            sliced_sampler(&clip, 100.0, &[48_000, 72_000, 150_000], 192_000, 48_000.0)
+                .expect("one file");
+        assert_eq!((sampler.start, sampler.end), (0.25, 0.5));
+        assert_eq!(sampler.slices, [0.25, 0.375]);
+        assert!(sampler.slice);
+        assert_eq!(notes, [(0, 480), (480, 480)]);
     }
 
     #[test]
