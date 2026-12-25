@@ -120,6 +120,8 @@ pub enum Command {
     /// Audio clips that kept their speed but are whole loops follow the tempo, stretched
     /// onto its bars, as one undo step.
     LoopsFollowTempo,
+    /// The docked clip editor over the whole arrangement, or back to its height.
+    FillEditor,
     /// A song marker at the start marker (the playhead while playing), named for typing.
     AddMarker,
     /// The start marker to the next song marker.

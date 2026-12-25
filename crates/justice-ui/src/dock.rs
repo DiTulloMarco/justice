@@ -307,6 +307,29 @@ impl Workspace {
                                 .items_center()
                                 .gap(px(10.0))
                                 .child(self.panel_tools(active, t, cx))
+                                .children(crate::editor_height::is_editor(active).then(|| {
+                                    let filled = self.editor_filled;
+                                    frame_button(
+                                        t,
+                                        "editor-fill".into(),
+                                        if filled {
+                                            Icon::ArrowDown
+                                        } else {
+                                            Icon::ArrowUp
+                                        },
+                                        if filled {
+                                            tr("Back to its height (Ctrl+Shift+F)")
+                                        } else {
+                                            tr("Fill: the editor over the whole arrangement \
+                                                (Ctrl+Shift+F)")
+                                        },
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, window, cx| {
+                                            this.run_command(Command::FillEditor, window, cx);
+                                        },
+                                    ))
+                                }))
                                 .child(self.panel_controls(active, t, cx)),
                         ),
                 )
@@ -333,9 +356,12 @@ impl Workspace {
                                 MouseButton::Left,
                                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
                                     cx.stop_propagation();
+                                    // Dragging a filled editor gives it that height.
+                                    let start_height = this.dock_height();
+                                    this.editor_filled = false;
                                     this.drag = Some(Drag::ResizeDock {
                                         start_y: event.position.y,
-                                        start_height: this.dock_height(),
+                                        start_height,
                                     });
                                 }),
                             ),

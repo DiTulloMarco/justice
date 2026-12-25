@@ -1034,16 +1034,8 @@ impl Workspace {
             }
         }
         self.piano.target = Some(target);
-        // Notes need room: a docked piano roll grows the dock to under half the window.
-        let roomy = (self.viewport_height * 0.45).min(self.viewport_height - 200.0);
-        let tab = crate::panels::PanelId::PianoRoll;
-        let height = self
-            .dock_heights
-            .get(&tab)
-            .copied()
-            .unwrap_or(0.0)
-            .max(roomy);
-        self.dock_heights.insert(tab, height);
+        // Notes need room: the first time, the editor opens at 60% of the window.
+        self.open_editor_height(crate::panels::PanelId::PianoRoll);
         self.panels.show(crate::panels::PanelId::PianoRoll);
         cx.notify();
     }

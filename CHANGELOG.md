@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Clip editors (piano roll, sequencer, audio clip) open at 60% of the window the first time, then keep the height you give them. Ctrl+Shift+F, or the arrow button in the dock's title bar, makes the editor fill the arrangement up to its ruler, and the same again brings it back; Devices and the Mixer keep their own heights meanwhile.
+- The browser lists plug-ins as one flat list per tab, starred first, then built-in, then by name, with a maker or format tag and an always-visible +. A double-click, the + or Enter puts an instrument on a new track and an effect on the selected track; only a drag onto a track replaces an instrument. The Group by Type/Maker switch is gone, but the search still finds type and maker words. A new session opens every section.
 - A new EQ: a large graph in Devices with a coloured dot per band over the live spectrum, and one row of values for the band picked, instead of 17 knobs. Drag a dot for frequency and gain, scroll on it (or Alt+drag) for its width, double-click it to switch the band off or on, double-click empty space to add a band. The Channel panel has the same EQ, small. Existing projects sound the same.
 - The Devices dock can be made taller, and remembers it.
 - Track headers show a level meter, and volume and pan to drag or type; the instrument's name has a line to itself.

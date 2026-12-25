@@ -397,6 +397,10 @@ msgstr ""
 msgid "BP"
 msgstr ""
 
+#: crates/justice-ui/src/dock.rs
+msgid "Back to its height (Ctrl+Shift+F)"
+msgstr ""
+
 #: crates/justice-ui/src/menu.rs
 msgid "Back to the first parameters"
 msgstr ""
@@ -1361,6 +1365,10 @@ msgstr ""
 msgid "Edit the notes: quantize, legato, roll…"
 msgstr ""
 
+#: crates/justice-ui/src/app.rs
+msgid "Editor Back to Its Height"
+msgstr ""
+
 #: crates/justice-core/src/param.rs
 #: crates/justice-ui/src/dock.rs
 #: crates/justice-ui/src/plugin_manager.rs
@@ -1473,6 +1481,14 @@ msgstr ""
 
 #: crates/justice-ui/src/export.rs
 msgid "Files"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Fill the Arrangement with the Editor"
+msgstr ""
+
+#: crates/justice-ui/src/dock.rs
+msgid "Fill: the editor over the whole arrangement (Ctrl+Shift+F)"
 msgstr ""
 
 #: crates/justice-core/src/model.rs
@@ -2636,6 +2652,10 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Open Project…"
+msgstr ""
+
+#: crates/justice-ui/src/editor_height.rs
+msgid "Open a clip's editor in the dock first: double-click a clip."
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -4424,6 +4444,10 @@ msgstr ""
 
 #: crates/justice-ui/src/recording.rs
 msgid "The clip there has its pitch changed, so the take replaced that part instead of joining its takes. Undo (Ctrl+Z) brings it back."
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "The docked editor over the arrangement / back"
 msgstr ""
 
 #: crates/justice-ui/src/hosted.rs

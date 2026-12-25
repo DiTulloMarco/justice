@@ -1035,14 +1035,7 @@ impl Workspace {
     ) {
         self.audio_editor.target = Some(Target { track, clip });
         let tab = crate::panels::PanelId::AudioClip;
-        let roomy = (self.viewport_height * 0.35).min(self.viewport_height - 200.0);
-        let height = self
-            .dock_heights
-            .get(&tab)
-            .copied()
-            .unwrap_or(0.0)
-            .max(roomy);
-        self.dock_heights.insert(tab, height);
+        self.open_editor_height(tab);
         self.panels.show(tab);
         cx.notify();
     }

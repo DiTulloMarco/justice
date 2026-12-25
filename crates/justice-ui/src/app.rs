@@ -49,6 +49,8 @@ actions!(
         ContinuePlayback,
         /// Move the start marker to the beginning of the arrangement.
         ReturnToStart,
+        /// Fill the arrangement with the docked editor, or give it back its height.
+        FillEditor,
         /// Add a song marker.
         AddMarker,
         /// Go to the next song marker.
@@ -189,6 +191,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-space", ContinuePlayback, Some(CONTEXT)),
         KeyBinding::new("home", ReturnToStart, Some(CONTEXT)),
         KeyBinding::new("alt-m", AddMarker, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-f", FillEditor, Some(CONTEXT)),
         KeyBinding::new("alt-right", NextMarker, Some(CONTEXT)),
         KeyBinding::new("alt-left", PreviousMarker, Some(CONTEXT)),
         KeyBinding::new("ctrl-r", ToggleRecord, Some(CONTEXT)),
@@ -487,6 +490,12 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Drag the dock's top edge",
         "Resize the bottom dock",
         None,
+    ),
+    shortcut(
+        "Panels",
+        "Ctrl+Shift+F",
+        "The docked editor over the arrangement / back",
+        Some(Command::FillEditor),
     ),
     shortcut("Panels", "Drag title", "Move a floating panel", None),
     shortcut("Panels", "Drag corner", "Resize a floating panel", None),
@@ -1682,6 +1691,8 @@ pub struct Workspace {
     pub(crate) dock_heights: std::collections::HashMap<PanelId, f32>,
     /// Window height at the last render.
     pub(crate) viewport_height: f32,
+    /// The docked editor fills the arrangement (`editor_height`): a state, not a height.
+    pub(crate) editor_filled: bool,
     /// The room floating panels have, from the last render.
     pub(crate) floating_room: gpui::Size<Pixels>,
     /// The computer keyboard as a MIDI keyboard.
@@ -1907,6 +1918,7 @@ impl Workspace {
             clips: crate::clips::ClipEdit::default(),
             dock_heights: std::collections::HashMap::new(),
             viewport_height: 0.0,
+            editor_filled: false,
             floating_room: gpui::Size::default(),
             keys: crate::computer_keys::ComputerKeys::default(),
             hosted: crate::hosted::Hosted::new(plugin_rate),
@@ -2050,9 +2062,18 @@ impl Workspace {
         (self.project.duration_ticks() + bar).max(bar * 4)
     }
 
-    /// Height of the bottom dock: the shown tab's own, or the default.
+    /// Height of the bottom dock: the shown tab's own, or the default; a filled editor's
+    /// (`editor_height`), and never more than the window leaves.
     pub(crate) fn dock_height(&self) -> f32 {
-        match self.panels.bottom_tab() {
+        if self.editor_filled_now() {
+            return crate::editor_height::filled_height(self.viewport_height)
+                .max(f32::from(theme::DOCK_HEIGHT));
+        }
+        let least = f32::from(match self.panels.bottom_tab() {
+            Some(PanelId::Devices) => theme::DEVICES_HEIGHT,
+            _ => theme::DOCK_HEIGHT,
+        });
+        let stored = match self.panels.bottom_tab() {
             // As tall as its devices until an EQ is shown (`make_room_for_eq`) or it is
             // given a height.
             Some(PanelId::Devices) => self
@@ -2065,6 +2086,11 @@ impl Workspace {
                 .and_then(|tab| self.dock_heights.get(&tab).copied())
                 .unwrap_or(0.0)
                 .max(f32::from(theme::DOCK_HEIGHT)),
+        };
+        if self.viewport_height > 0.0 {
+            crate::editor_height::shown_height(stored, self.viewport_height, least)
+        } else {
+            stored
         }
     }
 
@@ -2577,6 +2603,7 @@ impl Workspace {
             Command::UndoHistory => self.open_undo_history(cx),
             Command::LoopsFollowTempo => self.loops_follow_tempo(cx),
             Command::AddMarker => self.add_marker(cx),
+            Command::FillEditor => self.toggle_editor_fill(cx),
             Command::NextMarker => self.jump_to_marker(true, cx),
             Command::PreviousMarker => self.jump_to_marker(false, cx),
             Command::PluginManager => self.open_plugin_manager(cx),
@@ -2818,6 +2845,18 @@ impl Workspace {
             ),
         ];
 
+        entries.push(entry(
+            "Panels",
+            if self.editor_filled_now() {
+                tr("Editor Back to Its Height").into()
+            } else {
+                tr("Fill the Arrangement with the Editor").into()
+            },
+            Command::FillEditor,
+            self.panels
+                .bottom_tab()
+                .is_some_and(crate::editor_height::is_editor),
+        ));
         for id in PanelId::ALL {
             let visible = self.panels.is_visible(id);
             entries.push(entry(
@@ -3772,6 +3811,7 @@ impl Render for Workspace {
             .on_action(cx.listener(on_command!(ContinuePlayback, Command::Continue)))
             .on_action(cx.listener(on_command!(ReturnToStart, Command::ReturnToStart)))
             .on_action(cx.listener(on_command!(AddMarker, Command::AddMarker)))
+            .on_action(cx.listener(on_command!(FillEditor, Command::FillEditor)))
             .on_action(cx.listener(on_command!(NextMarker, Command::NextMarker)))
             .on_action(cx.listener(on_command!(PreviousMarker, Command::PreviousMarker)))
             .on_action(cx.listener(on_command!(ToggleRecord, Command::ToggleRecord)))

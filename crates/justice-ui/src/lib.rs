@@ -18,6 +18,7 @@ mod curve;
 mod dock;
 mod drag;
 mod edge_cursor;
+mod editor_height;
 mod effect_picker;
 mod effects;
 mod eq;

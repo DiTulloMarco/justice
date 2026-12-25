@@ -483,23 +483,8 @@ impl Workspace {
             return;
         }
         self.sequencer.target = Some(Target { track, clip });
-        let pads = self
-            .project
-            .track(track)
-            .and_then(|track| track.instrument.as_ref())
-            .and_then(justice_core::Instrument::drums)
-            .map_or(8, |drums| drums.pads.len());
-        // Tab strip, ruler and every pad, within under half the window.
-        let wanted = 30.0 + RULER_HEIGHT + pads as f32 * (ROW_HEIGHT + 2.0) + 24.0;
-        let roomy = wanted.min((self.viewport_height * 0.45).min(self.viewport_height - 200.0));
         let tab = PanelId::Sequencer;
-        let height = self
-            .dock_heights
-            .get(&tab)
-            .copied()
-            .unwrap_or(0.0)
-            .max(roomy);
-        self.dock_heights.insert(tab, height);
+        self.open_editor_height(tab);
         self.panels.show(tab);
         cx.notify();
     }
