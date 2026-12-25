@@ -2069,6 +2069,7 @@ impl Workspace {
         self.transport.project_changed(&self.project, position);
         self.collect_wanted_processing();
         self.end_stale_roll();
+        self.close_stale_editors();
         if self
             .selected_track
             .is_some_and(|index| index >= self.project.tracks.len())

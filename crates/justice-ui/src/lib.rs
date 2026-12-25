@@ -52,6 +52,7 @@ mod save_panel;
 mod sends;
 mod slicing;
 mod spectrum;
+mod stale_editors;
 mod step_grid;
 mod take_lanes;
 mod tap;

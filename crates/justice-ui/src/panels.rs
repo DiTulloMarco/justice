@@ -140,6 +140,9 @@ pub struct Panels {
     states: [PanelState; 6],
     /// Which bottom-docked panel is in front.
     bottom_tab: PanelId,
+    /// The one in front before it, which comes back when it closes.
+    #[serde(default)]
+    previous_bottom: Option<PanelId>,
     next_z: u32,
 }
 
@@ -161,6 +164,7 @@ impl Default for Panels {
                 state(PanelId::AudioClip, false, 240.0),
             ],
             bottom_tab: PanelId::Devices,
+            previous_bottom: None,
             next_z: 1,
         }
     }
@@ -212,15 +216,26 @@ impl Panels {
     pub fn show(&mut self, id: PanelId) {
         self.get_mut(id).open = true;
         match self.get(id).placement {
-            Placement::Docked if id.dock_slot() == DockSlot::Bottom => self.bottom_tab = id,
+            Placement::Docked if id.dock_slot() == DockSlot::Bottom => {
+                if self.bottom_tab != id {
+                    self.previous_bottom = Some(self.bottom_tab);
+                }
+                self.bottom_tab = id;
+            }
             Placement::Docked => {}
             Placement::Floating => self.raise(id),
         }
     }
 
-    /// Closes a panel.
+    /// Closes a panel. The bottom tab in front before it comes back, if it is still open.
     pub fn close(&mut self, id: PanelId) {
         self.get_mut(id).open = false;
+        if self.bottom_tab == id
+            && let Some(previous) = self.previous_bottom.take()
+            && self.bottom_tabs().contains(&previous)
+        {
+            self.bottom_tab = previous;
+        }
     }
 
     /// Closes every panel docked at the bottom, the hidden tabs too.
@@ -331,6 +346,21 @@ pub fn clamp_into(bounds: Bounds<Pixels>, area: Size<Pixels>) -> Bounds<Pixels> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_a_bottom_tab_brings_back_the_one_before() {
+        let mut panels = Panels::default();
+        panels.show(PanelId::Mixer);
+        panels.show(PanelId::PianoRoll);
+        assert_eq!(panels.bottom_tab(), Some(PanelId::PianoRoll));
+        panels.close(PanelId::PianoRoll);
+        assert_eq!(panels.bottom_tab(), Some(PanelId::Mixer));
+        // The one before was closed meanwhile: the first open one is shown.
+        panels.show(PanelId::AudioClip);
+        panels.close(PanelId::Mixer);
+        panels.close(PanelId::AudioClip);
+        assert_eq!(panels.bottom_tab(), Some(PanelId::Devices));
+    }
 
     #[test]
     fn defaults_dock_browser_and_devices() {

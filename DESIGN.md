@@ -99,6 +99,7 @@ One window. The arrangement is always visible; every other panel can be opened a
 - **Toggling:** a click opens a closed panel; if the panel is open but hidden behind another (a background dock tab, or a floating panel underneath), the click brings it forward; otherwise it closes it.
 - **Docked:** the browser sits left of the arrangement with a title strip; bottom panels share the 220 px dock as tabs, with the selected track's name and the panel's float (browser and mixer only) and close buttons on the right.
 - **Floating:** drawn inside the window over the workspace, with a 26 px title bar (drag to move), float/dock and close buttons, and a resize grip in the bottom-right corner. The frontmost panel has a brighter border; clicking a panel raises it. Floating panels stay inside the workspace and have a minimum size of 220 × 140 px. They use the only shadow in the interface, to separate the layer.
+- **Editors follow their clip:** the piano roll, step sequencer and audio clip editor follow their clip when it moves to another track. When any change (an undo or redo too) takes the clip or its track away, the editor closes and the bottom tab in front before it comes back; redo does not reopen it.
 - Panel layout is not saved between sessions yet.
 
 ### Browser
