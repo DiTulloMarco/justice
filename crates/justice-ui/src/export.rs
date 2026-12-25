@@ -20,8 +20,26 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Tails offered, in seconds: how long reverbs and releases ring on after the end.
-const TAILS: [f32; 4] = [0.0, 1.0, 2.0, 5.0];
+/// Tails offered, in seconds: how long reverbs and releases ring on after the end. `None`
+/// is "until silence".
+const TAILS: [Option<f32>; 5] = [None, Some(0.0), Some(1.0), Some(2.0), Some(5.0)];
+
+/// "Until silence" renders this long after the end at most, then ends where the sound
+/// falls silent.
+const SILENCE_CAP_SECONDS: f64 = 10.0;
+
+/// Below this (-90 dBFS) a sample counts as silent: under a 16-bit file's last bit.
+const SILENT: f32 = 3.2e-5;
+
+/// Where the sound ends: one frame past the last one from `from` on that is not silent
+/// in either channel, and never before `from`. Interleaved stereo.
+fn sound_end(samples: &[f32], from: u64) -> u64 {
+    let start = (from as usize * 2).min(samples.len());
+    samples[start..]
+        .chunks_exact(2)
+        .rposition(|pair| pair[0].abs() > SILENT || pair[1].abs() > SILENT)
+        .map_or(from, |last| from + last as u64 + 1)
+}
 
 /// What to export, remembered between exports.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -31,7 +49,9 @@ pub(crate) struct ExportSettings {
     pub format: String,
     /// The loop rather than the whole song.
     pub loop_only: bool,
-    pub tail_seconds: f32,
+    /// The tail in seconds, or `None` for until silence. Saved as `tail`: an older file's
+    /// `tail_seconds` was most often the old default "None" rather than a choice.
+    pub tail: Option<f32>,
     /// One file per track as well as the mix.
     pub stems: bool,
 }
@@ -41,7 +61,7 @@ impl Default for ExportSettings {
         Self {
             format: "wav".into(),
             loop_only: false,
-            tail_seconds: 2.0,
+            tail: None,
             stems: false,
         }
     }
@@ -119,7 +139,9 @@ struct Job {
     format: ExportFormat,
     /// Frames to keep: from, to (before the tail).
     range: (u64, u64),
+    /// The tail, or with `until_silence` the most it may be.
     tail_frames: u64,
+    until_silence: bool,
     stems: bool,
     out_dir: PathBuf,
     name: String,
@@ -155,13 +177,15 @@ fn render(job: &Job, project: &Project) -> Result<(RenderedAudio, Vec<String>), 
     .map_err(|error| error.to_string())?;
     plugins.tick();
     warnings.extend(plugins.take_errors());
-    Ok((
-        audio.frames(job.range.0, job.range.1 + job.tail_frames),
-        warnings,
-    ))
+    let end = if job.until_silence {
+        sound_end(&audio.samples, job.range.1)
+    } else {
+        job.range.1 + job.tail_frames
+    };
+    Ok((audio.frames(job.range.0, end), warnings))
 }
 
-fn run(job: Job) -> Result<Written, String> {
+fn run(mut job: Job) -> Result<Written, String> {
     std::fs::create_dir_all(&job.out_dir)
         .map_err(|error| format!("could not create {}: {error}", job.out_dir.display()))?;
     let extension = job.format.extension();
@@ -172,6 +196,11 @@ fn run(job: Job) -> Result<Written, String> {
     };
     let (mix, warnings) = render(&job, &job.project)?;
     written.warnings.extend(warnings);
+    // The stems end where the mix does, so that they line up with it.
+    if job.until_silence {
+        job.tail_frames = (mix.samples.len() as u64 / 2 + job.range.0).saturating_sub(job.range.1);
+        job.until_silence = false;
+    }
     let path = job.out_dir.join(format!("{}.{extension}", job.name));
     justice_engine::write_audio(&path, &mix, job.format).map_err(|error| error.to_string())?;
     written.mix = Some(mix.stats);
@@ -435,7 +464,8 @@ impl Workspace {
             (ticks.0 * frames_per_tick) as u64,
             (ticks.1 * frames_per_tick) as u64,
         );
-        let tail_frames = (f64::from(settings.tail_seconds) * project.sample_rate.as_f64()) as u64;
+        let tail_seconds = settings.tail.map_or(SILENCE_CAP_SECONDS, f64::from);
+        let tail_frames = (tail_seconds * project.sample_rate.as_f64()) as u64;
         // Running out of memory can freeze the whole computer: say so before starting.
         let song_frames = (project.duration_ticks() as f64 * frames_per_tick) as u64;
         let frames = song_frames.max(range.1 + tail_frames);
@@ -455,6 +485,7 @@ impl Workspace {
         }
         let job = Job {
             tail_frames,
+            until_silence: settings.tail.is_none(),
             catalog: (*self.hosted.catalog).clone(),
             out_dir,
             name,
@@ -574,27 +605,29 @@ impl Workspace {
             .into_any_element()
         });
         let tails = TAILS.into_iter().enumerate().map(|(index, seconds)| {
-            let selected = (settings.tail_seconds - seconds).abs() < 0.01;
+            let selected = match (settings.tail, seconds) {
+                (Some(now), Some(seconds)) => (now - seconds).abs() < 0.01,
+                (now, seconds) => now.is_none() && seconds.is_none(),
+            };
+            let (label, detail) = match seconds {
+                None => (
+                    "Until silence".to_owned(),
+                    format!("up to {SILENCE_CAP_SECONDS:.0} s"),
+                ),
+                Some(0.0) => ("None".to_owned(), "cut at the end".to_owned()),
+                Some(seconds) => (format!("{seconds:.0} s"), "after the end".to_owned()),
+            };
             choice(
                 t,
                 ("export-tail", index).into(),
-                if seconds == 0.0 {
-                    "None".to_owned()
-                } else {
-                    format!("{seconds:.0} s")
-                },
-                if seconds == 0.0 {
-                    "cut at the end"
-                } else {
-                    "after the end"
-                }
-                .to_owned(),
+                label,
+                detail,
                 selected,
                 true,
             )
             .when(!selected, |chip| {
                 chip.on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_export(cx, |settings| settings.tail_seconds = seconds);
+                    this.set_export(cx, |settings| settings.tail = seconds);
                 }))
             })
             .into_any_element()
@@ -897,6 +930,54 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn until_silence_ends_where_the_sound_does() {
+        // 4 frames of song, then a tail that dies after 2 frames, then silence.
+        let mut samples = vec![0.5; 8];
+        samples.extend([0.1, -0.1, 0.0, 0.01, 1e-6, 0.0, 0.0, 0.0]);
+        assert_eq!(sound_end(&samples, 4), 6);
+        // A song that stops dead gains nothing.
+        let dead = [vec![0.5; 8], vec![0.0; 20]].concat();
+        assert_eq!(sound_end(&dead, 4), 4);
+        // Nothing past the end at all.
+        assert_eq!(sound_end(&[0.5; 8], 4), 4);
+    }
+
+    #[test]
+    fn until_silence_adds_no_silence_to_a_song_without_effects() {
+        use justice_core::{SampleRate, Tempo, demo_project};
+        let mut song = demo_project(
+            "Dry",
+            SampleRate::new(48_000).expect("sample rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        song.tracks
+            .retain(|track| track.kind != justice_core::TrackKind::Bus);
+        for track in &mut song.tracks {
+            let track = Arc::make_mut(track);
+            track.effects.clear();
+            track.sends.clear();
+        }
+        let rate = song.sample_rate.as_f64();
+        let end = (song.duration_ticks() as f64 * rate * 60.0
+            / (song.tempo.bpm() * justice_core::TICKS_PER_QUARTER as f64)) as u64;
+        let audio = justice_engine::render_offline(&song, SILENCE_CAP_SECONDS).expect("renders");
+        let tail = (sound_end(&audio.samples, end) - end) as f64 / rate;
+        eprintln!("dry demo: until silence adds {tail:.3} s");
+        // Only the instruments' own release rings on, never the 10 s cap.
+        assert!(tail < 1.5, "{tail}");
+    }
+
+    #[test]
+    fn until_silence_is_the_default_and_an_old_file_gets_it() {
+        assert_eq!(ExportSettings::default().tail, None);
+        let old: ExportSettings =
+            serde_json::from_str(r#"{"format":"flac","tail_seconds":0.0}"#).expect("parses");
+        assert_eq!((old.tail, old.format.as_str()), (None, "flac"));
+        let picked: ExportSettings = serde_json::from_str(r#"{"tail":2.0}"#).expect("parses");
+        assert_eq!(picked.tail, Some(2.0));
+    }
 
     #[test]
     fn an_export_short_of_memory_suggests_only_what_fits() {

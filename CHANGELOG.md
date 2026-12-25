@@ -171,6 +171,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - An empty clip opens in the piano roll where the track's other notes are, or low for a bass, instead of always at C4. The help bar says how to draw, resize and select notes.
 - Removing an instrument keeps the name of a track that has clips.
+- Export's Tail defaults to "Until silence" (up to 10 s), so reverbs and delays ring out instead of being cut at the last bar; None, 1, 2 and 5 s stay, and a choice is remembered.
 - A track header without an instrument says "No sound", which fits beside the volume, instead of a cut "No instrum…".
 - A song with a Sampler that has no sample yet could not be saved ("instrument parameter sample = 60 is out of range"). A save that fails now says so for 20 seconds instead of 3.
 - Undo of a plug-in card turn works after a preset load in Vital's window. Its value came back from the plug-in rounded (1e-8 off) and was taken for a turn in the window, an empty undo step over the card's; a change smaller than a millionth of the parameter's range is now no turn. Separately, Vital tells a preset in two parts, so changes read within 2 s of a preset belong to it: a card turn between the parts, which the second part may overwrite, keeps no step.
