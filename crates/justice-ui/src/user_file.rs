@@ -14,7 +14,8 @@ pub(crate) fn path(name: &str) -> Option<PathBuf> {
 /// What a file holds; the default when there is no file yet.
 pub(crate) fn read<T: DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
     match std::fs::read_to_string(path) {
-        Ok(text) => Ok(serde_json::from_str(&text)?),
+        Ok(text) => serde_json::from_str(&text)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "the file isn't valid")),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(T::default()),
         Err(error) => Err(error),
     }

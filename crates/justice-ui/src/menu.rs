@@ -152,6 +152,15 @@ fn width_for(items: &[MenuItem]) -> f32 {
     items.iter().map(line).fold(WIDTH, f32::max).min(WIDEST)
 }
 
+/// `name`, cut to `most` letters with a "…" when it is longer: a menu has a widest.
+fn shortened(name: &str, most: usize) -> String {
+    if name.chars().count() <= most {
+        return name.to_owned();
+    }
+    let kept: String = name.chars().take(most - 1).collect();
+    format!("{}…", kept.trim_end())
+}
+
 impl Workspace {
     /// Opens `kind` under the pointer position of the click that asked for it, or closes it
     /// when it is already open.
@@ -725,7 +734,7 @@ impl Workspace {
                 items.extend(factory);
                 let presets = self.user_presets.all();
                 items.extend(presets.iter().enumerate().map(|(index, preset)| MenuItem {
-                    label: preset.name.clone().into(),
+                    label: shortened(&preset.name, 40).into(),
                     hint: Some("yours".into()),
                     checked: own == Some(index),
                     separated: index == 0,
@@ -735,7 +744,7 @@ impl Workspace {
                 }));
                 // Only the one that is loaded: a slip can be undone by saving it again.
                 if let Some((index, preset)) = own.and_then(|i| Some((i, presets.get(i)?))) {
-                    let label = format!("Delete “{}”", preset.name).into();
+                    let label = format!("Delete “{}”", shortened(&preset.name, 32)).into();
                     items.push(command(label, true, MenuAction::DeletePreset(index)));
                 }
                 items

@@ -8,8 +8,11 @@
 //! overlapping Hann-windowed segments of the input, each taken near where the output's
 //! time falls in the input, at the offset whose waveform best continues the segment before
 //! it. That keeps the waveform's periods intact, so tones keep their pitch and do not
-//! phase. Pitch moves by stretching by the pitch ratio as well, then reading the result
+//! phase. An attack is played once and exactly on time: the segments over it are taken
+//! where they put it in its place, and those around it stop short of it. Pitch moves by stretching by the pitch ratio as well, then reading the result
 //! back faster or slower (cubic interpolation) to the wanted length.
+
+use justice_dsp::transients::onsets;
 
 use crate::sample::SampleBuffer;
 
@@ -18,6 +21,10 @@ const SEGMENT_SECONDS: f64 = 0.042;
 /// How far either way from its nominal place a segment may be taken, in seconds: a period
 /// of about 60 Hz.
 const SEARCH_SECONDS: f64 = 0.0105;
+/// Resolution of the attacks' places, in frames.
+const ATTACK_HOP: usize = 16;
+/// How soft a rise counts as an attack (`transients::onsets`): 9 dB.
+const ATTACK_SENSITIVITY: f32 = 0.75;
 /// Step of the coarse search and of its correlation, in frames.
 const COARSE: usize = 4;
 
@@ -81,6 +88,17 @@ fn wsola(buffer: &SampleBuffer, rate: u32, factor: f64) -> SampleBuffer {
         })
         .collect();
 
+    let envelope: Vec<f32> = mono
+        .chunks(ATTACK_HOP)
+        .map(|bin| bin.iter().fold(0.0, |loudest: f32, v| loudest.max(v.abs())))
+        .collect();
+    // Where each attack is in the input, and where it belongs in the output.
+    let attacks: Vec<(isize, isize)> =
+        onsets(&envelope, ATTACK_HOP, rate as f32, ATTACK_SENSITIVITY)
+            .into_iter()
+            .map(|at| (at as isize, (at as f64 * factor).round() as isize))
+            .collect();
+
     // How well the input from `candidate` continues the input from `target`, over the
     // half segment that overlaps: normalised cross-correlation, every `step` frames.
     let score = |target: isize, candidate: isize, step: usize| -> f32 {
@@ -114,23 +132,43 @@ fn wsola(buffer: &SampleBuffer, rate: u32, factor: f64) -> SampleBuffer {
         if out_at >= out_len {
             break;
         }
-        let nominal = (out_at as f64 / factor).round() as isize;
+        let (start, middle) = (out_at as isize, (out_at + hop) as isize);
+        let first = attacks.partition_point(|&(_, out)| out <= start);
+        let after = attacks.partition_point(|&(_, out)| out < start + segment as isize);
+        let over = attacks[first..after]
+            .iter()
+            .min_by_key(|&&(_, out)| (out - middle).abs());
         let chosen = if k == 0 {
             0
+        } else if let Some(&(attack, out)) = over {
+            attack - (out - start)
         } else {
+            // From the last attack on, and ending before the next one.
+            let least = first
+                .checked_sub(1)
+                .map_or(-(hop as isize), |i| attacks[i].0);
+            let most = attacks
+                .get(after)
+                .map_or(len as isize, |&(attack, _)| attack - segment as isize)
+                .max(least);
+            // The segment's middle, where it is loudest, is what has to be on time.
+            let nominal =
+                ((middle as f64 / factor).round() as isize - hop as isize).clamp(least, most);
+            let (from, to) = ((nominal - search).max(least), (nominal + search).min(most));
             let target = previous + hop as isize;
-            let mut best = (f32::MIN, nominal);
-            let mut delta = -search;
-            while delta <= search {
-                let candidate = nominal + delta;
+            // The nominal place unless another is better: in silence all are the same.
+            let mut best = (score(target, nominal, COARSE), nominal);
+            for candidate in (from..=to).step_by(COARSE) {
                 let value = score(target, candidate, COARSE);
                 if value > best.0 {
                     best = (value, candidate);
                 }
-                delta += COARSE as isize;
             }
             let coarse = best.1;
-            for candidate in coarse - COARSE as isize + 1..coarse + COARSE as isize {
+            best.0 = score(target, coarse, 1);
+            for candidate in
+                (coarse - COARSE as isize + 1).max(from)..(coarse + COARSE as isize).min(to + 1)
+            {
                 let value = score(target, candidate, 1);
                 if value > best.0 {
                     best = (value, candidate);
@@ -265,5 +303,42 @@ mod tests {
         let middle = &output.left[output.len() / 4..output.len() * 3 / 4];
         let peak = middle.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
         assert!((peak - 0.5).abs() < 0.05, "{peak}");
+    }
+
+    #[test]
+    fn attacks_stay_on_time_and_play_once() {
+        let rate = 48_000;
+        // Hits 0.37 s apart: in silence, over a noise floor, and ringing into the next.
+        for (noise, decay) in [(0.0_f32, 0.03_f32), (0.0005, 0.03), (0.0005, 0.4)] {
+            let (step, first, hits) = (17_760, 8_880, 12);
+            let mut seed = 1_u32;
+            let mut input: Vec<f32> = (0..step * (hits + 1))
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    noise * (seed as f32 / 2_147_483_648.0 - 1.0)
+                })
+                .collect();
+            for hit in 0..hits {
+                let hz = 110.0 * (1.0 + 0.37 * hit as f32);
+                for i in 0..14_800 {
+                    let t = i as f32 / rate as f32;
+                    input[first + hit * step + i] +=
+                        0.6 * (-t / decay).exp() * (std::f32::consts::TAU * hz * t).cos();
+                }
+            }
+            let input = SampleBuffer::mono(input);
+            for stretch in [0.5, 0.75, 0.9, 1.1, 1.333, 2.0] {
+                let output = process(&input, rate, stretch, 0.0).left;
+                for hit in 0..hits {
+                    let wanted = ((first + hit * step) as f64 * stretch) as usize;
+                    // 40 ms either way: a copy played early would be found first.
+                    let near = &output[wanted - 1_920..wanted + 1_920];
+                    let peak = near.iter().fold(0.0_f32, |m, v| m.max(v.abs()));
+                    let at = near.iter().position(|v| v.abs() > 0.5 * peak).unwrap();
+                    let late = (at as f64 - 1_920.0) / 48.0;
+                    assert!(late.abs() < 1.5, "x{stretch}, hit {hit}: {late} ms late");
+                }
+            }
+        }
     }
 }
