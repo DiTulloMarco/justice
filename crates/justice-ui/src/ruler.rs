@@ -157,9 +157,7 @@ impl Workspace {
 
     /// Where the active range is drawn, in timeline x.
     pub(crate) fn range_x(&self) -> Option<(f32, f32)> {
-        let (start, end) = self
-            .selection
-            .filter(|_| self.range_active || self.looping)?;
+        let (start, end) = self.selection.filter(|_| self.range_active)?;
         Some((self.timeline.tick_to_x(start), self.timeline.tick_to_x(end)))
     }
 
@@ -228,6 +226,17 @@ mod tests {
         assert_eq!(strip_at(39.9), Some(Strip::Lower));
         assert_eq!(strip_at(40.0), None);
         assert_eq!(HEIGHT, f32::from(theme::RULER_HEIGHT));
+    }
+
+    #[test]
+    fn a_range_left_for_a_track_or_clip_is_dropped_unless_it_loops() {
+        use crate::app::range_after_leaving;
+        let range = Some((960.0, 3_840.0));
+        // Not looping: nothing is left behind for Ctrl+L or Export to find.
+        assert_eq!(range_after_leaving(range, false), (None, false));
+        // Looping: it stays as the loop, without the keys (Ctrl+D and Delete go elsewhere).
+        assert_eq!(range_after_leaving(range, true), (range, false));
+        assert_eq!(range_after_leaving(None, true), (None, false));
     }
 
     #[test]

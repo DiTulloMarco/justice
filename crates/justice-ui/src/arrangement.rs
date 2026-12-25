@@ -825,6 +825,7 @@ pub(crate) fn overlay(
     let color = t.record;
     // A plain selection is neutral; a looped one takes the accent, as Ableton's loop brace.
     let range = if looping { t.accent } else { t.text_muted };
+    let accent = t.accent;
     canvas(
         // The selection's edges can be dragged: a thin hitbox over each shows the resize
         // cursor. They do not block the timeline's own mouse handling underneath.
@@ -862,7 +863,7 @@ pub(crate) fn overlay(
                 let x0 = timeline.tick_to_x(start).clamp(0.0, width);
                 let x1 = timeline.tick_to_x(end).clamp(0.0, width);
                 if x1 > x0 {
-                    paint_range(window, bounds, x0, x1, range, active, looping);
+                    paint_range(window, bounds, x0, x1, range, accent, active, looping);
                     if active {
                         paint_clear(window, cx, bounds, x0, x1, box_ink);
                     }
@@ -962,25 +963,42 @@ fn paint_plus(window: &mut Window, cx: &mut App, bounds: Bounds<Pixels>, x: f32,
 /// Half the width, in pixels, of the zone around a selection edge that grabs it.
 const EDGE_GRAB: f32 = 5.0;
 
-/// A time range: a band on the ruler, a light tint and edge lines over the lanes.
+/// A time range. The active one: a band in the bar strip, a light tint over the lanes and a
+/// 1 px outline in `accent` around them; a loop adds its brace in the lower strip. A loop
+/// the keys have left (a track or clip was selected since) shows by its brace alone.
+#[allow(clippy::too_many_arguments)]
 fn paint_range(
     window: &mut Window,
     bounds: Bounds<Pixels>,
     x0: f32,
     x1: f32,
     color: Rgba,
+    accent: Rgba,
     active: bool,
     looping: bool,
 ) {
-    let alpha = |a: f32| Rgba {
-        a: if active { a } else { a * 0.35 },
-        ..color
-    };
+    let alpha = |a: f32| Rgba { a, ..color };
     let left = bounds.origin.x + px(x0);
     let width = px(x1 - x0);
     let lanes_top = bounds.origin.y + theme::RULER_HEIGHT;
     let lanes_height = (bounds.size.height - theme::RULER_HEIGHT).max(px(0.0));
-    // The band in the bar strip; a loop's brace in the lower strip.
+    if looping {
+        let brace_top =
+            bounds.origin.y + px(crate::ruler::MARKER_LANE + crate::ruler::BAR_STRIP + 2.0);
+        window.paint_quad(fill(
+            Bounds::new(point(left, brace_top), size(width, px(3.0))),
+            Rgba { a: 0.9, ..accent },
+        ));
+        for x in [left, left + width - px(2.0)] {
+            window.paint_quad(fill(
+                Bounds::new(point(x, brace_top), size(px(2.0), px(6.0))),
+                Rgba { a: 0.9, ..accent },
+            ));
+        }
+    }
+    if !active {
+        return;
+    }
     window.paint_quad(fill(
         Bounds::new(
             point(left, bounds.origin.y + px(crate::ruler::MARKER_LANE)),
@@ -988,30 +1006,19 @@ fn paint_range(
         ),
         alpha(0.35),
     ));
-    if looping {
-        let brace_top =
-            bounds.origin.y + px(crate::ruler::MARKER_LANE + crate::ruler::BAR_STRIP + 2.0);
-        window.paint_quad(fill(
-            Bounds::new(point(left, brace_top), size(width, px(3.0))),
-            alpha(0.9),
-        ));
-        for x in [left, left + width - px(2.0)] {
-            window.paint_quad(fill(
-                Bounds::new(point(x, brace_top), size(px(2.0), px(6.0))),
-                alpha(0.9),
-            ));
-        }
-    }
     window.paint_quad(fill(
         Bounds::new(point(left, lanes_top), size(width, lanes_height)),
         alpha(0.14),
     ));
-    for x in [left, left + width - px(1.0)] {
-        window.paint_quad(fill(
-            Bounds::new(point(x, lanes_top), size(px(1.0), lanes_height)),
-            alpha(0.45),
-        ));
-    }
+    // The outline: both sides, and the lanes' top and bottom.
+    window.paint_quad(quad(
+        Bounds::new(point(left, lanes_top), size(width, lanes_height)),
+        px(0.0),
+        gpui::transparent_black(),
+        px(1.0),
+        accent,
+        gpui::BorderStyle::default(),
+    ));
 }
 
 impl Workspace {
@@ -1376,9 +1383,7 @@ impl Workspace {
     /// that stays while this one is dragged.
     pub(crate) fn selection_edge_at(&self, x: f32) -> Option<f64> {
         // Only while it is what is selected: a range left behind must not catch presses.
-        let (start, end) = self
-            .selection
-            .filter(|_| self.range_active || self.looping)?;
+        let (start, end) = self.selection.filter(|_| self.range_active)?;
         let near = |tick: f64| (self.timeline.tick_to_x(tick) - x).abs() <= EDGE_GRAB;
         // Both edges in reach (a very short selection): take the nearer one.
         match (near(start), near(end)) {

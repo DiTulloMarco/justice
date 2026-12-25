@@ -148,7 +148,8 @@ impl Workspace {
         // As the loop button does it: the button, the ruler and playback agree.
         self.looping = state.looping;
         self.set_selection(state.selection);
-        self.range_active = false;
+        // A restored range is the loop's, or nothing: as after selecting a track.
+        self.leave_range();
         self.loop_picked_range = state.picked_range;
         if let Some((zoom, scroll)) = state.timeline {
             self.auto_fit = false;

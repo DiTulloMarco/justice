@@ -1621,7 +1621,8 @@ pub struct Workspace {
     pub(crate) device_watch: crate::audio_sheet::DeviceWatch,
     /// Time range selected by double-click and drag, in ticks.
     pub(crate) selection: Option<(f64, f64)>,
-    /// The time was selected after any track: Ctrl+D and Delete act on it.
+    /// The time was selected after any track: Ctrl+D and Delete act on it. False with a
+    /// range only while it loops (`range_after_leaving`).
     pub(crate) range_active: bool,
     /// The track was selected for the keyboards to play, by arming or recording, not chosen:
     /// Delete and Ctrl+D leave it alone.
@@ -2074,7 +2075,7 @@ impl Workspace {
         if index < self.project.tracks.len() {
             self.selected_track = Some(index);
             self.selected_to_play = false;
-            self.range_active = false;
+            self.leave_range();
             self.also_selected = Arc::default();
             self.reveal_track(index);
             self.hosted.invalidate();
@@ -2085,9 +2086,9 @@ impl Workspace {
     /// Selects a track so that the keyboards play it, as arming and recording do. A time
     /// range keeps Delete and Ctrl+D: nobody chose the track for them.
     pub(crate) fn select_to_play(&mut self, index: usize, cx: &mut Context<'_, Self>) {
-        let range_active = self.range_active;
+        let (selection, range_active) = (self.selection, self.range_active);
         self.select_track(index, cx);
-        self.range_active = range_active;
+        (self.selection, self.range_active) = (selection, range_active);
         self.selected_to_play = true;
     }
 
@@ -2108,6 +2109,14 @@ impl Workspace {
         self.select_track(index, cx);
         self.panels.show(PanelId::Devices);
         cx.notify();
+    }
+
+    /// Something else is selected now (a track, a clip): the time range is dropped, unless
+    /// it is the loop, which stays as the loop with the keys elsewhere.
+    pub(crate) fn leave_range(&mut self) {
+        let (selection, active) = range_after_leaving(self.selection, self.looping);
+        self.selection = selection;
+        self.range_active = active;
     }
 
     /// Sets the time selection; a looping transport follows it.
@@ -2135,8 +2144,10 @@ impl Workspace {
             self.transport.set_loop(None);
             // A range the loop button chose goes with the loop, so the next press looks at
             // the clips again.
-            if std::mem::take(&mut self.loop_picked_range) {
+            // So does one a track or clip was selected after: it was kept only as the loop.
+            if std::mem::take(&mut self.loop_picked_range) || !self.range_active {
                 self.selection = None;
+                self.range_active = false;
             }
         } else if let Some(selection) = self.selection {
             self.looping = true;
@@ -3067,6 +3078,17 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        // The markers' "+" goes when the pointer leaves the timeline, whichever way.
+        if self.marker_plus.is_some()
+            && !self
+                .timeline_bounds
+                .0
+                .get()
+                .is_some_and(|bounds| bounds.contains(&event.position))
+        {
+            self.marker_plus = None;
+            cx.notify();
+        }
         let Some(drag) = self.drag else { return };
         if event.pressed_button != Some(MouseButton::Left) {
             self.drag = None;
@@ -3989,7 +4011,7 @@ impl Render for Workspace {
                             self.timeline,
                             position,
                             self.selection,
-                            self.range_active || self.looping,
+                            self.range_active,
                             self.looping,
                             matches!(self.drag, Some(Drag::Select { resizing: true, .. })),
                             match &self.drag {
@@ -4168,6 +4190,16 @@ pub fn run(
             });
             cx.activate(true);
         });
+}
+
+/// The time range and whether it has the keys, once something else is selected: dropped,
+/// unless it loops (it stays as the loop). A range nobody can see must not steer Ctrl+L or
+/// Export.
+pub(crate) fn range_after_leaving(
+    selection: Option<(f64, f64)>,
+    looping: bool,
+) -> (Option<(f64, f64)>, bool) {
+    (selection.filter(|_| looping), false)
 }
 
 #[cfg(test)]

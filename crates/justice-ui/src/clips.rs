@@ -284,7 +284,7 @@ impl Workspace {
         if let Some((first, rest)) = back.split_first() {
             self.selected_track = Some(*first);
             self.also_selected = Arc::new(rest.iter().map(|index| after[*index].id).collect());
-            self.range_active = false;
+            self.leave_range();
             self.selected_to_play = false;
             return;
         }
@@ -1159,7 +1159,7 @@ impl Workspace {
         let Some(id) = self.project.tracks.get(index).map(|track| track.id) else {
             return;
         };
-        self.range_active = false;
+        self.leave_range();
         self.selected_to_play = false;
         let mut also = (*self.also_selected).clone();
         match self.selected_track {
