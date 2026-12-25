@@ -574,9 +574,8 @@ impl ArrangementProps {
                 "Automation: click to add a point and drag it; each lane shows one parameter of \
                  its track, chosen on the header. Alt+A goes back to the clips"
             } else {
-                "Arrangement: drag clips to move them and their ends to resize; drag on an empty \
-                 instrument lane to draw one, elsewhere (or Shift+drag anywhere) to select clips \
-                 by box; double-click a clip to open it. Ctrl+scroll zooms"
+                "Arrangement: drag clips or their ends, double-click one to open it; drag empty \
+                 space to draw or select (Shift: always select); Ctrl+scroll zooms"
             })
             .child(crate::help::top_strip(
                 "Ruler: click to place the start marker; double-click and drag to select a \

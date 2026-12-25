@@ -309,6 +309,7 @@ fn bind(
             ws.listener(move |this, event: &MouseDownEvent, _, cx| {
                 // The strip or panel behind the control must not react to it.
                 cx.stop_propagation();
+                this.select_track_of(param, cx);
                 let number = number.and_then(|(format, foot)| {
                     let mut at = place.0.get()?;
                     if let Some(foot) = foot {

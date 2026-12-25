@@ -173,6 +173,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Undoing a duplicated track selects the track it was made from, not the next one; pressing a fader, pan or send in the Mixer selects that strip. Delete can no longer remove another track than the one last touched.
+- Ctrl+D and Delete still act on the selection after a press in the top bar.
 - A drag on an empty part of a return track selects clips by box, as on audio tracks and below the tracks; the help bar names Shift+drag for a box anywhere.
 - After Ctrl+D on clips the arrangement scrolls just enough to show the copies.
 - The "Justice closed unexpectedly" banner no longer lets a click through to the clips under it.

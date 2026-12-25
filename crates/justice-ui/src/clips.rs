@@ -260,7 +260,55 @@ fn flag_on_selection(
     Some(after)
 }
 
+/// Where the track at `selected` in `before` is in `after`; when it is gone, the nearest one
+/// above it that is still there, else the first.
+fn still_selected(before: &[Arc<Track>], after: &[Arc<Track>], selected: usize) -> Option<usize> {
+    before
+        .iter()
+        .take(selected + 1)
+        .rev()
+        .find_map(|old| after.iter().position(|track| track.id == old.id))
+        .or((!after.is_empty()).then_some(0))
+}
+
 impl Workspace {
+    /// After an undo or redo changed the tracks from `before`: the same tracks stay
+    /// selected, not whichever moved into their places.
+    pub(crate) fn keep_selected_track(&mut self, before: &[Arc<Track>]) {
+        let after = &self.project.tracks;
+        self.selected_track = self
+            .selected_track
+            .and_then(|index| still_selected(before, after, index));
+        if !self.also_selected.is_empty() {
+            let main = self.selected_track.map(|index| after[index].id);
+            let also = after
+                .iter()
+                .map(|track| track.id)
+                .filter(|id| self.also_selected.contains(id) && Some(*id) != main)
+                .collect();
+            self.also_selected = Arc::new(also);
+        }
+    }
+
+    /// Selects the track whose volume, pan or send is pressed, as a press elsewhere on its
+    /// strip does; a selection it is part of stays.
+    pub(crate) fn select_track_of(
+        &mut self,
+        param: justice_core::Param,
+        cx: &mut Context<'_, Self>,
+    ) {
+        use justice_core::Param;
+        let (Param::TrackVolume(id) | Param::TrackPan(id) | Param::Send(id, ..)) = param else {
+            return;
+        };
+        let Some(index) = self.project.tracks.iter().position(|track| track.id == id) else {
+            return;
+        };
+        if self.selected_track != Some(index) && !self.also_selected.contains(&id) {
+            self.select_track(index, cx);
+        }
+    }
+
     /// Commits a new track list; false if nothing changed.
     pub(crate) fn set_tracks(
         &mut self,
@@ -1562,6 +1610,32 @@ fn copy_name(name: &str, taken: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn undoing_a_duplicate_selects_the_track_it_was_made_from() {
+        let track = |id| {
+            Arc::new(Track::new(
+                TrackId::new(id),
+                "T",
+                justice_core::TrackKind::Instrument,
+            ))
+        };
+        let (lead, bass, pad, copy) = (track(1), track(2), track(3), track(4));
+        let song = [lead.clone(), bass.clone(), pad.clone()];
+        let with_copy = [lead.clone(), bass.clone(), copy, pad.clone()];
+        // The copy was selected and goes: the bass, not the pad now in its place.
+        assert_eq!(still_selected(&with_copy, &song, 2), Some(1));
+        // A track that only moved is followed.
+        assert_eq!(still_selected(&with_copy, &song, 3), Some(2));
+        // An undone Delete Track above the selection.
+        assert_eq!(
+            still_selected(std::slice::from_ref(&pad), &song, 0),
+            Some(2)
+        );
+        // Nothing above is left: the first; no tracks: none.
+        assert_eq!(still_selected(&song, &[pad], 0), Some(0));
+        assert_eq!(still_selected(&song, &[], 1), None);
+    }
 
     #[test]
     fn m_on_one_of_several_selected_tracks_mutes_them_all() {

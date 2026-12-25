@@ -2118,10 +2118,12 @@ impl Workspace {
         let position = self.transport.position(self.ticks_per_second());
         let scope = self.history.next_undo().map_or(Scope::ALL, Scope::of);
         let edit = self.history.next_undo().cloned();
+        let tracks = self.project.tracks.clone();
         let result = self.history.undo(Arc::make_mut(&mut self.project));
         if let (Ok(Some(_)), Some(edit)) = (&result, &edit) {
             self.replay_plugin_edit(edit, false);
         }
+        self.keep_selected_track(&tracks);
         self.after_project_change(position, scope);
         match result {
             Ok(Some(label)) => self.notify_user(format!("Undo {label}"), cx),
@@ -2134,10 +2136,12 @@ impl Workspace {
         let position = self.transport.position(self.ticks_per_second());
         let scope = self.history.next_redo().map_or(Scope::ALL, Scope::of);
         let edit = self.history.next_redo().cloned();
+        let tracks = self.project.tracks.clone();
         let result = self.history.redo(Arc::make_mut(&mut self.project));
         if let (Ok(Some(_)), Some(edit)) = (&result, &edit) {
             self.replay_plugin_edit(edit, true);
         }
+        self.keep_selected_track(&tracks);
         self.after_project_change(position, scope);
         match result {
             Ok(Some(label)) => self.notify_user(format!("Redo {label}"), cx),
@@ -3272,7 +3276,11 @@ impl Workspace {
                 }
                 // Panels under the pointer claim the keys after this (capture runs
                 // outside in).
-                this.pane = Pane::Elsewhere;
+                // The top bar leaves them where they were: after Play or a panel's button,
+                // Ctrl+D and Delete still act on what is selected.
+                if event.position.y >= theme::TOP_BAR_HEIGHT {
+                    this.pane = Pane::Elsewhere;
+                }
                 // A press anywhere else ends a sample's preview.
                 if !inside && this.previewing.is_some() {
                     this.stop_preview(cx);
