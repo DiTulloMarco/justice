@@ -66,13 +66,21 @@ pub(crate) fn over(places: Vec<Hitbox>, text: &'static str, window: &mut Window)
     });
 }
 
+/// "Name: what it does" → ("Name", "what it does"): the bar sets the name apart, a tooltip
+/// shows only it. A text without ": " is all name.
+pub(crate) fn split(text: &str) -> (&str, &str) {
+    text.split_once(": ").unwrap_or((text, ""))
+}
+
 /// Text for the bar. "Name: what it does": the name is set apart.
 pub(crate) trait Help: ParentElement + Sized {
     fn help(self, text: impl Into<SharedString>) -> Self {
         self.child(area(text))
     }
 
-    /// [`Help::help`], and the same as a tooltip with the shortcut of `command`.
+    /// [`Help::help`], and a tooltip of its name (see [`split`]) with the shortcut of
+    /// `command`. A control whose label already is its name and that has no shortcut needs
+    /// no tooltip: give it [`Help::help`] instead.
     fn hint(self, text: impl Into<SharedString>, command: Option<Command>) -> Self
     where
         Self: StatefulInteractiveElement,
@@ -82,7 +90,8 @@ pub(crate) trait Help: ParentElement + Sized {
             Some(keys) => SharedString::from(format!("{text}  ({keys})")),
             None => text.clone(),
         };
-        self.tooltip(widgets::tip(text, command)).help(bar)
+        let name = SharedString::from(split(&text).0.to_owned());
+        self.tooltip(widgets::tip(name, command)).help(bar)
     }
 }
 
@@ -131,10 +140,8 @@ pub(crate) struct HelpProps {
 
 impl Props for HelpProps {
     fn render(&self, t: &Theme, _: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
-        let (name, rest) = match self.text.split_once(": ") {
-            Some((name, rest)) => (name.to_owned(), rest.to_owned()),
-            None => (self.text.to_string(), String::new()),
-        };
+        let (name, rest) = split(&self.text);
+        let (name, rest) = (name.to_owned(), rest.to_owned());
         let bar = div()
             .flex()
             .items_center()
@@ -288,6 +295,17 @@ fn effect_text(param: EffectParam) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tooltip_is_the_name_and_the_bar_the_rest() {
+        assert_eq!(
+            split("Punch: record only inside the loop range"),
+            ("Punch", "record only inside the loop range")
+        );
+        assert_eq!(split("Menu and settings"), ("Menu and settings", ""));
+        // Only the first ": " parts them.
+        assert_eq!(split("Gain: 0 dB: unity"), ("Gain", "0 dB: unity"));
+    }
 
     #[test]
     fn the_smallest_area_under_the_pointer_wins() {

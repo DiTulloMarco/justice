@@ -387,7 +387,7 @@ Playback goes through the live engine, which drives the playhead through telemet
 - **Faders:** -inf at the bottom of the travel (now -60 dB), and typed values after a double-click on the readout.
 - **Parameters:** a hover tooltip with the full name and value, and MIDI Learn.
 - **Typed values:** a double-click on a control's number opens a field over it; the text is read the way the control writes it ("-6", "1.2k", "25L", "C3", "off"). A number without a unit takes the one on screen when that is in range. A double-click on the control itself resets it.
-- **Icon buttons** have a tooltip with what they do and their shortcut (`widgets::tip`).
+- **Icon buttons** have a tooltip of their name and shortcut, e.g. "Punch  Ctrl+…" (`widgets::tip`): the part of their help text before ": " (`help::split`, which the help bar uses to set the name apart); the bar keeps the whole sentence. A button whose label already is that name and that has no shortcut has no tooltip, only the bar's text.
 - **One axis:** a strip's name, pan knob, a single send's knob, fader cap, value and M/S share the strip's middle. The dB marks left of the fader (6, 0, 12, 24, 36, 48; fewer when short) hold for the fader and the meter, whose wells are as long as the cap's travel.
 - **Sends on a strip:** one stands in the middle; several alternate left and right, each 16 px lower than the last (`sends.rs`). On a strip too short for them all they scroll, on every strip together, and the fader keeps its room.
 - **Faders line up:** every mixer strip, the returns and the master included, keeps the room the longest effect list and the sends need.

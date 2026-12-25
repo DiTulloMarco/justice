@@ -169,6 +169,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - A click or scroll beside an open dialog no longer reaches the song behind it.
+- Tooltips are short: the control's name and its shortcut; the help bar keeps the whole sentence. Buttons already labelled with their name and without a shortcut show none.
 - A plug-in card that shows some of its parameters says where to find the rest: "Turn a knob in the plug-in's window to add it here".
 - "All plug-ins…" leaves out Starred and Recent when every group is open below them, and is as tall as its rows (up to its usual size), keeping that height while open.
 - Mixer sends that do not fit a short strip are no longer cut through: only whole knobs show, and a "▾ 2" mark says how many are below and scrolls to them.

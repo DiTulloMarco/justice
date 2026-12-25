@@ -105,6 +105,15 @@ fn sends_height(count: usize) -> f32 {
     crate::widgets::PAN_KNOB_SIZE + count.saturating_sub(1) as f32 * SEND_STEP
 }
 
+/// A send's help: "Send to Reverb, before the fader: …", the tooltip up to the colon.
+fn send_text_of(to: &str, pre: bool, then: &str) -> String {
+    if pre {
+        format!("Send to {to}, before the fader: the fader does not change it. {then}")
+    } else {
+        format!("Send to {to}, after the fader: it follows the fader. {then}")
+    }
+}
+
 /// One send: the knob over the return's letter, which says "pre" when before the fader and
 /// switches it on a click.
 fn send_control(
@@ -192,15 +201,7 @@ fn send_control(
                 .hover(move |style| style.bg(hover))
                 .child(label)
                 .hint(
-                    format!(
-                        "Send to {}, {}. Click to switch; turn the knob for how much",
-                        to.name,
-                        if pre {
-                            "before the fader: the fader does not change it"
-                        } else {
-                            "after the fader: it follows the fader"
-                        }
-                    ),
+                    send_text_of(&to.name, pre, "Click to switch; turn the knob for how much"),
                     None,
                 )
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -496,18 +497,7 @@ fn send_row(
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover))
                 .child(if pre { "pre" } else { "post" })
-                .hint(
-                    format!(
-                        "Send to {}: {}. Click to switch",
-                        to.name,
-                        if pre {
-                            "before the fader, which does not change it"
-                        } else {
-                            "after the fader, which it follows"
-                        }
-                    ),
-                    None,
-                )
+                .hint(send_text_of(&to.name, pre, "Click to switch"), None)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();

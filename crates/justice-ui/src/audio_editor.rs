@@ -688,14 +688,11 @@ fn follow_button(t: &Theme, ws: &WorkspaceHandle, audio: &AudioClip) -> impl Int
         .text_size(px(11.0))
         .text_color(t.text)
         .child("Follow tempo")
-        .hint(
-            if follows {
-                "A tempo change stretches the clip: it stays on its beats"
-            } else {
-                "A tempo change leaves the clip's speed and length in seconds"
-            },
-            None,
-        )
+        .help(if follows {
+            "Follow tempo, on: a tempo change stretches the clip, which stays on its beats"
+        } else {
+            "Follow tempo, off: a tempo change leaves the clip's speed and length in seconds"
+        })
         .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
             this.edit_audio_clip(id, "Follow Tempo", Coalesce::No, cx, |a| {
                 a.follow_tempo = !a.follow_tempo;

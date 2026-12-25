@@ -1923,7 +1923,7 @@ fn sampler_card(
                             .justify_center()
                             .child(
                                 text_chip(t, ("slices-to-clip", index), "Make clip", false)
-                                    .hint("A clip that plays the slices in order", None)
+                                    .help("Make clip: a clip that plays the slices in order")
                                     .on_click(ws.listener(move |this, _, _, cx| {
                                         this.clip_from_slices(index, cx);
                                     })),
