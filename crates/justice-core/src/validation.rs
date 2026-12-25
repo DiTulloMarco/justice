@@ -519,10 +519,11 @@ fn validate_instrument(
         Instrument::Piano(_) => {}
         Instrument::Plugin(plugin) => validate_plugin(track, plugin)?,
         Instrument::Sampler(sampler) => {
-            if sampler.sample.trim().is_empty() || sampler.root > 127 {
+            // No sample is a sampler still waiting for one, as the browser adds it.
+            if sampler.root > 127 {
                 return Err(ValidationError::InvalidInstrumentParameter {
                     track,
-                    parameter: "sample",
+                    parameter: "root",
                     value: f32::from(sampler.root),
                 });
             }

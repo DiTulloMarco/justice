@@ -92,7 +92,8 @@ impl Workspace {
         }
         let missing: Vec<String> = sources
             .into_iter()
-            .filter(|source| !self.waveforms.0.contains_key(*source))
+            // A sampler without a sample has none to draw.
+            .filter(|source| !source.is_empty() && !self.waveforms.0.contains_key(*source))
             .map(str::to_owned)
             .collect();
         if missing.is_empty() {

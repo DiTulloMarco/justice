@@ -392,3 +392,31 @@ impl Workspace {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use justice_core::{Project, SampleRate, Tempo, Track, TrackId};
+
+    #[test]
+    fn every_instrument_can_be_saved_as_the_browser_adds_it() {
+        for kind in [
+            PluginKind::Subtractive,
+            PluginKind::Drums,
+            PluginKind::Piano,
+            PluginKind::Sampler,
+        ] {
+            let mut project = Project::new(
+                "New",
+                SampleRate::new(48_000).expect("rate"),
+                Tempo::new(120.0).expect("tempo"),
+            );
+            let mut track = Track::new(TrackId::new(1), kind.track_name(), TrackKind::Instrument);
+            track.instrument = Some(kind.instrument());
+            project.tracks.push(Arc::new(track));
+            project.next_id = 2;
+            assert_eq!(project.validate(), Ok(()), "{}", kind.name());
+            assert!(project.sample_sources().is_empty(), "no file to copy");
+        }
+    }
+}

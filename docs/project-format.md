@@ -190,7 +190,7 @@ Waveforms: `sine`, `saw`, `square`, `triangle`. Filter kinds: `low_pass`, `band_
 }
 ```
 
-- `sample` is absolute, or relative to the project folder. `start` and `end` are fractions of its length (`end` after `start`).
+- `sample` is absolute, or relative to the project folder. Empty: no sample yet, the sampler is silent. `start` and `end` are fractions of its length (`end` after `start`).
 - `low_key`..`high_key` (0–127, low ≤ high) are the notes that play the sample; outside them notes are silent. Not used in slice mode.
 - `slice`: slice mode. Slice `i` starts at `slices[i]` (fractions, rising, each below 1, at most 64) and ends at the next one (the last at `end`). It plays on key `slice_key` + `i` at its own pitch, plus `tune`.
 - `slice_key` (0–64) is the key slice 0 plays on: 60 (C4) for samples sliced since it was added. Without it, 48 (C3), so older projects play as they did.

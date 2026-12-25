@@ -169,6 +169,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A song with a Sampler that has no sample yet could not be saved ("instrument parameter sample = 60 is out of range"). A save that fails now says so for 20 seconds instead of 3.
 - A card turn made just after a preset load in Vital's window no longer leaves an undo step that does nothing: changes read within 2 s of a preset belong to it.
 - A click or scroll beside an open dialog no longer reaches the song behind it.
 - Tooltips are short: the control's name and its shortcut; the help bar keeps the whole sentence. Buttons already labelled with their name and without a shortcut show none.

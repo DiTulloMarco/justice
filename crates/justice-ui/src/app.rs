@@ -2028,6 +2028,19 @@ impl Workspace {
         self.notify_user_for(message, Duration::from_secs(8), cx);
     }
 
+    /// A save that failed: long enough to be seen, since quitting now would lose work.
+    pub(crate) fn notify_not_saved(
+        &mut self,
+        error: &impl std::fmt::Display,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.notify_user_for(
+            format!("NOT saved, your changes are only in this window: {error}"),
+            Duration::from_secs(20),
+            cx,
+        );
+    }
+
     pub(crate) fn notify_user_for(
         &mut self,
         message: impl Into<SharedString>,
@@ -2222,7 +2235,7 @@ impl Workspace {
                 }
                 Err(error) => {
                     this.after_save = None;
-                    this.notify_user(format!("Save failed: {error}"), cx);
+                    this.notify_not_saved(&error, cx);
                 }
             })
             .ok();
@@ -2265,7 +2278,7 @@ impl Workspace {
                 }
                 Err(error) => {
                     this.history.mark_unsaved();
-                    this.notify_user(format!("Save failed: {error}"), cx);
+                    this.notify_not_saved(&error, cx);
                 }
             })
             .ok();

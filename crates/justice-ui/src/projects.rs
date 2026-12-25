@@ -529,7 +529,7 @@ impl Workspace {
                 true
             }
             Err(error) => {
-                self.notify_user(format!("Save failed: {error}"), cx);
+                self.notify_not_saved(&error, cx);
                 false
             }
         }
