@@ -71,6 +71,10 @@ msgstr ""
 msgid "A drum machine has at most {pads} pads: drop the sample on a pad to replace its sound."
 msgstr ""
 
+#: crates/justice-ui/src/drum_pads.rs
+msgid "A kit replaces every pad's sound:"
+msgstr ""
+
 #: crates/justice-ui/src/plugin_manager.rs
 msgid "A plug-in installed in several formats is listed once, in the preferred one. A format turned off is neither listed nor loaded."
 msgstr ""
@@ -508,12 +512,12 @@ msgstr ""
 msgid "Buffer size (frames)"
 msgstr ""
 
-#: crates/justice-ui/src/step_grid.rs
-msgid "Built-in"
-msgstr ""
-
 #: crates/justice-ui/src/drum_pads.rs
 msgid "Built-in sounds"
+msgstr ""
+
+#: crates/justice-ui/src/step_grid.rs
+msgid "Built-in {sound}"
 msgstr ""
 
 #: crates/justice-core/src/model.rs
@@ -3567,7 +3571,7 @@ msgid "Sample rate"
 msgstr ""
 
 #: crates/justice-ui/src/browser.rs
-msgid "Sample: click to hear it, again from the start; double-click adds it to the arrangement or a new sampler, as Preferences say; drag it onto the timeline for an audio clip, the track list for a sampler or a drum pad. Files and folders can be dropped here; arrow keys move through the list once clicked, Enter adds"
+msgid "Sample: click to hear it, again from the start; double-click puts it on the drum editor's chosen pad while that is open, else in the arrangement or a new sampler, as Preferences say; drag it onto the timeline for an audio clip, the track list for a sampler or a drum pad. Files and folders can be dropped here; arrow keys move through the list once clicked, Enter adds"
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
@@ -5484,6 +5488,10 @@ msgstr ""
 #: crates/justice-ui/src/eq.rs
 #: crates/justice-ui/src/sends.rs
 msgid "off"
+msgstr ""
+
+#: crates/justice-ui/src/step_grid.rs
+msgid "on {step}"
 msgstr ""
 
 #: crates/justice-ui/src/export.rs

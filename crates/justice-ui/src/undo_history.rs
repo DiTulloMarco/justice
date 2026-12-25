@@ -142,14 +142,14 @@ impl Workspace {
                 .child(
                     div()
                         .w(px(10.0))
-                        .text_size(px(9.0))
+                        .text_size(crate::theme::FONT_SMALL)
                         .text_color(t.accent)
                         .child(mark),
                 )
                 .child(
                     div()
                         .flex_1()
-                        .text_size(px(12.0))
+                        .text_size(crate::theme::FONT_TEXT)
                         .text_color(ink)
                         .child(row.label),
                 )
@@ -183,7 +183,7 @@ impl Workspace {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(14.0))
+                            .text_size(crate::theme::FONT_LARGE)
                             .text_color(t.text)
                             .child(tr("Undo History")),
                     )
@@ -201,7 +201,7 @@ impl Workspace {
                     .flex_none()
                     .px(px(16.0))
                     .py(px(8.0))
-                    .text_size(px(11.0))
+                    .text_size(crate::theme::FONT_TEXT)
                     .text_color(t.text_muted)
                     .child(tr(
                         "A click goes to that step, undoing or redoing the ones between.",

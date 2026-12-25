@@ -242,13 +242,13 @@ impl Workspace {
                                         .items_baseline()
                                         .child(
                                             div()
-                                                .text_size(px(12.0))
+                                                .text_size(crate::theme::FONT_TEXT)
                                                 .text_color(t.text)
                                                 .child(crate::recovery::ago(row.written)),
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(10.0))
+                                                .text_size(crate::theme::FONT_SMALL)
                                                 .text_color(t.text_muted)
                                                 .child(if row.automatic {
                                                     tr("automatic")
@@ -260,7 +260,7 @@ impl Workspace {
                                 .child(
                                     div()
                                         .truncate()
-                                        .text_size(px(11.0))
+                                        .text_size(crate::theme::FONT_TEXT)
                                         .text_color(if readable { t.text_muted } else { t.record })
                                         .child(detail),
                                 ),
@@ -283,61 +283,67 @@ impl Workspace {
                 })
                 .collect(),
         };
-        let card =
-            div()
-                .id("backups")
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .flex()
-                .flex_col()
-                .w(px(560.0))
-                .max_h(px(520.0))
-                .mt(px(56.0))
-                .rounded(theme::RADIUS_LARGE)
-                .overflow_hidden()
-                .bg(t.elevated)
-                .border_1()
-                .border_color(t.border)
-                .shadow(vec![gpui::BoxShadow {
-                    color: gpui::hsla(0.0, 0.0, 0.0, 0.45),
-                    offset: gpui::point(px(0.0), px(12.0)),
-                    blur_radius: px(32.0),
-                    spread_radius: px(0.0),
-                }])
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(10.0))
-                        .h(px(48.0))
-                        .px(px(16.0))
-                        .border_b_1()
-                        .border_color(t.border)
-                        .child(div().flex_1().text_size(px(15.0)).text_color(t.text).child(
-                            tr_format!("Backups of {project}", project = self.project.name),
-                        ))
-                        .child(palette::keycap(t, "Esc"))
-                        .child(palette::close_button(t, "backups-close").on_click(
-                            cx.listener(|this, _: &ClickEvent, _, cx| this.close_backups(cx)),
-                        )),
-                )
-                .child(crate::widgets::scroller(
-                    "backups-list",
-                    div().flex().flex_col().children(body),
-                ))
-                .child(
-                    div()
-                        .flex_none()
-                        .px(px(16.0))
-                        .py(px(10.0))
-                        .text_size(px(11.0))
-                        .text_color(t.text_muted)
-                        .child(tr(
-                            "Open: the backup as unsaved changes (Save keeps it, Save as… makes a \
+        let card = div()
+            .id("backups")
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .flex()
+            .flex_col()
+            .w(px(560.0))
+            .max_h(px(520.0))
+            .mt(px(56.0))
+            .rounded(theme::RADIUS_LARGE)
+            .overflow_hidden()
+            .bg(t.elevated)
+            .border_1()
+            .border_color(t.border)
+            .shadow(vec![gpui::BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.45),
+                offset: gpui::point(px(0.0), px(12.0)),
+                blur_radius: px(32.0),
+                spread_radius: px(0.0),
+            }])
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(10.0))
+                    .h(px(48.0))
+                    .px(px(16.0))
+                    .border_b_1()
+                    .border_color(t.border)
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(crate::theme::FONT_LARGE)
+                            .text_color(t.text)
+                            .child(tr_format!(
+                                "Backups of {project}",
+                                project = self.project.name
+                            )),
+                    )
+                    .child(palette::keycap(t, "Esc"))
+                    .child(palette::close_button(t, "backups-close").on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.close_backups(cx)),
+                    )),
+            )
+            .child(crate::widgets::scroller(
+                "backups-list",
+                div().flex().flex_col().children(body),
+            ))
+            .child(
+                div()
+                    .flex_none()
+                    .px(px(16.0))
+                    .py(px(10.0))
+                    .text_size(crate::theme::FONT_TEXT)
+                    .text_color(t.text_muted)
+                    .child(tr(
+                        "Open: the backup as unsaved changes (Save keeps it, Save as… makes a \
                          copy). Restore: it becomes the project; the current version is backed \
                          up first.",
-                        )),
-                );
+                    )),
+            );
         Some(
             div()
                 .absolute()
@@ -366,7 +372,7 @@ fn message(t: &Theme, text: &'static str) -> Div {
     div()
         .px(px(16.0))
         .py(px(18.0))
-        .text_size(px(12.0))
+        .text_size(crate::theme::FONT_TEXT)
         .text_color(t.text_muted)
         .child(text)
 }
@@ -386,7 +392,7 @@ fn button(
         .border_1()
         .border_color(if primary { t.accent } else { t.border })
         .bg(t.control)
-        .text_size(px(11.0))
+        .text_size(crate::theme::FONT_TEXT)
         .text_color(if primary { t.accent } else { t.text })
         .cursor_pointer()
         .child(SharedString::from(label))

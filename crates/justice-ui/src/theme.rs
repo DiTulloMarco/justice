@@ -120,8 +120,8 @@ impl Theme {
             control: rgb(0x2e323c),
             border: rgb(0x323642),
             text: with_alpha(text, 0.87),
-            text_muted: with_alpha(text, 0.68),
-            text_disabled: with_alpha(text, 0.38),
+            text_muted: grey(text, rgb(0x2e323c), 0.68, READABLE),
+            text_disabled: grey(text, rgb(0x1c1e24), 0.38, FAINT),
             accent: rgb(0xc82333),
             on_accent: rgb(0xebebfa),
             record: rgb(0xc82333),
@@ -184,8 +184,8 @@ impl Theme {
             control: surface(0.10),
             border: surface(0.16),
             text: foreground,
-            text_muted: with_alpha(foreground, 0.70),
-            text_disabled: with_alpha(foreground, 0.38),
+            text_muted: grey(foreground, surface(0.10), 0.70, READABLE),
+            text_disabled: grey(foreground, background, 0.38, FAINT),
             accent,
             on_accent: readable_on(accent, background, foreground),
             record: red,
@@ -247,7 +247,19 @@ impl Theme {
     /// Text drawn on a clip of the given track.
     #[must_use]
     pub fn on_clip(&self, index: usize) -> Rgba {
-        readable_on(self.clip_color(index), self.canvas, self.text)
+        self.ink_on(self.clip_color(index))
+    }
+
+    /// Text on any filled colour: the theme's own dark or light where one of them reads well
+    /// on it, else black or white, of which one always does.
+    #[must_use]
+    pub fn ink_on(&self, surface: Rgba) -> Rgba {
+        let own = readable_on(surface, self.canvas, self.text);
+        if contrast(surface, own) >= READABLE {
+            own
+        } else {
+            readable_on(surface, rgb(0x000000), rgb(0xffffff))
+        }
     }
 
     /// Human-readable description of where the palette came from.
@@ -570,6 +582,20 @@ fn contrast(a: Rgba, b: Rgba) -> f32 {
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
 
+/// The least contrast of text that is read (WCAG AA), and of what is switched off.
+const READABLE: f32 = 4.5;
+const FAINT: f32 = 3.0;
+
+/// `text` as a grey on `surface`: translucent, from the strength `least` up to where it
+/// reaches the contrast `reach` there.
+fn grey(text: Rgba, surface: Rgba, least: f32, reach: f32) -> Rgba {
+    let mut alpha = least;
+    while alpha < 1.0 && contrast(mix(surface, text, alpha), surface) < reach {
+        alpha += 0.02;
+    }
+    with_alpha(text, alpha.min(1.0))
+}
+
 /// Picks whichever of two candidate text colours reads better on `surface`.
 pub(crate) fn readable_on(surface: Rgba, first: Rgba, second: Rgba) -> Rgba {
     let second = with_alpha(second, 1.0);
@@ -601,6 +627,10 @@ pub fn mono_font() -> SharedString {
     .clone()
 }
 
+/// The three text sizes: numbers and labels in tight places, everything else, and titles.
+pub const FONT_SMALL: Pixels = px(10.0);
+pub const FONT_TEXT: Pixels = px(12.0);
+pub const FONT_LARGE: Pixels = px(15.0);
 /// Standard horizontal gap.
 pub const GAP: Pixels = px(8.0);
 /// Standard panel padding.
@@ -790,8 +820,33 @@ blue = "#7daea3"
         assert_eq!(theme.mode, Mode::Light);
         assert!(contrast(theme.accent, theme.on_accent) > 4.5);
         for index in 0..theme.clips.len() {
-            assert!(contrast(theme.clip_color(index), theme.on_clip(index)) > 3.0);
+            assert!(contrast(theme.clip_color(index), theme.on_clip(index)) >= READABLE);
         }
+    }
+
+    /// The greys reach their contrast, or are the theme's full text colour, which a theme
+    /// with little contrast of its own cannot better.
+    fn check_greys(theme: &Theme, name: &str) {
+        let on = |ink: Rgba, surface: Rgba| contrast(mix(surface, ink, ink.a), surface);
+        for (ink, surface, reach) in [
+            (theme.text_muted, theme.control, READABLE),
+            (theme.text_muted, theme.panel, READABLE),
+            (theme.text_disabled, theme.panel, FAINT),
+        ] {
+            let got = on(ink, surface);
+            assert!(got >= reach - 0.01 || ink.a >= 0.999, "{name}: {got}");
+        }
+        for index in 0..theme.clips.len() {
+            let clip = theme.clip_color(index);
+            let got = contrast(clip, theme.on_clip(index));
+            assert!(got >= READABLE, "{name}, clip {index}: {got}");
+        }
+    }
+
+    #[test]
+    fn greys_and_clip_names_are_readable() {
+        check_greys(&Theme::builtin(), "built-in");
+        check_greys(&Theme::from_colors_toml(GRUVBOX).unwrap(), "gruvbox");
     }
 
     #[test]
@@ -829,6 +884,7 @@ blue = "#7daea3"
                 "{}: text unreadable",
                 path.display()
             );
+            check_greys(&theme, &path.display().to_string());
         }
     }
 }

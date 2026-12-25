@@ -185,7 +185,7 @@ fn clock_width(window: &Window, letters: usize, caption: &'static str) -> gpui::
         line.width
     };
     // Every character of the mono font is as wide as a zero.
-    let time = measure("0".repeat(letters), gpui::font(theme::mono_font()), 16.0);
+    let time = measure("0".repeat(letters), gpui::font(theme::mono_font()), 15.0);
     let caption = measure(caption.to_owned(), window.text_style().font(), 10.0);
     (time + caption + px(4.0 + 2.0 * 8.0 + 1.0)).ceil()
 }
@@ -285,7 +285,7 @@ impl TopBarProps {
                 .px(px(3.0))
                 .rounded(theme::RADIUS_SMALL)
                 .cursor_pointer()
-                .text_size(px(12.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .font_family(theme::mono_font())
                 .text_color(if open {
                     t.accent
@@ -377,7 +377,7 @@ impl TopBarProps {
                     .h(px(20.0))
                     .items_center()
                     .gap(px(6.0))
-                    .text_size(px(12.0))
+                    .text_size(crate::theme::FONT_TEXT)
                     .text_color(t.text)
                     // The dot comes first, where a long name can't push it away.
                     .when(self.unsaved, |row| {
@@ -404,7 +404,7 @@ impl TopBarProps {
                     .bg(widgets::mix_over(t.canvas, t.accent, 0.18))
                     .border_1()
                     .border_color(t.accent)
-                    .text_size(px(10.0))
+                    .text_size(crate::theme::FONT_SMALL)
                     .flex_none()
                     .help(tr_format!(
                         "Computer keyboard: plays notes ({label})",
@@ -536,7 +536,7 @@ impl TopBarProps {
                                 .bg(lit.map_or(t.canvas, |c| widgets::mix_over(t.canvas, c, 0.22)))
                                 .hover(|style| style.bg(t.control))
                                 .cursor_pointer()
-                                .text_size(px(9.0))
+                                .text_size(crate::theme::FONT_SMALL)
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(lit.unwrap_or(t.text_muted))
                                 .child(tr("PUNCH"))
@@ -723,7 +723,7 @@ impl TopBarProps {
                 ),
             })
             .cursor(CursorStyle::ResizeUpDown)
-            .text_size(px(16.0))
+            .text_size(crate::theme::FONT_LARGE)
             .font_family(theme::mono_font())
             .text_color(t.text)
             .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
@@ -777,7 +777,7 @@ impl TopBarProps {
             .map(|cell_div| match typing {
                 Some(typed) => cell_div
                     .cursor(CursorStyle::IBeam)
-                    .child(widgets::edited_text(t, &typed, 16.0))
+                    .child(widgets::edited_text(t, &typed, 15.0))
                     .child(
                         canvas(move |b, _, _| cell.set(Some(b)), |_, (), _, _| {})
                             .absolute()
@@ -851,7 +851,7 @@ impl Props for ClockProps {
                             .flex()
                             .items_center()
                             .h(px(26.0))
-                            .text_size(px(16.0))
+                            .text_size(crate::theme::FONT_LARGE)
                             .font_family(theme::mono_font())
                             .text_color(if self.playing { t.accent } else { t.text })
                             .child(self.time.clone()),
@@ -896,7 +896,7 @@ fn tap_dot(t: &Theme, tapping: bool) -> Stateful<Div> {
 
 fn unit(t: &Theme, text: &'static str) -> Div {
     div()
-        .text_size(px(10.0))
+        .text_size(crate::theme::FONT_SMALL)
         .text_color(t.text_muted)
         .child(text)
 }
@@ -1191,7 +1191,7 @@ fn cpu_meter(t: &Theme, percent: Option<u32>) -> Div {
             div()
                 .flex()
                 .justify_between()
-                .text_size(px(9.0))
+                .text_size(crate::theme::FONT_SMALL)
                 .text_color(t.text_muted)
                 .child(tr("CPU"))
                 .child(

@@ -226,7 +226,7 @@ impl Workspace {
                 .border_1()
                 .border_color(if primary { t.accent } else { t.border })
                 .bg(t.control)
-                .text_size(px(11.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .text_color(if primary { t.accent } else { t.text })
                 .cursor_pointer()
                 .child(label)
@@ -271,7 +271,7 @@ impl Workspace {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(12.0))
+                            .text_size(crate::theme::FONT_TEXT)
                             .text_color(t.text)
                             .child(tr("Roll")),
                     )
@@ -283,7 +283,7 @@ impl Workspace {
                         .flex()
                         .flex_col()
                         .gap(px(2.0))
-                        .text_size(px(11.0))
+                        .text_size(crate::theme::FONT_TEXT)
                         .text_color(t.text_muted)
                         .child(tr_plural!(
                             "{n} note into {repeats}",
@@ -303,7 +303,7 @@ impl Workspace {
             )
             .child(
                 div()
-                    .text_size(px(10.0))
+                    .text_size(crate::theme::FONT_SMALL)
                     .text_color(t.text_muted)
                     .child(tr("Drag the knob or scroll over it.")),
             )

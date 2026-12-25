@@ -327,7 +327,7 @@ impl Props for AudioEditorProps {
                 .size_full()
                 .items_center()
                 .justify_center()
-                .text_size(px(12.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .text_color(t.text_muted)
                 .child(tr("Double-click an audio clip to edit it here."))
                 .into_any_element();
@@ -437,7 +437,7 @@ fn controls(
         .border_color(t.border)
         .child(
             div()
-                .text_size(px(12.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(t.text)
                 .truncate()
@@ -445,7 +445,7 @@ fn controls(
         )
         .children(info.map(|info| {
             div()
-                .text_size(px(10.0))
+                .text_size(crate::theme::FONT_SMALL)
                 .text_color(t.text_muted)
                 .child(info)
         }))
@@ -474,7 +474,7 @@ fn controls(
                     let hover = t.elevated;
                     move |style| style.bg(hover)
                 })
-                .text_size(px(11.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .text_color(t.text)
                 .child(tr("Reset volume line"))
                 .when(!shaped, |button| button.opacity(0.5))
@@ -485,10 +485,15 @@ fn controls(
                 })),
         )
         .child(div().flex_1())
-        .child(div().text_size(px(10.0)).text_color(t.text_muted).child(tr(
-            "Drag the markers to choose the part that plays. On the line: press to \
+        .child(
+            div()
+                .text_size(crate::theme::FONT_SMALL)
+                .text_color(t.text_muted)
+                .child(tr(
+                    "Drag the markers to choose the part that plays. On the line: press to \
                      add a point, drag to move it, double-click to remove it.",
-        )))
+                )),
+        )
 }
 
 /// The file's waveform with the clip's part lit, its markers and its volume line.
@@ -745,7 +750,7 @@ fn follow_button(t: &Theme, ws: &WorkspaceHandle, audio: &AudioClip) -> impl Int
             }
         })
         .cursor_pointer()
-        .text_size(px(11.0))
+        .text_size(crate::theme::FONT_TEXT)
         .text_color(t.text)
         .child(tr("Follow tempo"))
         .help(if follows {
@@ -780,7 +785,7 @@ fn take_list(t: &Theme, ws: &WorkspaceHandle, audio: &AudioClip) -> impl IntoEle
         .overflow_y_scroll()
         .child(
             div()
-                .text_size(px(12.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(t.text)
                 .truncate()
@@ -806,7 +811,7 @@ fn take_list(t: &Theme, ws: &WorkspaceHandle, audio: &AudioClip) -> impl IntoEle
                 .border_1()
                 .border_color(if only { t.accent } else { t.border })
                 .cursor_pointer()
-                .text_size(px(11.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .child(div().size(px(6.0)).rounded(px(3.0)).bg(if heard {
                     t.accent
                 } else {
@@ -843,10 +848,15 @@ fn take_list(t: &Theme, ws: &WorkspaceHandle, audio: &AudioClip) -> impl IntoEle
         }))
         .child(follow_button(t, ws, audio))
         .child(div().flex_1())
-        .child(div().text_size(px(10.0)).text_color(t.text_muted).child(tr(
-            "Click a take's lane to play it there, or drag across it to play it over \
+        .child(
+            div()
+                .text_size(crate::theme::FONT_SMALL)
+                .text_color(t.text_muted)
+                .child(tr(
+                    "Click a take's lane to play it there, or drag across it to play it over \
              that range. Click a take here to play it throughout.",
-        )))
+                )),
+        )
 }
 
 /// The takes' lanes: each take's waveform over the clip's time, lit where the comp plays
@@ -881,7 +891,7 @@ fn comp_lanes(
                 .px(px(4.0))
                 .rounded(px(2.0))
                 .bg(Rgba { a: 0.7, ..t.canvas })
-                .text_size(px(9.0))
+                .text_size(crate::theme::FONT_SMALL)
                 .text_color(t.text_muted)
                 .child(take.name.clone())
         })

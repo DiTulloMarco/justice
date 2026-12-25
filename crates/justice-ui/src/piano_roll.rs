@@ -337,7 +337,7 @@ impl Props for PianoProps {
                 .size_full()
                 .items_center()
                 .justify_center()
-                .text_size(px(12.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .text_color(t.text_muted)
                 .child(tr("Double-click a MIDI clip to edit its notes."))
                 .into_any_element();
@@ -659,7 +659,7 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                         cx,
                         &crate::computer_keys::pitch_name_in(scene.scale, note.pitch),
                         &mono,
-                        px(9.0),
+                        crate::theme::FONT_SMALL,
                         widgets::mix_over(t.canvas, scene.color, 0.15),
                         point(
                             o.x + px(x0.max(KEYS_WIDTH) + 4.0),
@@ -810,7 +810,7 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                         cx,
                         &format!("C{}", i32::from(pitch / 12) - 1),
                         &mono,
-                        px(9.0),
+                        crate::theme::FONT_SMALL,
                         t.canvas,
                         point(o.x + px(KEYS_WIDTH - 20.0), o.y + px(y)),
                         Align::Left,
@@ -845,7 +845,7 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                         cx,
                         &format!("{}", tick / bar + 1),
                         &mono,
-                        px(10.0),
+                        crate::theme::FONT_SMALL,
                         t.text_muted,
                         point(o.x + px(x + 3.0), o.y + px(3.0)),
                         Align::Left,
@@ -870,7 +870,7 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
             cx,
             tr("VEL"),
             &mono,
-            px(9.0),
+            crate::theme::FONT_SMALL,
             t.text_muted,
             point(o.x + px(6.0), o.y + px(g.grid_bottom() + 4.0)),
             Align::Left,

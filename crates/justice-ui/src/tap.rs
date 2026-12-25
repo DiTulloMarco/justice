@@ -179,14 +179,14 @@ impl Workspace {
                     )
                     .child(
                         div()
-                            .text_size(px(11.0))
+                            .text_size(crate::theme::FONT_TEXT)
                             .text_color(t.text_muted)
                             .child(tr("bpm")),
                     ),
             )
             .child(
                 div()
-                    .text_size(px(10.0))
+                    .text_size(crate::theme::FONT_SMALL)
                     .text_color(t.text_muted)
                     .child(match taps {
                         0 => tr("tap in time").to_owned(),
@@ -222,7 +222,7 @@ impl Workspace {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(12.0))
+                            .text_size(crate::theme::FONT_TEXT)
                             .text_color(t.text)
                             .child(tr("Tap tempo")),
                     )
@@ -232,7 +232,7 @@ impl Workspace {
             .child(
                 div()
                     .px(px(2.0))
-                    .text_size(px(10.0))
+                    .text_size(crate::theme::FONT_SMALL)
                     .text_color(t.text_muted)
                     .child(tr("Any key, a MIDI note, or the pad")),
             );

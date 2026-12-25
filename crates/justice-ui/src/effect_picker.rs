@@ -755,7 +755,7 @@ impl Workspace {
             .px(px(10.0))
             .border_b_1()
             .border_color(t.border)
-            .text_size(px(12.0))
+            .text_size(crate::theme::FONT_TEXT)
             .child(
                 div()
                     .flex_1()
@@ -781,7 +781,7 @@ impl Workspace {
             .child(
                 div()
                     .flex_none()
-                    .text_size(px(10.0))
+                    .text_size(crate::theme::FONT_SMALL)
                     .text_color(t.text_muted)
                     .child(
                         if typed.text.trim().is_empty() {
@@ -821,7 +821,7 @@ impl Workspace {
                     card.child(
                         div()
                             .p(px(12.0))
-                            .text_size(px(12.0))
+                            .text_size(crate::theme::FONT_TEXT)
                             .text_color(t.text_muted)
                             .child(if all {
                                 tr("No plug-in fits. Esc closes the list.")
@@ -885,7 +885,7 @@ impl Workspace {
             .pt(px(6.0))
             .border_t_1()
             .border_color(t.border)
-            .text_size(px(10.5))
+            .text_size(crate::theme::FONT_SMALL)
             .text_color(t.text_muted)
             .child(text)
     }
@@ -921,7 +921,7 @@ fn row_view(
             .h(px(ROW))
             .px(px(10.0))
             .pb(px(3.0))
-            .text_size(px(10.0))
+            .text_size(crate::theme::FONT_SMALL)
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(t.text_muted)
             .child(tr(name))
@@ -946,7 +946,7 @@ fn row_view(
                 .cursor_pointer()
                 .when(selected, |row| row.bg(widgets::menu_open(t)))
                 .when(!selected, |row| row.hover(move |style| style.bg(hover)))
-                .text_size(px(12.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text)
                 .child(icons::icon(chevron, 10.0, t.text_muted))
@@ -954,7 +954,7 @@ fn row_view(
                 .child(
                     div()
                         .flex_none()
-                        .text_size(px(10.0))
+                        .text_size(crate::theme::FONT_SMALL)
                         .text_color(t.text_muted)
                         .child(count.to_string()),
                 )
@@ -982,7 +982,7 @@ fn row_view(
                 .when(!selected, |row| row.hover(move |style| style.bg(hover)))
                 // The name takes all the room its maker leaves: plug-ins of a series differ
                 // only at the end of their names.
-                .text_size(px(12.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .text_color(t.text)
                 .child(widgets::line(crate::browser::shown(&choice.name)))
                 .child(
@@ -990,7 +990,7 @@ fn row_view(
                         .flex_none()
                         .max_w(px(DETAIL))
                         .truncate()
-                        .text_size(px(10.0))
+                        .text_size(crate::theme::FONT_SMALL)
                         .text_color(t.text_muted)
                         .child(choice.maker.clone()),
                 )
@@ -1001,7 +1001,7 @@ fn row_view(
                             .px(px(4.0))
                             .rounded(theme::RADIUS_SMALL)
                             .bg(t.control)
-                            .text_size(px(9.5))
+                            .text_size(crate::theme::FONT_SMALL)
                             .text_color(t.text_muted)
                             .child(format),
                     )
@@ -1028,7 +1028,7 @@ fn star(t: &Theme, index: usize, starred: bool, cx: &Context<'_, Workspace>) -> 
         .flex_none()
         .px(px(4.0))
         .rounded(theme::RADIUS_SMALL)
-        .text_size(px(12.0))
+        .text_size(crate::theme::FONT_TEXT)
         .text_color(if starred { t.accent } else { t.text_muted })
         .hover(move |style| style.bg(hover))
         .child(if starred { "★" } else { "☆" })

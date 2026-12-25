@@ -80,7 +80,7 @@ pub(crate) fn sound_line(
         .flex_1()
         .min_w(px(0.0))
         .cursor_pointer()
-        .text_size(px(11.0))
+        .text_size(crate::theme::FONT_TEXT)
         .text_color(t.text)
         .hover(move |style| style.text_color(hover))
         .help(tr(
@@ -215,11 +215,7 @@ pub(crate) fn paint(
         if width > 70.0 {
             let plays = audio.plays_take(index);
             let back = if plays { color } else { t.elevated };
-            let ink = if plays {
-                theme::readable_on(back, t.text, t.canvas)
-            } else {
-                t.text
-            };
+            let ink = if plays { t.ink_on(back) } else { t.text };
             let run = TextRun {
                 len: take.name.len(),
                 font: font.clone(),

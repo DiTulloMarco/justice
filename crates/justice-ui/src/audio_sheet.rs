@@ -683,7 +683,7 @@ impl Workspace {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(15.0))
+                            .text_size(crate::theme::FONT_LARGE)
                             .text_color(t.text)
                             .child(tr("Audio")),
                     )
@@ -703,7 +703,7 @@ impl Workspace {
                     .border_t_1()
                     .border_color(t.border)
                     .bg(t.panel)
-                    .text_size(px(11.0))
+                    .text_size(crate::theme::FONT_TEXT)
                     .font_family(theme::mono_font())
                     .text_color(if running.is_some() {
                         t.text_muted
@@ -1044,7 +1044,7 @@ fn input_meter(t: &Theme, width: usize, level: [f32; 2]) -> AnyElement {
             div()
                 .flex_none()
                 .min_w(px(52.0))
-                .text_size(px(10.0))
+                .text_size(crate::theme::FONT_SMALL)
                 .font_family(theme::mono_font())
                 .text_color(t.text_muted)
                 .child(readout),
@@ -1097,7 +1097,7 @@ fn device_row(
                 .min_w(px(0.0))
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(crate::theme::FONT_TEXT)
                         .text_color(t.text)
                         .whitespace_nowrap()
                         .overflow_hidden()
@@ -1105,7 +1105,7 @@ fn device_row(
                 )
                 .child(
                     div()
-                        .text_size(px(10.0))
+                        .text_size(crate::theme::FONT_SMALL)
                         .font_family(theme::mono_font())
                         .text_color(t.text_muted)
                         .whitespace_nowrap()
@@ -1156,7 +1156,7 @@ pub(crate) fn choice(
         })
         .child(
             div()
-                .text_size(px(13.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .font_weight(FontWeight::MEDIUM)
                 .font_family(theme::mono_font())
                 .text_color(if !allowed {
@@ -1170,7 +1170,7 @@ pub(crate) fn choice(
         )
         .child(
             div()
-                .text_size(px(10.0))
+                .text_size(crate::theme::FONT_SMALL)
                 .text_color(if allowed {
                     t.text_muted
                 } else {
@@ -1184,7 +1184,7 @@ pub(crate) fn note(t: &Theme, text: String) -> Div {
     div()
         .px(px(16.0))
         .pt(px(10.0))
-        .text_size(px(11.0))
+        .text_size(crate::theme::FONT_TEXT)
         .text_color(t.text_muted)
         .child(text)
 }

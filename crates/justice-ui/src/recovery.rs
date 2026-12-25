@@ -552,7 +552,7 @@ impl Workspace {
                 .px(px(10.0))
                 .py(px(4.0))
                 .rounded(theme::RADIUS)
-                .text_size(px(12.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .when(primary, |b| b.bg(t.accent).text_color(t.canvas))
                 .when(!primary, |b| {
                     b.bg(t.control)
@@ -590,7 +590,7 @@ impl Workspace {
                             div()
                                 .flex_1()
                                 .min_w(px(0.0))
-                                .text_size(px(12.0))
+                                .text_size(crate::theme::FONT_TEXT)
                                 .text_color(t.text)
                                 .child(text),
                         )

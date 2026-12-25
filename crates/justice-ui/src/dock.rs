@@ -266,7 +266,7 @@ impl Workspace {
                 .items_center()
                 .h_full()
                 .px(theme::PADDING)
-                .text_size(px(11.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .text_color(if current { t.text } else { t.text_muted })
                 .border_b_2()
                 .border_color(if current { t.accent } else { t.panel })
@@ -500,7 +500,7 @@ impl Workspace {
                         self.left_tabs(t, cx)
                     } else {
                         div()
-                            .text_size(px(11.0))
+                            .text_size(crate::theme::FONT_TEXT)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if front { t.text } else { t.text_muted })
                             .child(tr(id.title()))
@@ -1129,7 +1129,7 @@ fn track_badge(t: &Theme, track: &Track) -> Div {
         .flex()
         .items_center()
         .gap(px(6.0))
-        .text_size(px(11.0))
+        .text_size(crate::theme::FONT_TEXT)
         .text_color(t.text_muted)
         .child(
             div()
@@ -1278,7 +1278,7 @@ fn device_card(
         .child(power_button(t, ws, project, key))
         .child(
             div()
-                .text_size(px(11.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(if enabled { t.text } else { t.text_muted })
                 .child(title),
@@ -1295,7 +1295,7 @@ fn device_card(
                     .px(px(5.0))
                     .rounded(px(3.0))
                     .bg(widgets::mix_over(t.control, t.hue(hue), 0.3))
-                    .text_size(px(8.5))
+                    .text_size(crate::theme::FONT_SMALL)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.hue_ink(hue))
                     .child(kind),
@@ -1427,7 +1427,7 @@ pub(crate) fn section(t: &Theme, label: &'static str, controls: Vec<AnyElement>)
         .border_color(t.border)
         .child(
             div()
-                .text_size(px(9.0))
+                .text_size(crate::theme::FONT_SMALL)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.text_muted)
                 .child(label),
@@ -1451,7 +1451,7 @@ fn text_chip(
         .flex()
         .items_center()
         .rounded(theme::RADIUS_SMALL)
-        .text_size(px(10.0))
+        .text_size(crate::theme::FONT_SMALL)
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
         .bg(if active { t.accent } else { t.control })
@@ -1486,7 +1486,7 @@ fn preset_button(
             )))
             .child(
                 div()
-                    .text_size(px(10.0))
+                    .text_size(crate::theme::FONT_SMALL)
                     .text_color(t.text_muted)
                     .child(tr("Name, then Enter")),
             )
@@ -1523,10 +1523,15 @@ fn preset_button(
         })
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
-        .text_size(px(10.0))
+        .text_size(crate::theme::FONT_SMALL)
         .text_color(t.text)
         .child(name)
-        .child(div().text_size(px(7.0)).text_color(t.text_muted).child("▼"))
+        .child(
+            div()
+                .text_size(crate::theme::FONT_SMALL)
+                .text_color(t.text_muted)
+                .child("▼"),
+        )
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(ws.listener(|this, event: &ClickEvent, window, cx| {
             this.toggle_menu(crate::menu::MenuKind::Presets, event, window, cx);
@@ -1863,7 +1868,7 @@ fn sampler_card(
                         .absolute()
                         .top(px(2.0))
                         .left(px(marker * 300.0 + 3.0))
-                        .text_size(px(8.0))
+                        .text_size(crate::theme::FONT_SMALL)
                         .text_color(t.text_muted)
                         .child(crate::slicing::slice_key(sampler.first_slice_key(), slice))
                 })
@@ -1873,7 +1878,7 @@ fn sampler_card(
             wave.flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(10.0))
+                .text_size(crate::theme::FONT_SMALL)
                 .text_color(t.text_muted)
                 .child(if sampler.sample.is_empty() {
                     tr("Drop a sample here")
@@ -1916,7 +1921,7 @@ fn sampler_card(
                                     .overflow_hidden()
                                     .whitespace_nowrap()
                                     .text_ellipsis()
-                                    .text_size(px(10.0))
+                                    .text_size(crate::theme::FONT_SMALL)
                                     .text_color(t.text)
                                     .child(name),
                             )
@@ -2056,7 +2061,7 @@ fn drums_card(
             .justify_center()
             .gap(px(10.0))
             .px(px(20.0))
-            .text_size(px(11.0))
+            .text_size(crate::theme::FONT_TEXT)
             .text_color(t.text_muted)
             .child(tr_plural!("{n} pad", "{n} pads", drums.pads.len()))
             .child(
@@ -2119,7 +2124,7 @@ fn effects_slot(
         .child(crate::icons::icon(Icon::Plus, 16.0, ink))
         .child(
             div()
-                .text_size(px(10.0))
+                .text_size(crate::theme::FONT_SMALL)
                 .text_color(ink)
                 .child(tr("Effect")),
         )
@@ -2149,7 +2154,7 @@ fn empty_slot(t: &Theme, title: &'static str, detail: &'static str) -> Div {
         .child(div().text_sm().child(title))
         .child(
             div()
-                .text_size(px(10.0))
+                .text_size(crate::theme::FONT_SMALL)
                 .text_color(t.text_disabled)
                 .child(detail),
         )
@@ -2188,7 +2193,7 @@ fn strip_name(
         .child(
             div()
                 .id("strip-name")
-                .text_size(px(12.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text)
                 .w_full()
@@ -2205,7 +2210,7 @@ fn strip_name(
         )
         .child(
             div()
-                .text_size(px(10.0))
+                .text_size(crate::theme::FONT_SMALL)
                 .text_color(t.text_muted)
                 .child(pan),
         )
@@ -2236,7 +2241,7 @@ pub(crate) fn strip_fader(
         )
         .child(
             div()
-                .text_size(px(10.0))
+                .text_size(crate::theme::FONT_SMALL)
                 .font_family(theme::mono_font())
                 .text_color(t.text)
                 .child(controls::value_text(ws, project, param, |v| {
@@ -2324,7 +2329,7 @@ fn channel_strip(
                     div()
                         .id(("strip-effects-count", index))
                         .w(px(26.0))
-                        .text_size(px(9.0))
+                        .text_size(crate::theme::FONT_SMALL)
                         .text_color(t.text_muted)
                         .when(effect_badge(count, rows, hint), |slot| {
                             slot.child(tr_format!("{count} fx", count = count))
@@ -2376,7 +2381,7 @@ fn channel_strip(
                     extras.child(
                         div()
                             .flex_none()
-                            .text_size(px(9.0))
+                            .text_size(crate::theme::FONT_SMALL)
                             .text_color(t.text_muted)
                             .text_center()
                             .child(tr_plural!("{n} effect", "{n} effects", count)),
@@ -2424,7 +2429,7 @@ fn strip_effects(t: &Theme, ws: &WorkspaceHandle, track: &Track, shown: usize) -
             }))
             .child(
                 div()
-                    .text_size(px(10.0))
+                    .text_size(crate::theme::FONT_SMALL)
                     .text_color(if on { t.text } else { t.text_muted })
                     .whitespace_nowrap()
                     .overflow_hidden()
@@ -2449,7 +2454,7 @@ fn strip_effects(t: &Theme, ws: &WorkspaceHandle, track: &Track, shown: usize) -
         .when(more > 0, |list| {
             list.child(
                 div()
-                    .text_size(px(9.0))
+                    .text_size(crate::theme::FONT_SMALL)
                     .text_color(t.text_muted)
                     .text_center()
                     .child(tr_format!("+{more} more", more = more)),
@@ -2871,7 +2876,7 @@ fn notes_button(
         .cursor_pointer()
         .when(open, |button| button.bg(widgets::menu_open(t)))
         .when(!open, |button| button.hover(move |style| style.bg(hover)))
-        .text_size(px(11.0))
+        .text_size(crate::theme::FONT_TEXT)
         .text_color(if open { t.accent } else { t.text_muted })
         .child(crate::icons::icon(
             crate::icons::Icon::Wrench,

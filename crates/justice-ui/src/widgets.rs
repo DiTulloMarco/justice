@@ -30,7 +30,7 @@ pub fn chip(
         .justify_center()
         .size(px(20.0))
         .rounded(theme::RADIUS)
-        .text_size(px(10.0))
+        .text_size(crate::theme::FONT_SMALL)
         .font_weight(gpui::FontWeight::BOLD)
         .bg(if active { color } else { t.control })
         .text_color(if active { t.on_accent } else { t.text_muted })
@@ -81,7 +81,7 @@ pub fn knob(
                 cx,
                 &label,
                 &ui,
-                px(9.0),
+                crate::theme::FONT_SMALL,
                 label_color,
                 point(center_x, bounds.origin.y),
                 Align::Center,
@@ -111,7 +111,7 @@ pub fn knob(
                 cx,
                 &value,
                 &mono,
-                px(10.0),
+                crate::theme::FONT_SMALL,
                 value_color,
                 point(center_x, ring.bottom() + px(3.0)),
                 Align::Center,
@@ -210,7 +210,7 @@ pub fn selector(t: &Theme, label: &'static str, value: &'static str) -> AnyEleme
         .w(px(KNOB_WIDTH))
         .child(
             div()
-                .text_size(px(9.0))
+                .text_size(crate::theme::FONT_SMALL)
                 .text_color(t.text_muted)
                 .child(label),
         )
@@ -225,7 +225,7 @@ pub fn selector(t: &Theme, label: &'static str, value: &'static str) -> AnyEleme
                 .bg(t.control)
                 .border_1()
                 .border_color(t.border)
-                .text_size(px(10.0))
+                .text_size(crate::theme::FONT_SMALL)
                 .text_color(t.text)
                 .child(value),
         )
@@ -475,7 +475,7 @@ pub fn fader(t: &Theme, volume_db: f32, on_layout: impl Fn(f32) + 'static) -> An
                     cx,
                     &fader_mark(*db),
                     &font,
-                    px(8.0),
+                    crate::theme::FONT_SMALL,
                     mark,
                     point(bounds.origin.x + px(7.0), bounds.origin.y + px(y - 5.0)),
                     Align::Center,
@@ -535,13 +535,9 @@ const FADER_TAPER: [(f32, f32); 8] = [
     (6.0, 1.0),
 ];
 
-/// A fader scale mark: "6", "0", then "−12" with a true minus sign.
+/// A fader scale mark, without its sign: there is no room, and 0 tells above from below.
 fn fader_mark(db: f32) -> String {
-    if db < 0.0 {
-        format!("\u{2212}{:.0}", -db)
-    } else {
-        format!("{db:.0}")
-    }
+    format!("{:.0}", db.abs())
 }
 
 /// A send knob's scale, as [`FADER_TAPER`]: off at the bottom, about -24 dB one pixel up
@@ -741,7 +737,7 @@ impl gpui::Render for Tip {
             .bg(t.elevated)
             .border_1()
             .border_color(t.border)
-            .text_size(px(11.0))
+            .text_size(crate::theme::FONT_TEXT)
             .text_color(t.text)
             .child(self.text.clone())
             .children(
@@ -790,10 +786,10 @@ mod tests {
     }
 
     #[test]
-    fn fader_marks_have_minus_signs_and_6_and_0_stand_apart() {
+    fn fader_marks_are_short_and_6_and_0_stand_apart() {
         assert_eq!(fader_mark(6.0), "6");
         assert_eq!(fader_mark(0.0), "0");
-        assert_eq!(fader_mark(-12.0), "\u{2212}12");
+        assert_eq!(fader_mark(-12.0), "12");
         // On the shortest fader with every mark (110 px of travel), 6 and 0 are more than
         // a line of 8 px text apart.
         let gap = (fader_position(6.0) - fader_position(0.0)) * 110.0;

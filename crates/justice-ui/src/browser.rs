@@ -1005,8 +1005,9 @@ impl BrowserProps {
 
 /// The help bar over a sample: what the Samples list's one line under it only begins.
 const SAMPLE_HELP: &str = msg(
-    "Sample: click to hear it, again from the start; double-click adds it \
-     to the arrangement or a new sampler, as Preferences say; drag it onto the timeline for an \
+    "Sample: click to hear it, again from the start; double-click puts it \
+     on the drum editor's chosen pad while that is open, else in the arrangement or a new \
+     sampler, as Preferences say; drag it onto the timeline for an \
      audio clip, the track list for a sampler or a drum pad. Files and folders can be dropped \
      here; arrow keys move through the list once clicked, Enter adds",
 );
@@ -1062,7 +1063,7 @@ impl Props for BrowserProps {
                     .mt(px(4.0))
                     .px(px(6.0))
                     .rounded(theme::RADIUS_SMALL)
-                    .text_size(px(11.0))
+                    .text_size(crate::theme::FONT_TEXT)
                     .text_color(t.accent)
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
@@ -1084,7 +1085,7 @@ impl Props for BrowserProps {
                     .mx(px(4.0))
                     .px(px(6.0))
                     .rounded(theme::RADIUS_SMALL)
-                    .text_size(px(11.0))
+                    .text_size(crate::theme::FONT_TEXT)
                     .text_color(t.text_muted)
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
@@ -1191,7 +1192,7 @@ pub(crate) fn star_button(
         .flex_none()
         .px(px(4.0))
         .rounded(theme::RADIUS_SMALL)
-        .text_size(px(12.0))
+        .text_size(crate::theme::FONT_TEXT)
         .text_color(if starred { t.accent } else { t.text_muted })
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
@@ -1221,7 +1222,7 @@ fn all_plugins_row(t: &Theme, ws: &WorkspaceHandle, count: usize) -> Stateful<Di
         .mt(px(4.0))
         .px(px(6.0))
         .rounded(theme::RADIUS_SMALL)
-        .text_size(px(11.0))
+        .text_size(crate::theme::FONT_TEXT)
         .text_color(t.accent)
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
@@ -1255,7 +1256,7 @@ fn pill(t: &Theme, text: impl Into<SharedString>) -> Div {
         .px(px(6.0))
         .rounded(px(8.0))
         .bg(bg)
-        .text_size(px(10.0))
+        .text_size(crate::theme::FONT_SMALL)
         .font_weight(FontWeight::MEDIUM)
         .text_color(ink)
         .child(text.into())
@@ -1370,7 +1371,7 @@ fn link_row(t: &Theme, ws: &WorkspaceHandle) -> Stateful<Div> {
         .rounded(theme::RADIUS_SMALL)
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
-        .text_size(px(11.0))
+        .text_size(crate::theme::FONT_TEXT)
         .text_color(t.accent)
         .child(crate::icons::icon(Icon::Plus, 12.0, t.accent))
         .child(tr("Link a folder…"))
@@ -1402,7 +1403,7 @@ fn search_field(
         .border_1()
         .border_color(if focused { t.accent } else { t.border })
         .cursor(gpui::CursorStyle::IBeam)
-        .text_size(px(12.0))
+        .text_size(crate::theme::FONT_TEXT)
         .child(crate::icons::icon(
             crate::icons::Icon::Search,
             12.0,
@@ -1451,7 +1452,7 @@ fn chip(t: &Theme, label: &'static str, active: bool, hue: Option<Hue>) -> Div {
         .flex()
         .items_center()
         .rounded(px(11.0))
-        .text_size(px(11.0))
+        .text_size(crate::theme::FONT_TEXT)
         .cursor_pointer()
         .when(active, |chip| {
             chip.bg(active_bg)
@@ -1546,7 +1547,7 @@ fn category(
         .mt(px(8.0))
         .pl(px(6.0))
         .pr(px(6.0))
-        .text_size(px(11.0))
+        .text_size(crate::theme::FONT_TEXT)
         .font_weight(FontWeight::BOLD)
         .text_color(t.text)
         .children(chevron)
@@ -1554,7 +1555,7 @@ fn category(
         .child(label)
         .children(count.map(|count| {
             div()
-                .text_size(px(10.0))
+                .text_size(crate::theme::FONT_SMALL)
                 .font_weight(FontWeight::NORMAL)
                 .text_color(t.text_muted)
                 .child(count.to_string())
@@ -1567,7 +1568,7 @@ fn note(t: &Theme, text: impl Into<SharedString>) -> Div {
         .flex_none()
         .px(theme::PADDING)
         .pt(px(6.0))
-        .text_size(px(10.0))
+        .text_size(crate::theme::FONT_SMALL)
         .text_color(t.text_muted)
         .child(text.into())
 }

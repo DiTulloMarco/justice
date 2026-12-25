@@ -207,7 +207,7 @@ impl Workspace {
             .bg(t.control)
             .hover(move |style| style.bg(hover))
             .cursor_pointer()
-            .text_size(px(12.0))
+            .text_size(crate::theme::FONT_TEXT)
             .text_color(t.text)
             .child(
                 div()
@@ -272,7 +272,7 @@ impl Workspace {
                 .gap(px(8.0))
                 .h(px(26.0))
                 .px(px(10.0))
-                .text_size(px(12.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .text_color(if selected { t.accent } else { t.text })
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover))
@@ -286,7 +286,7 @@ impl Workspace {
                 .child(
                     div()
                         .flex_none()
-                        .text_size(px(10.0))
+                        .text_size(crate::theme::FONT_SMALL)
                         .text_color(t.text_muted)
                         .child(detail.to_owned()),
                 )
@@ -321,7 +321,7 @@ impl Workspace {
                         div()
                             .px(px(10.0))
                             .py(px(5.0))
-                            .text_size(px(11.0))
+                            .text_size(crate::theme::FONT_TEXT)
                             .text_color(t.text_muted)
                             .child(hint)
                     })),

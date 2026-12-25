@@ -56,7 +56,7 @@ impl Props for ChannelProps {
         else {
             return div()
                 .p(px(12.0))
-                .text_size(px(11.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .text_color(t.text_muted)
                 .child(tr("Select a track to see its EQ, effects and fader."))
                 .into_any_element();
@@ -133,11 +133,14 @@ impl ChannelProps {
                             .gap(px(8.0))
                             .w(px(56.0))
                             .child(controls::pan_knob(t, ws, &self.project, pan))
-                            .child(div().text_size(px(10.0)).text_color(t.text_muted).child(
-                                controls::value_text(ws, &self.project, pan, |v| {
-                                    format::pan(v as f32)
-                                }),
-                            ))
+                            .child(
+                                div()
+                                    .text_size(crate::theme::FONT_SMALL)
+                                    .text_color(t.text_muted)
+                                    .child(controls::value_text(ws, &self.project, pan, |v| {
+                                        format::pan(v as f32)
+                                    })),
+                            )
                             .child(crate::dock::mute_solo(index, track, t, ws)),
                     )
                     .child(
@@ -166,7 +169,7 @@ impl ChannelProps {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(11.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .text_color(t.text_muted)
                 .hover(move |style| style.bg(hover))
                 .child(tr("Click to add an EQ"))
@@ -252,7 +255,7 @@ impl ChannelProps {
                     .flex_1()
                     .min_w(px(0.0))
                     .h_full()
-                    .text_size(px(12.0))
+                    .text_size(crate::theme::FONT_TEXT)
                     .text_color(if on { t.text } else { t.text_muted })
                     .child(widgets::line(crate::names::effect_name(&effect.kind))),
             )
@@ -358,7 +361,7 @@ fn track_title(t: &Theme, track: &Track) -> Div {
             div()
                 .min_w(px(0.0))
                 .truncate()
-                .text_size(px(13.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text)
                 .child(SharedString::from(track.name.clone())),
@@ -367,7 +370,7 @@ fn track_title(t: &Theme, track: &Track) -> Div {
 
 fn heading(t: &Theme, text: &'static str) -> Div {
     div()
-        .text_size(px(9.0))
+        .text_size(crate::theme::FONT_SMALL)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(t.text_muted)
         .child(text)
@@ -386,7 +389,7 @@ fn add_effect(t: &Theme, ws: &WorkspaceHandle, open: bool, bounds: BoundsCell) -
         .h(px(24.0))
         .px(px(7.0))
         .rounded(theme::RADIUS_SMALL)
-        .text_size(px(11.0))
+        .text_size(crate::theme::FONT_TEXT)
         .text_color(ink)
         .cursor_pointer()
         .when(open, |row| row.bg(widgets::menu_open(t)))
@@ -436,7 +439,7 @@ impl Workspace {
             let current = self.left_tab == tab;
             div()
                 .id(name)
-                .text_size(px(11.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(if current { t.text } else { t.text_muted })
                 .cursor_pointer()

@@ -249,7 +249,11 @@ pub(crate) fn value_text(
 ) -> Div {
     let value = param.get(project).unwrap_or(param.spec().default);
     let element = bind(
-        div().child(format(value)),
+        // Every value looks the same: one face with digits of one width, one size.
+        div()
+            .font_family(crate::theme::mono_font())
+            .text_size(crate::theme::FONT_SMALL)
+            .child(format(value)),
         ws,
         param,
         || KNOB_TRAVEL,

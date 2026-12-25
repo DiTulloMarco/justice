@@ -105,9 +105,9 @@ pub struct Lines {
 }
 
 /// Closest the fine layer's lines may be, in pixels, before it is left out.
-const FINE_MIN_PX: f32 = 5.0;
+const FINE_MIN_PX: f32 = 8.0;
 /// Closest a fixed grid's lines may be drawn before they are thinned to a multiple.
-const FIXED_MIN_PX: f32 = 6.0;
+const FIXED_MIN_PX: f32 = 8.0;
 
 /// Musical steps from finest to coarsest, for the adaptive grid and the fine layer.
 fn ladder(ticks_per_beat: u64, ticks_per_bar: u64) -> [u64; 10] {
@@ -171,8 +171,8 @@ pub fn lines(
 const BAR_PULL_PX: f64 = 9.0;
 
 /// `tick` on the grid as it is drawn: a fixed step too dense to draw snaps to the lines that
-/// show. Where those are close together, a bar line pulls from [`BAR_PULL_PX`] away: a time
-/// range meant for the bar must not leave a sliver of a 1/16 beside it.
+/// show. A bar line pulls from [`BAR_PULL_PX`] away, further than half a step where the lines
+/// are close together: a time range meant for the bar must not leave a sliver beside it.
 #[must_use]
 pub fn snap_to_lines(
     tick: f64,
@@ -186,10 +186,9 @@ pub fn snap_to_lines(
     let bar = ticks_per_bar.max(1) as f64;
     let nearest_bar = (tick / bar).round() * bar;
     let px_per_tick = f64::from(view.px_per_tick);
-    let crowded = step * px_per_tick < f64::from(min_px);
     // Never so far that the beats between two bars cannot be picked.
     let pull = (BAR_PULL_PX / px_per_tick).min(bar / 5.0);
-    if step < bar && crowded && (tick - nearest_bar).abs() < pull {
+    if step < bar && (tick - nearest_bar).abs() < pull {
         return nearest_bar;
     }
     (tick / step).round() * step

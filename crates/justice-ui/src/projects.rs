@@ -411,7 +411,7 @@ impl Workspace {
                 } else {
                     t.control
                 })
-                .text_size(px(12.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .text_color(if primary { t.accent } else { t.text })
                 .cursor_pointer()
                 .child(label)
@@ -495,11 +495,16 @@ impl Workspace {
                 blur_radius: px(32.0),
                 spread_radius: px(0.0),
             }])
-            .child(div().text_size(px(14.0)).text_color(t.text).child(title))
+            .child(
+                div()
+                    .text_size(crate::theme::FONT_LARGE)
+                    .text_color(t.text)
+                    .child(title),
+            )
             .child(
                 div()
                     .pt(px(6.0))
-                    .text_size(px(12.0))
+                    .text_size(crate::theme::FONT_TEXT)
                     .text_color(t.text_muted)
                     .child(detail),
             )
@@ -768,7 +773,7 @@ impl Workspace {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(15.0))
+                            .text_size(crate::theme::FONT_LARGE)
                             .text_color(t.text)
                             .child(tr("Preferences")),
                     )

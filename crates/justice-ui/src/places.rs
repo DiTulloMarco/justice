@@ -531,7 +531,8 @@ impl Workspace {
     }
 
     /// A click on a sample in the browser: selects it and plays it from the start, also
-    /// when it is already playing. A double-click adds it to the arrangement or a new sampler (Preferences).
+    /// when it is already playing. A double-click puts it on the drum editor's chosen pad while
+    /// that shows, else adds it to the arrangement or a new sampler (Preferences).
     pub(crate) fn click_sample(
         &mut self,
         sample: &SampleFile,
@@ -540,6 +541,14 @@ impl Workspace {
     ) {
         if clicks >= 2 {
             self.stop_preview(cx);
+            // Beside the drum editor a sample is for its chosen pad.
+            if self.panels.is_visible(crate::panels::PanelId::Sequencer)
+                && let Some((index, _, _)) = self.step_clip()
+                && let Some(pad) = self.chosen_pad()
+            {
+                self.set_pad_sample(index, pad, sample, cx);
+                return;
+            }
             self.add_sample_track(sample, cx);
             return;
         }

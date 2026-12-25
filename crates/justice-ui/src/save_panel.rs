@@ -711,7 +711,7 @@ impl Workspace {
                         .min_w(px(0.0))
                         .truncate()
                         .font_family(theme::mono_font())
-                        .text_size(px(11.0))
+                        .text_size(crate::theme::FONT_TEXT)
                         .text_color(t.text)
                         .child(folder.display().to_string()),
                 )
@@ -758,7 +758,7 @@ impl Workspace {
             div()
                 .mx(px(16.0))
                 .mt(px(6.0))
-                .text_size(px(11.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .text_color(t.text_muted)
                 .child(tr_format!("Example: {example}", example = example))
                 .into_any_element(),
@@ -796,7 +796,7 @@ impl Workspace {
                     div()
                         .min_w(px(70.0))
                         .flex_none()
-                        .text_size(px(12.0))
+                        .text_size(crate::theme::FONT_TEXT)
                         .text_color(t.text_muted)
                         .child(label(word)),
                 )
@@ -838,7 +838,7 @@ impl Workspace {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(14.0))
+                            .text_size(crate::theme::FONT_LARGE)
                             .text_color(t.text)
                             .child(tr("Save project")),
                     )
@@ -854,7 +854,7 @@ impl Workspace {
                         div()
                             .min_w(px(70.0))
                             .flex_none()
-                            .text_size(px(12.0))
+                            .text_size(crate::theme::FONT_TEXT)
                             .text_color(t.text_muted)
                             .child(tr("Folder")),
                     )
@@ -864,7 +864,7 @@ impl Workspace {
                             .min_w(px(0.0))
                             .truncate()
                             .font_family(theme::mono_font())
-                            .text_size(px(11.0))
+                            .text_size(crate::theme::FONT_TEXT)
                             .text_color(t.text)
                             .child(place),
                     )
@@ -883,14 +883,14 @@ impl Workspace {
                     .gap(px(2.0))
                     .child(
                         div()
-                            .text_size(px(10.0))
+                            .text_size(crate::theme::FONT_SMALL)
                             .text_color(t.text_muted)
                             .child(tr("SAVED AS")),
                     )
                     .child(
                         div()
                             .font_family(theme::mono_font())
-                            .text_size(px(12.0))
+                            .text_size(crate::theme::FONT_TEXT)
                             .text_color(if name.is_empty() {
                                 t.text_disabled
                             } else {
@@ -906,7 +906,7 @@ impl Workspace {
                     .when(exists, |preview| {
                         preview.child(
                             div()
-                                .text_size(px(11.0))
+                                .text_size(crate::theme::FONT_TEXT)
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(t.meter_warn)
                                 .child(tr(
@@ -968,7 +968,7 @@ fn button(t: &Theme, id: &'static str, label: &'static str, primary: bool) -> gp
         } else {
             t.control
         })
-        .text_size(px(12.0))
+        .text_size(crate::theme::FONT_TEXT)
         .text_color(if primary { t.accent } else { t.text })
         .cursor_pointer()
         .child(label)

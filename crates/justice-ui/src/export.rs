@@ -753,7 +753,7 @@ impl Workspace {
                 .py(px(5.0))
                 .rounded(theme::RADIUS)
                 .bg(t.control)
-                .text_size(px(12.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .text_color(t.text)
                 .cursor_pointer()
                 .hover(|style| style.bg(t.border))
@@ -770,7 +770,7 @@ impl Workspace {
                     div()
                         .flex_none()
                         .min_w(px(48.0))
-                        .text_size(px(12.0))
+                        .text_size(crate::theme::FONT_TEXT)
                         .text_color(t.text_muted)
                         .child(label),
                 )
@@ -789,7 +789,7 @@ impl Workspace {
             .child(
                 div()
                     .flex_none()
-                    .text_size(px(12.0))
+                    .text_size(crate::theme::FONT_TEXT)
                     .text_color(t.text_muted)
                     .child(format!(".{extension}")),
             );
@@ -800,7 +800,7 @@ impl Workspace {
                     .flex_1()
                     .min_w(px(0.0))
                     .h(px(16.0))
-                    .text_size(px(12.0))
+                    .text_size(crate::theme::FONT_TEXT)
                     .text_color(t.text)
                     .child(crate::widgets::line(folder.display().to_string())),
             )
@@ -854,7 +854,7 @@ impl Workspace {
                 .py(px(10.0))
                 .border_t_1()
                 .border_color(t.border)
-                .text_size(px(12.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .text_color(t.meter_warn)
                 .child(short.message())
         });
@@ -880,7 +880,7 @@ impl Workspace {
                         div()
                             .flex_1()
                             .min_w(px(0.0))
-                            .text_size(px(11.0))
+                            .text_size(crate::theme::FONT_TEXT)
                             .text_color(t.meter_warn)
                             .child(tr("An export of this name is already there.")),
                     )
@@ -911,7 +911,7 @@ impl Workspace {
                     .rounded(theme::RADIUS)
                     .bg(accent)
                     .text_color(on_accent)
-                    .text_size(px(13.0))
+                    .text_size(crate::theme::FONT_TEXT)
                     .font_weight(FontWeight::SEMIBOLD)
                     .when(busy, |button| button.opacity(0.5))
                     .when(!busy, |button| {
@@ -976,7 +976,7 @@ impl Workspace {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(15.0))
+                            .text_size(crate::theme::FONT_LARGE)
                             .text_color(t.text)
                             .child(tr("Export")),
                     )

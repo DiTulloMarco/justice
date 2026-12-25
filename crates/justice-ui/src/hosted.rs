@@ -767,7 +767,7 @@ pub(crate) fn plugin_body(
     let note = |text: String| {
         div()
             .max_w(px(240.0))
-            .text_size(px(11.0))
+            .text_size(crate::theme::FONT_TEXT)
             .text_color(t.text_muted)
             .child(text)
     };
@@ -1169,7 +1169,7 @@ fn button(
         .border_color(t.border)
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
-        .text_size(px(11.0))
+        .text_size(crate::theme::FONT_TEXT)
         .font_weight(FontWeight::MEDIUM)
         .text_color(t.text)
         .child(label.into())

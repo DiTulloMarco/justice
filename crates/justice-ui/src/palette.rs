@@ -454,7 +454,7 @@ impl Workspace {
                     .border_color(t.border)
                     .child(
                         div()
-                            .text_size(px(18.0))
+                            .text_size(crate::theme::FONT_LARGE)
                             .text_color(t.accent)
                             .child("\u{203a}"),
                     )
@@ -463,13 +463,13 @@ impl Workspace {
                             .flex()
                             .flex_1()
                             .items_center()
-                            .text_size(px(15.0))
+                            .text_size(crate::theme::FONT_LARGE)
                             .child(query)
                             .child(div().w(px(2.0)).h(px(18.0)).ml(px(1.0)).bg(t.accent)),
                     )
                     .child(
                         div()
-                            .text_size(px(10.0))
+                            .text_size(crate::theme::FONT_SMALL)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t.text_muted)
                             .child(title),
@@ -499,7 +499,7 @@ impl Workspace {
                     .border_t_1()
                     .border_color(t.border)
                     .bg(t.panel)
-                    .text_size(px(11.0))
+                    .text_size(crate::theme::FONT_TEXT)
                     .text_color(t.text_muted)
                     .child(hint(t, "\u{2191}\u{2193}", tr("move")))
                     .child(hint(t, "\u{21b5}", tr("run")))
@@ -564,7 +564,7 @@ pub(crate) fn group_heading(t: &Theme, group: &'static str) -> Div {
         .px(px(16.0))
         .pt(px(10.0))
         .pb(px(4.0))
-        .text_size(px(10.0))
+        .text_size(crate::theme::FONT_SMALL)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(t.text_muted)
         .child(group.to_uppercase())
@@ -591,7 +591,7 @@ fn entry_row(
         .flex_1()
         .min_w(px(0.0))
         .when(mode == Mode::Commands, |label| label.truncate())
-        .text_size(px(13.0))
+        .text_size(crate::theme::FONT_TEXT)
         .text_color(if entry.enabled {
             t.text
         } else {
@@ -601,7 +601,7 @@ fn entry_row(
     let group = filtering.then(|| {
         div()
             .flex_none()
-            .text_size(px(11.0))
+            .text_size(crate::theme::FONT_TEXT)
             .text_color(t.text_muted)
             .child(tr(entry.group))
     });
@@ -704,7 +704,7 @@ pub(crate) fn keycap(t: &Theme, key: &str) -> Div {
         .border_1()
         .border_b_2()
         .border_color(t.border)
-        .text_size(px(10.0))
+        .text_size(crate::theme::FONT_SMALL)
         .font_family(theme::mono_font())
         .text_color(t.text_muted)
         .child(SharedString::from(key.to_owned()))

@@ -105,7 +105,7 @@ impl Render for DragGhost {
             .border_1()
             .border_color(t.accent)
             .shadow_md()
-            .text_size(px(12.0))
+            .text_size(crate::theme::FONT_TEXT)
             .text_color(t.text)
             .child(self.label.clone())
     }

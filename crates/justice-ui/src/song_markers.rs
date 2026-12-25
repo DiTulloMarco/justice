@@ -136,7 +136,7 @@ fn colors(t: &Theme, marker: &Marker) -> (Rgba, Rgba) {
     let fill = marker
         .color
         .map_or(t.elevated, |color| t.clip_color(usize::from(color)));
-    (fill, theme::readable_on(fill, t.canvas, t.text))
+    (fill, t.ink_on(fill))
 }
 
 /// Measures the flags in view and keeps where they are in `flags` for the pointer. Returns

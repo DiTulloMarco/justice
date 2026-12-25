@@ -131,13 +131,14 @@ impl MovingVolumes {
             |_, _, _| {},
             move |_, (), window, cx| {
                 let places = places.borrow();
-                let font = window.text_style().font();
+                // As the still ones are (`controls::value_text`).
+                let font = gpui::font(theme::mono_font());
                 for (track, volume) in volumes {
                     let Some((bounds, clip)) = places.get(&track) else {
                         continue;
                     };
                     window.with_content_mask(Some(ContentMask { bounds: *clip }), |window| {
-                        let size = px(11.0);
+                        let size = theme::FONT_SMALL;
                         let top = bounds.center().y - size * 1.25 / 2.0;
                         widgets::paint_text(
                             window,
@@ -320,7 +321,7 @@ impl ArrangementProps {
                     .px(theme::PADDING)
                     .border_b_1()
                     .border_color(t.border)
-                    .text_size(px(11.0))
+                    .text_size(crate::theme::FONT_TEXT)
                     .text_color(t.text_muted)
                     .child(
                         div()
@@ -548,7 +549,7 @@ impl ArrangementProps {
                     .gap(px(3.0))
                     .child(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(crate::theme::FONT_TEXT)
                             .text_color(t.text)
                             .child(tr("Master")),
                     )
@@ -942,7 +943,7 @@ fn paint_clear(
         cx,
         "×",
         &font,
-        px(12.0),
+        crate::theme::FONT_TEXT,
         with_alpha(ink, 0.75),
         point(
             bounds.origin.x + px(x1 - crate::ruler::CLEAR_WIDTH / 2.0),
@@ -960,7 +961,7 @@ fn paint_plus(window: &mut Window, cx: &mut App, bounds: Bounds<Pixels>, x: f32,
         cx,
         "+",
         &font,
-        px(12.0),
+        crate::theme::FONT_TEXT,
         ink,
         point(bounds.origin.x + px(x), bounds.origin.y - px(1.0)),
         Align::Center,
@@ -1503,7 +1504,7 @@ pub(crate) fn grid_button(
         .cursor_pointer()
         .when(open, |button| button.bg(widgets::menu_open(t)))
         .when(!open, |button| button.hover(move |style| style.bg(hover)))
-        .text_size(px(11.0))
+        .text_size(crate::theme::FONT_TEXT)
         .text_color(label)
         .child(crate::icons::icon(crate::icons::Icon::Magnet, 13.0, magnet))
         .child(if snap { step } else { tr_format!("{step} · off", step = step) })
@@ -1527,7 +1528,7 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
         .gap(px(8.0))
         .h(px(crate::rows::ADD_TRACK))
         .px(px(12.0))
-        .text_size(px(12.0))
+        .text_size(crate::theme::FONT_TEXT)
         .text_color(t.text_muted)
         .cursor_pointer()
         .hover(|style| style.bg(t.elevated).text_color(t.text))
@@ -1552,7 +1553,7 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
                 .px(px(6.0))
                 .py(px(3.0))
                 .rounded(theme::RADIUS_SMALL)
-                .text_size(px(11.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .hover(|style| style.bg(t.control))
                 .child(widgets::line(tr("Audio track")))
                 .help(crate::help::with_keys(
@@ -1588,7 +1589,7 @@ fn add_return_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
         .gap(px(8.0))
         .h(px(crate::rows::ADD_RETURN))
         .px(px(12.0))
-        .text_size(px(11.0))
+        .text_size(crate::theme::FONT_TEXT)
         .text_color(t.text_muted)
         .bg(t.panel)
         .cursor_pointer()
@@ -1617,7 +1618,7 @@ fn track_name(
 ) -> AnyElement {
     div()
         .id(("track-name", index))
-        .text_size(px(13.0))
+        .text_size(crate::theme::FONT_TEXT)
         .font_weight(FontWeight::MEDIUM)
         .text_color(if dimmed { t.text_muted } else { t.text })
         .flex()
@@ -1646,7 +1647,7 @@ pub(crate) fn rename_field(
     height: f32,
 ) -> AnyElement {
     let cell = bounds.0.clone();
-    let text_size = if height < RENAME_HEIGHT { 10.0 } else { 13.0 };
+    let text_size = if height < RENAME_HEIGHT { 10.0 } else { 12.0 };
     div()
         .relative()
         .flex()
@@ -1777,7 +1778,7 @@ fn track_header(
                             .items_center()
                             .w_full()
                             .h(px(15.0))
-                            .text_size(px(11.0))
+                            .text_size(crate::theme::FONT_TEXT)
                             .text_color(t.text_muted)
                     };
                     column
@@ -1899,7 +1900,7 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
         while (tick as f64) <= last_tick {
             let x = timeline.tick_to_x(tick as f64);
             let color = if tick.is_multiple_of(scene.ticks_per_bar) {
-                t.border
+                widgets::mix_over(t.border, t.text, 0.12)
             } else if tick.is_multiple_of(scene.ticks_per_beat) {
                 with_alpha(t.border, 0.55)
             } else if tick.is_multiple_of(lines.step) {
@@ -2084,7 +2085,7 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                 cx,
                 &number,
                 &mono,
-                px(10.0),
+                crate::theme::FONT_SMALL,
                 t.text_muted,
                 point(
                     origin.x + px(x + 4.0),
@@ -2114,7 +2115,13 @@ fn paint_clip(
         return;
     }
     let color = t.track_color(track);
-    let ink = t.on_track(track);
+    // A selected clip's title is lit.
+    let title_color = if selected {
+        widgets::mix_over(color, t.text, 0.45)
+    } else {
+        color
+    };
+    let ink = t.ink_on(title_color);
     let title_height = px(15.0);
     let radius = theme::RADIUS;
 
@@ -2153,12 +2160,7 @@ fn paint_clip(
             bottom_left: px(0.0),
             bottom_right: px(0.0),
         },
-        // A selected clip's title is lit.
-        if selected {
-            widgets::mix_over(color, t.text, 0.45)
-        } else {
-            color
-        },
+        title_color,
         px(0.0),
         gpui::transparent_black(),
         gpui::BorderStyle::default(),
@@ -2171,7 +2173,7 @@ fn paint_clip(
             cx,
             clip.name(),
             font,
-            px(11.0),
+            crate::theme::FONT_TEXT,
             ink,
             point(bounds.origin.x + px(6.0), bounds.origin.y + px(1.0)),
             Align::Left,
@@ -2321,7 +2323,7 @@ fn automation_chip(
         })
         .hover(move |style| style.bg(hover))
         .cursor_pointer()
-        .text_size(px(11.0))
+        .text_size(crate::theme::FONT_TEXT)
         .text_color(t.text)
         .when(automated, |chip| {
             chip.child(div().flex_none().size(px(5.0)).rounded_full().bg(t.record))

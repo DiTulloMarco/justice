@@ -1181,7 +1181,7 @@ impl Workspace {
                                     }
                                 }))
                             })
-                            .text_size(px(12.0))
+                            .text_size(crate::theme::FONT_TEXT)
                             .child(
                                 div()
                                     .flex_none()
@@ -1226,7 +1226,7 @@ impl Workspace {
                                     .flex_none()
                                     .max_w(px(menu.width * 0.5))
                                     .truncate()
-                                    .text_size(px(10.0))
+                                    .text_size(crate::theme::FONT_SMALL)
                                     .text_color(t.text_muted)
                                     .child(hint)
                             }))
@@ -1289,7 +1289,7 @@ impl Workspace {
                 .when(!self.recent_projects().is_empty(), |header| {
                     header.mt(px(4.0)).border_t_1().border_color(t.border)
                 })
-                .text_size(px(10.0))
+                .text_size(crate::theme::FONT_SMALL)
                 .text_color(t.text_muted)
                 .child(tr("UNSAVED SESSIONS"))
                 .into_any_element(),
@@ -1306,7 +1306,7 @@ impl Workspace {
                 .rounded(theme::RADIUS_SMALL)
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover))
-                .text_size(px(12.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .child(
                     div()
                         .flex_1()
@@ -1318,7 +1318,7 @@ impl Workspace {
                 .child(
                     div()
                         .flex_none()
-                        .text_size(px(10.0))
+                        .text_size(crate::theme::FONT_SMALL)
                         .text_color(t.text_muted)
                         .child(crate::recovery::ago(*written)),
                 )
@@ -1382,7 +1382,7 @@ impl Workspace {
                             .rounded(theme::RADIUS_SMALL)
                             .cursor_pointer()
                             .hover(move |style| style.bg(hover))
-                            .text_size(px(12.0))
+                            .text_size(crate::theme::FONT_TEXT)
                             .child(
                                 div()
                                     .flex_1()
@@ -1396,7 +1396,7 @@ impl Workspace {
                                     .flex_none()
                                     .max_w(px(RECENT_WIDTH * 0.45))
                                     .truncate()
-                                    .text_size(px(10.0))
+                                    .text_size(crate::theme::FONT_SMALL)
                                     .text_color(t.text_muted)
                                     .child(crate::projects::project_place(document)),
                             )

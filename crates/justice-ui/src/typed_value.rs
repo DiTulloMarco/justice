@@ -199,7 +199,7 @@ impl Workspace {
                 .border_1()
                 .border_color(t.accent)
                 .font_family(theme::mono_font())
-                .text_size(px(10.0))
+                .text_size(crate::theme::FONT_SMALL)
                 .text_color(t.text)
                 .child(crate::effect_picker::report_bounds(
                     self.text_bounds.clone(),

@@ -479,7 +479,7 @@ fn fields(
                     .border_color(t.border)
                     .child(
                         div()
-                            .text_size(px(10.0))
+                            .text_size(crate::theme::FONT_SMALL)
                             .text_color(t.text_muted)
                             .child(label),
                     )
@@ -809,7 +809,7 @@ fn paint_tip(
         cx,
         &text,
         &gpui::font(theme::mono_font()),
-        px(10.0),
+        crate::theme::FONT_SMALL,
         t.text,
         point(corner.x + px(6.0), corner.y + px(2.0)),
         widgets::Align::Left,

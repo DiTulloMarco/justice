@@ -212,7 +212,7 @@ impl Workspace {
                 .child(
                     div()
                         .w(px(64.0))
-                        .text_size(px(12.0))
+                        .text_size(crate::theme::FONT_TEXT)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(t.text)
                         .child(format.label()),
@@ -220,7 +220,7 @@ impl Workspace {
                 .child(
                     div()
                         .flex_1()
-                        .text_size(px(11.0))
+                        .text_size(crate::theme::FONT_TEXT)
                         .text_color(t.text_muted)
                         .child(if first {
                             tr_plural!("{n} plug-in · preferred", "{n} plug-ins · preferred", count)
@@ -261,7 +261,7 @@ impl Workspace {
                         .child(
                             div()
                                 .w(px(64.0))
-                                .text_size(px(12.0))
+                                .text_size(crate::theme::FONT_TEXT)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(t.text)
                                 .child(format.label()),
@@ -272,7 +272,7 @@ impl Workspace {
                                 .min_w(px(0.0))
                                 .flex()
                                 .h(px(15.0))
-                                .text_size(px(10.0))
+                                .text_size(crate::theme::FONT_SMALL)
                                 .text_color(t.text_muted)
                                 .child(crate::widgets::line(tr_format!(
                                     "Also: {folders}",
@@ -301,7 +301,7 @@ impl Workspace {
                                 .min_w(px(0.0))
                                 .flex()
                                 .h(px(15.0))
-                                .text_size(px(11.0))
+                                .text_size(crate::theme::FONT_TEXT)
                                 .font_family(theme::mono_font())
                                 .text_color(t.text)
                                 .child(crate::widgets::line(folder.display().to_string())),
@@ -374,16 +374,17 @@ impl Workspace {
                         .flex_col()
                         .flex_1()
                         .min_w(px(0.0))
-                        .child(div().text_size(px(12.0)).text_color(t.text).child(format!(
-                            "{} · {}",
-                            blocked.name,
-                            blocked.format.label()
-                        )))
+                        .child(
+                            div()
+                                .text_size(crate::theme::FONT_TEXT)
+                                .text_color(t.text)
+                                .child(format!("{} · {}", blocked.name, blocked.format.label())),
+                        )
                         .child(
                             div()
                                 .flex()
                                 .h(px(15.0))
-                                .text_size(px(10.0))
+                                .text_size(crate::theme::FONT_SMALL)
                                 .font_family(theme::mono_font())
                                 .text_color(t.text_muted)
                                 .child(crate::widgets::line(blocked.path.display().to_string())),
@@ -414,7 +415,7 @@ impl Workspace {
                             .min_w(px(0.0))
                             .flex()
                             .h(px(15.0))
-                            .text_size(px(11.0))
+                            .text_size(crate::theme::FONT_TEXT)
                             .font_family(theme::mono_font())
                             .text_color(t.text)
                             .child(crate::widgets::line(path.display().to_string())),
@@ -422,7 +423,7 @@ impl Workspace {
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(10.0))
+                            .text_size(crate::theme::FONT_SMALL)
                             .text_color(t.record)
                             .child(tr("Crashed the scan")),
                     )
@@ -448,7 +449,7 @@ impl Workspace {
                             div()
                                 .flex()
                                 .h(px(15.0))
-                                .text_size(px(12.0))
+                                .text_size(crate::theme::FONT_TEXT)
                                 .text_color(t.text)
                                 .child(crate::widgets::line(name.to_string_lossy().into_owned())),
                         )
@@ -456,7 +457,7 @@ impl Workspace {
                             div()
                                 .flex()
                                 .h(px(15.0))
-                                .text_size(px(10.0))
+                                .text_size(crate::theme::FONT_SMALL)
                                 .text_color(t.text_muted)
                                 .child(crate::widgets::line(
                                     justice_i18n::tr_stored(why).to_owned(),
@@ -548,7 +549,7 @@ impl Workspace {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(15.0))
+                            .text_size(crate::theme::FONT_LARGE)
                             .text_color(t.text)
                             .child(tr("Plug-ins")),
                     )
@@ -572,7 +573,7 @@ impl Workspace {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(11.0))
+                            .text_size(crate::theme::FONT_TEXT)
                             .text_color(t.text_muted)
                             .child(status_text),
                     )
@@ -642,7 +643,7 @@ fn plugin_row(
                         .child(
                             div()
                                 .flex_none()
-                                .text_size(px(12.0))
+                                .text_size(crate::theme::FONT_TEXT)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(if quiet { t.text_muted } else { t.text })
                                 .child(info.name.clone()),
@@ -653,7 +654,7 @@ fn plugin_row(
                                 .min_w(px(0.0))
                                 .flex()
                                 .h(px(15.0))
-                                .text_size(px(11.0))
+                                .text_size(crate::theme::FONT_TEXT)
                                 .text_color(t.text_muted)
                                 .child(crate::widgets::line(detail)),
                         ),
@@ -662,7 +663,7 @@ fn plugin_row(
                     div()
                         .flex()
                         .h(px(15.0))
-                        .text_size(px(10.0))
+                        .text_size(crate::theme::FONT_SMALL)
                         .font_family(theme::mono_font())
                         .text_color(t.text_muted)
                         .child(crate::widgets::line(info.path.display().to_string())),
@@ -672,7 +673,7 @@ fn plugin_row(
                         div()
                             .flex()
                             .h(px(15.0))
-                            .text_size(px(10.0))
+                            .text_size(crate::theme::FONT_SMALL)
                             .text_color(t.accent)
                             .child(crate::widgets::line(tr_format!(
                                 "Used on {tracks}",
@@ -684,7 +685,7 @@ fn plugin_row(
         .child(
             div()
                 .flex_none()
-                .text_size(px(10.0))
+                .text_size(crate::theme::FONT_SMALL)
                 .text_color(t.text_muted)
                 .child(match info.kind {
                     PluginKind::Instrument => tr("Instrument"),
@@ -697,7 +698,7 @@ fn plugin_row(
                 .px(px(5.0))
                 .rounded(theme::RADIUS_SMALL)
                 .bg(t.control)
-                .text_size(px(10.0))
+                .text_size(crate::theme::FONT_SMALL)
                 .text_color(t.text_muted)
                 .child(info.format.label()),
         )
@@ -714,7 +715,7 @@ fn status_tag(t: &Theme, status: Status) -> Div {
         .flex_none()
         .w(px(88.0))
         .truncate()
-        .text_size(px(10.0))
+        .text_size(crate::theme::FONT_SMALL)
         .text_color(color)
         .child(status.label())
 }
@@ -729,7 +730,7 @@ fn button(t: &Theme, id: impl Into<gpui::ElementId>, label: &'static str) -> gpu
         .border_1()
         .border_color(t.border)
         .bg(t.control)
-        .text_size(px(11.0))
+        .text_size(crate::theme::FONT_TEXT)
         .text_color(t.text)
         .cursor_pointer()
         .child(label)
@@ -746,7 +747,7 @@ fn toggle(t: &Theme, id: impl Into<gpui::ElementId>, on: bool) -> gpui::Stateful
         .py(px(3.0))
         .rounded(theme::RADIUS)
         .bg(if on { t.accent } else { t.control })
-        .text_size(px(10.0))
+        .text_size(crate::theme::FONT_SMALL)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(if on { t.on_accent } else { t.text_muted })
         .cursor_pointer()

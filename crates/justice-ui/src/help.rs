@@ -157,7 +157,7 @@ impl Props for HelpProps {
             .bg(t.panel)
             .border_t_1()
             .border_color(t.border)
-            .text_size(px(11.0));
+            .text_size(crate::theme::FONT_TEXT);
         if self.text.is_empty() {
             return bar
                 .text_color(t.text_disabled)

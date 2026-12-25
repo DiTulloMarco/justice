@@ -161,6 +161,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Text is easier to read: three text sizes instead of fifteen, greys that reach a readable contrast in every theme, clip and marker names dark or light by the colour under them, and values all in one face and size. Grid lines closer than 8 px are left out, and bar lines stand out more.
 - Piano roll: a drag on empty grid always draws a note, also with notes selected; Shift- or Ctrl-drag selects by box.
 - Piano roll: dragging while drawing a note sets its length, instead of moving it.
 - The list of effects to add starts with its categories closed; the recent ones stay shown, and typing still searches everything.

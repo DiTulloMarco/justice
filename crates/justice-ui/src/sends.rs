@@ -198,7 +198,7 @@ fn send_control(
         .when(name, |control| {
             control.child(
                 div()
-                    .text_size(px(9.0))
+                    .text_size(crate::theme::FONT_SMALL)
                     .font_family(theme::mono_font())
                     .text_color(if level <= SEND_OFF_DB {
                         t.text_disabled
@@ -231,7 +231,7 @@ fn send_control(
                 .rounded(theme::RADIUS_SMALL)
                 .max_w(px(if name { 96.0 } else { 36.0 }))
                 .truncate()
-                .text_size(px(9.0))
+                .text_size(crate::theme::FONT_SMALL)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(if pre { t.meter_warn } else { t.text_muted })
                 .cursor_pointer()
@@ -441,7 +441,7 @@ fn more_mark(
         .h(px(11.0))
         .rounded(theme::RADIUS_SMALL)
         .bg(t.panel)
-        .text_size(px(8.0))
+        .text_size(crate::theme::FONT_SMALL)
         .text_center()
         .text_color(t.text_muted)
         .cursor_pointer()
@@ -525,7 +525,7 @@ fn send_row(
                 .flex_1()
                 .min_w(px(0.0))
                 .truncate()
-                .text_size(px(11.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .text_color(t.text)
                 .child(format!("{letter} · {}", to.name)),
         )
@@ -533,7 +533,7 @@ fn send_row(
             div()
                 .flex_none()
                 .w(px(54.0))
-                .text_size(px(11.0))
+                .text_size(crate::theme::FONT_TEXT)
                 .font_family(theme::mono_font())
                 .text_color(if level <= SEND_OFF_DB {
                     t.text_disabled
@@ -552,7 +552,7 @@ fn send_row(
                 .flex_none()
                 .px(px(4.0))
                 .rounded(theme::RADIUS_SMALL)
-                .text_size(px(10.0))
+                .text_size(crate::theme::FONT_SMALL)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(if pre { t.meter_warn } else { t.text_muted })
                 .cursor_pointer()
@@ -594,7 +594,7 @@ pub(crate) fn sends_card(
             .bg(t.panel)
             .child(
                 div()
-                    .text_size(px(10.0))
+                    .text_size(crate::theme::FONT_SMALL)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text_muted)
                     .child(tr("SENDS")),

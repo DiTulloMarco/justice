@@ -1,8 +1,9 @@
 //! The drum editor's pads and pattern commands: what its menus and buttons do. The grid
 //! itself is `step_grid.rs`.
 //!
-//! **Kits** are folders of samples in the library and the linked folders: one with files
-//! named after at least three of the built-in sounds ("Kick 01", "BD", "CH"). Loading one
+//! **Kits** are folders of samples in the library and the linked folders: one with files, or
+//! folders of files, named after at least three of the built-in sounds ("Kick 01", "BD",
+//! "Snares"). Loading one
 //! puts each file on the pad of its sound, so a pattern keeps playing on the new kit; files
 //! of other sounds (a cowbell) become pads of their own.
 
@@ -21,10 +22,7 @@ use justice_core::{
     swing::{Swing, SwingStep},
 };
 use justice_i18n::{msg, tr, tr_format};
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{path::PathBuf, sync::Arc};
 
 /// The length of one step of the grid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -127,15 +125,32 @@ fn sound_named(name: &str) -> Option<DrumSound> {
     }
 }
 
-/// The samples of a folder, by name.
-fn samples_in(folder: &Path) -> Vec<SampleFile> {
-    crate::places::list(folder)
-        .into_iter()
-        .filter_map(|entry| match entry {
-            Entry::Sample(sample) => Some(sample),
-            Entry::Folder { .. } => None,
-        })
-        .collect()
+/// A sample of a kit and the sound it is for, if its name or its folder's says one.
+type KitFile = (SampleFile, Option<DrumSound>);
+
+/// The samples of a kit's folder: its own, then those in its folders named after a sound
+/// ("Kicks"), where a file's own name still says more ("Hats/Open 2" is an open hat).
+fn kit_files(entries: &[Entry]) -> Vec<KitFile> {
+    let own = entries.iter().filter_map(|entry| match entry {
+        Entry::Sample(sample) => Some((sample.clone(), sound_named(&sample.name))),
+        Entry::Folder { .. } => None,
+    });
+    let sorted = entries.iter().flat_map(|entry| match entry {
+        Entry::Folder { name, path } => sound_named(name).map_or_else(Vec::new, |sound| {
+            crate::places::list(path)
+                .into_iter()
+                .filter_map(|entry| match entry {
+                    Entry::Sample(sample) => {
+                        let named = sound_named(&format!("{name} {}", sample.name));
+                        Some((sample, named.or(Some(sound))))
+                    }
+                    Entry::Folder { .. } => None,
+                })
+                .collect()
+        }),
+        Entry::Sample(_) => Vec::new(),
+    });
+    own.chain(sorted).collect()
 }
 
 /// The kits in `places`, by place then name.
@@ -150,20 +165,18 @@ fn find_kits(places: &[Place]) -> Vec<Kit> {
             if folders > KIT_FOLDERS {
                 break;
             }
+            let entries = crate::places::list(&folder);
             let mut sounds: Vec<DrumSound> = Vec::new();
-            for entry in crate::places::list(&folder) {
-                match entry {
-                    Entry::Folder { path, .. } if depth < KIT_DEPTH => {
-                        pending.push((path, depth + 1));
-                    }
-                    Entry::Folder { .. } => {}
-                    Entry::Sample(sample) => {
-                        if let Some(sound) = sound_named(&sample.name)
-                            && !sounds.contains(&sound)
-                        {
-                            sounds.push(sound);
-                        }
-                    }
+            for (_, sound) in kit_files(&entries) {
+                if let Some(sound) = sound.filter(|sound| !sounds.contains(sound)) {
+                    sounds.push(sound);
+                }
+            }
+            for entry in entries {
+                if let Entry::Folder { path, .. } = entry
+                    && depth < KIT_DEPTH
+                {
+                    pending.push((path, depth + 1));
                 }
             }
             if sounds.len() >= KIT_SOUNDS {
@@ -184,14 +197,15 @@ fn find_kits(places: &[Place]) -> Vec<Kit> {
 /// Which file each pad plays, and the files that become new pads, as places in `files`.
 /// A sound's first pad takes the first file named after it; files of other sounds go to
 /// the pads that are not on a built-in sound's note, then to new pads.
-fn plan_kit(pads: &[DrumPad], files: &[SampleFile]) -> (Vec<Option<usize>>, Vec<usize>) {
-    let sounds: Vec<Option<DrumSound>> = files.iter().map(|f| sound_named(&f.name)).collect();
-    let mut others = (0..files.len()).filter(|&file| sounds[file].is_none());
+fn plan_kit(pads: &[DrumPad], files: &[KitFile]) -> (Vec<Option<usize>>, Vec<usize>) {
+    let mut others = (0..files.len()).filter(|&file| files[file].1.is_none());
     let plays = pads
         .iter()
         .map(|pad| {
             if is_factory(pad) {
-                sounds.iter().position(|sound| *sound == Some(pad.sound))
+                files
+                    .iter()
+                    .position(|(_, sound)| *sound == Some(pad.sound))
             } else {
                 others.next()
             }
@@ -472,7 +486,7 @@ impl Workspace {
     fn load_kit(&mut self, kit: Option<usize>, cx: &mut Context<'_, Self>) {
         let files = match kit {
             Some(index) => match self.sequencer.kits.get(index) {
-                Some(kit) => samples_in(&kit.path),
+                Some(kit) => kit_files(&crate::places::list(&kit.path)),
                 None => return,
             },
             None => Vec::new(),
@@ -483,9 +497,9 @@ impl Workspace {
         let (plays, new) = plan_kit(&drums.pads, &files);
         // Only the files that are played are copied into the project.
         let mut source = |this: &mut Self, file: usize| {
-            let source = this.import_sample(&files[file], cx);
+            let source = this.import_sample(&files[file].0, cx);
             this.forget_sample(&source);
-            (source, files[file].name.clone())
+            (source, files[file].0.name.clone())
         };
         let plays: Vec<_> = plays
             .into_iter()
@@ -812,12 +826,16 @@ impl Workspace {
                 })
                 .collect(),
             MenuKind::DrumKit => {
-                let mut items = vec![command(
-                    tr("Built-in sounds"),
-                    false,
-                    true,
-                    DrumAction::Kit(None),
-                )];
+                let mut items = vec![
+                    // Not a choice: what choosing one does.
+                    command(
+                        tr("A kit replaces every pad's sound:"),
+                        false,
+                        false,
+                        DrumAction::Kit(None),
+                    ),
+                    command(tr("Built-in sounds"), false, true, DrumAction::Kit(None)),
+                ];
                 items.extend(
                     self.sequencer
                         .kits
@@ -908,12 +926,13 @@ mod tests {
     use super::*;
     use justice_core::{AutomationLane, DrumParam, NoteId, TrackKind};
 
-    fn file(name: &str) -> SampleFile {
-        SampleFile {
+    fn file(name: &str) -> KitFile {
+        let sample = SampleFile {
             name: name.to_owned(),
             kind: "wav".to_owned(),
             path: PathBuf::from(format!("/kit/{name}.wav")),
-        }
+        };
+        (sample, sound_named(name))
     }
 
     #[test]
@@ -974,7 +993,12 @@ mod tests {
             }
         };
         put("Kits/Dusty", &["Kick", "Snare", "Closed Hat"]);
-        put("Kicks", &["Kick 1", "Kick 2", "Kick 3"]);
+        put("Loose/More", &["Kick 1", "Kick 2", "Kick 3"]);
+        // Sorted by sound, as sample packs are.
+        put("Pack/- KICKS", &["Deep", "Snare-like"]);
+        put("Pack/_(Snares)", &["Fat"]);
+        put("Pack/Hats", &["Tight", "Open 2"]);
+        put("Pack/Loops", &["Kick loop"]);
         let place = Place {
             path: root.clone(),
             name: "Mine".to_owned(),
@@ -984,8 +1008,14 @@ mod tests {
             .into_iter()
             .map(|kit| kit.name)
             .collect();
+        let pack = kit_files(&crate::places::list(&root.join("Pack")));
         std::fs::remove_dir_all(&root).ok();
-        assert_eq!(names, ["Dusty"]);
+        assert_eq!(names, ["Dusty", "Pack"]);
+        let sound = |name: &str| pack.iter().find(|(file, _)| file.name == name).map(|f| f.1);
+        assert_eq!(sound("Deep"), Some(Some(DrumSound::Kick)));
+        assert_eq!(sound("Tight"), Some(Some(DrumSound::ClosedHat)));
+        assert_eq!(sound("Open 2"), Some(Some(DrumSound::OpenHat)));
+        assert_eq!(sound("Kick loop"), None, "loops are not hits");
     }
 
     #[test]

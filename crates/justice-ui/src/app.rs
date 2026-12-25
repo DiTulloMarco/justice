@@ -3692,7 +3692,7 @@ impl Workspace {
                         .bg(t.control)
                         .border_1()
                         .border_color(t.border)
-                        .text_size(px(12.0))
+                        .text_size(crate::theme::FONT_TEXT)
                         .text_color(t.text)
                         .child(message),
                 ),

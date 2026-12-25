@@ -37,7 +37,7 @@ use justice_core::{
     ClipId, Coalesce, DrumPad, DrumParam, DrumSettings, MAX_DRUM_PADS, MidiClip, Note, NoteId,
     Param, Project, TrackId, patterns::PATTERN_BARS, swing::SwingStep,
 };
-use justice_i18n::{msg, tr};
+use justice_i18n::{msg, tr, tr_format};
 use std::{
     rc::Rc,
     time::{Duration, Instant},
@@ -52,9 +52,10 @@ const ROW_GAP: f32 = 2.0;
 const TOOLS_HEIGHT: f32 = 30.0;
 /// Height of the step ruler.
 const RULER_HEIGHT: f32 = 18.0;
-/// Height of the velocity lane, and the space its bars keep from its ends, so that the
-/// softest and the loudest are easy to reach.
+/// Heights of the velocity lane, which takes the room the pads leave, and the space its bars
+/// keep from its ends, so that the softest and the loudest are easy to reach.
 const VELOCITY_HEIGHT: f32 = 60.0;
+const VELOCITY_MOST: f32 = 200.0;
 const VELOCITY_INSET: f32 = 5.0;
 /// Height of the chosen pad's fields.
 const FIELDS_HEIGHT: f32 = 32.0;
@@ -147,7 +148,7 @@ fn nothing_open(t: &Theme, ws: &WorkspaceHandle, without_pattern: Option<usize>)
         .items_center()
         .justify_center()
         .gap(px(10.0))
-        .text_size(px(12.0))
+        .text_size(crate::theme::FONT_TEXT)
         .text_color(t.text_muted)
         .child(match without_pattern {
             Some(_) => tr("This drum track has no pattern yet."),
@@ -255,7 +256,7 @@ fn sound_name(pad: &DrumPad) -> SharedString {
             .file_name()
             .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned())
             .into(),
-        None => tr("Built-in").into(),
+        None => tr_format!("Built-in {sound}", sound = tr(pad.sound.name())).into(),
     }
 }
 
@@ -277,7 +278,7 @@ fn tool(
         .px(px(7.0))
         .rounded(theme::RADIUS_SMALL)
         .bg(if lit { t.accent } else { t.control })
-        .text_size(px(11.0))
+        .text_size(crate::theme::FONT_TEXT)
         .text_color(if lit { t.on_accent } else { t.text })
         .whitespace_nowrap()
         .cursor_pointer()
@@ -316,7 +317,7 @@ fn one_line(text: SharedString) -> Div {
 fn caption(t: &Theme, text: &'static str) -> Div {
     div()
         .flex_none()
-        .text_size(px(11.0))
+        .text_size(crate::theme::FONT_TEXT)
         .text_color(t.text_muted)
         .whitespace_nowrap()
         .child(text)
@@ -371,6 +372,8 @@ impl Editor<'_> {
         );
         let chosen = grid[self.pad].clone();
         let list = self.props.list.0.clone();
+        // The pads, and "+ Pad" while there is room for one.
+        let rows = (self.drums.pads.len() + 1).min(MAX_DRUM_PADS);
         div()
             .id("drum-editor")
             .flex()
@@ -391,7 +394,9 @@ impl Editor<'_> {
                     .relative()
                     .flex()
                     .flex_col()
-                    .flex_1()
+                    // As tall as the pads; less, and scrolling, in a low window.
+                    .h(px(rows as f32 * (ROW_HEIGHT + ROW_GAP) + ROW_GAP))
+                    .flex_shrink()
                     .min_h(px(0.0))
                     .child(
                         canvas(move |b, _, _| list.set(Some(b)), |_, (), _, _| {})
@@ -517,10 +522,13 @@ impl Editor<'_> {
                 tool(
                     t,
                     "drum-swing-step",
-                    match swing.step {
-                        SwingStep::Sixteenth => "1/16",
-                        SwingStep::Eighth => "1/8",
-                    },
+                    tr_format!(
+                        "on {step}",
+                        step = match swing.step {
+                            SwingStep::Sixteenth => "1/16",
+                            SwingStep::Eighth => "1/8",
+                        }
+                    ),
                     false,
                 )
                 .text_color(t.text_muted)
@@ -576,7 +584,7 @@ impl Editor<'_> {
                             .left(relative(tick as f32 / shown as f32))
                             .bottom(px(1.0))
                             .pl(px(2.0))
-                            .text_size(px(10.0))
+                            .text_size(crate::theme::FONT_SMALL)
                             .text_color(if bar { t.text } else { t.text_muted })
                             .child(label)
                     })),
@@ -730,7 +738,7 @@ impl Editor<'_> {
                 .child(
                     one_line(settings.name.clone().into())
                         .flex_1()
-                        .text_size(px(12.0))
+                        .text_size(crate::theme::FONT_TEXT)
                         .text_color(ink)
                         .when(chosen, |name| name.font_weight(FontWeight::SEMIBOLD)),
                 )
@@ -738,7 +746,7 @@ impl Editor<'_> {
                     one_line(sound_name(settings))
                         .flex_none()
                         .w(px(72.0))
-                        .text_size(px(10.0))
+                        .text_size(crate::theme::FONT_SMALL)
                         .text_color(if heard { t.text_muted } else { t.text_disabled }),
                 )
                 .into_any_element(),
@@ -801,7 +809,7 @@ impl Editor<'_> {
             .w(px(HEADER_WIDTH))
             .pl(px(12.0))
             .rounded(theme::RADIUS_SMALL)
-            .text_size(px(11.0))
+            .text_size(crate::theme::FONT_TEXT)
             .text_color(t.text_muted)
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
@@ -830,8 +838,10 @@ impl Editor<'_> {
         let ground = t.canvas;
         div()
             .flex()
-            .flex_none()
-            .h(px(VELOCITY_HEIGHT))
+            .flex_grow()
+            .flex_shrink_0()
+            .flex_basis(px(VELOCITY_HEIGHT))
+            .max_h(px(VELOCITY_MOST))
             .pr(px(RIGHT))
             .border_t_1()
             .border_color(t.border)
@@ -927,7 +937,7 @@ impl Editor<'_> {
                     .min_w(px(50.0))
                     .rounded(theme::RADIUS_SMALL)
                     .bg(t.control)
-                    .text_size(px(11.0))
+                    .text_size(crate::theme::FONT_TEXT)
                     .text_color(t.text),
                 )
         };
@@ -948,7 +958,7 @@ impl Editor<'_> {
                 one_line(settings.name.clone().into())
                     .flex_none()
                     .w(px(96.0))
-                    .text_size(px(12.0))
+                    .text_size(crate::theme::FONT_TEXT)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text),
             )
@@ -1003,7 +1013,7 @@ impl Editor<'_> {
                 one_line(sound_name(settings))
                     .flex_1()
                     .max_w(px(160.0))
-                    .text_size(px(11.0))
+                    .text_size(crate::theme::FONT_TEXT)
                     .text_color(t.text),
             )
             .when(settings.sample.is_some(), |line| {
