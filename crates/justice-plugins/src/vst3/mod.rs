@@ -329,6 +329,9 @@ pub(crate) struct Vst3Instance {
     /// While the editor is open: when the component's state was last looked at, and a
     /// hash of it, to hand it to the controller when it changed (see [`STATE_LOOK`]).
     state_looked: Option<(Instant, u64)>,
+    /// When the editor last sent an edit: no round-trip while one may still be on its way
+    /// to the component.
+    edited_at: Option<Instant>,
     /// Its latency, read when it starts (a new one restarts it).
     latency: u32,
 }
@@ -402,6 +405,7 @@ impl Vst3Instance {
             params_out: rtrb::RingBuffer::new(1).1,
             editor: None,
             state_looked: None,
+            edited_at: None,
             latency: 0,
         };
         match state {
@@ -562,6 +566,12 @@ fn connect(component: &ComPtr<IComponent>, controller: &ComPtr<IEditController>,
 /// makes it read the new values (and say so with `restartComponent`).
 const STATE_LOOK: std::time::Duration = std::time::Duration::from_millis(500);
 
+/// Whether a look at the state, with `hash`, hands it to the controller: only when it
+/// differs from the last look. The first look only notes it.
+fn round_trip(last: Option<u64>, hash: u64) -> bool {
+    last.is_some_and(|was| was != hash)
+}
+
 /// A hash of a state, to tell whether it changed.
 fn state_hash(bytes: &[u8]) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -584,14 +594,30 @@ impl Vst3Instance {
         {
             return false;
         }
+        // A knob being turned in the editor: its newest value may not have reached the
+        // component yet, so its state could be older than the controller. Look again
+        // later, keeping the old hash so a change made meanwhile is still found.
+        if self
+            .edited_at
+            .is_some_and(|at| now.duration_since(at) < STATE_LOOK)
+        {
+            if let Some((at, _)) = &mut self.state_looked {
+                *at = now;
+            }
+            return false;
+        }
         let started = Instant::now();
         let Some(state) = self.component_state() else {
             return false;
         };
         let hash = state_hash(&state);
-        let changed = self.state_looked.is_some_and(|(_, was)| was != hash);
+        let decision = round_trip(self.state_looked.map(|(_, was)| was), hash);
         self.state_looked = Some((now, hash));
+        let changed = decision;
         if changed {
+            // The component's own state, read just now: never older than what it plays.
+            // The controller only takes it in (setComponentState changes nothing in the
+            // component, so the next look finds the same hash: no second round).
             self.controller_takes(&state);
         }
         if crate::param_log() {
@@ -615,6 +641,9 @@ impl Vst3Instance {
             .unwrap_or_default();
         if crate::param_log() && !values.is_empty() {
             eprintln!("param-log vst3: {} performEdit", values.len());
+        }
+        if !values.is_empty() {
+            self.edited_at = Some(Instant::now());
         }
         for (id, value) in values {
             let _ = self.params_in.push((id, value));
@@ -1255,6 +1284,15 @@ impl PluginProcessor for Vst3Processor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_state_goes_to_the_controller_only_when_it_changed() {
+        let a = state_hash(b"preset a");
+        let b = state_hash(b"preset b");
+        assert!(!round_trip(None, a), "the first look only notes it");
+        assert!(!round_trip(Some(a), a), "unchanged: no round, so no loop");
+        assert!(round_trip(Some(a), b));
+    }
 
     #[test]
     fn class_ids_round_trip_and_states_split_where_they_were_joined() {
