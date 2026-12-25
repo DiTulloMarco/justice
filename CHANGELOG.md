@@ -169,6 +169,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - A click or scroll beside an open dialog no longer reaches the song behind it.
+- Volume faders are finer around 0 dB (−6 to +6 dB is a third of the travel), their marks have minus signs and "6" and "0" stand apart; the Channel panel's fader takes the free height. Saved volumes are unchanged.
 - Two takes meeting where a clip was cut cross over instead of dipping.
 - A VST3 plug-in's card follows a preset loaded in its window (Vital), within about a second.
 - The "+ Add effect" list fits the rows a search leaves, its search field staying where it is, and gets its height back when the search is cleared.

@@ -27,7 +27,6 @@ const LOUDNESS_WIDTH: f32 = 70.0;
 
 /// Lowest level shown, in dBFS; the top of a meter is +6 dBFS.
 const FLOOR_DB: f32 = -60.0;
-const CEILING_DB: f32 = 6.0;
 /// Above this the meter turns to the warning colour.
 const WARN_DB: f32 = -12.0;
 /// How fast a meter falls after a peak, in dB per second.
@@ -369,8 +368,9 @@ fn rms_line(rms_db: f32) -> Option<f32> {
 }
 
 /// Height fraction of a level in dBFS.
+/// The meter reads on the fader's own scale, beside it.
 fn position(db: f32) -> f32 {
-    ((db - FLOOR_DB) / (CEILING_DB - FLOOR_DB)).clamp(0.0, 1.0)
+    crate::widgets::fader_position(db)
 }
 
 fn gain_to_db(gain: f32) -> f32 {
@@ -400,7 +400,10 @@ mod tests {
         assert_eq!(rms_line(f32::NEG_INFINITY), None);
         assert_eq!(rms_line(-70.0), None);
         assert_eq!(rms_line(f32::NAN), None);
-        assert!((rms_line(-27.0).expect("on the scale") - 0.5).abs() < 1e-6);
+        assert!(
+            (rms_line(-27.0).expect("on the scale") - crate::widgets::fader_position(-27.0)).abs()
+                < 1e-6
+        );
         assert_eq!(rms_line(12.0), Some(1.0));
     }
 
@@ -408,7 +411,7 @@ mod tests {
     fn meter_scale_runs_from_minus_sixty_to_plus_six() {
         assert_eq!(position(-80.0), 0.0);
         assert_eq!(position(-60.0), 0.0);
-        assert!((position(0.0) - 60.0 / 66.0).abs() < 1.0e-6);
+        assert!((position(0.0) - crate::widgets::fader_position(0.0)).abs() < 1.0e-6);
         assert_eq!(position(12.0), 1.0);
     }
 

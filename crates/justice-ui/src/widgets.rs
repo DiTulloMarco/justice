@@ -461,7 +461,7 @@ pub fn fader(t: &Theme, volume_db: f32, on_layout: impl Fn(f32) + 'static) -> An
                 paint_text(
                     window,
                     cx,
-                    &format!("{:.0}", db.abs()),
+                    &fader_mark(*db),
                     &font,
                     px(8.0),
                     mark,
@@ -508,10 +508,59 @@ pub fn fader(t: &Theme, volume_db: f32, on_layout: impl Fn(f32) + 'static) -> An
     .into_any_element()
 }
 
-/// Fader travel for a gain: linear in dB from -60 dB to +6 dB, with -inf at the bottom.
+/// The fader's scale: (dB, travel) points, joined by straight lines. Around 0 dB, where
+/// a mix is set, it is finest (6 dB is a sixth of the travel); further down it is coarser.
+/// Faders, the meters beside them and dragging them all use it; the saved volume is
+/// still in dB, so this changes only how the travel reads.
+const FADER_TAPER: [(f32, f32); 8] = [
+    (-60.0, 0.0),
+    (-48.0, 0.08),
+    (-36.0, 0.18),
+    (-24.0, 0.32),
+    (-12.0, 0.52),
+    (-6.0, 0.66),
+    (0.0, 0.82),
+    (6.0, 1.0),
+];
+
+/// A fader scale mark: "6", "0", then "−12" with a true minus sign.
+fn fader_mark(db: f32) -> String {
+    if db < 0.0 {
+        format!("\u{2212}{:.0}", -db)
+    } else {
+        format!("{db:.0}")
+    }
+}
+
+/// Fader travel for a gain, 0 at -60 dB and below, 1 at +6 dB.
 #[must_use]
 pub fn fader_position(volume_db: f32) -> f32 {
-    ((volume_db + 60.0) / 66.0).clamp(0.0, 1.0)
+    taper(volume_db, |(db, _)| db, |(_, at)| at)
+}
+
+/// The gain at a fader travel: the inverse of [`fader_position`].
+#[must_use]
+pub fn fader_db(position: f32) -> f32 {
+    taper(position, |(_, at)| at, |(db, _)| db)
+}
+
+/// Reads [`FADER_TAPER`] from one column to the other, between its points.
+fn taper(x: f32, from: impl Fn((f32, f32)) -> f32, to: impl Fn((f32, f32)) -> f32) -> f32 {
+    let first = FADER_TAPER[0];
+    let last = FADER_TAPER[FADER_TAPER.len() - 1];
+    if x <= from(first) {
+        return to(first);
+    }
+    if x >= from(last) {
+        return to(last);
+    }
+    let pair = FADER_TAPER
+        .windows(2)
+        .find(|pair| x <= from(pair[1]))
+        .unwrap_or(&FADER_TAPER[FADER_TAPER.len() - 2..]);
+    let (a, b) = (pair[0], pair[1]);
+    let t = (x - from(a)) / (from(b) - from(a));
+    to(a) + t * (to(b) - to(a))
 }
 
 /// Blends `over` on top of `base` at the given strength, for hover and pressed states.
@@ -683,9 +732,30 @@ mod tests {
     }
 
     #[test]
-    fn fader_maps_unity_near_the_top() {
+    fn fader_marks_have_minus_signs_and_6_and_0_stand_apart() {
+        assert_eq!(fader_mark(6.0), "6");
+        assert_eq!(fader_mark(0.0), "0");
+        assert_eq!(fader_mark(-12.0), "\u{2212}12");
+        // On the shortest fader with every mark (110 px of travel), 6 and 0 are more than
+        // a line of 8 px text apart.
+        let gap = (fader_position(6.0) - fader_position(0.0)) * 110.0;
+        assert!(gap > 12.0, "{gap}");
+    }
+
+    #[test]
+    fn fader_maps_unity_near_the_top_and_is_finest_there() {
         assert_eq!(fader_position(-96.0), 0.0);
         assert_eq!(fader_position(6.0), 1.0);
-        assert!((fader_position(0.0) - 60.0 / 66.0).abs() < 1e-6);
+        assert!((fader_position(0.0) - 0.82).abs() < 1e-6);
+        // Each way round, and in order.
+        for db in [-60.0, -50.0, -30.0, -12.0, -3.0, 0.0, 2.5, 6.0] {
+            assert!((fader_db(fader_position(db)) - db).abs() < 1e-3, "{db}");
+        }
+        // -6 to +6 dB takes a third of the travel: on a 150 px fader, 40 px is about
+        // 9 dB, not the 17 of a straight scale.
+        let span = fader_position(6.0) - fader_position(-6.0);
+        assert!((span - 0.34).abs() < 1e-6);
+        let per_px = 12.0 / (span * 150.0);
+        assert!(per_px * 40.0 < 10.0);
     }
 }

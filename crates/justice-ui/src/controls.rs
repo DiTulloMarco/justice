@@ -329,6 +329,33 @@ fn bind(
         .into_any_element()
 }
 
+/// Whether `param` is shown on a fader, whose travel follows the fader's scale.
+fn on_fader(param: Param) -> bool {
+    matches!(param, Param::TrackVolume(_) | Param::MasterVolume)
+}
+
+/// A value's place on its control's travel, 0..=1: the fader's scale for volumes (finer
+/// around 0 dB), else the parameter's own.
+fn travel_of(param: Param, value: f64) -> f64 {
+    if on_fader(param) {
+        f64::from(widgets::fader_position(value as f32))
+    } else {
+        param.spec().to_normalized(value)
+    }
+}
+
+/// The value at a place on the travel: the inverse of [`travel_of`].
+fn value_at(param: Param, position: f64) -> f64 {
+    let spec = param.spec();
+    if on_fader(param) {
+        spec.quantize(f64::from(
+            widgets::fader_db(position.clamp(0.0, 1.0) as f32),
+        ))
+    } else {
+        spec.from_normalized(position)
+    }
+}
+
 impl Workspace {
     /// Starts dragging a control. Nothing changes until the pointer moves.
     fn start_param_drag(&mut self, param: Param, start_y: Pixels, travel: f32) {
@@ -337,7 +364,7 @@ impl Workspace {
         self.drag = Some(Drag::Param {
             param,
             start_y,
-            start: spec.to_normalized(start),
+            start: travel_of(param, start),
             travel,
             fine: false,
             committed: false,
@@ -357,7 +384,6 @@ impl Workspace {
         else {
             return;
         };
-        let spec = param.spec();
         let speed = |fine: bool| if fine { FINE } else { 1.0 } * f64::from(travel.max(1.0));
         if fine != was_fine {
             // Shift pressed or released mid-drag: carry on from here at the new speed,
@@ -367,7 +393,7 @@ impl Workspace {
         }
         let position = start + f64::from(f32::from(start_y - y)) / speed(fine);
         // Choices move a whole step at a time; rounding happens in `from_normalized`.
-        let value = spec.from_normalized(position);
+        let value = value_at(param, position);
         let coalesce = if committed {
             Coalesce::WithPrevious
         } else {
@@ -453,7 +479,7 @@ impl Workspace {
                 };
                 spec.min + index * spec.step
             }
-            None => spec.from_normalized(spec.to_normalized(value) + steps * WHEEL_STEP),
+            None => value_at(param, travel_of(param, value) + steps * WHEEL_STEP),
         };
         self.set_param(param, next, coalesce, cx);
     }
@@ -508,6 +534,20 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_volume_drags_on_the_faders_scale_and_keeps_its_db() {
+        let track = justice_core::TrackId::new(1);
+        let volume = Param::TrackVolume(track);
+        // 0 dB sits where the fader draws it, and comes back as 0 dB.
+        assert!((travel_of(volume, 0.0) - f64::from(widgets::fader_position(0.0))).abs() < 1e-9);
+        assert!((value_at(volume, travel_of(volume, -9.0)) + 9.0).abs() < 1e-3);
+        assert_eq!(value_at(volume, 0.0), -60.0);
+        assert_eq!(value_at(volume, 1.0), 6.0);
+        // Other parameters keep their own scale.
+        let pan = Param::TrackPan(track);
+        assert_eq!(travel_of(pan, 0.0), pan.spec().to_normalized(0.0));
+    }
 
     #[test]
     fn the_wheel_stays_with_what_it_began_on_until_it_rests() {

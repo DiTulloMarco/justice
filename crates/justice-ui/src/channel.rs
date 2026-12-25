@@ -262,14 +262,13 @@ impl Props for ChannelProps {
                     )
                     .child(add_effect(t, ws, self.adding, self.button.clone())),
             )
-            // At the panel's foot when there is room, as a mixer strip's fader.
-            .child(div().flex_1())
+            // The fader takes the room left down to the panel's foot.
             .child(self.mix(t, ws, index, track))
             .into_any_element()
     }
 }
 
-/// Height of the fader and its number.
+/// The least height of the fader and its number; it grows into the room the panel has.
 const MIX_HEIGHT: f32 = 170.0;
 
 impl ChannelProps {
@@ -281,7 +280,8 @@ impl ChannelProps {
         div()
             .flex()
             .flex_col()
-            .flex_none()
+            .flex_grow()
+            .flex_shrink_0()
             .gap(px(8.0))
             .pt(px(8.0))
             .border_t_1()
@@ -297,7 +297,8 @@ impl ChannelProps {
                     .items_center()
                     .justify_center()
                     .gap(px(16.0))
-                    .h(px(MIX_HEIGHT))
+                    .flex_grow()
+                    .min_h(px(MIX_HEIGHT))
                     .child(
                         div()
                             .flex()
