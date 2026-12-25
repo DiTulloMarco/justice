@@ -342,6 +342,38 @@ pub fn color_name(color: Rgba) -> &'static str {
     }
 }
 
+/// The track colours' names, no two alike: colours that share a name are told apart as
+/// light and dark, or numbered when that does not do it.
+#[must_use]
+pub fn color_names(colors: &[Rgba]) -> Vec<String> {
+    let light = |color: &Rgba| {
+        let max = color.r.max(color.g).max(color.b);
+        f32::midpoint(max, color.r.min(color.g).min(color.b))
+    };
+    colors
+        .iter()
+        .enumerate()
+        .map(|(index, color)| {
+            let name = color_name(*color);
+            let alike: Vec<usize> = (0..colors.len())
+                .filter(|other| color_name(colors[*other]) == name)
+                .collect();
+            if let [a, b] = alike[..] {
+                let other = if a == index { b } else { a };
+                let lighter = light(color) - light(&colors[other]);
+                if lighter.abs() >= 0.05 {
+                    let shade = if lighter > 0.0 { "Light" } else { "Dark" };
+                    return format!("{shade} {}", name.to_lowercase());
+                }
+            }
+            match alike.iter().position(|other| *other == index) {
+                Some(place) if alike.len() > 1 => format!("{name} {}", place + 1),
+                _ => name.to_owned(),
+            }
+        })
+        .collect()
+}
+
 /// The active theme.
 #[must_use]
 pub fn active(cx: &App) -> &Theme {
@@ -658,10 +690,19 @@ mod tests {
         ] {
             assert_eq!(color_name(rgb(color)), name, "{color:06x}");
         }
-        // The built-in theme's six all differ.
-        let names: std::collections::BTreeSet<_> =
-            builtin_ref().clips.iter().map(|c| color_name(*c)).collect();
-        assert_eq!(names.len(), 6, "{names:?}");
+        // Two of one name: light and dark, or numbers when they are as light as each other.
+        let names = |colors: &[u32]| {
+            color_names(&colors.iter().map(|color| rgb(*color)).collect::<Vec<_>>())
+        };
+        assert_eq!(
+            names(&[0x208020, 0xff0000, 0x60d060]),
+            ["Dark green", "Red", "Light green"]
+        );
+        assert_eq!(names(&[0x20a020, 0x20a040]), ["Green 1", "Green 2"]);
+        assert_eq!(
+            names(&[0x808080, 0x909090, 0xa0a0a0]),
+            ["Grey 1", "Grey 2", "Grey 3"]
+        );
     }
 
     #[test]

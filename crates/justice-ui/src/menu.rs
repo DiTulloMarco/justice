@@ -971,6 +971,7 @@ impl Workspace {
     pub(crate) fn menu_view(&self, t: &Theme, cx: &mut Context<'_, Self>) -> Option<AnyElement> {
         let menu = self.menu?;
         let items = self.menu_items(menu.kind);
+        let color_names = theme::color_names(&t.clips);
         let hover = t.control;
         // Where the "Recent projects" row sits, for its submenu.
         let mut recent_row = None;
@@ -1085,8 +1086,7 @@ impl Workspace {
                                     .text_color(label_color)
                                     .child(match action {
                                         MenuAction::TrackColor(_, color) => {
-                                            theme::color_name(t.clip_color(usize::from(color)))
-                                                .into()
+                                            color_names[usize::from(color)].clone().into()
                                         }
                                         _ => item.label,
                                     }),
