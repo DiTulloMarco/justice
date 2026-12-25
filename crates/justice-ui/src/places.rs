@@ -137,8 +137,18 @@ impl BrowserSettings {
     pub(crate) fn load() -> Self {
         Self::path()
             .and_then(|path| std::fs::read_to_string(path).ok())
-            .and_then(|text| serde_json::from_str(&text).ok())
+            .and_then(|text| serde_json::from_str::<Self>(&text).ok())
             .unwrap_or_default()
+            .started()
+    }
+
+    /// The settings as a new session starts with them: the Instruments section open, so a
+    /// double-click meant for an instrument never lands on an effect below a folded list.
+    /// Everything else stays as it was left, the groups inside the sections too.
+    #[must_use]
+    pub(crate) fn started(mut self) -> Self {
+        self.closed_sections.remove("instruments");
+        self
     }
 
     /// Saves the settings. A failure is not worth interrupting anyone for: the browser
@@ -895,6 +905,15 @@ mod tests {
         // A file saved before stars existed still loads, with its other settings.
         let old: BrowserSettings =
             serde_json::from_str(r#"{"group_by":"maker","open_groups":["a"]}"#).unwrap();
+        // A new session opens the Instruments section and keeps the rest.
+        let left: BrowserSettings = serde_json::from_str(
+            r#"{"closed_sections":["instruments","effects"],"closed_groups":["i:Synths"]}"#,
+        )
+        .unwrap();
+        let started = left.clone().started();
+        assert!(!started.closed_sections.contains("instruments"));
+        assert!(started.closed_sections.contains("effects"));
+        assert_eq!(started.closed_groups, left.closed_groups);
         assert_eq!(old.group_by, GroupBy::Maker);
         assert!(old.starred.is_empty() && old.recent_plugins.is_empty());
 
