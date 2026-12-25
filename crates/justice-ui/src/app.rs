@@ -1067,6 +1067,18 @@ pub enum Drag {
         /// Whether an edit has been made yet: later ones join its undo step.
         committed: bool,
     },
+    /// Choosing a stretch of a take on its strip: a click takes the section under it.
+    Take {
+        clip: justice_core::ClipId,
+        take: usize,
+        /// Pointer x (timeline pixels) at the press, to tell a click from a drag.
+        press_x: f32,
+        /// The press and the pointer, in ticks: as they are, and on the grid.
+        press: f64,
+        anchor: f64,
+        to: f64,
+        moved: bool,
+    },
     /// Moving or resizing clips in the arrangement.
     Clips {
         mode: crate::clips::ClipDrag,
@@ -2792,6 +2804,7 @@ impl Workspace {
             Drag::Cursor | Drag::Select { .. } => self.drag_timeline(event, cx),
             Drag::Notes { .. } => self.drag_piano(event, cx),
             Drag::Clips { .. } => self.drag_clips(event, cx),
+            Drag::Take { .. } => self.drag_take(event, cx),
             Drag::Audio { what, committed } => {
                 self.drag_audio_editor(what, committed, event, cx);
             }
@@ -3006,6 +3019,7 @@ impl Workspace {
             edge_cursor: self.edge_cursor.clone(),
             lane_pictures: self.lane_pictures.clone(),
             folded_takes: self.folded_takes.clone(),
+            take_pick: self.take_pick(),
             presets: self.user_presets.clone(),
             moving_volumes: self.moving_volumes.clone(),
             tool: self.tool,
@@ -3233,6 +3247,7 @@ impl Workspace {
                 {
                     this.open_clip(track, clip, cx);
                 }
+                this.choose_dragged_take(&drag, cx);
                 this.end_timeline_drag(drag, cx);
                 cx.notify();
             }

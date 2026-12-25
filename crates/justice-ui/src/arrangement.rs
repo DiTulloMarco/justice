@@ -47,6 +47,8 @@ pub(crate) struct ArrangementProps {
     pub renaming: Option<(justice_core::TrackId, crate::text_input::Typed)>,
     /// Tracks whose takes are folded away.
     pub folded_takes: crate::take_lanes::FoldedTakes,
+    /// The stretch of a take being dragged out.
+    pub take_pick: Option<crate::take_lanes::TakePick>,
     /// The user's presets, which name a track's sound.
     pub presets: crate::user_presets::UserPresets,
     /// Where the rename field is painted, while it is edited.
@@ -554,6 +556,7 @@ impl ArrangementProps {
             waveforms: self.waveforms.clone(),
             automation: self.automation.clone(),
             lane_pictures: self.lane_pictures.clone(),
+            take_pick: self.take_pick,
         };
         let bounds_cell = self.bounds.0.clone();
         let scene = Rc::new(scene);
@@ -627,9 +630,11 @@ impl ArrangementProps {
                         if before.is_none_or(|before| before.size.height != bounds.size.height) {
                             window.request_animation_frame();
                         }
-                        clip_edge_hitboxes(&hit_scene, bounds, window)
+                        let strips = strip_hitboxes(&hit_scene, bounds, window);
+                        (clip_edge_hitboxes(&hit_scene, bounds, window), strips)
                     },
-                    move |bounds, edges, window, cx| {
+                    move |bounds, (edges, strips), window, cx| {
+                        crate::help::over(strips, crate::take_lanes::HELP, window);
                         edge_cursor.claim("clips", &edges, window);
                         paint_timeline(&scene, bounds, window, cx);
                     },
@@ -653,6 +658,45 @@ struct Scene {
     waveforms: crate::waveform::Waveforms,
     automation: Option<Arc<Vec<justice_core::Param>>>,
     lane_pictures: crate::automation::LanePictures,
+    take_pick: Option<crate::take_lanes::TakePick>,
+}
+
+/// The takes' strips under each visible track, for the bar's text.
+fn strip_hitboxes(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window) -> Vec<Hitbox> {
+    let row = f32::from(theme::TRACK_ROW_HEIGHT);
+    let rows = scene.rows.clone().in_lanes(bounds);
+    let top = bounds.origin.y + theme::STRIP_HEIGHT;
+    let lanes = Bounds::new(
+        point(bounds.origin.x, top),
+        size(bounds.size.width, px(rows.tracks_view())),
+    );
+    let visible = rows.visible_tracks(rows.tracks_view());
+    window.with_content_mask(Some(ContentMask { bounds: lanes }), |window| {
+        let mut strips = Vec::new();
+        for (track, index) in scene.project.tracks[visible.clone()].iter().zip(visible) {
+            let under = rows.row_height(index) - row;
+            if under <= 0.0 {
+                continue;
+            }
+            for clip in &track.clips {
+                let Clip::Audio(audio) = clip else { continue };
+                let x0 = scene.timeline.tick_to_x(clip.start_tick() as f64);
+                let x1 = scene.timeline.tick_to_x(clip.end_tick() as f64);
+                if audio.takes.len() < 2 || x1 < 0.0 || x0 > f32::from(bounds.size.width) {
+                    continue;
+                }
+                let height = (audio.takes.len() as f32 * crate::take_lanes::STRIP).min(under);
+                strips.push(window.insert_hitbox(
+                    Bounds::new(
+                        point(bounds.origin.x + px(x0), top + px(rows.top(index) + row)),
+                        size(px(x1 - x0), px(height)),
+                    ),
+                    HitboxBehavior::Normal,
+                ));
+            }
+        }
+        strips
+    })
 }
 
 /// A thin hitbox over the right end of each visible clip: the pointer shows it can be resized.
@@ -1120,7 +1164,7 @@ impl Workspace {
         // A take's strip: that take plays there.
         if let Some(lane) = lane
             && !event.modifiers.shift
-            && self.press_take(lane, x, f32::from(y - theme::STRIP_HEIGHT), cx)
+            && self.press_take(lane, x, f32::from(y - theme::STRIP_HEIGHT), free, cx)
         {
             return;
         }
@@ -1756,6 +1800,8 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                                 top + row,
                                 &scene.waveforms,
                                 frames_per_tick,
+                                origin.x,
+                                scene.take_pick.as_ref(),
                             );
                         }
                         // A muted clip: faded under a wash of the canvas, its name struck through.

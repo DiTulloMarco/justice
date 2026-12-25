@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- Takes on the track: recording over a clip stacks the recordings under it, with the playing one lit. Click a take to play it, split the clip to choose one for each piece, right-click to delete a take or all those not playing. The track's "takes" line folds them.
+- Takes on the track: recording over a clip stacks the recordings under it, with the playing one lit. Click a take to play it, drag across it to play only that stretch, split the clip to choose one for each piece, right-click to delete a take or all those not playing. The track's "takes" line folds them.
 - Recording over part of a clip, or several, keeps the audio that was there as takes; the clip is cut at the ends of what was recorded.
 - Takes can go on being added to a clip after a tempo change stretched it: each take has its own stretch, and all stay on their beats.
 - "All plug-ins…" in the browser opens a panel with every installed plug-in, to search, star and add. The browser lists only Justice's own devices and the plug-ins starred or loaded last; its search still finds them all.
@@ -168,6 +168,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Two takes meeting where a clip was cut cross over instead of dipping.
 - A plug-in's card with every knob taken off offers its first parameters again.
 - Mixer strips with five returns or more show how many effects they have ("3 fx", beside the pan knob) without taking height from the fader.
 - At narrow widths (down to 800 px) the top bar no longer cuts off its right end: spacing, the CPU meter and the least needed buttons give way first, and the transport stays whole.

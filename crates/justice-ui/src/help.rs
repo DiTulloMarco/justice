@@ -11,7 +11,7 @@ use crate::region::{Props, WorkspaceHandle};
 use crate::theme::Theme;
 use crate::widgets;
 use gpui::{
-    AnyElement, App, HitboxBehavior, IntoElement, MouseMoveEvent, ParentElement, Pixels,
+    AnyElement, App, Hitbox, HitboxBehavior, IntoElement, MouseMoveEvent, ParentElement, Pixels,
     SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, px,
 };
 use justice_core::{EffectParam, Param, PianoParam, SamplerParam, SynthParam};
@@ -48,6 +48,22 @@ fn area(text: impl Into<SharedString>) -> impl IntoElement {
     )
     .absolute()
     .inset_0()
+}
+
+/// Offers `text` while one of `places` is hovered: for what a canvas paints itself.
+pub(crate) fn over(places: Vec<Hitbox>, text: &'static str, window: &mut Window) {
+    if places.is_empty() {
+        return;
+    }
+    let text = SharedString::from(text);
+    window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, _| {
+        if phase.bubble()
+            && let Some(place) = places.iter().find(|place| place.is_hovered(window))
+        {
+            let size = f32::from(place.bounds.size.width) * f32::from(place.bounds.size.height);
+            OFFERED.with_borrow_mut(|offered| offer(offered, size, &text));
+        }
+    });
 }
 
 /// Text for the bar. "Name: what it does": the name is set apart.

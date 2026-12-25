@@ -491,7 +491,7 @@ fn contrast(a: Rgba, b: Rgba) -> f32 {
 }
 
 /// Picks whichever of two candidate text colours reads better on `surface`.
-fn readable_on(surface: Rgba, first: Rgba, second: Rgba) -> Rgba {
+pub(crate) fn readable_on(surface: Rgba, first: Rgba, second: Rgba) -> Rgba {
     let second = with_alpha(second, 1.0);
     if contrast(surface, first) >= contrast(surface, second) {
         first

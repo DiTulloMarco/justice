@@ -62,6 +62,8 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
     let edge = (EDGE_FADE_SECONDS * rate.as_f64()).round() as u64;
     let crossfade = (COMP_CROSSFADE_SECONDS * rate.as_f64()).round() as u64;
     let mut regions = Vec::new();
+    // Whether each is from a clip with takes.
+    let mut from_takes = Vec::new();
     for clip in track.clips.iter().filter_map(|clip| match clip {
         Clip::Audio(clip) if !clip.muted => Some(clip),
         _ => None,
@@ -165,6 +167,7 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
                     fade_out = fade_out.max(edge);
                 }
             }
+            from_takes.push(!clip.takes.is_empty());
             regions.push(AudioRegion {
                 start: start + region_from,
                 end: start + region_to,
@@ -190,18 +193,35 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
             continue;
         };
         let next = a.offset + (a.end - a.start);
-        if a.end == b.start
-            && Arc::ptr_eq(&a.buffer, &b.buffer)
-            && next.abs_diff(b.offset) <= 1
-            && a.draw_out == b.draw_out
+        let touching = a.end == b.start
             && a.crossfade_out == 0
             && b.crossfade_in == 0
             && a.fade_out <= edge
-            && b.fade_in <= edge
+            && b.fade_in <= edge;
+        if !touching {
+            continue;
+        }
+        if Arc::ptr_eq(&a.buffer, &b.buffer)
+            && next.abs_diff(b.offset) <= 1
+            && a.draw_out == b.draw_out
         {
             b.offset = next;
             a.fade_out = 0;
             b.fade_in = 0;
+        } else if from_takes[index - 1] && from_takes[index] {
+            // Another take after the cut: they cross as inside a comp, the first playing on
+            // over the start of the second.
+            let fade = crossfade
+                .min((a.end - a.start) / 2)
+                .min((b.end - b.start) / 2);
+            let left = ((a.buffer.len() as f64 * a.draw_out) as u64).saturating_sub(next);
+            if fade > 0 && left > fade {
+                a.end += fade;
+                a.fade_out = 0;
+                a.crossfade_out = fade;
+                b.fade_in = 0;
+                b.crossfade_in = fade;
+            }
         }
     }
     regions
@@ -441,6 +461,45 @@ mod tests {
         render_add(&regions, 0, &mut left, &mut right);
         assert_eq!(regions.len(), 2);
         assert!(left.iter().all(|value| (value - 1.0).abs() < 1e-6));
+    }
+
+    #[test]
+    fn two_takes_cross_where_a_clip_was_cut() {
+        let mut project = Project::new(
+            "Cut",
+            SampleRate::new(48_000).expect("rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        let mut clip = AudioClip::new(ClipId::new(2), "Voice", 0, 960, "a.wav");
+        clip.add_take(AudioTake::at("Take 2", "b.wav", 0), None);
+        let mut track = Track::new(TrackId::new(1), "Voice", TrackKind::Audio);
+        track.clips.push(Clip::Audio(clip));
+        let ids = std::collections::BTreeSet::from([ClipId::new(2)]);
+        let (mut cut, _) =
+            justice_core::arrange::split_clips(&[Arc::new(track)], &ids, 480, || 9, 25.0);
+        let Clip::Audio(second) = &mut Arc::make_mut(&mut cut[0]).clips[1] else {
+            panic!("audio");
+        };
+        second.play_take_at(0, 0);
+        project.tracks = cut;
+        let mut samples = SampleCache::new(48_000);
+        for (name, level) in [("a.wav", 1.0), ("b.wav", 0.5)] {
+            let all = vec![level; 48_000];
+            samples.insert(name, Arc::new(SampleBuffer::stereo(all.clone(), all)));
+        }
+        let regions = regions(&project.tracks[0], &project, &mut samples);
+        let (mut left, mut right) = (vec![0.0; 24_000], vec![0.0; 24_000]);
+        render_add(&regions, 0, &mut left, &mut right);
+        assert_eq!(regions[1].start, 12_000, "the cut stays");
+        let around = &left[11_000..13_000];
+        assert!(around.iter().all(|value| *value > 0.49), "no dip");
+        assert!(
+            around
+                .windows(2)
+                .all(|pair| (pair[0] - pair[1]).abs() < 0.01),
+            "no step"
+        );
+        assert!((left[11_900] - 0.5).abs() < 1e-6 && (left[12_300] - 1.0).abs() < 1e-6);
     }
 
     #[test]

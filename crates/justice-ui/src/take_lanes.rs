@@ -1,10 +1,11 @@
 //! An audio clip's takes in the arrangement: strips under the clip, one per recording, the
-//! playing one lit. A click on a strip plays that take, for the section under the pointer;
+//! playing one lit. A click on a strip plays that take, for the section under the pointer, and
+//! a drag for the stretch it covers;
 //! the clip's menu deletes one, or all those not playing. Cutting the clip lets each piece
 //! play another take.
 
 use crate::{
-    app::Workspace,
+    app::{Drag, Workspace},
     help::Help as _,
     menu::{MenuAction, MenuItem},
     region::WorkspaceHandle,
@@ -14,14 +15,14 @@ use crate::{
     widgets,
 };
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, ContentMask, Context, Font, MouseButton, Pixels, Rgba,
-    SharedString, Window, div, fill, point, prelude::*, px,
+    AnyElement, App, Bounds, ClickEvent, ContentMask, Context, Font, MouseButton, MouseMoveEvent,
+    Pixels, Rgba, SharedString, TextRun, Window, div, fill, point, prelude::*, px,
 };
 use justice_core::{AudioClip, Clip, ClipId, Coalesce, Track, TrackId};
 use std::{collections::BTreeSet, sync::Arc};
 
 /// Height of a take's strip.
-const STRIP: f32 = 26.0;
+pub(crate) const STRIP: f32 = 26.0;
 
 /// Tracks whose takes are folded away.
 pub(crate) type FoldedTakes = Arc<BTreeSet<TrackId>>;
@@ -100,6 +101,34 @@ pub(crate) fn sound_line(
         .into_any_element()
 }
 
+/// What the bar says over the strips.
+pub(crate) const HELP: &str = "Take: click to play it here, between the nearest cuts; drag to \
+     play it over that stretch only (Alt: off the grid); right-click to delete it";
+
+/// How far the pointer may move and still be a click, pixels.
+const CLICK_SLOP: f32 = 3.0;
+
+/// A stretch of a take being chosen: which, from and to where in the song, ticks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct TakePick {
+    clip: ClipId,
+    take: usize,
+    from: u64,
+    to: u64,
+}
+
+impl TakePick {
+    /// Plays the take over the stretch, as far as the clip goes.
+    fn apply(self, audio: &mut AudioClip) {
+        let within = |tick: u64| {
+            tick.saturating_sub(audio.start_tick)
+                .min(audio.length_ticks)
+        };
+        let (from, to) = (within(self.from), within(self.to));
+        audio.comp_range(from, to, self.take);
+    }
+}
+
 /// Paints a clip's takes from `top` down, between `left` and `right`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint(
@@ -113,11 +142,21 @@ pub(crate) fn paint(
     top: Pixels,
     waveforms: &Waveforms,
     frames_per_tick: f64,
+    // Where the lanes begin: names stay in view of a clip that starts before.
+    lanes_left: Pixels,
+    pick: Option<&TakePick>,
 ) {
     let width = f32::from(right - left);
     if audio.takes.len() < 2 || width <= 1.0 {
         return;
     }
+    // While a stretch is dragged out, as it will be.
+    let picked = pick.filter(|pick| pick.clip == audio.id).map(|pick| {
+        let mut audio = audio.clone();
+        pick.apply(&mut audio);
+        audio
+    });
+    let audio = picked.as_ref().unwrap_or(audio);
     let color = t.track_color(track);
     let ticks_per_px = audio.length_ticks as f64 / f64::from(width);
     let segments = crate::audio_editor::segments(audio);
@@ -167,23 +206,41 @@ pub(crate) fn paint(
                 ));
             }
         }
+        // Its name on a tag over the waveform: in the track's colour while it plays.
         if width > 70.0 {
-            let ink = if audio.plays_take(index) {
-                t.text
+            let plays = audio.plays_take(index);
+            let back = if plays { color } else { t.elevated };
+            let ink = if plays {
+                theme::readable_on(back, t.text, t.canvas)
             } else {
-                t.text_muted
+                t.text
             };
+            let run = TextRun {
+                len: take.name.len(),
+                font: font.clone(),
+                color: ink.into(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let size = px(10.0);
+            let line =
+                window
+                    .text_system()
+                    .shape_line(take.name.clone().into(), size, &[run], None);
+            let tag = Bounds::new(
+                point(strip.left().max(lanes_left), strip.top()),
+                gpui::size(line.width + px(10.0), px(14.0)),
+            );
             window.with_content_mask(Some(ContentMask { bounds: strip }), |window| {
-                widgets::paint_text(
+                window.paint_quad(fill(tag, back));
+                line.paint(
+                    point(tag.left() + px(5.0), tag.top()),
+                    tag.size.height,
                     window,
                     cx,
-                    &take.name,
-                    font,
-                    px(10.0),
-                    ink,
-                    point(strip.left() + px(5.0), strip.top() + px(1.0)),
-                    widgets::Align::Left,
-                );
+                )
+                .ok();
             });
         }
     }
@@ -210,27 +267,101 @@ impl Workspace {
         }
     }
 
-    /// A press on a take's strip plays that take for the section under the pointer, and
-    /// selects its clip. False when there is no strip there.
+    /// A press on a take's strip selects its clip and begins choosing that take: a click
+    /// for the section under the pointer, a drag for the stretch it covers. False when there
+    /// is no strip there.
     pub(crate) fn press_take(
         &mut self,
         lane: usize,
         x: f32,
         y: f32,
+        free: bool,
         cx: &mut Context<'_, Self>,
     ) -> bool {
-        let Some((id, take)) = self.take_under(lane, x, y) else {
+        let Some((clip, take)) = self.take_under(lane, x, y) else {
             return false;
         };
-        let tick = self.timeline.x_to_tick(x).max(0.0) as u64;
-        self.edit_audio_clip(id, "Pick Take", Coalesce::No, cx, |audio| {
-            audio.play_take_at(tick.saturating_sub(audio.start_tick), take);
+        let anchor = self.tick_at(x, free);
+        self.drag = Some(Drag::Take {
+            clip,
+            take,
+            press_x: x,
+            press: self.timeline.x_to_tick(x).max(0.0),
+            anchor,
+            to: anchor,
+            moved: false,
         });
         self.select_track(lane, cx);
-        self.clips.selection = Arc::new(BTreeSet::from([id]));
+        self.clips.selection = Arc::new(BTreeSet::from([clip]));
         self.clips.focused = true;
         cx.notify();
         true
+    }
+
+    /// Follows the pointer along the strip pressed.
+    pub(crate) fn drag_take(&mut self, event: &MouseMoveEvent, cx: &mut Context<'_, Self>) {
+        let Some(bounds) = self.timeline_bounds.0.get() else {
+            return;
+        };
+        let x = f32::from(event.position.x - bounds.origin.x);
+        let now = self.tick_at(x, event.modifiers.alt);
+        if let Some(Drag::Take {
+            press_x, to, moved, ..
+        }) = &mut self.drag
+        {
+            *moved |= (x - *press_x).abs() > CLICK_SLOP;
+            *to = now;
+            cx.notify();
+        }
+    }
+
+    /// The stretch being dragged out, for the strips to show.
+    pub(crate) fn take_pick(&self) -> Option<TakePick> {
+        match self.drag? {
+            Drag::Take {
+                clip,
+                take,
+                anchor,
+                to,
+                moved: true,
+                ..
+            } => Some(TakePick {
+                clip,
+                take,
+                from: anchor.min(to) as u64,
+                to: anchor.max(to) as u64,
+            }),
+            _ => None,
+        }
+    }
+
+    /// Lets go of a strip: the take plays there, one undo step.
+    pub(crate) fn choose_dragged_take(&mut self, drag: &Drag, cx: &mut Context<'_, Self>) {
+        let Drag::Take {
+            clip,
+            take,
+            press,
+            anchor,
+            to,
+            moved,
+            ..
+        } = *drag
+        else {
+            return;
+        };
+        self.edit_audio_clip(clip, "Pick Take", Coalesce::No, cx, |audio| {
+            if moved {
+                let pick = TakePick {
+                    clip,
+                    take,
+                    from: anchor.min(to) as u64,
+                    to: anchor.max(to) as u64,
+                };
+                pick.apply(audio);
+            } else {
+                audio.play_take_at((press as u64).saturating_sub(audio.start_tick), take);
+            }
+        });
     }
 
     /// The clip menu's lines for takes: the one right-clicked, and those not playing.
@@ -274,7 +405,7 @@ impl Workspace {
         }
         items.push(item(
             "Delete takes not playing".to_owned(),
-            Some(idle.to_string().into()),
+            Some(format!("{idle} {}", if idle == 1 { "take" } else { "takes" }).into()),
             picked.is_none(),
             idle > 0,
             MenuAction::KeepPlayingTakes,
@@ -310,5 +441,40 @@ impl Workspace {
             );
             self.scroll_tracks(0.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use justice_core::AudioTake;
+
+    #[test]
+    fn a_drag_plays_the_take_over_that_stretch_only() {
+        let mut clip = AudioClip::new(ClipId::new(1), "Voice", 1_000, 960, "a.wav");
+        clip.add_take(AudioTake::at("Take 2", "b.wav", 0), None);
+        let pick = |from, to| TakePick {
+            clip: clip.id,
+            take: 0,
+            from,
+            to,
+        };
+        let plays = |audio: &AudioClip| -> Vec<(u64, u32)> {
+            let comp = audio.comp.iter();
+            comp.map(|segment| (segment.from_tick, segment.take))
+                .collect()
+        };
+        let mut inside = clip.clone();
+        pick(1_240, 1_480).apply(&mut inside);
+        assert_eq!(plays(&inside), [(0, 1), (240, 0), (480, 1)]);
+        // Past the clip's ends: as far as it goes.
+        let mut past = clip.clone();
+        pick(500, 1_480).apply(&mut past);
+        assert_eq!(plays(&past), [(0, 0), (480, 1)]);
+        // Nowhere on the clip, or no length: nothing changes.
+        let mut same = clip.clone();
+        pick(100, 900).apply(&mut same);
+        pick(1_240, 1_240).apply(&mut same);
+        assert_eq!(same, clip);
     }
 }
