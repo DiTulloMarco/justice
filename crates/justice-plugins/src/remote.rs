@@ -520,6 +520,8 @@ pub(crate) struct RemoteInstance {
     shared: Arc<Shared>,
     slot: PluginSlot,
     has_editor: bool,
+    /// The plug-in's format: a VST3 one looks at its own state for changes.
+    info_format: crate::PluginFormat,
     editor_open: bool,
     /// The state the helper last sent, for a reload after a crash.
     last_state: Option<Vec<u8>>,
@@ -589,6 +591,7 @@ impl RemoteInstance {
         }));
         let mut instance = Self {
             name: info.name.clone(),
+            info_format: info.format,
             child: Some(child),
             control,
             incoming,
@@ -716,6 +719,10 @@ impl Instance for RemoteInstance {
             Some(Reply::Params(params)) => params,
             _ => Vec::new(),
         }
+    }
+
+    fn needs_value_poll(&self) -> bool {
+        self.info_format != crate::PluginFormat::Vst3
     }
 
     fn param_values(&mut self, ids: &[u32]) -> Vec<(u32, f64)> {

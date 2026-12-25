@@ -207,7 +207,11 @@ impl Workspace {
                     view.params.len()
                 );
             }
-            if !view.editor_open || view.editor_hidden || view.params.is_empty() {
+            if !view.editor_open
+                || view.editor_hidden
+                || view.params.is_empty()
+                || !self.hosted.host.needs_value_poll(*key)
+            {
                 continue;
             }
             let mut ids: Vec<u32> = view.params.iter().map(|param| param.id).collect();

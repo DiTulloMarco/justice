@@ -332,6 +332,8 @@ pub(crate) struct Vst3Instance {
     /// When the editor last sent an edit: no round-trip while one may still be on its way
     /// to the component.
     edited_at: Option<Instant>,
+    /// The last look was while the window was in use: one more follows after it is not.
+    looked_in_use: bool,
     /// Its latency, read when it starts (a new one restarts it).
     latency: u32,
 }
@@ -406,6 +408,7 @@ impl Vst3Instance {
             editor: None,
             state_looked: None,
             edited_at: None,
+            looked_in_use: true,
             latency: 0,
         };
         match state {
@@ -584,8 +587,17 @@ impl Vst3Instance {
     /// While the editor is open, hands the component's state to the controller when it
     /// changed. Returns whether it did.
     fn sync_controller(&mut self, now: Instant) -> bool {
-        if self.editor.is_none() || self.controller.is_none() {
+        let Some(editor) = &self.editor else {
             self.state_looked = None;
+            return false;
+        };
+        if self.controller.is_none() {
+            return false;
+        }
+        // Only while the user works in the window, and once more after it lost the focus:
+        // a look costs a few ms of the helper's main thread (Vital: 6 ms, at most 22).
+        let in_use = editor.window.in_use();
+        if !in_use && !self.looked_in_use {
             return false;
         }
         if self
@@ -613,6 +625,7 @@ impl Vst3Instance {
         let hash = state_hash(&state);
         let decision = round_trip(self.state_looked.map(|(_, was)| was), hash);
         self.state_looked = Some((now, hash));
+        self.looked_in_use = in_use;
         let changed = decision;
         if changed {
             // The component's own state, read just now: never older than what it plays.
@@ -704,6 +717,11 @@ impl Instance for Vst3Instance {
             })
             .unwrap_or_default();
         Some(join_state(&component, &controller))
+    }
+
+    fn needs_value_poll(&self) -> bool {
+        // It looks at its own state and tells of a change (`sync_controller`).
+        false
     }
 
     fn param_values(&mut self, ids: &[u32]) -> Vec<(u32, f64)> {

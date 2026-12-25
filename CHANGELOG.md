@@ -169,6 +169,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - Two takes meeting where a clip was cut cross over instead of dipping.
+- A VST3 plug-in's card follows a preset loaded in its window (Vital), within about a second.
 - A plug-in's card with every knob taken off offers its first parameters again.
 - Mixer strips with five returns or more show how many effects they have ("3 fx", beside the pan knob) without taking height from the fader.
 - At narrow widths (down to 800 px) the top bar no longer cuts off its right end: spacing, the CPU meter and the least needed buttons give way first, and the transport stays whole.

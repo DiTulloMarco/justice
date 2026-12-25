@@ -92,6 +92,9 @@ pub struct X11Window {
     passed: HashSet<u32>,
     /// Keys held down, by keycode: a press of a key already down is an auto-repeat.
     held: HashSet<u8>,
+    /// Whether the window (or one inside it) has the keyboard focus; `None` until a focus
+    /// event says.
+    focused: Option<bool>,
     watched_at: Option<Instant>,
 }
 
@@ -189,6 +192,7 @@ impl X11Window {
             watched: HashSet::new(),
             passed: HashSet::new(),
             held: HashSet::new(),
+            focused: None,
             watched_at: None,
         };
         this.read_keymap();
@@ -330,6 +334,13 @@ impl X11Window {
         }
     }
 
+    /// Whether the user is working in the window: it has the focus, or no focus event came
+    /// yet to say otherwise.
+    #[must_use]
+    pub fn in_use(&self) -> bool {
+        self.focused != Some(false)
+    }
+
     /// Reads the window's events.
     pub fn poll(&mut self) -> EditorEvent {
         self.watch_keys();
@@ -366,7 +377,18 @@ impl X11Window {
                 }
                 Event::MappingNotify(_) => self.read_keymap(),
                 // Keys let go elsewhere never come back as releases.
-                Event::FocusOut(_) => self.held.clear(),
+                Event::FocusIn(focus) if focus.event == self.window => {
+                    self.focused = Some(true);
+                }
+                Event::FocusOut(focus) => {
+                    self.held.clear();
+                    // Focus moving to a window inside this one stays in it.
+                    if focus.event == self.window
+                        && focus.detail != x11rb::protocol::xproto::NotifyDetail::INFERIOR
+                    {
+                        self.focused = Some(false);
+                    }
+                }
                 Event::ClientMessage(message)
                     if message.window == self.window
                         && message.data.as_data32()[0] == self.delete =>

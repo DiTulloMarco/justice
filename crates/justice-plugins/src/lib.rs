@@ -120,6 +120,11 @@ pub(crate) trait Instance {
     fn save_state(&mut self) -> Option<Vec<u8>>;
     /// Its parameters that can be automated and are not hidden.
     fn params(&mut self) -> Vec<ParamView>;
+    /// Whether Justice has to look at its values now and then to see changes it is not
+    /// told of. A VST3 instance looks at its own state instead, in its helper.
+    fn needs_value_poll(&self) -> bool {
+        true
+    }
     /// The values of only these parameters, for a cheap look at whether they moved.
     fn param_values(&mut self, ids: &[u32]) -> Vec<(u32, f64)> {
         self.params()
@@ -581,6 +586,14 @@ impl PluginHost {
             .get_mut(&key)
             .map(|loaded| loaded.instance.params())
             .unwrap_or_default()
+    }
+
+    /// Whether the device's values need looking at now and then (see `param_values`).
+    #[must_use]
+    pub fn needs_value_poll(&self, key: DeviceKey) -> bool {
+        self.loaded
+            .get(&key)
+            .is_some_and(|loaded| loaded.instance.needs_value_poll())
     }
 
     /// The values of only these parameters of the device: a plug-in may change them
