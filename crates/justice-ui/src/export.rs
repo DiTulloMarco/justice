@@ -824,13 +824,9 @@ impl Workspace {
         let hover = crate::widgets::mix_over(t.accent, t.text, 0.15);
 
         let body = div()
-            .id("export-body")
             .flex()
             .flex_col()
-            .flex_1()
-            .min_h(px(0.0))
             .pb(px(14.0))
-            .overflow_y_scroll()
             .child(palette::group_heading(t, tr("Format")))
             .child(choice_row().children(formats))
             .child(palette::group_heading(t, tr("Range")))
@@ -867,6 +863,7 @@ impl Workspace {
         let anyway = self.export_to.short.is_some();
         let sure = move |event: &gpui::ClickEvent| anyway && event.click_count() < 2;
 
+        let body = crate::widgets::scroller("export-body", body);
         let footer = div()
             .flex()
             .flex_none()
@@ -997,8 +994,10 @@ impl Workspace {
                 // Nothing behind it takes clicks or scrolls.
                 .occlude()
                 .flex()
-                .justify_center()
-                .items_start()
+                // A column: the sheet shrinks to a small window.
+                .flex_col()
+                .items_center()
+                .pb(px(16.0))
                 .bg(gpui::Rgba {
                     a: 0.45,
                     ..t.canvas

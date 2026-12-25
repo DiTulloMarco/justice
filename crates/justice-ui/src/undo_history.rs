@@ -192,16 +192,10 @@ impl Workspace {
                         cx.listener(|this, _: &ClickEvent, _, cx| this.close_undo_history(cx)),
                     )),
             )
-            .child(
-                div()
-                    .id("undo-history-list")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .overflow_y_scroll()
-                    .children(list),
-            )
+            .child(crate::widgets::scroller(
+                "undo-history-list",
+                div().flex().flex_col().children(list),
+            ))
             .child(
                 div()
                     .flex_none()
@@ -219,8 +213,10 @@ impl Workspace {
                 .inset_0()
                 .occlude()
                 .flex()
-                .justify_center()
-                .items_start()
+                // A column: the sheet shrinks to a small window.
+                .flex_col()
+                .items_center()
+                .pb(px(16.0))
                 .bg(gpui::Rgba {
                     a: 0.45,
                     ..t.canvas

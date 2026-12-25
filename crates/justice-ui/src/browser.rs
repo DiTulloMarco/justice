@@ -1624,7 +1624,7 @@ fn chip(t: &Theme, label: &'static str, active: bool, hue: Option<Hue>) -> Div {
     };
     let hover = t.control;
     div()
-        .px(px(8.0))
+        .px(px(6.0))
         .h(px(22.0))
         .flex()
         .items_center()

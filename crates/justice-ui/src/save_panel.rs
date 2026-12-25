@@ -936,8 +936,10 @@ impl Workspace {
                 // Nothing behind it takes clicks or scrolls.
                 .occlude()
                 .flex()
-                .justify_center()
-                .items_start()
+                // A column: the sheet shrinks to a small window.
+                .flex_col()
+                .items_center()
+                .pb(px(16.0))
                 .bg(gpui::Rgba {
                     a: 0.45,
                     ..t.canvas

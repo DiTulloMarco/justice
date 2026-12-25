@@ -518,8 +518,10 @@ impl Workspace {
                 // Nothing behind it takes clicks or scrolls.
                 .occlude()
                 .flex()
-                .justify_center()
-                .items_start()
+                // A column: the sheet shrinks to a small window.
+                .flex_col()
+                .items_center()
+                .pb(px(16.0))
                 .bg(gpui::Rgba {
                     a: 0.45,
                     ..t.canvas
@@ -697,13 +699,9 @@ impl Workspace {
         });
 
         let body = div()
-            .id("preferences-body")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h(px(0.0))
+.flex()
+.flex_col()
             .pb(px(14.0))
-            .overflow_y_scroll()
             .child(palette::group_heading(t, tr("Browser entries")))
             .child(choice_row().children(sizes))
             .child(note(t, tr("The height of every entry in the browser, with its text, icons and waveforms.").to_owned()))
@@ -722,6 +720,7 @@ impl Workspace {
             .child(self.language_chooser(t, cx))
             .child(note(t, self.languages_note()));
 
+        let body = crate::widgets::scroller("preferences-body", body);
         let panel = div()
             .id("preferences")
             .key_context(palette::CONTEXT)
@@ -787,8 +786,10 @@ impl Workspace {
                 // Nothing behind it takes clicks or scrolls.
                 .occlude()
                 .flex()
-                .justify_center()
-                .items_start()
+                // A column: the sheet shrinks to a small window.
+                .flex_col()
+                .items_center()
+                .pb(px(16.0))
                 .bg(gpui::Rgba {
                     a: 0.45,
                     ..t.canvas

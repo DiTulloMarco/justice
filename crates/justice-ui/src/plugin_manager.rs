@@ -469,13 +469,9 @@ impl Workspace {
         let has_crashed = !self.hosted.scan_crashed.is_empty();
 
         let body = div()
-            .id("plugin-manager-body")
             .flex()
             .flex_col()
-            .flex_1()
-            .min_h(px(0.0))
             .pb(px(14.0))
-            .overflow_y_scroll()
             .when(has_crashed, |body| {
                 body.child(palette::group_heading(t, tr("Crashed while scanning")))
                     .children(crashed)
@@ -519,6 +515,7 @@ impl Workspace {
             .join(" · ")
             .into()
         };
+        let body = crate::widgets::scroller("plugin-manager-body", body);
         let card = div()
             .id("plugin-manager")
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -590,8 +587,10 @@ impl Workspace {
                 // Nothing behind it takes clicks or scrolls.
                 .occlude()
                 .flex()
-                .justify_center()
-                .items_start()
+                // A column: the sheet shrinks to a small window.
+                .flex_col()
+                .items_center()
+                .pb(px(16.0))
                 .bg(gpui::Rgba {
                     a: 0.45,
                     ..t.canvas

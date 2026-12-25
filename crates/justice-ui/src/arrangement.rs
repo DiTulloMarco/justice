@@ -1453,16 +1453,17 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
             t.text_muted,
         ))
         .child(div().flex_none().child(tr("Add track")))
-        .hint(
+        // Only in the bar, here and below: a tooltip would lie over the new track's buttons.
+        .help(crate::help::with_keys(
             tr("Add an instrument track"),
-            Some(crate::palette::Command::AddTrack),
-        )
-        // A spacer, not an auto margin: with one, the row's gaps are lost.
-        .child(div().flex_1())
+            crate::palette::Command::AddTrack,
+        ))
         .child(
             div()
                 .id("add-audio-track")
+                // The rest of the row: `line` has no width of its own.
                 .flex()
+                .flex_1()
                 .min_w(px(0.0))
                 .px(px(6.0))
                 .py(px(3.0))
@@ -1470,7 +1471,6 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
                 .text_size(px(11.0))
                 .hover(|style| style.bg(t.control))
                 .child(widgets::line(tr("Audio track")))
-                // Only in the bar: a tooltip would lie over the new track's arm button.
                 .help(crate::help::with_keys(
                     tr("Add an audio track"),
                     crate::palette::Command::AddAudioTrack,
@@ -1478,9 +1478,14 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
                 .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     this.add_audio_track(cx);
+                    // The new track is under the pointer now, not this button.
+                    this.show_help(SharedString::default(), cx);
                 })),
         )
-        .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.add_track(cx)))
+        .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
+            this.add_track(cx);
+            this.show_help(SharedString::default(), cx);
+        }))
         .on_drop(ws.listener(|this, dragged: &Dragged, _, cx| {
             this.drop_on_header(dragged, None, cx);
         }))

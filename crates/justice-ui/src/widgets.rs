@@ -289,6 +289,21 @@ fn shortened(text: &str, fits: impl Fn(&str) -> bool) -> String {
     String::new()
 }
 
+/// What scrolls in a sheet. Its content is one child that keeps its full height: straight in
+/// the scrolling column, wrapped texts are squeezed to fewer lines than they have and the
+/// scrolling stops before the foot.
+pub(crate) fn scroller(id: &'static str, content: gpui::Div) -> gpui::Stateful<gpui::Div> {
+    use gpui::{InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div, px};
+    div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.0))
+        .overflow_y_scroll()
+        .child(content.flex_none())
+}
+
 /// One line of text in the room it gets, in the style around it, ending in "…" when it is
 /// longer. (GPUI's own ellipsis needs a fixed width; in a row that stretches it cuts the
 /// text in the middle of a letter.)
