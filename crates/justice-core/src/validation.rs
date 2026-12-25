@@ -80,6 +80,14 @@ pub enum ValidationError {
     /// The ID allocator is zero.
     #[error("next_id must be at least 1")]
     InvalidNextId,
+    /// A song marker is out of order, shares an id or a tick, or has no name.
+    #[error("song marker {marker}: {reason}")]
+    InvalidMarker {
+        /// The marker's id.
+        marker: crate::MarkerId,
+        /// What is wrong.
+        reason: &'static str,
+    },
     /// A track ID appears more than once.
     #[error("duplicate track id {0}")]
     DuplicateTrackId(TrackId),
@@ -272,6 +280,8 @@ pub fn validate_project(project: &Project) -> Result<(), ValidationError> {
         }
     }
 
+    validate_markers(&project.markers, &mut max_id)?;
+
     if project.next_id <= max_id {
         return Err(ValidationError::NextIdTooSmall {
             next_id: project.next_id,
@@ -294,6 +304,33 @@ pub fn validate_project(project: &Project) -> Result<(), ValidationError> {
         }
     }
 
+    Ok(())
+}
+
+/// Markers: sorted by tick with at most one on a tick, ids not used twice, names not
+/// blank (as for tracks). Their ids count towards `max_id`.
+fn validate_markers(markers: &[crate::Marker], max_id: &mut u64) -> Result<(), ValidationError> {
+    let mut ids = HashSet::new();
+    let mut last: Option<u64> = None;
+    for marker in markers {
+        let reason = if !ids.insert(marker.id) {
+            Some("its id is used twice")
+        } else if last.is_some_and(|last| marker.tick <= last) {
+            Some("markers must be sorted, at most one on a tick")
+        } else if marker.name.trim().is_empty() {
+            Some("its name is empty")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            return Err(ValidationError::InvalidMarker {
+                marker: marker.id,
+                reason,
+            });
+        }
+        last = Some(marker.tick);
+        *max_id = (*max_id).max(marker.id.get());
+    }
     Ok(())
 }
 
@@ -928,6 +965,41 @@ mod tests {
             SampleRate::new(48_000).expect("sample rate"),
             Tempo::new(120.0).expect("tempo"),
         )
+    }
+
+    #[test]
+    fn markers_must_be_sorted_unique_and_named() {
+        let marker = |id: u64, tick: u64, name: &str| crate::Marker {
+            id: crate::MarkerId::new(id),
+            tick,
+            name: name.to_owned(),
+            color: None,
+        };
+        let with = |markers: Vec<crate::Marker>| {
+            let mut project = base_project();
+            project.markers = markers;
+            project.next_id = 10;
+            project.validate()
+        };
+        assert_eq!(
+            with(vec![marker(1, 0, "Intro"), marker(2, 960, "Verse")]),
+            Ok(())
+        );
+        let invalid = |result: Result<(), ValidationError>| {
+            matches!(result, Err(ValidationError::InvalidMarker { .. }))
+        };
+        assert!(invalid(with(vec![marker(1, 960, "A"), marker(2, 0, "B")])));
+        assert!(invalid(with(vec![marker(1, 0, "A"), marker(2, 0, "B")])));
+        assert!(invalid(with(vec![marker(1, 0, "A"), marker(1, 960, "B")])));
+        assert!(invalid(with(vec![marker(1, 0, " ")])));
+        // Their ids count: next_id must be past them.
+        let mut project = base_project();
+        project.markers = vec![marker(40, 0, "Intro")];
+        project.next_id = 5;
+        assert!(matches!(
+            project.validate(),
+            Err(ValidationError::NextIdTooSmall { .. })
+        ));
     }
 
     fn valid_instrument_track() -> Track {

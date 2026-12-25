@@ -121,6 +121,10 @@ msgstr ""
 msgid "Add Instrument Track"
 msgstr ""
 
+#: crates/justice-core/src/markers.rs
+msgid "Add Marker"
+msgstr ""
+
 #: crates/justice-ui/src/drag.rs
 msgid "Add Pad"
 msgstr ""
@@ -875,6 +879,10 @@ msgstr ""
 #: crates/justice-ui/src/app.rs
 #: crates/justice-ui/src/clips.rs
 msgid "Delete Clips"
+msgstr ""
+
+#: crates/justice-core/src/markers.rs
+msgid "Delete Marker"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -2194,6 +2202,10 @@ msgstr ""
 msgid "Move Effect"
 msgstr ""
 
+#: crates/justice-core/src/markers.rs
+msgid "Move Marker"
+msgstr ""
+
 #: crates/justice-ui/src/piano_roll.rs
 msgid "Move Notes"
 msgstr ""
@@ -3094,6 +3106,10 @@ msgstr ""
 msgid "Rename"
 msgstr ""
 
+#: crates/justice-core/src/markers.rs
+msgid "Rename Marker"
+msgstr ""
+
 #: crates/justice-ui/src/text_input.rs
 msgid "Rename Track"
 msgstr ""
@@ -3805,6 +3821,10 @@ msgstr ""
 
 #: crates/justice-core/src/param.rs
 msgid "Set Makeup Gain"
+msgstr ""
+
+#: crates/justice-core/src/markers.rs
+msgid "Set Marker Colour"
 msgstr ""
 
 #: crates/justice-core/src/param.rs

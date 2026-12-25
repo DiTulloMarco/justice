@@ -137,6 +137,10 @@ pub enum Edit {
         /// The stretch of time it adds, removes or copies, in ticks, for its name in the
         /// history ("Delete Time, bars 21–24").
         range: (u64, u64),
+        /// The song markers before the edit; they move with the time.
+        markers_before: Arc<Vec<crate::Marker>>,
+        /// The song markers after the edit.
+        markers_after: Arc<Vec<crate::Marker>>,
     },
     /// Replaces the MIDI controller bindings (MIDI Learn).
     SetMidiMap {
@@ -146,6 +150,16 @@ pub enum Edit {
         before: Vec<crate::MidiMapping>,
         /// Bindings after the edit.
         after: Vec<crate::MidiMapping>,
+    },
+    /// Replaces the song markers ([`crate::markers`]). Both lists are shared, so a step
+    /// costs two pointers.
+    SetMarkers {
+        /// What the change was ("Move Marker").
+        label: &'static str,
+        /// Markers before the edit.
+        before: Arc<Vec<crate::Marker>>,
+        /// Markers after the edit.
+        after: Arc<Vec<crate::Marker>>,
     },
     /// Replaces the master's automation lanes.
     SetMasterAutomation {
@@ -304,6 +318,8 @@ impl Edit {
                 ref master_after,
                 punch_before,
                 punch_after,
+                ref markers_before,
+                ref markers_after,
                 ..
             } => {
                 tracks.set(project, forward)?;
@@ -311,7 +327,13 @@ impl Edit {
                     .master_automation
                     .clone_from(pick(forward, master_before, master_after));
                 project.punch = pick(forward, punch_before, punch_after);
+                project.markers = pick(forward, markers_before, markers_after).to_vec();
             }
+            Self::SetMarkers {
+                ref before,
+                ref after,
+                ..
+            } => project.markers = pick(forward, before, after).to_vec(),
             Self::SetMidiMap {
                 ref before,
                 ref after,
@@ -403,7 +425,8 @@ impl Edit {
             | Self::SetParams { label, .. }
             | Self::SetTracks { label, .. }
             | Self::SetMidiMap { label, .. }
-            | Self::SetMasterAutomation { label, .. } => label,
+            | Self::SetMasterAutomation { label, .. }
+            | Self::SetMarkers { label, .. } => label,
             Self::SetTime { tracks, .. } => tracks.label(),
             Self::SetScale { .. } => msg("Set Scale"),
         }
@@ -488,6 +511,17 @@ impl Edit {
                 true
             }
             (
+                Self::SetMarkers { label, after, .. },
+                Self::SetMarkers {
+                    label: next_label,
+                    after: next,
+                    ..
+                },
+            ) if label == next_label => {
+                after.clone_from(next);
+                true
+            }
+            (
                 Self::SetMasterAutomation { label, after, .. },
                 Self::SetMasterAutomation {
                     label: next_label,
@@ -533,10 +567,18 @@ impl Edit {
                 master_after,
                 punch_before,
                 punch_after,
+                markers_before,
+                markers_after,
                 ..
-            } => tracks.is_noop() && master_before == master_after && punch_before == punch_after,
+            } => {
+                tracks.is_noop()
+                    && master_before == master_after
+                    && punch_before == punch_after
+                    && markers_before == markers_after
+            }
             Self::SetMidiMap { before, after, .. } => before == after,
             Self::SetMasterAutomation { before, after, .. } => before == after,
+            Self::SetMarkers { before, after, .. } => Arc::ptr_eq(before, after) || before == after,
             Self::SetScale { before, after } => before == after,
         }
     }
@@ -799,6 +841,52 @@ mod tests {
 
     fn tempo(bpm: f64) -> Tempo {
         Tempo::new(bpm).expect("tempo")
+    }
+
+    #[test]
+    fn a_marker_drag_is_one_undo_step() {
+        let mut project = project();
+        let mut history = History::default();
+        let marker = |tick: u64| crate::Marker {
+            id: crate::MarkerId::new(500),
+            tick,
+            name: "Verse".to_owned(),
+            color: None,
+        };
+        let first = Arc::new(vec![marker(0)]);
+        history
+            .commit(
+                &mut project,
+                Edit::SetMarkers {
+                    label: crate::markers::ADD,
+                    before: Arc::default(),
+                    after: Arc::clone(&first),
+                },
+                Coalesce::No,
+            )
+            .expect("add");
+        let mut was = Arc::clone(&first);
+        for (tick, coalesce) in [(960, Coalesce::No), (1_920, Coalesce::WithPrevious)] {
+            let now = Arc::new(vec![marker(tick)]);
+            history
+                .commit(
+                    &mut project,
+                    Edit::SetMarkers {
+                        label: crate::markers::MOVE,
+                        before: Arc::clone(&was),
+                        after: Arc::clone(&now),
+                    },
+                    coalesce,
+                )
+                .expect("move");
+            was = now;
+        }
+        assert_eq!(project.markers[0].tick, 1_920);
+        assert_eq!(history.undo_count(), 2);
+        history.undo(&mut project).expect("undo");
+        assert_eq!(project.markers[0].tick, 0);
+        history.undo(&mut project).expect("undo");
+        assert!(project.markers.is_empty());
     }
 
     fn set_tempo(project: &Project, bpm: f64) -> Edit {

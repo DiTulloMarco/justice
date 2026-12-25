@@ -1966,6 +1966,10 @@ pub struct Project {
     /// recorded around it stays in the file, for the clip's edges to reveal).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub punch: Option<(u64, u64)>,
+    /// Song markers ("Intro", "Verse", "Drop"), sorted by tick, at most one per tick
+    /// ([`crate::markers`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub markers: Vec<crate::Marker>,
 }
 
 /// A MIDI controller bound to a parameter: moving it sets the parameter across its range.
@@ -2000,6 +2004,7 @@ impl Project {
             scale: None,
             master_automation: Vec::new(),
             punch: None,
+            markers: Vec::new(),
         }
     }
 

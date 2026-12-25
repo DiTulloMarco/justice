@@ -56,6 +56,7 @@ id_type!(NoteId, "Identifies a note within a clip.");
 id_type!(DeviceId, "Identifies an instrument or effect instance.");
 id_type!(SceneId, "Identifies a scene in the clip launcher.");
 id_type!(EffectId, "Identifies an effect in a device chain.");
+id_type!(MarkerId, "Identifies a song marker.");
 
 #[cfg(test)]
 mod tests {

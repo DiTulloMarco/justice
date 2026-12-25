@@ -64,8 +64,13 @@ pub fn rescue(path: &Path) -> Result<Rescued, ProjectError> {
         Some(Value::Array(tracks)) => tracks,
         _ => Vec::new(),
     };
+    let marker_values = match project_value.get_mut("markers").map(Value::take) {
+        Some(Value::Array(markers)) => markers,
+        _ => Vec::new(),
+    };
     if let Some(object) = project_value.as_object_mut() {
         object.insert("tracks".to_owned(), Value::Array(Vec::new()));
+        object.remove("markers");
     }
     let mut project: Project = match serde_json::from_value(project_value.clone()) {
         Ok(project) => project,
@@ -95,6 +100,21 @@ pub fn rescue(path: &Path) -> Result<Rescued, ProjectError> {
             }
         }
     }
+    // Markers one by one: what reads is put in order, the rest left out.
+    let total = marker_values.len();
+    let read: Vec<justice_core::Marker> = marker_values
+        .into_iter()
+        .filter_map(|value| serde_json::from_value(value).ok())
+        .collect();
+    let unread = total - read.len();
+    let (markers, dropped) = justice_core::markers::tidy(read);
+    if unread + dropped > 0 {
+        left_out.push(match unread + dropped {
+            1 => "1 song marker".to_owned(),
+            n => format!("{n} song markers"),
+        });
+    }
+    project.markers = markers;
     project.next_id = project.next_id.max(highest_id(&project) + 1);
     Ok(Rescued {
         root,
@@ -162,7 +182,12 @@ fn rescue_track(mut value: Value, index: usize, left_out: &mut Vec<String>) -> O
 
 /// The highest id in use, so new ones do not collide.
 fn highest_id(project: &Project) -> u64 {
-    let mut highest = 0;
+    let mut highest = project
+        .markers
+        .iter()
+        .map(|marker| marker.id.get())
+        .max()
+        .unwrap_or(0);
     for track in &project.tracks {
         highest = highest.max(track.id.get());
         for effect in &track.effects {
@@ -534,5 +559,34 @@ mod tests {
         assert!(ProjectStore::open(&repaired).is_ok());
         // The original is untouched (still broken).
         assert!(ProjectStore::open(&root).is_err());
+    }
+
+    #[test]
+    fn broken_markers_are_mended_and_the_rest_reads() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().join("Song");
+        ProjectStore::save_as(&root, &project()).expect("save");
+        let (store, _) = ProjectStore::open(&root).expect("open");
+        let json = std::fs::read_to_string(store.document_path()).expect("read");
+        let mut value: Value = serde_json::from_str(&json).expect("json");
+        value["project"]["markers"] = serde_json::json!([
+            {"id": 9001, "tick": 3840, "name": "Verse"},
+            {"id": 9000, "tick": 0, "name": "Intro"},
+            {"id": 9002, "tick": 3840, "name": "Same tick"},
+            {"id": "not a number", "tick": 7680, "name": "Unreadable"}
+        ]);
+        std::fs::write(store.document_path(), value.to_string()).expect("write");
+        assert!(ProjectStore::open(&root).is_err());
+        let rescued = rescue(&root).expect("rescue");
+        let names: Vec<&str> = rescued
+            .project
+            .markers
+            .iter()
+            .map(|m| m.name.as_str())
+            .collect();
+        assert_eq!(names, ["Intro", "Verse"]);
+        assert_eq!(rescued.left_out, ["2 song markers"]);
+        assert!(rescued.project.validate().is_ok());
+        assert!(rescued.project.next_id > 9001);
     }
 }

@@ -844,7 +844,7 @@ impl Scope {
         match edit {
             Edit::SetTempo { .. } | Edit::SetTimeSignature { .. } => Self::ALL,
             // Drawn over the arrangement, and on the ruler.
-            Edit::SetPunch { .. } => only(true, false, false),
+            Edit::SetPunch { .. } | Edit::SetMarkers { .. } => only(true, false, false),
             // Headers show mute, solo and volume; strips show everything but the synth.
             Edit::SetTrackMute { .. }
             | Edit::SetTrackSolo { .. }

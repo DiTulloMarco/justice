@@ -78,6 +78,18 @@ Migration functions live in `justice-project/src/migrate.rs`. Each migration is 
 | `master` | object | volume in dB, limiter flag |
 | `next_id` | integer | ID allocator; IDs are unique within the project (a note repeating another's id gets a new one on opening) |
 | `tracks` | array | Ordered; index is the track order |
+| `markers` | array | Optional, omitted when empty: song markers, below |
+
+### Song marker
+
+A named place in the song ("Intro", "Verse", "Drop"). The list is sorted by `tick`, with at most one marker on a tick; a damaged list is put in order on opening, keeping the first of any two that share an id or a tick. Insert, Delete and Duplicate Time move the markers with the time: a delete removes those inside the range, a duplicate copies them with new ids, and a marker exactly at a range's end belongs to what follows. Files from before markers have none, and are saved without the field.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | integer | Unique among all the project's ids |
+| `tick` | integer | Where it is, from the song's start (960 a quarter note) |
+| `name` | string | Non-empty |
+| `color` | integer | Optional: the place of its colour among the six track colours, from 0; without it, the interface's own |
 
 ### Track
 

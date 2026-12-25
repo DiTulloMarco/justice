@@ -8,6 +8,7 @@ pub mod automation;
 pub mod demo;
 pub mod edit;
 pub mod ids;
+pub mod markers;
 pub mod model;
 pub mod notes;
 pub mod param;
@@ -21,7 +22,8 @@ pub use automation::{AutomationLane, AutomationPoint, automatable, bend};
 pub use demo::demo_project;
 
 pub use edit::{Coalesce, Edit, EditError, History, Place, Step};
-pub use ids::{ClipId, DeviceId, EffectId, NoteId, SceneId, TrackId};
+pub use ids::{ClipId, DeviceId, EffectId, MarkerId, NoteId, SceneId, TrackId};
+pub use markers::Marker;
 pub use model::{
     AudioClip, AudioTake, ChorusSettings, Clip, CompSegment, CompressorSettings, DelaySettings,
     DeviceSlot, DrumPad, DrumSettings, DrumSound, Effect, EffectKind, EnvelopeSettings, EqBell,

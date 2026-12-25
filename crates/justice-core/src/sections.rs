@@ -39,6 +39,7 @@ pub fn duplicate(
         project,
         justice_i18n::msg("Duplicate Time"),
         (from, to),
+        crate::markers::duplicate_time(&project.markers, from, to, alloc),
         tracks,
         |lane| {
             duplicate_points(lane, from, to);
@@ -75,6 +76,7 @@ pub fn delete(
         project,
         justice_i18n::msg("Delete Time"),
         (from, to),
+        crate::markers::delete_time(&project.markers, from, to),
         tracks,
         |lane| {
             delete_points(lane, from, to);
@@ -110,6 +112,7 @@ pub fn insert(
         project,
         justice_i18n::msg("Insert Time"),
         (at, at + length),
+        crate::markers::insert_time(&project.markers, at, length),
         tracks,
         |lane| {
             insert_points(lane, at, length);
@@ -137,6 +140,7 @@ fn edit(
     project: &Project,
     label: &'static str,
     range: (u64, u64),
+    markers: Vec<crate::Marker>,
     mut tracks: Vec<Arc<Track>>,
     points: impl Fn(&mut AutomationLane),
     moved: impl Fn(u64) -> u64,
@@ -163,6 +167,8 @@ fn edit(
         punch_before: project.punch,
         punch_after: punch,
         range,
+        markers_before: Arc::new(project.markers.clone()),
+        markers_after: Arc::new(markers),
     };
     (!edit.is_noop()).then_some(edit)
 }
@@ -357,6 +363,63 @@ mod tests {
                     .map(|note| ((clip.start_tick + note.start_tick) / BAR, note.pitch))
             })
             .collect()
+    }
+
+    #[test]
+    fn markers_carried_by_the_time_edits_come_back_on_undo() {
+        let marker = |id: u64, bar: u64, name: &str| crate::Marker {
+            id: crate::MarkerId::new(id),
+            tick: bar * BAR,
+            name: name.to_owned(),
+            color: None,
+        };
+        let mut start = song();
+        start.markers = vec![
+            marker(900, 0, "Intro"),
+            marker(901, 2, "Verse"),
+            marker(902, 4, "Drop"),
+        ];
+        let at = |project: &Project| -> Vec<(u64, String)> {
+            project
+                .markers
+                .iter()
+                .map(|m| (m.tick / BAR, m.name.clone()))
+                .collect()
+        };
+        let names = |list: &[(u64, &str)]| -> Vec<(u64, String)> {
+            list.iter()
+                .map(|(bar, name)| (*bar, (*name).to_owned()))
+                .collect()
+        };
+        // Insert a bar at bar 3: Verse (bar 2) and Drop (bar 4) move on.
+        let mut project = start.clone();
+        let edit = apply(&mut project, |p, alloc| insert(p, 2 * BAR, BAR, alloc));
+        assert_eq!(
+            at(&project),
+            names(&[(0, "Intro"), (3, "Verse"), (5, "Drop")])
+        );
+        edit.revert(&mut project).expect("undo");
+        assert_eq!(project.markers, start.markers);
+        // Delete bars 3–4: Verse inside goes, Drop on the end moves to bar 2.
+        let mut project = start.clone();
+        let edit = apply(&mut project, |p, alloc| {
+            delete(p, (2 * BAR, 4 * BAR), alloc)
+        });
+        assert_eq!(at(&project), names(&[(0, "Intro"), (2, "Drop")]));
+        edit.revert(&mut project).expect("undo");
+        assert_eq!(project.markers, start.markers);
+        // Duplicate bars 3–4: Verse copied with a new id to bar 4, Drop moves to bar 6.
+        let mut project = start.clone();
+        let edit = apply(&mut project, |p, alloc| {
+            duplicate(p, (2 * BAR, 4 * BAR), alloc)
+        });
+        assert_eq!(
+            at(&project),
+            names(&[(0, "Intro"), (2, "Verse"), (4, "Verse"), (6, "Drop")])
+        );
+        assert_ne!(project.markers[1].id, project.markers[2].id);
+        edit.revert(&mut project).expect("undo");
+        assert_eq!(project.markers, start.markers);
     }
 
     #[test]

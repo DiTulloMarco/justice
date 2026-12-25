@@ -132,6 +132,27 @@ mod tests {
     }
 
     #[test]
+    fn markers_round_trip_and_an_old_file_saves_without_them() {
+        // Without markers the field is not written, so older files read and save the same.
+        let json = ProjectFile::new(demo())
+            .to_json_pretty()
+            .expect("serialize");
+        assert!(!json.contains("\"markers\""), "{json}");
+        let mut project = demo();
+        let id = justice_core::MarkerId::new(project.alloc_id());
+        project.markers.push(justice_core::Marker {
+            id,
+            tick: 3_840,
+            name: "Drop".to_owned(),
+            color: Some(1),
+        });
+        let file = ProjectFile::new(project);
+        let json = file.to_json_pretty().expect("serialize");
+        assert!(json.contains("\"markers\""), "{json}");
+        assert_eq!(ProjectFile::from_json(&json).expect("deserialize"), file);
+    }
+
+    #[test]
     fn a_backup_with_repeated_note_ids_opens_whole() {
         let mut project = demo();
         let mut copy = project.tracks[1].as_ref().clone();
