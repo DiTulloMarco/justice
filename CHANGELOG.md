@@ -169,6 +169,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - A plug-in's card with every knob taken off offers its first parameters again.
+- At narrow widths (down to 800 px) the top bar no longer cuts off its right end: spacing, the CPU meter and the least needed buttons give way first, and the transport stays whole.
 - An undo, redo or edit that takes away the clip open in the piano roll, step sequencer or audio clip editor (or its track) closes that editor and brings back the tab shown before, instead of leaving it open and empty; an editor follows its clip moved to another track.
 - The unsaved-changes question for a new project offers "Start without saving" and "Save and start new", not "Open".
 - Stretched audio keeps its attacks on time: they could land up to 40 ms early or 20 ms late, the more the further it was stretched.

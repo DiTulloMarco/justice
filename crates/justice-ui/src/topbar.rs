@@ -33,6 +33,139 @@ const WHEEL_GESTURE: Duration = Duration::from_millis(700);
 /// Width of the left and right sections, so the transport stays centred.
 const SIDE_WIDTH: f32 = 330.0;
 
+/// What the top bar keeps at a window width. As the window narrows, in this order: the
+/// transport stops being centred (the sides shrink to their content), the spacing
+/// tightens, the CPU meter goes, then the Step sequencer and Audio clip buttons (their
+/// panels open from a clip, F8 and the palette), then the PUNCH button (it
+/// stays in the command palette), and last the keyboard chip keeps only its icon (its
+/// range in the help bar) while the name may shrink away. The name shortens with "…" all
+/// along. Stop, Play, Record, Loop, the
+/// metronome, tempo, metre, key and time always stay.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Fit {
+    centred: bool,
+    /// Between the transport's parts.
+    gap: f32,
+    cpu: bool,
+    /// All six panel buttons, else the first four.
+    all_panels: bool,
+    punch: bool,
+    /// Last: the keyboard chip is its icon alone, and the name may shrink away.
+    compact: bool,
+}
+
+/// Room the name keeps before it shortens further.
+const NAME_MIN: f32 = 60.0;
+/// The keyboard chip, when it shows.
+const KEYS_CHIP: f32 = 120.0;
+const KEYS_ICON: f32 = 30.0;
+const CPU_METER: f32 = 56.0;
+const PANEL_BUTTON: f32 = 30.0;
+const PUNCH: f32 = 46.0;
+
+impl Fit {
+    /// Every step, from the roomiest.
+    const STEPS: [Self; 7] = [
+        Self {
+            centred: true,
+            gap: 10.0,
+            cpu: true,
+            all_panels: true,
+            punch: true,
+            compact: false,
+        },
+        Self {
+            centred: false,
+            gap: 10.0,
+            cpu: true,
+            all_panels: true,
+            punch: true,
+            compact: false,
+        },
+        Self {
+            centred: false,
+            gap: 6.0,
+            cpu: true,
+            all_panels: true,
+            punch: true,
+            compact: false,
+        },
+        Self {
+            centred: false,
+            gap: 6.0,
+            cpu: false,
+            all_panels: true,
+            punch: true,
+            compact: false,
+        },
+        Self {
+            centred: false,
+            gap: 6.0,
+            cpu: false,
+            all_panels: false,
+            punch: true,
+            compact: false,
+        },
+        Self {
+            centred: false,
+            gap: 6.0,
+            cpu: false,
+            all_panels: false,
+            punch: false,
+            compact: false,
+        },
+        Self {
+            centred: false,
+            gap: 6.0,
+            cpu: false,
+            all_panels: false,
+            punch: false,
+            compact: true,
+        },
+    ];
+
+    /// The left section: the menu button, the name at its shortest, the keyboard chip.
+    fn left(self, keys: bool) -> f32 {
+        let (name, chip) = if self.compact {
+            (0.0, KEYS_ICON)
+        } else {
+            (NAME_MIN, KEYS_CHIP)
+        };
+        30.0 + 10.0 + name + if keys { 10.0 + chip } else { 0.0 }
+    }
+
+    /// The panel buttons and the CPU meter.
+    fn right(self) -> f32 {
+        let buttons = if self.all_panels { 6.0 } else { 4.0 };
+        buttons * PANEL_BUTTON + 6.0 + if self.cpu { 12.0 + CPU_METER } else { 0.0 }
+    }
+
+    /// The transport: six buttons (PUNCH a word), tempo, metre, key and the time, with
+    /// nine gaps and its frame.
+    fn transport(self, clock: f32) -> f32 {
+        let buttons = 5.0 * 28.0 + 4.0 * 2.0 + if self.punch { PUNCH + 2.0 } else { 0.0 };
+        buttons + 4.0 + 92.0 + 60.0 + 56.0 + clock + 8.0 + 9.0 * self.gap
+    }
+
+    fn needs(self, clock: f32, keys: bool) -> f32 {
+        let (left, right) = (self.left(keys), self.right());
+        let sides = if self.centred {
+            2.0 * SIDE_WIDTH.max(left).max(right)
+        } else {
+            left + right
+        };
+        2.0 * f32::from(theme::PADDING) + sides + self.transport(clock) + 16.0
+    }
+
+    /// The roomiest step that fits `width`; the last one when none does.
+    fn at(width: f32, clock: f32, keys: bool) -> Self {
+        Self::STEPS
+            .into_iter()
+            .find(|fit| fit.needs(clock, keys) <= width)
+            .unwrap_or(Self::STEPS[Self::STEPS.len() - 1])
+    }
+}
+
 /// How wide the time display has to be for `letters` characters and its caption: the text,
 /// the gap between the two and the room at the sides.
 fn clock_width(window: &Window, letters: usize, caption: &'static str) -> gpui::Pixels {
@@ -109,6 +242,11 @@ impl Props for TopBarProps {
     ) -> AnyElement {
         let (letters, caption) = self.clock_text;
         let clock = clock_width(window, letters, caption);
+        let fit = Fit::at(
+            f32::from(window.viewport_size().width),
+            f32::from(clock),
+            self.keyboard.is_some(),
+        );
         div()
             .flex()
             .items_center()
@@ -118,9 +256,10 @@ impl Props for TopBarProps {
             .bg(t.panel)
             .border_b_1()
             .border_color(t.border)
-            .child(self.left_section(t, ws))
-            .child(self.transport_section(t, ws, clock))
-            .child(self.panel_section(t, ws))
+            .gap(px(8.0))
+            .child(self.left_section(t, ws, fit))
+            .child(self.transport_section(t, ws, clock, fit))
+            .child(self.panel_section(t, ws, fit))
             .into_any_element()
     }
 }
@@ -186,14 +325,21 @@ impl TopBarProps {
         }
     }
 
-    fn left_section(&self, t: &Theme, ws: &WorkspaceHandle) -> Div {
+    fn left_section(&self, t: &Theme, ws: &WorkspaceHandle, fit: Fit) -> Div {
         let hover = t.control;
         let open = self.app_menu_open;
         div()
             .flex()
             .items_center()
             .gap(px(10.0))
-            .w(px(SIDE_WIDTH))
+            .map(|left| {
+                if fit.centred {
+                    left.w(px(SIDE_WIDTH))
+                } else {
+                    // Takes what the others leave, its name shortening.
+                    left.flex_1().min_w(px(0.0))
+                }
+            })
             .child(
                 // Settings and the shortcuts table, in a menu.
                 div()
@@ -258,23 +404,33 @@ impl TopBarProps {
                     .border_1()
                     .border_color(t.accent)
                     .text_size(px(10.0))
+                    .flex_none()
+                    .help(format!("Computer keyboard: plays notes ({label})"))
                     .child(icons::icon(Icon::Keyboard, 13.0, t.accent))
-                    .child(
-                        div()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(t.accent)
-                            .child("KEYS"),
-                    )
-                    .child(
-                        div()
-                            .font_family(theme::mono_font())
-                            .text_color(t.text)
-                            .child(label),
-                    )
+                    .when(!fit.compact, |chip| {
+                        chip.child(
+                            div()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(t.accent)
+                                .child("KEYS"),
+                        )
+                        .child(
+                            div()
+                                .font_family(theme::mono_font())
+                                .text_color(t.text)
+                                .child(label),
+                        )
+                    })
             }))
     }
 
-    fn transport_section(&self, t: &Theme, ws: &WorkspaceHandle, clock: gpui::Pixels) -> Div {
+    fn transport_section(
+        &self,
+        t: &Theme,
+        ws: &WorkspaceHandle,
+        clock: gpui::Pixels,
+        fit: Fit,
+    ) -> Div {
         let divider = || div().w(px(1.0)).h(px(18.0)).bg(t.border);
         // `lit` is the colour of an engaged button: accent for play, record red for record.
         let transport_button =
@@ -299,8 +455,9 @@ impl TopBarProps {
         // One display unit, like a hardware transport: buttons, tempo, metre and position.
         div()
             .flex()
+            .flex_none()
             .items_center()
-            .gap(px(10.0))
+            .gap(px(fit.gap))
             .h(px(34.0))
             .pl(px(3.0))
             .pr(px(3.0))
@@ -359,31 +516,33 @@ impl TopBarProps {
                             this.run_command(Command::ToggleRecord, window, cx);
                         })),
                     )
-                    .child({
-                        // Punch In/Out: a word, as the transport has no glyph for it.
-                        let lit = self.punch.then_some(t.recording);
-                        div()
-                            .id("punch")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .h(px(28.0))
-                            .px(px(6.0))
-                            .rounded(theme::RADIUS)
-                            .bg(lit.map_or(t.canvas, |c| widgets::mix_over(t.canvas, c, 0.22)))
-                            .hover(|style| style.bg(t.control))
-                            .cursor_pointer()
-                            .text_size(px(9.0))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(lit.unwrap_or(t.text_muted))
-                            .child("PUNCH")
-                            .hint(
-                                "Punch: record only inside the loop range",
-                                Some(Command::TogglePunch),
-                            )
-                            .on_click(ws.listener(|this, _, window, cx| {
-                                this.run_command(Command::TogglePunch, window, cx);
-                            }))
+                    .when(fit.punch, |buttons| {
+                        buttons.child({
+                            // Punch In/Out: a word, as the transport has no glyph for it.
+                            let lit = self.punch.then_some(t.recording);
+                            div()
+                                .id("punch")
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .h(px(28.0))
+                                .px(px(6.0))
+                                .rounded(theme::RADIUS)
+                                .bg(lit.map_or(t.canvas, |c| widgets::mix_over(t.canvas, c, 0.22)))
+                                .hover(|style| style.bg(t.control))
+                                .cursor_pointer()
+                                .text_size(px(9.0))
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(lit.unwrap_or(t.text_muted))
+                                .child("PUNCH")
+                                .hint(
+                                    "Punch: record only inside the loop range",
+                                    Some(Command::TogglePunch),
+                                )
+                                .on_click(ws.listener(|this, _, window, cx| {
+                                    this.run_command(Command::TogglePunch, window, cx);
+                                }))
+                        })
                     })
                     .child(
                         transport_button(
@@ -461,13 +620,19 @@ impl TopBarProps {
             ))
     }
 
-    fn panel_section(&self, t: &Theme, ws: &WorkspaceHandle) -> Div {
+    fn panel_section(&self, t: &Theme, ws: &WorkspaceHandle, fit: Fit) -> Div {
         div()
             .flex()
             .items_center()
             .justify_end()
             .gap(px(12.0))
-            .w(px(SIDE_WIDTH))
+            .map(|right| {
+                if fit.centred {
+                    right.w(px(SIDE_WIDTH))
+                } else {
+                    right.flex_none()
+                }
+            })
             .child(
                 // Segmented group, styled like the transport display.
                 div()
@@ -482,6 +647,10 @@ impl TopBarProps {
                         PanelId::ALL
                             .into_iter()
                             .zip(self.visible)
+                            .filter(|(id, _)| {
+                                fit.all_panels
+                                    || !matches!(id, PanelId::Sequencer | PanelId::AudioClip)
+                            })
                             .map(|(id, visible)| {
                                 let icon = match id {
                                     PanelId::Browser => Icon::Browser,
@@ -499,7 +668,7 @@ impl TopBarProps {
                             }),
                     ),
             )
-            .child(cpu_meter(t, self.cpu))
+            .when(fit.cpu, |right| right.child(cpu_meter(t, self.cpu)))
     }
 
     fn value_field(
@@ -1023,7 +1192,36 @@ fn parse_cpu_ticks(stat: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_cpu_ticks;
+    use super::{Fit, parse_cpu_ticks};
+
+    #[test]
+    fn a_narrowing_window_gives_way_in_order() {
+        // A usual time display, about 110 px.
+        let clock = 110.0;
+        let wide = Fit::at(3440.0, clock, true);
+        assert_eq!(wide, Fit::STEPS[0]);
+        // Each step needs less than the one before, so narrowing only ever takes away.
+        for pair in Fit::STEPS.windows(2) {
+            assert!(pair[1].needs(clock, false) < pair[0].needs(clock, false));
+        }
+        // At 800 px everything kept fits.
+        let narrow = Fit::at(800.0, clock, false);
+        assert!(narrow.needs(clock, false) <= 800.0, "{narrow:?}");
+        assert!(!narrow.centred && !narrow.cpu);
+        // With the keyboard chip too, at worst the last step.
+        let keys = Fit::at(800.0, clock, true);
+        assert!(keys.needs(clock, true) <= 800.0, "{keys:?}");
+        // Wider windows never keep less.
+        let step = |width: u32| {
+            Fit::STEPS
+                .iter()
+                .position(|fit| *fit == Fit::at(width as f32, clock, false))
+                .expect("a step")
+        };
+        for width in (600..2000).step_by(10) {
+            assert!(step(width + 10) <= step(width), "at {width} px");
+        }
+    }
 
     #[test]
     fn parses_proc_stat_with_spaces_in_the_name() {
