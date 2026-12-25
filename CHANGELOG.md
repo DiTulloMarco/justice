@@ -172,6 +172,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- After Ctrl+D on clips the arrangement scrolls just enough to show the copies.
 - The "Justice closed unexpectedly" banner no longer lets a click through to the clips under it.
 - Loops dropped in or added from the browser follow the tempo: a whole number of bars at the project's tempo, or a tempo in the name with a length to match (stretched to the project's on import). A tempo change says how many audio clips keep their speed.
 - The audio clip editor shows the clip's fades, each with a handle to drag.

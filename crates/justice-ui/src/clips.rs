@@ -858,6 +858,21 @@ impl Workspace {
         Arc::make_mut(&mut self.project).next_id = next;
         let after = self.clear_under(&after, &copies);
         if self.set_tracks(after, "Duplicate Clips", Coalesce::No, cx) {
+            // Scrolled just enough to show the copies.
+            let span = self
+                .project
+                .tracks
+                .iter()
+                .flat_map(|track| &track.clips)
+                .filter(|clip| copies.contains(&clip.id()))
+                .fold(None, |span: Option<(u64, u64)>, clip| {
+                    let (from, to) = (clip.start_tick(), clip.end_tick());
+                    Some(span.map_or((from, to), |(a, b)| (a.min(from), b.max(to))))
+                });
+            if let (Some((from, to)), Some(bounds)) = (span, self.timeline_bounds.0.get()) {
+                self.timeline
+                    .reveal(from as f64, to as f64, f32::from(bounds.size.width));
+            }
             self.clips.selection = Arc::new(copies);
         }
     }

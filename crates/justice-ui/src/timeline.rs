@@ -65,6 +65,23 @@ impl Timeline {
         }
     }
 
+    /// Scrolls just enough to show the ticks `from` to `to` in a view `width` pixels wide:
+    /// not at all when they show already, their end at the right edge when they are past
+    /// it, their start at the left edge when they are before it or wider than the view.
+    pub fn reveal(&mut self, from: f64, to: f64, width: f32) {
+        let span = f64::from(width) / f64::from(self.px_per_tick);
+        let (left, right) = (self.scroll_tick, self.scroll_tick + span);
+        if from >= left && to <= right {
+            return;
+        }
+        self.scroll_tick = if to - from > span || from < left {
+            from
+        } else {
+            to - span
+        }
+        .max(0.0);
+    }
+
     /// The finest musical grid step whose lines are at least `min_px` apart.
     #[must_use]
     pub fn grid_step(&self, ticks_per_beat: u64, ticks_per_bar: u64, min_px: f32) -> u64 {
@@ -100,6 +117,26 @@ mod tests {
     use super::*;
 
     const TPQ: u64 = 960;
+
+    #[test]
+    fn reveal_scrolls_only_as_far_as_needed() {
+        // 1 px a tick, 100 px wide, at 0: ticks 0 to 100 show.
+        let mut view = Timeline {
+            px_per_tick: 1.0,
+            scroll_tick: 0.0,
+        };
+        view.reveal(20.0, 80.0, 100.0);
+        assert_eq!(view.scroll_tick, 0.0);
+        // Copies right after: their end lands at the right edge.
+        view.reveal(100.0, 140.0, 100.0);
+        assert_eq!(view.scroll_tick, 40.0);
+        // Before the view: their start at the left edge.
+        view.reveal(10.0, 30.0, 100.0);
+        assert_eq!(view.scroll_tick, 10.0);
+        // Wider than the view: the start.
+        view.reveal(200.0, 500.0, 100.0);
+        assert_eq!(view.scroll_tick, 200.0);
+    }
 
     #[test]
     fn ticks_and_pixels_round_trip() {
