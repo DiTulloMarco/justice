@@ -276,7 +276,7 @@ impl ChannelProps {
     fn mix(&self, t: &Theme, ws: &WorkspaceHandle, index: usize, track: &Track) -> Div {
         self.meter.keep(|shown| shown == index);
         let pan = Param::TrackPan(track.id);
-        let sends = crate::sends::named_sends(t, ws, &self.project, track);
+        let sends = crate::sends::channel_sends(t, ws, &self.project, track);
         div()
             .flex()
             .flex_col()
@@ -288,7 +288,7 @@ impl ChannelProps {
             .border_color(t.border)
             .when(!sends.is_empty(), |mix| {
                 mix.child(heading(t, "SENDS"))
-                    .child(div().flex().flex_wrap().gap(px(10.0)).children(sends))
+                    .child(div().flex().flex_col().gap(px(2.0)).children(sends))
             })
             .child(heading(t, "MIX"))
             .child(

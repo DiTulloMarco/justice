@@ -335,6 +335,99 @@ pub(crate) fn named_sends(
         .collect()
 }
 
+/// The selected track's sends in the Channel panel: a row each, the knob, the return's
+/// letter and name at the panel's text size, the level, and where it is taken.
+pub(crate) fn channel_sends(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    track: &Track,
+) -> Vec<Div> {
+    if track.kind == TrackKind::Bus {
+        return Vec::new();
+    }
+    returns(project)
+        .map(|(letter, to)| send_row(t, ws, project, track, letter, to))
+        .collect()
+}
+
+fn send_row(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    track: &Track,
+    letter: &'static str,
+    to: &Track,
+) -> Div {
+    let pre = track.send_to(to.id).is_some_and(|send| send.pre_fader);
+    let level = track.send_level(to.id);
+    let param = Param::Send(track.id, to.id);
+    let (from, bus) = (track.id, to.id);
+    let hover = t.control;
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .h(px(28.0))
+        .child(crate::controls::send_knob(t, ws, project, param, pre))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .truncate()
+                .text_size(px(11.0))
+                .text_color(t.text)
+                .child(format!("{letter} · {}", to.name)),
+        )
+        .child(
+            div()
+                .flex_none()
+                .w(px(54.0))
+                .text_size(px(11.0))
+                .font_family(theme::mono_font())
+                .text_color(if level <= SEND_OFF_DB {
+                    t.text_disabled
+                } else {
+                    t.text
+                })
+                .child(crate::controls::value_text(ws, project, param, send_text)),
+        )
+        .child(
+            div()
+                .id(SharedString::from(format!(
+                    "channel-send-pre-{}-{}",
+                    from.get(),
+                    bus.get()
+                )))
+                .flex_none()
+                .px(px(4.0))
+                .rounded(theme::RADIUS_SMALL)
+                .text_size(px(10.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if pre { t.meter_warn } else { t.text_muted })
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover))
+                .child(if pre { "pre" } else { "post" })
+                .hint(
+                    format!(
+                        "Send to {}: {}. Click to switch",
+                        to.name,
+                        if pre {
+                            "before the fader, which does not change it"
+                        } else {
+                            "after the fader, which it follows"
+                        }
+                    ),
+                    None,
+                )
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_send_pre_fader(from, bus, cx);
+                })),
+        )
+}
+
 /// The selected track's sends in its device panel: a knob per return, named.
 pub(crate) fn sends_card(
     t: &Theme,
