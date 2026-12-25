@@ -826,6 +826,13 @@ fn effect_hint(room: Option<f32>, count: usize, rows: usize) -> bool {
     rows == 0 && count > 0 && room.is_some_and(|room| MORE_LINE <= room + 0.5)
 }
 
+/// Whether a strip with effects that shows neither a row of them nor the hint line (its
+/// sends took the room: five returns or more) says how many it has beside its pan knob,
+/// where the slot balancing the pan value is empty. It costs the fader no height.
+fn effect_badge(count: usize, rows: usize, hint: bool) -> bool {
+    count > 0 && rows == 0 && !hint
+}
+
 impl PartialEq for MixerProps {
     fn eq(&self, other: &Self) -> bool {
         // The scroll handle is the workspace's, always the same one.
@@ -2338,8 +2345,24 @@ fn channel_strip(
                 .flex()
                 .items_center()
                 .gap(px(4.0))
-                // As wide as the value on the other side: the knob is in the middle.
-                .child(div().w(px(26.0)))
+                // As wide as the value on the other side: the knob is in the middle. With
+                // no room below for its effects, it says how many there are.
+                .child(
+                    div()
+                        .id(("strip-effects-count", index))
+                        .w(px(26.0))
+                        .text_size(px(9.0))
+                        .text_color(t.text_muted)
+                        .when(effect_badge(count, rows, hint), |slot| {
+                            slot.child(format!("{count} fx")).help(if count == 1 {
+                                "1 effect on this track: the Devices panel shows it".to_owned()
+                            } else {
+                                format!(
+                                    "{count} effects on this track: the Devices panel shows them"
+                                )
+                            })
+                        }),
+                )
                 .child(controls::pan_knob(
                     t,
                     ws,
@@ -2873,7 +2896,7 @@ fn notes_button(
 
 #[cfg(test)]
 mod tests {
-    use super::{effect_hint, effect_rows, effects_area, played_from};
+    use super::{effect_badge, effect_hint, effect_rows, effects_area, played_from};
 
     #[test]
     fn every_strip_keeps_the_same_room_for_effects() {
@@ -2926,6 +2949,14 @@ mod tests {
         assert_eq!(effect_rows(Some(34.0), 2, 3), 2);
         assert_eq!(effect_rows(Some(500.0), 5, 3), 3);
         assert_eq!(effect_rows(Some(500.0), 0, 3), 0);
+    }
+
+    #[test]
+    fn a_strip_with_no_room_below_counts_its_effects_by_its_pan() {
+        assert!(effect_badge(3, 0, false), "no row, no line");
+        assert!(!effect_badge(3, 0, true), "the line shows it");
+        assert!(!effect_badge(3, 1, false), "a row shows");
+        assert!(!effect_badge(0, 0, false), "no effects");
     }
 
     #[test]
