@@ -29,7 +29,7 @@ struct Row {
 }
 
 /// The list, newest first: the undone steps (the last to be redone at the top), the
-/// current one, the steps before it, and the project as opened.
+/// current one, the steps before it, and the start of the history (500 steps are kept).
 fn rows(done: &[&'static str], undone: &[&'static str]) -> Vec<Row> {
     let mut rows: Vec<Row> = undone
         .iter()
@@ -52,7 +52,7 @@ fn rows(done: &[&'static str], undone: &[&'static str]) -> Vec<Row> {
     }));
     rows.push(Row {
         state: 0,
-        label: "As opened",
+        label: "Start of the history",
         kind: if done.is_empty() {
             Kind::Current
         } else {
@@ -227,10 +227,10 @@ mod tests {
                 (3, "Mute Track", Kind::Undone),
                 (2, "Set Tempo", Kind::Current),
                 (1, "Add Track", Kind::Done),
-                (0, "As opened", Kind::Done),
+                (0, "Start of the history", Kind::Done),
             ]
         );
-        // Nothing done: the project as opened is current.
+        // Nothing done: the start of the history (500 steps are kept) is current.
         assert_eq!(rows(&[], &[])[0].kind, Kind::Current);
     }
 
