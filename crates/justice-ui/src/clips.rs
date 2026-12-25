@@ -284,6 +284,7 @@ impl Workspace {
             self.selected_track = Some(*first);
             self.also_selected = Arc::new(rest.iter().map(|index| after[*index].id).collect());
             self.range_active = false;
+            self.selected_to_play = false;
             return;
         }
         self.selected_track = self
@@ -1134,6 +1135,11 @@ impl Workspace {
         let left = after.len();
         if self.set_tracks(after, "Delete Tracks", Coalesce::No, cx) {
             self.also_selected = Arc::default();
+            let count = doomed.len();
+            self.notify_user(
+                format!("Deleted {count} tracks. Ctrl+Z brings them back."),
+                cx,
+            );
             if left > 0 {
                 self.select_track(index.min(left - 1), cx);
             } else {
@@ -1149,6 +1155,7 @@ impl Workspace {
             return;
         };
         self.range_active = false;
+        self.selected_to_play = false;
         let mut also = (*self.also_selected).clone();
         match self.selected_track {
             None => {
@@ -1179,13 +1186,20 @@ impl Workspace {
 
     /// Deletes a track (one undo step); the track now in its place is selected.
     pub(crate) fn delete_track(&mut self, index: usize, cx: &mut Context<'_, Self>) {
-        let Some(track) = self.project.tracks.get(index).map(|track| track.id) else {
+        let Some(track) = self.project.tracks.get(index).cloned() else {
             return;
         };
-        let after = arrange::remove_track(&self.project.tracks, track);
+        let after = arrange::remove_track(&self.project.tracks, track.id);
         let left = after.len();
-        if self.set_tracks(after, "Delete Track", Coalesce::No, cx) && left > 0 {
-            self.select_track(index.min(left - 1), cx);
+        if self.set_tracks(after, "Delete Track", Coalesce::No, cx) {
+            if left > 0 {
+                self.select_track(index.min(left - 1), cx);
+            }
+            let name = &track.name;
+            self.notify_user(
+                format!("Deleted the track \u{201c}{name}\u{201d}. Ctrl+Z brings it back."),
+                cx,
+            );
         }
     }
 

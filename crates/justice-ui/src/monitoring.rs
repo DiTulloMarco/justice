@@ -52,7 +52,7 @@ impl Workspace {
             && armed
             && let Some(index) = self.project.tracks.iter().position(|track| track.id == id)
         {
-            self.select_track(index, cx);
+            self.select_to_play(index, cx);
         }
         cx.notify();
     }

@@ -174,6 +174,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A time range started a few pixels beside a bar line starts on the bar, also where the 1/16 lines show.
+- Delete after a MIDI recording no longer deletes the track: the recorded clip is selected, as after an audio recording, and arming a track only selects it for the keyboards: Delete and Ctrl+D leave it alone until its name is clicked. Deleting a track says so.
 - A click on a ruler while recording moves the start marker and no longer ends the recording. Delete and Ctrl+D pressed for a time range as a recording ends no longer remove or copy the recording.
 - A time range and the start marker snap to the grid lines that show, bars first, so a range picked with the whole song in view starts on its bar.
 - A time range left behind is drawn faintly and no longer catches presses near its edges; Escape clears it.

@@ -1553,6 +1553,9 @@ pub struct Workspace {
     pub(crate) selection: Option<(f64, f64)>,
     /// The time was selected after any track: Ctrl+D and Delete act on it.
     pub(crate) range_active: bool,
+    /// The track was selected for the keyboards to play, by arming or recording, not chosen:
+    /// Delete and Ctrl+D leave it alone.
+    pub(crate) selected_to_play: bool,
     /// Whether playback loops the selection.
     pub(crate) looping: bool,
     /// The loop button chose the time selection itself (from the clips, or the song).
@@ -1790,6 +1793,7 @@ impl Workspace {
             audio_sheet: None,
             selection: None,
             range_active: false,
+            selected_to_play: false,
             looping: false,
             loop_picked_range: false,
             levels: meters::Levels::default(),
@@ -1969,12 +1973,34 @@ impl Workspace {
     pub(crate) fn select_track(&mut self, index: usize, cx: &mut Context<'_, Self>) {
         if index < self.project.tracks.len() {
             self.selected_track = Some(index);
+            self.selected_to_play = false;
             self.range_active = false;
             self.also_selected = Arc::default();
             self.reveal_track(index);
             self.hosted.invalidate();
             cx.notify();
         }
+    }
+
+    /// Selects a track so that the keyboards play it, as arming and recording do. A time
+    /// range keeps Delete and Ctrl+D: nobody chose the track for them.
+    pub(crate) fn select_to_play(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        let range_active = self.range_active;
+        self.select_track(index, cx);
+        self.range_active = range_active;
+        self.selected_to_play = true;
+    }
+
+    /// Whether Delete and Ctrl+D may act on the selected track: says what to do when it is
+    /// only selected to be played.
+    fn track_was_chosen(&mut self, cx: &mut Context<'_, Self>) -> bool {
+        if self.selected_to_play {
+            self.notify_user(
+                "Nothing is selected: click a track's name first to delete or duplicate it.",
+                cx,
+            );
+        }
+        !self.selected_to_play
     }
 
     /// Selects a track and shows its device chain.
@@ -2430,7 +2456,9 @@ impl Workspace {
                 Pane::Arrangement if self.time_has_keys() => self.delete_time(cx),
                 Pane::Arrangement | Pane::Panel(PanelId::Mixer) => {
                     if self.clips.selection.is_empty() {
-                        self.delete_selected_track(cx);
+                        if self.track_was_chosen(cx) {
+                            self.delete_selected_track(cx);
+                        }
                     } else {
                         self.delete_selected_clips(cx);
                     }
@@ -2456,7 +2484,9 @@ impl Workspace {
                 Pane::Arrangement if self.time_has_keys() => self.duplicate_time(cx),
                 Pane::Arrangement | Pane::Panel(PanelId::Mixer) => {
                     if self.clips.selection.is_empty() {
-                        self.duplicate_selected_tracks(cx);
+                        if self.track_was_chosen(cx) {
+                            self.duplicate_selected_tracks(cx);
+                        }
                     } else {
                         self.duplicate_selected_clips(cx);
                     }

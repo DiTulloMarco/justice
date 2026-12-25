@@ -247,7 +247,7 @@ impl Workspace {
                 .selected_track
                 .is_some_and(|index| indices.contains(&index))
         {
-            self.select_track(first, cx);
+            self.select_to_play(first, cx);
         }
         let looped = self
             .transport
@@ -369,16 +369,56 @@ impl Workspace {
         }
         if count > 0 {
             arrange::returns_last(&mut tracks);
-            self.set_tracks(tracks, RECORD_NOTES, Coalesce::No, cx);
+            let before = self.project.tracks.clone();
+            // As an audio take's: the clips that got the notes are selected, so Delete takes
+            // them and not the track; unless a time range has the keys.
+            if self.set_tracks(tracks, RECORD_NOTES, Coalesce::No, cx) && !self.range_active {
+                self.clips.selection =
+                    Arc::new(changed_clips(&before, &self.project.tracks).collect());
+            }
         }
         cx.notify();
         count > 0
     }
 }
 
+/// The clips of `after` that `before` does not have as they are.
+fn changed_clips<'a>(
+    before: &'a [Arc<Track>],
+    after: &'a [Arc<Track>],
+) -> impl Iterator<Item = justice_core::ClipId> + 'a {
+    after.iter().flat_map(move |track| {
+        let old = before.iter().find(|old| old.id == track.id);
+        track
+            .clips
+            .iter()
+            .filter(move |clip| !old.is_some_and(|old| old.clips.contains(clip)))
+            .map(Clip::id)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_take_selects_only_the_clips_that_got_its_notes() {
+        let clip = |id, start| {
+            let id = justice_core::ClipId::new(id);
+            Clip::Midi(justice_core::MidiClip::new(id, "Notes", start, 3840))
+        };
+        let mut track = Track::new(TrackId::new(1), "Lead", TrackKind::Instrument);
+        track.clips = vec![clip(2, 0), clip(3, 3840)];
+        let before = vec![Arc::new(track.clone())];
+        if let Clip::Midi(midi) = &mut track.clips[1] {
+            midi.name = "Changed".into();
+        }
+        track.clips.push(clip(4, 7680));
+        let after = vec![Arc::new(track)];
+        let ids: Vec<_> = changed_clips(&before, &after).collect();
+        assert_eq!(ids, [3, 4].map(justice_core::ClipId::new));
+        assert_eq!(changed_clips(&after, &after).count(), 0);
+    }
 
     fn note(start: u64, length: u64, pitch: u8) -> Recorded {
         Recorded {
