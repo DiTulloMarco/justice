@@ -1448,6 +1448,8 @@ pub struct Workspace {
     pub(crate) tap: crate::tap::TapTempo,
     /// The Backups sheet, while open.
     pub(crate) backups: Option<crate::backups::BackupsSheet>,
+    /// The Undo History sheet is open.
+    pub(crate) undo_history_open: bool,
     /// The save panel, while open.
     pub(crate) save_panel: Option<crate::save_panel::SavePanel>,
     /// The Roll panel, while open.
@@ -1708,6 +1710,7 @@ impl Workspace {
             roll: None,
             save_panel: None,
             backups: None,
+            undo_history_open: false,
             autosave: crate::recovery::Autosave::default(),
             recovery: None,
             timeline: Timeline::new(32.0, TICKS_PER_QUARTER),
@@ -2399,6 +2402,7 @@ impl Workspace {
             Command::OpenProject => self.prompt_open_project(cx),
             Command::NewProject => self.request_new_project(cx),
             Command::Backups => self.open_backups(cx),
+            Command::UndoHistory => self.open_undo_history(cx),
             Command::PluginManager => self.open_plugin_manager(cx),
             // Delete acts in the focused pane: the piano roll's selected notes; the
             // arrangement's selected clips, else its selected track.
@@ -2469,6 +2473,8 @@ impl Workspace {
                     self.close_save_panel(cx);
                 } else if self.backups.is_some() {
                     self.close_backups(cx);
+                } else if self.undo_history_open {
+                    self.close_undo_history(cx);
                 } else if self.plugin_manager_open {
                     self.close_plugin_manager(cx);
                 } else if self.roll.is_some() {
@@ -2651,6 +2657,7 @@ impl Workspace {
                 true,
             ),
             entry("Project", "Export…".into(), Command::Export, true),
+            entry("Edit", "Undo History…".into(), Command::UndoHistory, true),
             entry(
                 "Transport",
                 if self.keys.enabled {
@@ -3788,6 +3795,7 @@ impl Render for Workspace {
             .children(self.preferences_view(t, cx))
             .children(self.export_view(t, cx))
             .children(self.backups_view(t, cx))
+            .children(self.undo_history_view(t, cx))
             .children(self.plugin_manager_view(t, cx))
             .children(self.save_panel_view(t, cx))
             .children(self.open_question_view(t, cx))

@@ -114,6 +114,8 @@ pub enum Command {
     NewProject,
     /// The project's backups (open or restore one).
     Backups,
+    /// The undo history: a list of the steps, a click jumping to one.
+    UndoHistory,
     /// Delete the notes selected in the piano roll.
     DeleteNotes,
     /// Select every note in the piano roll.

@@ -604,6 +604,16 @@ impl History {
         self.undo.last()
     }
 
+    /// The steps' labels: those that can be undone, oldest first, and those that can be
+    /// redone, the next first. Read-only, for a list of the history.
+    #[must_use]
+    pub fn labels(&self) -> (Vec<&'static str>, Vec<&'static str>) {
+        (
+            self.undo.iter().map(Edit::label).collect(),
+            self.redo.iter().rev().map(Edit::label).collect(),
+        )
+    }
+
     /// The edit [`History::redo`] would re-apply.
     #[must_use]
     pub fn next_redo(&self) -> Option<&Edit> {

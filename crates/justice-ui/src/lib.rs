@@ -64,6 +64,7 @@ pub mod timeline;
 mod tools;
 mod topbar;
 mod typed_value;
+mod undo_history;
 mod user_file;
 mod user_presets;
 mod view_state;
