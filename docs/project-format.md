@@ -141,6 +141,26 @@ A hosted plug-in's parameter is automated with a lane whose parameter is `{"plug
 - A note with `"muted": true` is kept but not played; the field is left out when false.
 - `pitch` is 0–127, `velocity` is 1–127.
 - 960 ticks per quarter note.
+- `swing` (left out when straight): `{ "amount": 0.5, "step": "eighth" }`. `amount` is 0–0.75, the share of a step the off-steps play late; `step` is `sixteenth` (the default, left out) or `eighth`. The notes stay on the grid: swing is applied at playback and in exports. The clip is cut into pairs of steps from its start; the middle of each pair moves later and what lies between is stretched or squeezed, so no note leaves its pair or the clip. A file with an amount out of range is mended to it on repair.
+
+### Instrument: drums
+
+```json
+{
+  "type": "drums",
+  "pads": [
+    { "name": "Kick", "pitch": 36, "sound": "kick", "level_db": 0.0, "tune": 0.0, "decay": 1.0 },
+    { "name": "Open Hat", "pitch": 46, "sound": "open_hat", "level_db": 0.0, "tune": 0.0,
+      "decay": 1.0, "pan": 0.3, "choke": 1 }
+  ]
+}
+```
+
+- 1–16 pads, each on its own `pitch`. `sample` (optional) is a file played instead of the built-in `sound`.
+- `level_db` -60–12, `tune` -24–24 semitones, `decay` 0.1–4.
+- Optional, each left out at its default: `pan` -1–1 (0), `mute` and `solo` (false), `choke` 1–8 (none). While any pad is soloed only soloed pads play; a muted pad never does.
+- A hit silences the other pads of its `choke` group. A kit with no pad in a group chokes as kits always did: a closed hat silences open hats. New kits put both hats in group 1.
+- Repair puts a `pan` out of range back in it and drops a `choke` group outside 1–8.
 
 ### Instrument: subtractive
 

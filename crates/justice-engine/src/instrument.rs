@@ -185,14 +185,20 @@ impl InstrumentPlayer {
     /// than mono ([`InstrumentPlayer::render_add`]).
     #[must_use]
     pub const fn is_stereo(&self) -> bool {
-        matches!(self, Self::Plugin(_) | Self::Sampler(_))
+        match self {
+            Self::Plugin(_) | Self::Sampler(_) => true,
+            // Mono until a pad is panned, so an older kit renders as it did.
+            Self::Drums(kit) => kit.is_stereo(),
+            _ => false,
+        }
     }
 
     /// Adds the output to a mono buffer of the track's own. A stereo instrument adds nothing.
     pub fn render_add(&mut self, output: &mut [f32]) {
         match self {
             Self::Synth(synth) => synth.render_add(output),
-            Self::Drums(kit) => kit.render_add(output),
+            Self::Drums(kit) if !kit.is_stereo() => kit.render_add(output),
+            Self::Drums(_) => {}
             Self::Piano(piano) => piano.render_add(output),
             Self::Sampler(_) | Self::Plugin(_) => {}
         }
@@ -228,6 +234,11 @@ impl InstrumentPlayer {
                 left.fill(0.0);
                 right.fill(0.0);
                 sampler.render_stereo_add(left, right);
+            }
+            Self::Drums(kit) => {
+                left.fill(0.0);
+                right.fill(0.0);
+                kit.render_stereo_add(left, right);
             }
             _ => {}
         }

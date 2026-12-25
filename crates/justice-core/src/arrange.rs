@@ -995,6 +995,7 @@ mod tests {
                     .collect(),
             ),
             muted: false,
+            swing: crate::Swing::default(),
         })
     }
 

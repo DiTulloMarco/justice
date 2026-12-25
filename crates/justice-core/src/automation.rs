@@ -191,10 +191,7 @@ pub fn automatable(track: &crate::Track) -> Vec<(String, Vec<Param>)> {
         Some(Instrument::Drums(drums)) => Some((
             "Drums",
             (0..drums.pads.len().min(usize::from(u8::MAX)))
-                .flat_map(|pad| {
-                    [DrumParam::Level, DrumParam::Tune, DrumParam::Decay]
-                        .map(|param| Param::Drum(id, pad as u8, param))
-                })
+                .flat_map(|pad| DrumParam::ALL.map(|param| Param::Drum(id, pad as u8, param)))
                 .collect(),
         )),
         Some(Instrument::Plugin(_)) | None => None,

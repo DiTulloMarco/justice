@@ -12,9 +12,11 @@ pub mod markers;
 pub mod model;
 pub mod notes;
 pub mod param;
+pub mod patterns;
 pub mod presets;
 pub mod scale;
 pub mod sections;
+pub mod swing;
 pub mod time;
 pub mod validation;
 
@@ -25,11 +27,11 @@ pub use edit::{Coalesce, Edit, EditError, History, Place, Step};
 pub use ids::{ClipId, DeviceId, EffectId, MarkerId, NoteId, SceneId, TrackId};
 pub use markers::Marker;
 pub use model::{
-    AudioClip, AudioTake, ChorusSettings, Clip, CompSegment, CompressorSettings, DelaySettings,
-    DeviceSlot, DrumPad, DrumSettings, DrumSound, Effect, EffectKind, EnvelopeSettings, EqBand,
-    EqBell, EqSettings, FIRST_SLICE_KEY, FilterEffectSettings, FilterKind, FilterSettings,
-    GAIN_POINT_CEILING_DB, GAIN_POINT_FLOOR_DB, GainPoint, Instrument, MAX_DRUM_PADS,
-    MAX_FIRST_SLICE_KEY, MAX_SLICES, Master, MidiClip, MidiMapping, Monitor, Note,
+    AudioClip, AudioTake, CHOKE_GROUPS, ChorusSettings, Clip, CompSegment, CompressorSettings,
+    DelaySettings, DeviceSlot, DrumPad, DrumSettings, DrumSound, Effect, EffectKind,
+    EnvelopeSettings, EqBand, EqBell, EqSettings, FIRST_SLICE_KEY, FilterEffectSettings,
+    FilterKind, FilterSettings, GAIN_POINT_CEILING_DB, GAIN_POINT_FLOOR_DB, GainPoint, Instrument,
+    MAX_DRUM_PADS, MAX_FIRST_SLICE_KEY, MAX_SLICES, Master, MidiClip, MidiMapping, Monitor, Note,
     OscillatorSettings, PITCH_RANGE_SEMITONES, PianoSettings, PluginDevice, PluginFormat, Project,
     ReverbSettings, SEND_MAX_DB, SEND_OFF_DB, STRETCH_RANGE, SamplerSettings, SaturationSettings,
     SliceBy, SubtractiveSettings, TRACK_COLORS, Track, TrackKind, TrackSend, Waveform,
@@ -38,6 +40,7 @@ pub use model::{
 pub use param::{
     DrumParam, EffectParam, MissingParam, Param, PianoParam, SamplerParam, Scale, Spec, SynthParam,
 };
+pub use swing::{Swing, SwingStep};
 pub use time::{
     DEFAULT_SAMPLE_RATE, SampleRate, TICKS_PER_QUARTER, Tempo, TimeError, TimeSignature,
     frames_to_seconds, frames_to_ticks, seconds_to_frames, ticks_to_frames,

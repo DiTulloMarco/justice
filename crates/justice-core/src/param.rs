@@ -346,6 +346,13 @@ pub enum DrumParam {
     Tune,
     /// Length, as a factor of the sound's natural decay.
     Decay,
+    /// Position in the stereo field.
+    Pan,
+}
+
+impl DrumParam {
+    /// Every pad parameter, in the order the drum editor shows them.
+    pub const ALL: [Self; 4] = [Self::Level, Self::Pan, Self::Tune, Self::Decay];
 }
 
 /// A parameter of the subtractive synth.
@@ -596,6 +603,7 @@ impl Param {
                 DrumParam::Level => Spec::linear(-60.0, 12.0, 0.0),
                 DrumParam::Tune => Spec::linear(-24.0, 24.0, 0.0).stepped(0.1).bipolar(),
                 DrumParam::Decay => Spec::linear(0.1, 4.0, 1.0).scaled(Scale::Log),
+                DrumParam::Pan => Spec::linear(-1.0, 1.0, 0.0).bipolar(),
             },
         }
     }
@@ -654,6 +662,7 @@ impl Param {
                 DrumParam::Level => control("Set Pad Level"),
                 DrumParam::Tune => control("Set Pad Tune"),
                 DrumParam::Decay => control("Set Pad Decay"),
+                DrumParam::Pan => control("Set Pad Pan"),
             },
         }
     }
@@ -741,6 +750,7 @@ impl Param {
                     DrumParam::Level => pad.level_db,
                     DrumParam::Tune => pad.tune,
                     DrumParam::Decay => pad.decay,
+                    DrumParam::Pan => pad.pan,
                 })
             }
         })
@@ -891,6 +901,7 @@ impl Param {
                     DrumParam::Level => pad.level_db = v,
                     DrumParam::Tune => pad.tune = v,
                     DrumParam::Decay => pad.decay = v,
+                    DrumParam::Pan => pad.pan = v,
                 }
             }
             _ => return false,

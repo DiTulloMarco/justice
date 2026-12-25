@@ -2738,6 +2738,7 @@ msgstr ""
 msgid "Pad {pad} {control}"
 msgstr ""
 
+#: crates/justice-core/src/param.rs
 #: crates/justice-ui/src/app.rs
 msgid "Pan"
 msgstr ""
@@ -3922,6 +3923,10 @@ msgid "Set Pad Level"
 msgstr ""
 
 #: crates/justice-core/src/param.rs
+msgid "Set Pad Pan"
+msgstr ""
+
+#: crates/justice-core/src/param.rs
 msgid "Set Pad Tune"
 msgstr ""
 
@@ -4033,6 +4038,10 @@ msgstr ""
 
 #: crates/justice-core/src/param.rs
 msgid "Set Slice Sensitivity"
+msgstr ""
+
+#: crates/justice-core/src/patterns.rs
+msgid "Set Swing"
 msgstr ""
 
 #: crates/justice-core/src/param.rs

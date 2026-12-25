@@ -28,6 +28,9 @@ pub enum EventKind {
 pub struct ScheduledEvent {
     /// Absolute frame position.
     pub frame: u64,
+    /// Where it lies on the grid, before swing ([`justice_core::Swing`]): the same as
+    /// `frame` in a clip without swing. A loop plays what lies inside it on the grid.
+    pub grid: u64,
     /// Index of the track in the project.
     pub track_index: usize,
     /// Event payload.
@@ -68,6 +71,12 @@ pub fn build_events(project: &Project, total_frames: u64) -> Vec<ScheduledEvent>
                 continue;
             }
             let clip_start = ticks_to_frames(clip.start_tick, project.sample_rate, project.tempo);
+            let frame_of = |tick: u64| {
+                clip_start.saturating_add(ticks_to_frames(tick, project.sample_rate, project.tempo))
+            };
+            // Swing moves a note within its pair of steps, but never past the clip's end.
+            let swing = clip.swing;
+            let last = clip.length_ticks.saturating_sub(1);
 
             for note in clip.notes.iter() {
                 // A clip plays what lies inside its length: shortening it hides the rest, and
@@ -81,18 +90,29 @@ pub fn build_events(project: &Project, total_frames: u64) -> Vec<ScheduledEvent>
                     project.sample_rate,
                     project.tempo,
                 ));
-                if start >= total_frames {
-                    continue;
-                }
-
-                let end = start.saturating_add(ticks_to_frames(
+                let grid = start;
+                let grid_end = start.saturating_add(ticks_to_frames(
                     duration,
                     project.sample_rate,
                     project.tempo,
                 ));
+                let (start, end) = if swing.is_straight() {
+                    (start, grid_end)
+                } else {
+                    let on = swing.at(note.start_tick).min(last);
+                    let off = swing
+                        .at(note.start_tick + duration)
+                        .min(clip.length_ticks)
+                        .max(on + 1);
+                    (frame_of(on), frame_of(off))
+                };
+                if start >= total_frames {
+                    continue;
+                }
 
                 events.push(ScheduledEvent {
                     frame: start,
+                    grid,
                     track_index,
                     kind: EventKind::NoteOn {
                         note_id: note.id,
@@ -104,6 +124,7 @@ pub fn build_events(project: &Project, total_frames: u64) -> Vec<ScheduledEvent>
                 if end < total_frames {
                     events.push(ScheduledEvent {
                         frame: end,
+                        grid: grid_end,
                         track_index,
                         kind: EventKind::NoteOff {
                             note_id: note.id,
@@ -224,5 +245,73 @@ mod tests {
             events.iter().all(|event| event.frame <= 12_000),
             "crossing: {crossing}"
         );
+    }
+
+    fn swung_project(amount: f32, length: u64) -> Project {
+        use justice_core::{Clip, ClipId, MidiClip, Note, Swing, Track, TrackId, TrackKind};
+        let mut project = Project::new(
+            "Swing",
+            SampleRate::new(48_000).expect("sample rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        let mut track = Track::new(TrackId::new(1), "Drums", TrackKind::Instrument);
+        let mut clip = MidiClip::new(ClipId::new(2), "Beat", 0, length);
+        clip.swing = Swing {
+            amount,
+            ..Swing::default()
+        };
+        // A hit on every sixteenth of the clip.
+        let notes = std::sync::Arc::make_mut(&mut clip.notes);
+        for step in 0..length.div_ceil(240) {
+            notes.push(Note::new(NoteId::new(10 + step), 36, 100, step * 240, 240));
+        }
+        track.clips.push(Clip::Midi(clip));
+        project.tracks.push(std::sync::Arc::new(track));
+        project
+    }
+
+    fn note_ons(events: &[ScheduledEvent]) -> Vec<(u64, u64)> {
+        events
+            .iter()
+            .filter(|event| matches!(event.kind, EventKind::NoteOn { .. }))
+            .map(|event| (event.frame, event.grid))
+            .collect()
+    }
+
+    #[test]
+    fn swing_plays_the_off_steps_late_and_keeps_the_grid() {
+        // 120 bpm: a sixteenth is 6000 frames.
+        let straight = note_ons(&build_events(&swung_project(0.0, 3_840), u64::MAX));
+        assert!(straight.iter().all(|(frame, grid)| frame == grid));
+        let swung = note_ons(&build_events(&swung_project(0.5, 3_840), u64::MAX));
+        assert_eq!(swung.len(), 16);
+        for (step, (frame, grid)) in swung.iter().enumerate() {
+            assert_eq!(*grid, step as u64 * 6_000);
+            let late = if step % 2 == 1 { 3_000 } else { 0 };
+            assert_eq!(*frame, grid + late, "step {step}");
+        }
+    }
+
+    #[test]
+    fn swing_loses_no_note_at_the_clip_end_and_ends_none_before_it_starts() {
+        // A clip ending half way through an off-step: its last hit stays inside.
+        let project = swung_project(0.75, 3_840 - 120);
+        let events = build_events(&project, u64::MAX);
+        let ons = note_ons(&events);
+        assert_eq!(ons.len(), 16);
+        let end = ticks_to_frames(3_840 - 120, project.sample_rate, project.tempo);
+        assert!(ons.iter().all(|(frame, _)| *frame < end));
+        for on in events
+            .iter()
+            .filter(|e| matches!(e.kind, EventKind::NoteOn { .. }))
+        {
+            let off = events
+                .iter()
+                .find(|e| {
+                    matches!(e.kind, EventKind::NoteOff { .. }) && e.note_id() == on.note_id()
+                })
+                .expect("its note-off");
+            assert!(off.frame > on.frame && off.frame <= end);
+        }
     }
 }

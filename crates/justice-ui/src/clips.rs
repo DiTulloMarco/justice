@@ -747,6 +747,7 @@ impl Workspace {
                     length_ticks: end - from,
                     notes: Arc::default(),
                     muted: false,
+                    swing: justice_core::Swing::default(),
                 });
                 after = arrange::add_clip(&self.project.tracks, lane, new);
                 id
@@ -882,6 +883,7 @@ impl Workspace {
             length_ticks: length,
             notes: Arc::default(),
             muted: false,
+            swing: justice_core::Swing::default(),
         });
         let after = arrange::add_clip(&self.project.tracks, lane, clip);
         if self.set_tracks(after, msg("Create Clip"), Coalesce::No, cx) {

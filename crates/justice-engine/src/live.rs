@@ -462,6 +462,8 @@ struct State {
     events: Vec<ScheduledEvent>,
     /// Every note as one span, by start frame: what sounds at a given position.
     spans: Vec<NoteSpan>,
+    /// The most any event is moved by swing, in frames: 0 without swing.
+    swing_reach: u64,
     frames_per_tick: f64,
     /// Ticks in a beat and in a bar: where the metronome clicks.
     ticks_per_beat: u64,
@@ -999,6 +1001,7 @@ impl EngineHandle {
             chains: Vec::new(),
             events: Vec::new(),
             spans: Vec::new(),
+            swing_reach: 0,
             frames_per_tick: 1.0,
             ticks_per_beat: TICKS_PER_QUARTER,
             ticks_per_bar: 4 * TICKS_PER_QUARTER,
@@ -1403,6 +1406,11 @@ impl EngineHandle {
 
         let events = build_events(&timed, u64::MAX);
         let spans = note_spans(&events);
+        let swing_reach = events
+            .iter()
+            .map(|event| event.frame - event.grid)
+            .max()
+            .unwrap_or(0);
 
         if summaries.len() != self.previous.len() {
             self.meters = Arc::new(TrackMeters::new(summaries.len()));
@@ -1415,6 +1423,7 @@ impl EngineHandle {
             chains,
             events,
             spans,
+            swing_reach,
             frames_per_tick,
             ticks_per_beat: project.ticks_per_beat().max(1),
             ticks_per_bar: project.ticks_per_bar().max(1),
@@ -1843,6 +1852,25 @@ impl LivePlayer {
         }
     }
 
+    /// At the loop's end: the hits that lie inside the loop on the grid but that swing moved
+    /// past its end, played now, so a pass loses none. Nothing without swing.
+    fn play_swung_past(&mut self, end: u64) {
+        let reach = self.state.swing_reach;
+        if reach == 0 {
+            return;
+        }
+        let mut index = self.next_event;
+        while let Some(&event) = self.state.events.get(index) {
+            if event.frame >= end + reach {
+                break;
+            }
+            if event.grid < end && matches!(event.kind, EventKind::NoteOn { .. }) {
+                self.apply_event(event);
+            }
+            index += 1;
+        }
+    }
+
     fn seek(&mut self, position: u64) {
         self.position = position;
         self.next_event = self
@@ -2079,6 +2107,7 @@ impl LivePlayer {
             if let Some((start, end)) = loop_end
                 && self.position == end
             {
+                self.play_swung_past(end);
                 self.release_all();
                 self.fade_audio_out();
                 self.seek(start);
@@ -3581,6 +3610,46 @@ mod tests {
         let pass = 2 * rate * 2;
         let audible = |slice: &[f32]| slice.iter().any(|sample| sample.abs() > 1.0e-3);
         assert!(audible(&reference[pass..pass + 4_800]));
+    }
+
+    #[test]
+    fn a_hit_swung_past_the_loop_end_plays_once_each_pass() {
+        use justice_core::{
+            Clip, ClipId, DrumSettings, DrumSound, Instrument, MidiClip, Note, NoteId, Swing,
+            Track, TrackId,
+        };
+        let mut project = Project::new("Swing", demo().sample_rate, Tempo::new(120.0).unwrap());
+        let rim = DrumSound::Rim.pitch();
+        let mut track = Track::instrument(
+            TrackId::new(1),
+            "Drums",
+            Instrument::Drums(DrumSettings::default()),
+        );
+        let mut clip = MidiClip::new(ClipId::new(2), "Beat", 0, 3_840);
+        clip.swing = Swing {
+            amount: 0.75,
+            ..Swing::default()
+        };
+        // The last sixteenth, on the grid at 3600, plays at 3780: past a loop ending at 3700.
+        Arc::make_mut(&mut clip.notes).push(Note::new(NoteId::new(3), rim, 127, 3_600, 240));
+        track.clips.push(Clip::Midi(clip));
+        project.tracks.push(Arc::new(track));
+        project.next_id = 4;
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        handle.set_loop(Some((0.0, 3_700.0)));
+        // 25 frames a tick: a pass is 92 500 frames.
+        let pass = 92_500;
+        let out = play_from(&mut handle, &mut player, 3 * pass, 256);
+        let loud = |from: usize, to: usize| out[from * 2..to * 2].iter().any(|s| s.abs() > 1e-3);
+        assert!(!loud(0, pass - 2_400), "nothing before the first wrap");
+        for wrap in [pass, 2 * pass] {
+            assert!(
+                loud(wrap - 100, wrap + 2_400),
+                "a hit at the wrap at {wrap}"
+            );
+            assert!(!loud(wrap + 12_000, wrap + pass - 2_400), "once only");
+        }
     }
 
     #[test]

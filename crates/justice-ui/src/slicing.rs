@@ -297,6 +297,7 @@ impl Workspace {
             length_ticks: audio.length_ticks,
             notes: Arc::new(notes),
             muted: false,
+            swing: justice_core::Swing::default(),
         }));
         let mut tracks = self.project.tracks.clone();
         for clip in &mut Arc::make_mut(&mut tracks[index]).clips {
@@ -388,6 +389,7 @@ impl Workspace {
             length_ticks: length,
             notes: Arc::new(notes),
             muted: false,
+            swing: justice_core::Swing::default(),
         });
         let after = justice_core::arrange::add_clip(&self.project.tracks, index, clip);
         if self.set_tracks(after, msg("Clip from Slices"), Coalesce::No, cx) {

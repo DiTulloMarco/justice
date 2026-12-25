@@ -150,6 +150,14 @@ pub enum ValidationError {
     /// A clip has zero length.
     #[error("clip {0} has zero length")]
     ZeroLengthClip(ClipId),
+    /// A MIDI clip's swing is outside 0..=0.75.
+    #[error("clip {clip}: swing {amount} is outside 0..=0.75")]
+    SwingOutOfRange {
+        /// Clip identifier.
+        clip: ClipId,
+        /// Invalid amount.
+        amount: f32,
+    },
     /// A note pitch is outside 0..=127.
     #[error("note {note}: pitch {pitch} is outside 0..=127")]
     NotePitchOutOfRange {
@@ -656,6 +664,16 @@ fn validate_drums(track: TrackId, drums: &crate::DrumSettings) -> Result<(), Val
         validate_instrument_value(track, "pads.level_db", f64::from(pad.level_db), -60.0, 12.0)?;
         validate_instrument_value(track, "pads.tune", f64::from(pad.tune), -24.0, 24.0)?;
         validate_instrument_value(track, "pads.decay", f64::from(pad.decay), 0.1, 4.0)?;
+        validate_instrument_value(track, "pads.pan", f64::from(pad.pan), -1.0, 1.0)?;
+        if let Some(group) = pad.choke {
+            validate_instrument_value(
+                track,
+                "pads.choke",
+                f64::from(group),
+                1.0,
+                f64::from(crate::CHOKE_GROUPS),
+            )?;
+        }
     }
     Ok(())
 }
@@ -789,6 +807,13 @@ fn validate_midi_clip(
     max_id: &mut u64,
 ) -> Result<(), ValidationError> {
     validate_clip_header(clip.id, &clip.name, clip.length_ticks)?;
+    let amount = clip.swing.amount;
+    if !amount.is_finite() || !(0.0..=crate::Swing::MAX).contains(&amount) {
+        return Err(ValidationError::SwingOutOfRange {
+            clip: clip.id,
+            amount,
+        });
+    }
 
     for note in clip.notes.iter() {
         if !note_ids.insert(note.id) {

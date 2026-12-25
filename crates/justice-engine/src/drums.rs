@@ -1,9 +1,15 @@
 //! The drum machine: one voice per pad, each a synthesized sound or a sample.
 //!
 //! Hits are one-shots: a note-on starts the pad again from the top and note-offs are
-//! ignored, so a pattern's note lengths do not matter. A closed hat chokes an open hat, as
-//! on a real hi-hat. Nothing allocates on the audio thread: the pad list keeps room for
-//! [`MAX_DRUM_PADS`] from the start.
+//! ignored, so a pattern's note lengths do not matter. A hit chokes the other pads of its
+//! choke group, with a 6 ms fade; a kit without groups chokes as before, a closed hat
+//! silencing open hats. Muted pads, and while any pad is soloed the others, play nothing,
+//! and fade out if they were ringing. Nothing allocates on the audio thread: the pad list
+//! keeps room for [`MAX_DRUM_PADS`] from the start.
+//!
+//! A kit with every pad in the centre renders mono, as it always has; once a pad is panned
+//! it renders in stereo, each pad at the tracks' equal-power law, scaled so the centre is at
+//! full level (the track's own pan is applied after).
 
 use crate::sample::SampleBuffer;
 use justice_core::{DrumPad, DrumSettings, DrumSound, MAX_DRUM_PADS, NoteId};
@@ -42,6 +48,25 @@ struct PadVoice {
     /// 1 while playing; falls fast once choked.
     choke: f32,
     choked: bool,
+    /// Left and right gains for the pad's pan (1 each in the centre), gliding when turned.
+    pan_left: justice_dsp::smooth::Smoothed,
+    pan_right: justice_dsp::smooth::Smoothed,
+    /// Choke group, 0 for none.
+    group: u8,
+    /// Whether its hits are heard (mute and solo).
+    audible: bool,
+}
+
+/// A pad's gains for its pan: the tracks' equal-power law, at full level in the centre.
+fn pad_pan(pan: f32) -> (f32, f32) {
+    if pan == 0.0 {
+        return (1.0, 1.0);
+    }
+    let (left, right) = justice_dsp::math::equal_power_pan(pan);
+    (
+        left * std::f32::consts::SQRT_2,
+        right * std::f32::consts::SQRT_2,
+    )
 }
 
 impl PadVoice {
@@ -67,6 +92,18 @@ impl PadVoice {
             filter: StateVariableFilter::new(sample_rate),
             choke: 1.0,
             choked: false,
+            pan_left: {
+                let mut gain = justice_dsp::smooth::Smoothed::new(sample_rate);
+                gain.set(1.0);
+                gain
+            },
+            pan_right: {
+                let mut gain = justice_dsp::smooth::Smoothed::new(sample_rate);
+                gain.set(1.0);
+                gain
+            },
+            group: 0,
+            audible: true,
         }
     }
 
@@ -80,6 +117,10 @@ impl PadVoice {
         self.gain.set(db_to_linear(pad.level_db));
         self.ratio = 2.0_f32.powf(pad.tune / 12.0);
         self.decay = pad.decay.clamp(0.1, 4.0);
+        let (left, right) = pad_pan(pad.pan.clamp(-1.0, 1.0));
+        self.pan_left.set(left);
+        self.pan_right.set(right);
+        self.group = pad.choke.unwrap_or(0);
         let same = match (&self.sample, &sample) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (None, None) => true,
@@ -94,6 +135,8 @@ impl PadVoice {
     fn trigger(&mut self, velocity: u8) {
         self.active = true;
         self.gain.snap(self.gain.target());
+        self.pan_left.snap(self.pan_left.target());
+        self.pan_right.snap(self.pan_right.target());
         self.time = 0.0;
         self.phase = 0.0;
         self.partials = [0.0; 6];
@@ -126,12 +169,17 @@ impl PadVoice {
     }
 
     fn render_add(&mut self, output: &mut [f32], sample_rate: f32) {
+        self.render(output, None, sample_rate);
+    }
+
+    /// Adds the voice to `left` (mono), or panned to `left` and `right`.
+    fn render(&mut self, left: &mut [f32], mut right: Option<&mut [f32]>, sample_rate: f32) {
         if !self.active {
             return;
         }
         let dt = 1.0 / sample_rate;
         let velocity_gain = self.velocity_gain;
-        for out in output.iter_mut() {
+        for (index, out) in left.iter_mut().enumerate() {
             let gain = self.gain.tick() * velocity_gain;
             let (value, envelope) = if let Some(sample) = self.sample.as_deref() {
                 sample_frame(
@@ -147,7 +195,13 @@ impl PadVoice {
             if self.choked {
                 self.choke *= (-dt / 0.006).exp();
             }
-            *out += value * gain * self.choke;
+            let value = value * gain * self.choke;
+            if let Some(right) = right.as_deref_mut() {
+                *out += value * self.pan_left.tick();
+                right[index] += value * self.pan_right.tick();
+            } else {
+                *out += value;
+            }
             self.time += dt;
             if (envelope * self.choke < SILENCE && self.time > 0.005) || !self.active {
                 self.active = false;
@@ -268,6 +322,10 @@ fn sample_frame(
 pub struct DrumKit {
     pads: Vec<PadVoice>,
     sample_rate: f32,
+    /// Chokes by groups ([`DrumSettings::chokes_by_group`]).
+    groups: bool,
+    /// A pad is panned: rendered in stereo.
+    stereo: bool,
 }
 
 impl DrumKit {
@@ -283,6 +341,8 @@ impl DrumKit {
         let mut kit = Self {
             pads: Vec::with_capacity(MAX_DRUM_PADS),
             sample_rate,
+            groups: false,
+            stereo: false,
         };
         kit.set_settings(settings, samples);
         kit
@@ -297,15 +357,41 @@ impl DrumKit {
         }
         for (index, (voice, pad)) in self.pads.iter_mut().zip(&settings.pads).enumerate() {
             voice.apply(pad, samples.get(index).cloned().flatten());
+            voice.audible = settings.audible(index);
+            // Muted or soloed away while ringing: it fades as if choked.
+            if !voice.audible && voice.active {
+                voice.choked = true;
+            }
         }
+        self.groups = settings.chokes_by_group();
+        self.stereo = settings.pads.iter().any(|pad| pad.pan != 0.0);
     }
 
-    /// Hits the pad on this note, from the top. A closed hat chokes open hats.
+    /// Whether it renders in stereo: a pad is panned.
+    #[must_use]
+    pub const fn is_stereo(&self) -> bool {
+        self.stereo
+    }
+
+    /// Hits the pad on this note, from the top. It chokes the other pads of its group, or
+    /// in a kit without groups, a closed hat chokes open hats.
     pub fn note_on(&mut self, _note_id: NoteId, pitch: u8, velocity: u8) {
         let Some(index) = self.pads.iter().position(|pad| pad.pitch == pitch) else {
             return;
         };
-        if self.pads[index].sound == DrumSound::ClosedHat {
+        if !self.pads[index].audible {
+            return;
+        }
+        if self.groups {
+            let group = self.pads[index].group;
+            if group != 0 {
+                for (other, pad) in self.pads.iter_mut().enumerate() {
+                    if other != index && pad.group == group && pad.active {
+                        pad.choked = true;
+                    }
+                }
+            }
+        } else if self.pads[index].sound == DrumSound::ClosedHat {
             for pad in &mut self.pads {
                 if pad.sound == DrumSound::OpenHat && pad.active {
                     pad.choked = true;
@@ -325,6 +411,13 @@ impl DrumKit {
     pub fn render_add(&mut self, output: &mut [f32]) {
         for pad in &mut self.pads {
             pad.render_add(output, self.sample_rate);
+        }
+    }
+
+    /// Adds the kit's output, each pad at its pan, to a stereo pair. Not cleared.
+    pub fn render_stereo_add(&mut self, left: &mut [f32], right: &mut [f32]) {
+        for pad in &mut self.pads {
+            pad.render(left, Some(right), self.sample_rate);
         }
     }
 
@@ -407,5 +500,99 @@ mod tests {
         let out = render(&mut kit, 256);
         assert!(out[..100].iter().all(|s| (s - 0.5).abs() < 1e-6));
         assert!(out[100..].iter().all(|s| *s == 0.0));
+    }
+
+    fn render_stereo(kit: &mut DrumKit, frames: usize) -> (Vec<f32>, Vec<f32>) {
+        let (mut left, mut right) = (vec![0.0; frames], vec![0.0; frames]);
+        for (l, r) in left.chunks_mut(64).zip(right.chunks_mut(64)) {
+            kit.render_stereo_add(l, r);
+        }
+        (left, right)
+    }
+
+    fn energy(samples: &[f32]) -> f32 {
+        samples.iter().map(|s| s * s).sum()
+    }
+
+    #[test]
+    fn a_centred_kit_stays_mono_and_a_panned_pad_goes_to_its_side() {
+        let mut settings = DrumSettings {
+            pads: vec![DrumPad::new(DrumSound::Snare)],
+        };
+        let kit = DrumKit::new(48_000.0, &settings, &[]);
+        assert!(!kit.is_stereo());
+        settings.pads[0].pan = -1.0;
+        let mut kit = DrumKit::new(48_000.0, &settings, &[]);
+        assert!(kit.is_stereo());
+        kit.note_on(NoteId::new(1), DrumSound::Snare.pitch(), 127);
+        let (left, right) = render_stereo(&mut kit, 4_800);
+        assert!(energy(&left) > 0.1);
+        assert_eq!(energy(&right), 0.0);
+        // Hard left keeps the level the centre has on each side: the law's centre is 1.
+        assert_eq!(pad_pan(0.0), (1.0, 1.0));
+        assert!((pad_pan(-1.0).0 - std::f32::consts::SQRT_2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn muted_pads_and_pads_soloed_away_play_nothing() {
+        let mut settings = DrumSettings::default();
+        let (kick, snare) = (DrumSound::Kick.pitch(), DrumSound::Snare.pitch());
+        settings.pads[0].mute = true;
+        let mut kit = DrumKit::new(48_000.0, &settings, &[]);
+        kit.note_on(NoteId::new(1), kick, 127);
+        assert_eq!(kit.active_voice_count(), 0);
+        kit.note_on(NoteId::new(2), snare, 127);
+        assert_eq!(kit.active_voice_count(), 1);
+        // Soloing the kick (still muted: mute wins) silences the ringing snare softly.
+        settings.pads[0].solo = true;
+        kit.set_settings(&settings, &[]);
+        let out = render(&mut kit, 4_800);
+        assert!(
+            out[0].abs() > 0.0 || out[1].abs() > 0.0,
+            "a fade, not a cut"
+        );
+        assert_eq!(kit.active_voice_count(), 0);
+        kit.note_on(NoteId::new(3), snare, 127);
+        assert_eq!(kit.active_voice_count(), 0);
+        settings.pads[0].mute = false;
+        kit.set_settings(&settings, &[]);
+        kit.note_on(NoteId::new(4), kick, 127);
+        assert_eq!(kit.active_voice_count(), 1);
+    }
+
+    #[test]
+    fn a_hit_chokes_the_other_pads_of_its_group_with_a_short_fade() {
+        let mut settings = DrumSettings::default();
+        let open = settings.pad_for(DrumSound::OpenHat.pitch()).unwrap();
+        let tom = settings.pad_for(DrumSound::LowTom.pitch()).unwrap();
+        let rim = settings.pad_for(DrumSound::Rim.pitch()).unwrap();
+        // The factory kit chokes its hats together; the toms join group 2 with the rim.
+        assert_eq!(settings.pads[open].choke, Some(1));
+        settings.pads[tom].choke = Some(2);
+        settings.pads[rim].choke = Some(2);
+        let mut kit = DrumKit::new(48_000.0, &settings, &[]);
+        kit.note_on(NoteId::new(1), DrumSound::OpenHat.pitch(), 127);
+        kit.note_on(NoteId::new(2), DrumSound::LowTom.pitch(), 127);
+        render(&mut kit, 480);
+        kit.note_on(NoteId::new(3), DrumSound::ClosedHat.pitch(), 127);
+        render(&mut kit, 4_800);
+        // Open hat gone, the tom (another group) and the closed hat still on.
+        assert_eq!(kit.active_voice_count(), 2);
+        kit.note_on(NoteId::new(4), DrumSound::Rim.pitch(), 127);
+        render(&mut kit, 4_800);
+        assert!(!kit.pads[tom].active, "the rim chokes the tom");
+    }
+
+    #[test]
+    fn a_kit_without_groups_chokes_as_before() {
+        let settings = DrumSettings {
+            pads: DrumSound::ALL.into_iter().map(DrumPad::new).collect(),
+        };
+        let mut kit = DrumKit::new(48_000.0, &settings, &[]);
+        // The open hat does not choke the closed one: only closed over open, as always.
+        kit.note_on(NoteId::new(1), DrumSound::ClosedHat.pitch(), 127);
+        kit.note_on(NoteId::new(2), DrumSound::OpenHat.pitch(), 127);
+        render(&mut kit, 480);
+        assert_eq!(kit.active_voice_count(), 2);
     }
 }

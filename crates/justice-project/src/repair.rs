@@ -89,7 +89,8 @@ pub fn rescue(path: &Path) -> Result<Rescued, ProjectError> {
         }
     };
     for (index, track_value) in track_values.into_iter().enumerate() {
-        if let Some(track) = rescue_track(track_value, index, &mut left_out) {
+        if let Some(mut track) = rescue_track(track_value, index, &mut left_out) {
+            mend(&mut track);
             let mut trial = project.clone();
             trial.tracks.push(Arc::new(track.clone()));
             trial.next_id = trial.next_id.max(highest_id(&trial) + 1);
@@ -121,6 +122,19 @@ pub fn rescue(path: &Path) -> Result<Rescued, ProjectError> {
         project,
         left_out,
     })
+}
+
+/// Puts a pad's pan and choke group and a clip's swing back in range, so a value out of
+/// range costs that value, not the track.
+fn mend(track: &mut Track) {
+    if let Some(justice_core::Instrument::Drums(drums)) = track.instrument.as_mut() {
+        drums.mend();
+    }
+    for clip in &mut track.clips {
+        if let justice_core::Clip::Midi(clip) = clip {
+            clip.swing.mend();
+        }
+    }
 }
 
 /// A track from its document value; its effects and clips one by one when it does not read
@@ -559,6 +573,60 @@ mod tests {
         assert!(ProjectStore::open(&repaired).is_ok());
         // The original is untouched (still broken).
         assert!(ProjectStore::open(&root).is_err());
+    }
+
+    /// The first object under `value` holding `key`.
+    fn find<'a>(value: &'a mut Value, key: &str) -> Option<&'a mut Value> {
+        if value.get(key).is_some() {
+            return Some(value);
+        }
+        match value {
+            Value::Object(map) => map.values_mut().find_map(|v| find(v, key)),
+            Value::Array(items) => items.iter_mut().find_map(|v| find(v, key)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_pad_or_swing_out_of_range_is_mended_and_the_track_kept() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().join("Song");
+        let mut song = project();
+        let mut drums = Track::new(
+            justice_core::TrackId::new(500),
+            "Drums",
+            justice_core::TrackKind::Instrument,
+        );
+        drums.instrument = Some(justice_core::Instrument::Drums(
+            justice_core::DrumSettings::default(),
+        ));
+        drums
+            .clips
+            .push(justice_core::Clip::Midi(justice_core::MidiClip::new(
+                justice_core::ClipId::new(501),
+                "Beat",
+                0,
+                3_840,
+            )));
+        song.tracks.push(Arc::new(drums));
+        song.next_id = 600;
+        ProjectStore::save_as(&root, &song).expect("save");
+        let (store, _) = ProjectStore::open(&root).expect("open");
+        let json = std::fs::read_to_string(store.document_path()).expect("read");
+        let mut value: Value = serde_json::from_str(&json).expect("json");
+        let last = value["project"]["tracks"].as_array().unwrap().len() - 1;
+        let track = &mut value["project"]["tracks"][last];
+        let pad = find(track, "pads").expect("pads");
+        pad["pads"][0]["pan"] = serde_json::json!(5.0);
+        pad["pads"][0]["choke"] = serde_json::json!(40);
+        let clip = find(track, "notes").expect("a clip");
+        clip["swing"] = serde_json::json!({"amount": 2.0});
+        std::fs::write(store.document_path(), value.to_string()).expect("write");
+        assert!(ProjectStore::open(&root).is_err());
+        let rescued = rescue(&root).expect("rescue");
+        assert!(rescued.left_out.is_empty(), "{:?}", rescued.left_out);
+        assert!(rescued.project.validate().is_ok());
+        assert_eq!(rescued.project.tracks.len(), song.tracks.len());
     }
 
     #[test]

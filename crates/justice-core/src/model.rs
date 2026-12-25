@@ -4,6 +4,7 @@
 //! It is validated by [`crate::validation`] before it reaches the engine or is written to disk.
 
 use crate::ids::{ClipId, DeviceId, EffectId, NoteId, TrackId};
+use crate::swing::Swing;
 use crate::time::{SampleRate, TICKS_PER_QUARTER, Tempo, TimeSignature, ticks_to_frames};
 use justice_i18n::msg;
 use serde::{Deserialize, Serialize};
@@ -247,7 +248,23 @@ pub struct DrumPad {
     pub tune: f32,
     /// Length, as a factor of the sound's natural decay, 0.1..=4.
     pub decay: f32,
+    /// Position in the stereo field, -1 (left)..=1 (right); 0 is the centre.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pan: f32,
+    /// Silent: its hits are not played.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mute: bool,
+    /// Soloed within the kit: while any pad is, only those pads play.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub solo: bool,
+    /// Choke group, 1..=[`CHOKE_GROUPS`]: a hit silences the other pads of its group (a
+    /// closed hat over an open one). See [`DrumSettings::chokes_by_group`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choke: Option<u8>,
 }
+
+/// The number of choke groups a kit has.
+pub const CHOKE_GROUPS: u8 = 8;
 
 impl DrumPad {
     /// A pad playing a built-in sound on its General MIDI note.
@@ -261,7 +278,23 @@ impl DrumPad {
             level_db: 0.0,
             tune: 0.0,
             decay: 1.0,
+            pan: 0.0,
+            mute: false,
+            solo: false,
+            choke: None,
         }
+    }
+
+    /// Puts the values a damaged document may hold back in range: what repair keeps.
+    pub fn mend(&mut self) {
+        self.pan = if self.pan.is_finite() {
+            self.pan.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        self.choke = self
+            .choke
+            .filter(|group| (1..=CHOKE_GROUPS).contains(group));
     }
 }
 
@@ -277,9 +310,17 @@ pub struct DrumSettings {
 }
 
 impl Default for DrumSettings {
+    /// The factory kit: its two hats share choke group 1. Only new kits: an older kit has
+    /// no groups, and keeps the closed hat choking the open one.
     fn default() -> Self {
         Self {
-            pads: DrumSound::ALL.into_iter().map(DrumPad::new).collect(),
+            pads: DrumSound::ALL
+                .into_iter()
+                .map(|sound| DrumPad {
+                    choke: matches!(sound, DrumSound::ClosedHat | DrumSound::OpenHat).then_some(1),
+                    ..DrumPad::new(sound)
+                })
+                .collect(),
         }
     }
 }
@@ -289,6 +330,29 @@ impl DrumSettings {
     #[must_use]
     pub fn pad_for(&self, pitch: u8) -> Option<usize> {
         self.pads.iter().position(|pad| pad.pitch == pitch)
+    }
+
+    /// Whether the kit chokes by its groups. A kit with no pad in a group (every kit made
+    /// before there were groups) chokes as it always did: a closed hat silences open hats.
+    #[must_use]
+    pub fn chokes_by_group(&self) -> bool {
+        self.pads.iter().any(|pad| pad.choke.is_some())
+    }
+
+    /// Whether a pad's hits are heard: not muted, and soloed if any pad is.
+    #[must_use]
+    pub fn audible(&self, index: usize) -> bool {
+        let soloing = self.pads.iter().any(|pad| pad.solo);
+        self.pads
+            .get(index)
+            .is_some_and(|pad| !pad.mute && (!soloing || pad.solo))
+    }
+
+    /// Puts every pad's values back in range (see [`DrumPad::mend`]).
+    pub fn mend(&mut self) {
+        for pad in &mut self.pads {
+            pad.mend();
+        }
     }
 }
 
@@ -968,6 +1032,9 @@ pub struct MidiClip {
     /// Silent: kept in the arrangement, greyed, but not played.
     #[serde(default, skip_serializing_if = "is_false")]
     pub muted: bool,
+    /// Swing at playback ([`crate::swing`]); the notes stay on the grid.
+    #[serde(default, skip_serializing_if = "Swing::is_default")]
+    pub swing: Swing,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -986,6 +1053,7 @@ impl MidiClip {
             length_ticks,
             notes: Arc::default(),
             muted: false,
+            swing: Swing::default(),
         }
     }
 }

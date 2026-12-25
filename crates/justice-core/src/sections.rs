@@ -308,6 +308,7 @@ mod tests {
                 length_ticks: length,
                 notes: Arc::new(notes),
                 muted: false,
+                swing: crate::Swing::default(),
             })
         };
         let mut keys = Track::new(TrackId::new(1), "Keys", TrackKind::Instrument);
