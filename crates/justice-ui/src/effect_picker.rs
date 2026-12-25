@@ -6,6 +6,7 @@
 use crate::app::Workspace;
 use crate::arrangement::BoundsCell;
 use crate::effects::EffectType;
+use crate::help::Help as _;
 use crate::icons::{self, Icon};
 use crate::text_input::{TextEdit, TextTarget};
 use crate::theme::{self, Theme};
@@ -27,6 +28,9 @@ const WIDTH: f32 = 400.0;
 const DETAIL: f32 = 96.0;
 /// How many recently added effects are kept.
 const RECENT_KEPT: usize = 6;
+/// The "All plug-ins" panel's size, at most.
+const ALL_WIDTH: f32 = 560.0;
+const ALL_HEIGHT: f32 = 620.0;
 
 /// An effect that can be added.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,23 +40,40 @@ pub(crate) enum Pick {
     Plugin(usize),
 }
 
+/// What the list holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    /// Every effect, built-in and installed, beside the button that opened it.
+    Effects,
+    /// Every installed plug-in, instruments and effects, in the middle of the window
+    /// ("All plug-ins…" in the browser).
+    All,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Choice {
     pick: Pick,
-    /// Names it in the list of recent ones.
+    /// Names it in the lists of recent and starred ones.
     key: String,
     name: SharedString,
-    group: &'static str,
+    group: SharedString,
+    /// Where its group is listed.
+    rank: (usize, String),
+    instrument: bool,
     maker: SharedString,
+    /// The format of an installed one ("VST3").
+    format: Option<SharedString>,
+    starred: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 enum Row {
-    /// Over the recent ones, which are always shown.
+    /// Over the recent ones, which are always shown, or over a section.
     Heading(&'static str),
-    /// A group, how many effects it has and whether they are shown under it.
+    /// A group, how many it has and whether they are shown under it.
     Group {
-        name: &'static str,
+        key: SharedString,
+        name: SharedString,
         count: usize,
         open: bool,
     },
@@ -75,16 +96,18 @@ pub(crate) struct AddButtons {
 
 /// The open picker.
 pub(crate) struct EffectPicker {
-    /// The button that opened it, which is lit.
-    pub(crate) from: AddButton,
+    /// The button that opened it, which is lit; none for the "All plug-ins" panel.
+    pub(crate) from: Option<AddButton>,
+    mode: Mode,
     anchor: Point<Pixels>,
+    width: f32,
     height: f32,
     /// Over its button rather than under it.
     above: bool,
     choices: Vec<Choice>,
     rows: Vec<Row>,
     /// The groups opened since the list was.
-    open: BTreeSet<&'static str>,
+    open: BTreeSet<SharedString>,
     /// The highlighted row, an effect or a group; 0 when there is none.
     selected: usize,
     scroll: UniformListScrollHandle,
@@ -156,12 +179,14 @@ fn fit(choice: &Choice, query: &str) -> Option<u32> {
     })
 }
 
-/// The rows for `query`: with none, the recent ones and then every group, with its effects
-/// if it is `open`; else what fits, best first.
+/// The rows for `query`: with none, the starred ones (in the "All plug-ins" panel), the
+/// recent ones, and then every group, with its members if it is `open`; else what fits,
+/// best first.
 fn rows_for(
     choices: &[Choice],
-    recent: &RecentEffects,
-    open: &BTreeSet<&'static str>,
+    mode: Mode,
+    recent: &[String],
+    open: &BTreeSet<SharedString>,
     query: &str,
 ) -> Vec<Row> {
     let query = query.trim().to_lowercase();
@@ -177,8 +202,15 @@ fn rows_for(
             .collect();
     }
     let mut rows = Vec::new();
+    if mode == Mode::All {
+        let mut starred: Vec<&Choice> = choices.iter().filter(|c| c.starred).collect();
+        starred.sort_by_key(|choice| choice.name.to_lowercase());
+        if !starred.is_empty() {
+            rows.push(Row::Heading("Starred"));
+            rows.extend(starred.into_iter().cloned().map(Row::Effect));
+        }
+    }
     let recent: Vec<Row> = recent
-        .0
         .iter()
         .filter_map(|key| choices.iter().find(|choice| choice.key == *key))
         .map(|choice| Row::Effect(choice.clone()))
@@ -187,23 +219,45 @@ fn rows_for(
         rows.push(Row::Heading("Recent"));
         rows.extend(recent);
     }
-    for group in crate::browser::effect_groups() {
-        // Built-in ones first (they come first in the list), then by name.
-        let mut inside: Vec<&Choice> = choices.iter().filter(|c| c.group == group).collect();
-        inside.sort_by_key(|choice| {
-            (
-                matches!(choice.pick, Pick::Plugin(_)),
-                choice.name.to_lowercase(),
-            )
-        });
-        if !inside.is_empty() {
-            let open = open.contains(group);
-            rows.push(Row::Group {
-                name: group,
-                count: inside.len(),
-                open,
+    let sections: &[(bool, &'static str, &'static str)] = match mode {
+        Mode::Effects => &[(false, "", "e")],
+        Mode::All => &[(true, "Instruments", "i"), (false, "Effects", "e")],
+    };
+    for &(instrument, title, prefix) in sections {
+        let mut groups: Vec<(&(usize, String), &SharedString)> = choices
+            .iter()
+            .filter(|choice| choice.instrument == instrument)
+            .map(|choice| (&choice.rank, &choice.group))
+            .collect();
+        groups.sort();
+        groups.dedup();
+        if groups.is_empty() {
+            continue;
+        }
+        if !title.is_empty() {
+            rows.push(Row::Heading(title));
+        }
+        for (_, group) in groups {
+            // Built-in ones first, then by name.
+            let mut inside: Vec<&Choice> = choices
+                .iter()
+                .filter(|c| c.instrument == instrument && c.group == *group)
+                .collect();
+            inside.sort_by_key(|choice| {
+                (
+                    matches!(choice.pick, Pick::Plugin(_)),
+                    choice.name.to_lowercase(),
+                )
             });
-            if open {
+            let key = SharedString::from(format!("{prefix}:{group}"));
+            let is_open = open.contains(&key);
+            rows.push(Row::Group {
+                key,
+                name: group.clone(),
+                count: inside.len(),
+                open: is_open,
+            });
+            if is_open {
                 rows.extend(inside.into_iter().cloned().map(Row::Effect));
             }
         }
@@ -238,29 +292,9 @@ impl Workspace {
         }
         self.finish_text(true, cx);
         self.menu = None;
-        let builtin = EffectType::ALL.into_iter().map(|effect| Choice {
-            pick: Pick::Builtin(effect),
-            key: builtin_key(effect),
-            name: effect.name().into(),
-            group: crate::browser::builtin_effect_group(effect),
-            maker: "Justice".into(),
-        });
-        let installed = self
-            .hosted
-            .listed
-            .iter()
-            .enumerate()
-            .filter(|(_, info)| info.kind == justice_plugins::PluginKind::Effect)
-            .map(|(index, info)| Choice {
-                pick: Pick::Plugin(index),
-                key: info.id.clone(),
-                name: info.name.clone().into(),
-                group: crate::browser::hosted_type(info),
-                maker: info.vendor.clone().into(),
-            });
-        let choices: Vec<Choice> = builtin.chain(installed).collect();
+        let choices = self.picker_choices(Mode::Effects);
         let open = BTreeSet::new();
-        let rows = rows_for(&choices, &self.recent_effects, &open, "");
+        let rows = rows_for(&choices, Mode::Effects, &self.recent_effects.0, &open, "");
         let button = match from {
             AddButton::Channel => &self.effect_buttons.channel,
             AddButton::Devices => &self.effect_buttons.devices,
@@ -285,8 +319,10 @@ impl Workspace {
         let x = x.min(viewport.width - px(WIDTH + 8.0)).max(px(4.0));
         let selected = step(&rows, 0, 0);
         self.effect_picker = Some(EffectPicker {
-            from,
+            from: Some(from),
+            mode: Mode::Effects,
             anchor: point(x, y),
+            width: WIDTH,
             height,
             above,
             choices,
@@ -303,11 +339,143 @@ impl Workspace {
         cx.notify();
     }
 
+    /// What a list in `mode` offers.
+    fn picker_choices(&self, mode: Mode) -> Vec<Choice> {
+        let starred = &self.browser_settings.starred;
+        let by = match mode {
+            Mode::Effects => crate::places::GroupBy::Type,
+            Mode::All => self.browser_settings.group_by,
+        };
+        let builtin = EffectType::ALL
+            .into_iter()
+            .filter(|_| mode == Mode::Effects)
+            .map(|effect| {
+                let group = crate::browser::builtin_effect_group(effect);
+                Choice {
+                    pick: Pick::Builtin(effect),
+                    key: builtin_key(effect),
+                    name: effect.name().into(),
+                    group: group.into(),
+                    rank: crate::browser::effect_group_rank(group),
+                    instrument: false,
+                    maker: "Justice".into(),
+                    format: None,
+                    starred: false,
+                }
+            });
+        let installed = self
+            .hosted
+            .listed
+            .iter()
+            .enumerate()
+            .filter(|(_, info)| {
+                mode == Mode::All || info.kind == justice_plugins::PluginKind::Effect
+            })
+            .map(|(index, info)| {
+                let (group, rank) = crate::browser::hosted_group(info, by);
+                Choice {
+                    pick: Pick::Plugin(index),
+                    key: info.id.clone(),
+                    name: info.name.clone().into(),
+                    group: group.into(),
+                    rank,
+                    instrument: info.kind == justice_plugins::PluginKind::Instrument,
+                    maker: info.vendor.clone().into(),
+                    format: Some(info.format.label().into()),
+                    starred: starred.contains(&info.id),
+                }
+            });
+        builtin.chain(installed).collect()
+    }
+
+    /// The recent ones a list in `mode` shows first.
+    fn picker_recent(&self, mode: Mode) -> &[String] {
+        match mode {
+            Mode::Effects => &self.recent_effects.0,
+            Mode::All => &self.browser_settings.recent_plugins,
+        }
+    }
+
+    /// Opens the "All plug-ins" panel in the middle of the window, or closes it.
+    pub(crate) fn open_plugin_picker(&mut self, window: &Window, cx: &mut Context<'_, Self>) {
+        if self.effect_picker.is_some() {
+            self.close_effect_picker(cx);
+            return;
+        }
+        self.finish_text(true, cx);
+        self.menu = None;
+        let choices = self.picker_choices(Mode::All);
+        let open = BTreeSet::new();
+        let rows = rows_for(
+            &choices,
+            Mode::All,
+            self.picker_recent(Mode::All),
+            &open,
+            "",
+        );
+        let viewport = window.viewport_size();
+        let width = ALL_WIDTH.min(f32::from(viewport.width) - 16.0);
+        let height = ALL_HEIGHT.min(f32::from(viewport.height) - 16.0);
+        let selected = step(&rows, 0, 0);
+        self.effect_picker = Some(EffectPicker {
+            from: None,
+            mode: Mode::All,
+            anchor: point(
+                (viewport.width - px(width)) / 2.0,
+                (viewport.height - px(height)) / 2.0,
+            ),
+            width,
+            height,
+            above: false,
+            choices,
+            rows,
+            open,
+            selected,
+            scroll: UniformListScrollHandle::new(),
+        });
+        self.text_edit = Some(TextEdit::new(
+            TextTarget::EffectSearch,
+            String::new(),
+            false,
+        ));
+        cx.notify();
+    }
+
+    /// Stars the plug-in at row `index`, or takes its star away; the list stays as it is.
+    fn star_picked(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        let Some(picker) = &self.effect_picker else {
+            return;
+        };
+        let Some(Row::Effect(choice)) = picker.rows.get(index) else {
+            return;
+        };
+        let key = choice.key.clone();
+        self.toggle_plugin_star(&key, cx);
+        let starred = self.browser_settings.starred.contains(&key);
+        let query = self
+            .text_edit
+            .as_ref()
+            .filter(|edit| edit.target == TextTarget::EffectSearch)
+            .map(|edit| edit.text.clone())
+            .unwrap_or_default();
+        let mode = self.effect_picker.as_ref().map_or(Mode::All, |p| p.mode);
+        let recent = self.picker_recent(mode).to_vec();
+        if let Some(picker) = &mut self.effect_picker {
+            for choice in &mut picker.choices {
+                if choice.key == key {
+                    choice.starred = starred;
+                }
+            }
+            picker.rows = rows_for(&picker.choices, mode, &recent, &picker.open, &query);
+            picker.selected = step(&picker.rows, index.min(picker.rows.len()), 0);
+        }
+    }
+
     /// Whether the list was opened by `button`.
     pub(crate) fn adding_from(&self, button: AddButton) -> bool {
         self.effect_picker
             .as_ref()
-            .is_some_and(|picker| picker.from == button)
+            .is_some_and(|picker| picker.from == Some(button))
     }
 
     pub(crate) fn close_effect_picker(&mut self, cx: &mut Context<'_, Self>) {
@@ -324,8 +492,12 @@ impl Workspace {
 
     /// Shows what fits the text typed so far.
     pub(crate) fn search_effects(&mut self, query: &str) {
+        let Some(mode) = self.effect_picker.as_ref().map(|picker| picker.mode) else {
+            return;
+        };
+        let recent = self.picker_recent(mode).to_vec();
         if let Some(picker) = &mut self.effect_picker {
-            picker.rows = rows_for(&picker.choices, &self.recent_effects, &picker.open, query);
+            picker.rows = rows_for(&picker.choices, mode, &recent, &picker.open, query);
             picker.selected = step(&picker.rows, 0, 0);
             picker.scroll.scroll_to_item(0, ScrollStrategy::Top);
         }
@@ -338,19 +510,36 @@ impl Workspace {
         window_height: f32,
         cx: &mut Context<'_, Self>,
     ) {
+        let Some(mode) = self.effect_picker.as_ref().map(|picker| picker.mode) else {
+            return;
+        };
+        let recent = self.picker_recent(mode).to_vec();
         let Some(picker) = &mut self.effect_picker else {
             return;
         };
-        let Some(Row::Group { name, count, open }) = picker.rows.get(index).cloned() else {
+        let Some(Row::Group {
+            key, count, open, ..
+        }) = picker.rows.get(index).cloned()
+        else {
             return;
         };
         if open {
-            picker.open.remove(name);
+            picker.open.remove(&key);
         } else {
-            picker.open.insert(name);
+            picker.open.insert(key);
         }
-        picker.rows = rows_for(&picker.choices, &self.recent_effects, &picker.open, "");
+        picker.rows = rows_for(&picker.choices, mode, &recent, &picker.open, "");
         picker.selected = index;
+        if mode == Mode::All {
+            // The panel keeps its size.
+            if !open {
+                picker
+                    .scroll
+                    .scroll_to_item((index + count).min(index + 8), ScrollStrategy::Bottom);
+            }
+            cx.notify();
+            return;
+        }
         // The list grows for what it now shows, never shrinks under the pointer.
         let wanted = SEARCH_HEIGHT + picker.rows.len().min(ROWS_IN_VIEW) as f32 * ROW + 10.0;
         let room = if picker.above {
@@ -407,7 +596,13 @@ impl Workspace {
             }
             Pick::Plugin(index) => {
                 if let Some(info) = self.hosted.listed.get(index).cloned() {
-                    self.load_hosted(&info, None, cx);
+                    // An instrument goes on the selected track, as from the browser; an
+                    // effect joins its chain.
+                    let track = match info.kind {
+                        justice_plugins::PluginKind::Instrument => self.selected_track,
+                        justice_plugins::PluginKind::Effect => None,
+                    };
+                    self.load_hosted(&info, track, cx);
                 }
             }
         }
@@ -425,6 +620,8 @@ impl Workspace {
             .filter(|edit| edit.target == TextTarget::EffectSearch)
             .map(TextEdit::typed)?;
         let theme = t.clone();
+        let width = picker.width;
+        let all = picker.mode == Mode::All;
         let list = uniform_list(
             "effect-list",
             picker.rows.len(),
@@ -443,10 +640,14 @@ impl Workspace {
                     .map(|(index, row)| {
                         row_view(
                             &theme,
+                            RowLook {
+                                width,
+                                all,
+                                selected: picker.selected == index,
+                                indented: index > first_group,
+                            },
                             index,
                             row,
-                            picker.selected == index,
-                            index > first_group,
                             cx,
                         )
                     })
@@ -481,7 +682,11 @@ impl Workspace {
                                 .left(px(4.0))
                                 .top(px(0.0))
                                 .text_color(t.text_muted)
-                                .child("Search effects"),
+                                .child(if all {
+                                    "Search plug-ins: name, maker or type"
+                                } else {
+                                    "Search effects"
+                                }),
                         )
                     }),
             )
@@ -504,7 +709,7 @@ impl Workspace {
             .absolute()
             .left(picker.anchor.x)
             .top(picker.anchor.y)
-            .w(px(WIDTH))
+            .w(px(width))
             .h(px(picker.height))
             .pb(px(4.0))
             .flex()
@@ -530,12 +735,17 @@ impl Workspace {
                             .p(px(12.0))
                             .text_size(px(12.0))
                             .text_color(t.text_muted)
-                            .child("No effect fits. Esc closes the list."),
+                            .child(if all {
+                                "No plug-in fits. Esc closes the list."
+                            } else {
+                                "No effect fits. Esc closes the list."
+                            }),
                     )
                 } else {
                     card.child(list)
                 }
-            });
+            })
+            .when(all, |card| card.child(self.plugin_picker_hint(t)));
         Some(
             div()
                 .id("effect-picker-backdrop")
@@ -562,14 +772,57 @@ impl Workspace {
     }
 }
 
-fn row_view(
-    t: &Theme,
-    index: usize,
-    row: &Row,
+impl Workspace {
+    /// The "All plug-ins" panel's foot: what a click or Enter does.
+    fn plugin_picker_hint(&self, t: &Theme) -> impl IntoElement {
+        let track = self
+            .selected_track
+            .and_then(|index| self.project.tracks.get(index))
+            .map(|track| track.name.clone());
+        let text = match track {
+            Some(name) => format!(
+                "Enter or click: instruments load on {name}, effects join its devices.  \
+                 ☆ keeps a plug-in in the browser.  Esc closes."
+            ),
+            None => "Enter or click: an instrument on a new track; select a track for \
+                     effects.  ☆ keeps a plug-in in the browser.  Esc closes."
+                .to_owned(),
+        };
+        div()
+            .flex_none()
+            .px(px(10.0))
+            .pt(px(6.0))
+            .border_t_1()
+            .border_color(t.border)
+            .text_size(px(10.5))
+            .text_color(t.text_muted)
+            .child(text)
+    }
+}
+
+/// How the rows of a list look.
+#[derive(Clone, Copy)]
+struct RowLook {
+    width: f32,
+    /// In the "All plug-ins" panel: stars and formats are shown.
+    all: bool,
     selected: bool,
     indented: bool,
+}
+
+fn row_view(
+    t: &Theme,
+    look: RowLook,
+    index: usize,
+    row: &Row,
     cx: &Context<'_, Workspace>,
 ) -> AnyElement {
+    let RowLook {
+        width,
+        all,
+        selected,
+        indented,
+    } = look;
     match row {
         Row::Heading(name) => div()
             .flex()
@@ -582,7 +835,9 @@ fn row_view(
             .text_color(t.text_muted)
             .child(*name)
             .into_any_element(),
-        Row::Group { name, count, open } => {
+        Row::Group {
+            name, count, open, ..
+        } => {
             let hover = t.control;
             let chevron = if *open {
                 Icon::ChevronDown
@@ -591,7 +846,7 @@ fn row_view(
             };
             div()
                 .id(("effect-group", index))
-                .w(px(WIDTH - 2.0))
+                .w(px(width - 2.0))
                 .flex()
                 .items_center()
                 .gap(px(6.0))
@@ -604,7 +859,7 @@ fn row_view(
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text)
                 .child(icons::icon(chevron, 10.0, t.text_muted))
-                .child(widgets::line(*name))
+                .child(widgets::line(name.clone()))
                 .child(
                     div()
                         .flex_none()
@@ -624,7 +879,7 @@ fn row_view(
                 .id(("effect-choice", index))
                 // The list's width inside its border: a row of a list is only as wide as its
                 // content, which would leave the name no room.
-                .w(px(WIDTH - 2.0))
+                .w(px(width - 2.0))
                 .flex()
                 .items_center()
                 .gap(px(8.0))
@@ -648,6 +903,21 @@ fn row_view(
                         .text_color(t.text_muted)
                         .child(choice.maker.clone()),
                 )
+                .when_some(choice.format.clone().filter(|_| all), |row, format| {
+                    row.child(
+                        div()
+                            .flex_none()
+                            .px(px(4.0))
+                            .rounded(theme::RADIUS_SMALL)
+                            .bg(t.control)
+                            .text_size(px(9.5))
+                            .text_color(t.text_muted)
+                            .child(format),
+                    )
+                })
+                .when(matches!(choice.pick, Pick::Plugin(_)), |row| {
+                    row.child(star(t, index, choice.starred, cx))
+                })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if let Some(picker) = &mut this.effect_picker {
                         picker.selected = index;
@@ -657,6 +927,30 @@ fn row_view(
                 .into_any_element()
         }
     }
+}
+
+/// The star at the end of an installed plug-in's row.
+fn star(t: &Theme, index: usize, starred: bool, cx: &Context<'_, Workspace>) -> impl IntoElement {
+    let hover = t.border;
+    div()
+        .id(("effect-star", index))
+        .flex_none()
+        .px(px(4.0))
+        .rounded(theme::RADIUS_SMALL)
+        .text_size(px(12.0))
+        .text_color(if starred { t.accent } else { t.text_muted })
+        .hover(move |style| style.bg(hover))
+        .child(if starred { "★" } else { "☆" })
+        .help(if starred {
+            "Starred: the browser lists it. Click to take the star away"
+        } else {
+            "Star: the browser lists it, and it comes first here"
+        })
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.star_picked(index, cx);
+        }))
 }
 
 /// Where a button is, for the list to open under it.
@@ -673,14 +967,21 @@ pub(crate) fn report_bounds(cell: BoundsCell) -> impl IntoElement {
 mod tests {
     use super::*;
 
-    fn choices() -> Vec<Choice> {
-        let choice = |pick, name: &'static str, group, maker: &'static str| Choice {
+    fn choice(pick: Pick, name: &'static str, group: &'static str, maker: &'static str) -> Choice {
+        Choice {
             pick,
             key: name.to_owned(),
             name: name.into(),
-            group,
+            group: group.into(),
+            rank: crate::browser::effect_group_rank(group),
+            instrument: false,
             maker: maker.into(),
-        };
+            format: None,
+            starred: false,
+        }
+    }
+
+    fn choices() -> Vec<Choice> {
         vec![
             choice(
                 Pick::Builtin(EffectType::Reverb),
@@ -694,16 +995,40 @@ mod tests {
         ]
     }
 
+    /// Installed plug-ins only, as the "All plug-ins" panel has them.
+    fn all_choices() -> Vec<Choice> {
+        let mut synth = choice(Pick::Plugin(2), "Surge XT", "Synths", "Surge");
+        synth.instrument = true;
+        synth.rank = (3, "synths".to_owned());
+        let mut drums = choice(Pick::Plugin(3), "Drumkv1", "Drums", "rncbc");
+        drums.instrument = true;
+        drums.rank = (0, "drums".to_owned());
+        drums.starred = true;
+        let mut out = vec![synth, drums];
+        out.extend(
+            choices()
+                .into_iter()
+                .filter(|c| matches!(c.pick, Pick::Plugin(_))),
+        );
+        out
+    }
+
     fn names(rows: &[Row]) -> Vec<String> {
         rows.iter()
             .map(|row| match row {
                 Row::Heading(name) => format!("[{name}]"),
-                Row::Group { name, count, open } => {
+                Row::Group {
+                    name, count, open, ..
+                } => {
                     format!("{} {name} {count}", if *open { "v" } else { ">" })
                 }
                 Row::Effect(choice) => choice.name.to_string(),
             })
             .collect()
+    }
+
+    fn open(keys: &[&'static str]) -> BTreeSet<SharedString> {
+        keys.iter().map(|key| SharedString::from(*key)).collect()
     }
 
     #[test]
@@ -712,7 +1037,13 @@ mod tests {
         recent.put_first("gone".to_owned());
         recent.put_first("Impulse Reverb Mono".to_owned());
         assert_eq!(
-            names(&rows_for(&choices(), &recent, &BTreeSet::from(["EQ"]), " ")),
+            names(&rows_for(
+                &choices(),
+                Mode::Effects,
+                &recent.0,
+                &open(&["e:EQ"]),
+                " "
+            )),
             [
                 "[Recent]",
                 "Impulse Reverb Mono",
@@ -731,8 +1062,15 @@ mod tests {
     #[test]
     fn typing_finds_by_name_then_group_and_maker() {
         // In closed groups too.
-        let none = (RecentEffects::default(), BTreeSet::new());
-        let find = |query| names(&rows_for(&choices(), &none.0, &none.1, query));
+        let find = |query| {
+            names(&rows_for(
+                &choices(),
+                Mode::Effects,
+                &[],
+                &BTreeSet::new(),
+                query,
+            ))
+        };
         assert_eq!(find("rev"), ["Reverb", "Impulse Reverb Mono"]);
         assert_eq!(find("lsp eq"), ["Parametric Equalizer x16"]);
         assert_eq!(find("EQ"), ["EQ", "Parametric Equalizer x16"]);
@@ -740,10 +1078,42 @@ mod tests {
     }
 
     #[test]
+    fn all_plugins_lists_starred_and_recent_then_closed_sections() {
+        let recent = ["Impulse Reverb Mono".to_owned()];
+        assert_eq!(
+            names(&rows_for(
+                &all_choices(),
+                Mode::All,
+                &recent,
+                &BTreeSet::new(),
+                ""
+            )),
+            [
+                "[Starred]",
+                "Drumkv1",
+                "[Recent]",
+                "Impulse Reverb Mono",
+                "[Instruments]",
+                "> Drums 1",
+                "> Synths 1",
+                "[Effects]",
+                "> EQ 1",
+                "> Reverb 1",
+            ]
+        );
+        // A group of the same name in the other section stays closed.
+        let rows = rows_for(&all_choices(), Mode::All, &[], &open(&["i:Synths"]), "");
+        assert!(names(&rows).contains(&"Surge XT".to_owned()));
+        // Searching looks through every one, closed groups and both sections.
+        let rows = rows_for(&all_choices(), Mode::All, &[], &BTreeSet::new(), "su");
+        assert_eq!(names(&rows), ["Surge XT"]);
+    }
+
+    #[test]
     fn the_arrows_skip_the_heading_and_go_round() {
         let mut recent = RecentEffects::default();
         recent.put_first("EQ".to_owned());
-        let rows = rows_for(&choices(), &recent, &BTreeSet::new(), "");
+        let rows = rows_for(&choices(), Mode::Effects, &recent.0, &BTreeSet::new(), "");
         // [Recent], EQ, > EQ, > Reverb.
         let first = step(&rows, 0, 0);
         assert_eq!(first, 1);

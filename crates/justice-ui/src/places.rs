@@ -108,7 +108,14 @@ pub(crate) struct BrowserSettings {
     pub row_size: RowSize,
     /// Sections folded to their heading: "instruments", "effects", "samples".
     pub closed_sections: BTreeSet<String>,
+    /// Installed plug-ins the user starred, by id: the browser lists them.
+    pub starred: BTreeSet<String>,
+    /// Installed plug-ins loaded last, by id, newest first: the browser lists them too.
+    pub recent_plugins: Vec<String>,
 }
+
+/// How many recently loaded plug-ins the browser lists.
+pub(crate) const RECENT_PLUGINS: usize = 8;
 
 /// Groups this small start open; bigger ones start closed so a long list stays short.
 pub(crate) const OPEN_GROUP_LIMIT: usize = 8;
@@ -145,6 +152,19 @@ impl BrowserSettings {
         if let Ok(text) = serde_json::to_string_pretty(self) {
             std::fs::write(path, text).ok();
         }
+    }
+
+    /// Whether the browser lists an installed plug-in without a search.
+    #[must_use]
+    pub(crate) fn shows_plugin(&self, id: &str) -> bool {
+        self.starred.contains(id) || self.recent_plugins.iter().any(|kept| kept == id)
+    }
+
+    /// Puts a plug-in first among the recent ones.
+    pub(crate) fn used_plugin(&mut self, id: &str) {
+        self.recent_plugins.retain(|kept| kept != id);
+        self.recent_plugins.insert(0, id.to_owned());
+        self.recent_plugins.truncate(RECENT_PLUGINS);
     }
 
     /// Whether a group is open, given how many items it has.
@@ -292,6 +312,45 @@ impl Workspace {
 
     fn save_browser_settings(&self) {
         self.browser_settings.save();
+    }
+
+    /// Changes the browser's settings through the file, read again first, so what another
+    /// Justice window saved there is kept.
+    fn change_browser_settings(&mut self, edit: impl Fn(&mut BrowserSettings)) {
+        let changed = crate::user_file::path("browser.json")
+            .and_then(|path| crate::user_file::change(&path, &edit).ok());
+        match changed {
+            Some(settings) => self.browser_settings = Arc::new(settings),
+            // The file can't be read: this window keeps the change, and saves nothing.
+            None => edit(Arc::make_mut(&mut self.browser_settings)),
+        }
+    }
+
+    /// Stars an installed plug-in, or takes its star away.
+    pub(crate) fn toggle_plugin_star(&mut self, id: &str, cx: &mut Context<'_, Self>) {
+        let starred = !self.browser_settings.starred.contains(id);
+        self.change_browser_settings(|settings| {
+            // Set rather than flipped: another window may have starred it already.
+            if starred {
+                settings.starred.insert(id.to_owned());
+            } else {
+                settings.starred.remove(id);
+            }
+        });
+        cx.notify();
+    }
+
+    /// Remembers that an installed plug-in was loaded, for the browser to list it.
+    pub(crate) fn remember_plugin(&mut self, id: &str) {
+        if self
+            .browser_settings
+            .recent_plugins
+            .first()
+            .map(String::as_str)
+            != Some(id)
+        {
+            self.change_browser_settings(|settings| settings.used_plugin(id));
+        }
     }
 
     /// Opens or closes a folder in the samples tree, reading it as it opens.
@@ -812,6 +871,38 @@ mod tests {
         assert!(settings.open_groups.is_empty() && settings.closed_groups.is_empty());
         settings.toggle_group("small", 3);
         assert!(!settings.group_open("small", 3));
+    }
+
+    #[test]
+    fn the_browser_lists_starred_and_recent_plugins() {
+        // A file saved before stars existed still loads, with its other settings.
+        let old: BrowserSettings =
+            serde_json::from_str(r#"{"group_by":"maker","open_groups":["a"]}"#).unwrap();
+        assert_eq!(old.group_by, GroupBy::Maker);
+        assert!(old.starred.is_empty() && old.recent_plugins.is_empty());
+
+        let mut settings = BrowserSettings::default();
+        assert!(!settings.shows_plugin("surge"));
+        settings.starred.insert("surge".to_owned());
+        assert!(settings.shows_plugin("surge"));
+        for n in 0..12 {
+            settings.used_plugin(&n.to_string());
+        }
+        settings.used_plugin("3");
+        assert_eq!(settings.recent_plugins.len(), RECENT_PLUGINS);
+        assert_eq!(
+            settings.recent_plugins[0], "3",
+            "used again, it comes first"
+        );
+        assert_eq!(
+            settings
+                .recent_plugins
+                .iter()
+                .filter(|id| *id == "3")
+                .count(),
+            1
+        );
+        assert!(settings.shows_plugin("11") && !settings.shows_plugin("0"));
     }
 
     #[test]

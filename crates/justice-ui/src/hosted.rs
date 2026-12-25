@@ -614,6 +614,7 @@ impl Workspace {
         cx: &mut Context<'_, Self>,
     ) {
         let device = device_of(info);
+        self.remember_plugin(&info.id);
         match info.kind {
             PluginKind::Instrument => {
                 let instrument_track = index.filter(|index| {

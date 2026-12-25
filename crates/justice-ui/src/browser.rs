@@ -320,11 +320,6 @@ pub(crate) fn hosted_type(info: &justice_plugins::PluginInfo) -> &'static str {
         .map_or(OTHER, |(name, _)| name)
 }
 
-/// The effect groups, in the order they are listed.
-pub(crate) fn effect_groups() -> impl Iterator<Item = &'static str> {
-    EFFECT_TYPES.iter().map(|(name, _)| *name).chain([OTHER])
-}
-
 /// The group a built-in effect is listed in.
 pub(crate) fn builtin_effect_group(effect: crate::effects::EffectType) -> &'static str {
     EFFECTS
@@ -351,6 +346,29 @@ fn group_rank(group: &str, by: GroupBy, section: Section) -> (usize, String) {
             order.len()
         });
     (rank, group.to_lowercase())
+}
+
+/// An installed plug-in's group and its place among the groups, as the browser lists it.
+pub(crate) fn hosted_group(
+    info: &justice_plugins::PluginInfo,
+    by: GroupBy,
+) -> (String, (usize, String)) {
+    let group = match by {
+        GroupBy::Type => hosted_type(info).to_owned(),
+        GroupBy::Maker if info.vendor.trim().is_empty() => "Unknown maker".to_owned(),
+        GroupBy::Maker => info.vendor.clone(),
+    };
+    let section = match info.kind {
+        justice_plugins::PluginKind::Instrument => Section::Instruments,
+        justice_plugins::PluginKind::Effect => Section::Effects,
+    };
+    let rank = group_rank(&group, by, section);
+    (group, rank)
+}
+
+/// Where an effect group is listed among the effect types.
+pub(crate) fn effect_group_rank(group: &str) -> (usize, String) {
+    group_rank(group, GroupBy::Type, Section::Effects)
 }
 
 /// The two plug-in sections.
@@ -469,6 +487,9 @@ impl BrowserProps {
             .hosted
             .iter()
             .filter(|info| info.kind == wanted)
+            // Without a search, only the starred and recent ones: the rest are in the
+            // "All plug-ins" panel.
+            .filter(|info| !self.query.is_empty() || self.settings.shows_plugin(&info.id))
             .filter(|info| {
                 matches(&info.name)
                     || matches(&info.vendor)
@@ -717,15 +738,17 @@ impl BrowserProps {
             }
             Action::Hosted(info) => {
                 let loaded = info.clone();
-                base.on_drag(Dragged::Hosted(info), move |dragged, _, _, cx| {
-                    crate::drag::ghost(dragged, &theme, cx)
-                })
-                .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
-                    if event.click_count() == 2 {
-                        this.load_hosted(&loaded, this.selected_track, cx);
-                    }
-                    cx.notify();
-                }))
+                let starred = self.settings.starred.contains(&info.id);
+                base.child(star_button(t, ws, &info.id, starred))
+                    .on_drag(Dragged::Hosted(info), move |dragged, _, _, cx| {
+                        crate::drag::ghost(dragged, &theme, cx)
+                    })
+                    .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
+                        if event.click_count() == 2 {
+                            this.load_hosted(&loaded, this.selected_track, cx);
+                        }
+                        cx.notify();
+                    }))
             }
         }
     }
@@ -1034,6 +1057,9 @@ impl Props for BrowserProps {
                 );
             }
             let hover = t.control;
+            if !self.hosted.is_empty() {
+                rows.push(all_plugins_row(t, ws, self.hosted.len()).into_any_element());
+            }
             rows.push(
                 div()
                     .id("clap-rescan")
@@ -1190,6 +1216,66 @@ impl Props for BrowserProps {
             .child(list)
             .into_any_element()
     }
+}
+
+/// The star on an installed plug-in's row: a starred one stays in the browser.
+pub(crate) fn star_button(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    id: &str,
+    starred: bool,
+) -> Stateful<Div> {
+    let plugin = id.to_owned();
+    let hover = t.control;
+    div()
+        .id(SharedString::from(format!("star:{id}")))
+        .flex_none()
+        .px(px(4.0))
+        .rounded(theme::RADIUS_SMALL)
+        .text_size(px(12.0))
+        .text_color(if starred { t.accent } else { t.text_muted })
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .child(if starred { "★" } else { "☆" })
+        .help(if starred {
+            "Starred: stays in the browser. Click to take the star away"
+        } else {
+            "Star: keep this plug-in in the browser"
+        })
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            this.toggle_plugin_star(&plugin, cx);
+        }))
+}
+
+/// "All plug-ins…": opens the panel listing every installed plug-in.
+fn all_plugins_row(t: &Theme, ws: &WorkspaceHandle, count: usize) -> Stateful<Div> {
+    let hover = t.control;
+    div()
+        .id("all-plugins")
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .h(px(24.0))
+        .mx(px(4.0))
+        .mt(px(4.0))
+        .px(px(6.0))
+        .rounded(theme::RADIUS_SMALL)
+        .text_size(px(11.0))
+        .text_color(t.accent)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .child(crate::icons::icon(Icon::Search, 12.0, t.accent))
+        .child(div().flex_1().child("All plug-ins…"))
+        .child(pill(t, count.to_string()))
+        .help(
+            "All plug-ins: every installed plug-in, to search, star and add. The browser lists \
+             only the starred and recent ones",
+        )
+        .on_click(ws.listener(|this, _: &ClickEvent, window, cx| {
+            this.open_plugin_picker(window, cx);
+        }))
 }
 
 /// A plug-in group's header: a chevron, the group, and how many it holds in a pill.
