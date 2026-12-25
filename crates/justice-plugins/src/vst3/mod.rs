@@ -569,19 +569,35 @@ impl Vst3Instance {
             let _ = self.params_in.push((id, value));
             tick.params_changed = true;
         }
-        if crate::param_log() && self.params_out.slots() < 4_096 {
-            eprintln!(
-                "param-log vst3: {} output parameter changes",
-                4_096 - self.params_out.slots()
-            );
-        }
+        let log = crate::param_log() && self.params_out.slots() < 4_096;
+        let (mut outputs, mut ids, mut differ) =
+            (0usize, std::collections::BTreeSet::new(), 0usize);
+        let mut sample = None;
         while let Ok((id, value)) = self.params_out.pop() {
+            if log {
+                outputs += 1;
+                ids.insert(id);
+                if let Some(controller) = &self.controller {
+                    // SAFETY: on the UI thread.
+                    let held = unsafe { controller.getParamNormalized(id) };
+                    if (held - value).abs() > 1e-9 {
+                        differ += 1;
+                        sample.get_or_insert((id, held, value));
+                    }
+                }
+            }
             if let Some(controller) = &self.controller {
                 // SAFETY: on the UI thread.
                 unsafe { controller.setParamNormalized(id, value) };
             }
             tick.params_changed = true;
             tick.dirty = true;
+        }
+        if log {
+            eprintln!(
+                "param-log vst3: {outputs} output changes, {} ids, {differ} differ from the controller (first: {sample:?})",
+                ids.len()
+            );
         }
     }
 }
