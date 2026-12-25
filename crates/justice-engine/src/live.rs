@@ -3130,19 +3130,23 @@ mod tests {
         handle.set_plugins(slots());
         handle.set_project(&project);
         let mut out = vec![0.0; 9_600];
-        player.process(&mut out, 2);
+        // Buffers of 100 ms at set times: by the real clock, a pause here would move the
+        // note into the next buffer.
+        let start = Instant::now();
+        let at = |buffer: u32| start + std::time::Duration::from_millis(100) * buffer;
+        player.process_at(&mut out, 2, at(0));
         handle.meters().take(0);
-        handle.note_on(0, 60, 100);
-        player.process(&mut out, 2);
+        handle.note_on_at(0, 60, 100, at(0));
+        player.process_at(&mut out, 2, at(1));
         let [left, right] = handle.meters().take(0);
         assert!(
             left.max(right) > 1.0e-2,
             "the plugin sounds: {left} {right}"
         );
-        handle.note_off(0, 60);
-        player.process(&mut out, 2);
+        handle.note_off_at(0, 60, at(1));
+        player.process_at(&mut out, 2, at(2));
         handle.meters().take(0);
-        player.process(&mut out, 2);
+        player.process_at(&mut out, 2, at(3));
         let [left, right] = handle.meters().take(0);
         assert!(left.max(right) < 1.0e-4, "released: {left} {right}");
     }
@@ -3646,10 +3650,12 @@ mod tests {
         let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
         handle.set_project(&project);
         let mut out = vec![0.0; 9_600];
-        player.process(&mut out, 2);
+        // At set times, as above: a pause here must not move the note.
+        let start = Instant::now();
+        player.process_at(&mut out, 2, start);
         handle.meters().take(0);
-        handle.note_on(0, 60, 100);
-        player.process(&mut out, 2);
+        handle.note_on_at(0, 60, 100, start);
+        player.process_at(&mut out, 2, start + std::time::Duration::from_millis(100));
         let [left, right] = handle.meters().take(0);
         assert!(left.max(right) > 1.0e-2, "the lead sounds: {left} {right}");
         assert!(
