@@ -298,6 +298,12 @@ impl Workspace {
         };
         self.plugin_params.dragging = drag;
         let (before, after) = (known.normalize(known.value), known.normalize(plain));
+        if justice_plugins::param_log() {
+            eprintln!(
+                "param-log card turn {key:?} param {id}: known {} -> {plain}, step {before:.4} -> {after:.4} ({coalesce:?})",
+                known.value
+            );
+        }
         self.hosted.host.set_param(key, id, plain);
         self.plugin_params.expect(key, id, plain);
         self.record_plugin_param(param_of(key, id), before, after, coalesce, cx);
@@ -332,6 +338,13 @@ impl Workspace {
             return;
         };
         let plain = known.plain(value);
+        if justice_plugins::param_log() {
+            eprintln!(
+                "param-log {} {key:?} param {id}: step {before:.4} -> {after:.4}, known {}, sets {plain}",
+                if forward { "redo" } else { "undo" },
+                known.value
+            );
+        }
         self.hosted.host.set_param(key, id, plain);
         self.plugin_params.expect(key, id, plain);
         self.hosted.invalidate();
@@ -366,7 +379,11 @@ impl Workspace {
                     !crate::automation::is_automated(&self.project, param_of(key, *id))
                 })
                 .collect();
-            match EditorChange::of(turns) {
+            let change = EditorChange::of(turns);
+            if justice_plugins::param_log() && change != EditorChange::Nothing {
+                eprintln!("param-log read {key:?}: {change:?}");
+            }
+            match change {
                 EditorChange::Nothing => {}
                 EditorChange::Preset => {
                     // The device's earlier turns were of the sound it had before: undoing

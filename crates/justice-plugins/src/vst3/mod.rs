@@ -336,7 +336,18 @@ pub(crate) struct Vst3Instance {
     looked_in_use: bool,
     /// Its latency, read when it starts (a new one restarts it).
     latency: u32,
+    /// With the param log on: the last value Justice set (id, normalized, when, the state's
+    /// hash then, looks done), to log whether the component's state took it.
+    probe: Option<(u32, f64, Instant, u64, usize)>,
 }
+
+/// With the param log on, the component's state is looked at this long after Justice set a
+/// value.
+const PROBES: [std::time::Duration; 3] = [
+    std::time::Duration::from_millis(100),
+    std::time::Duration::from_millis(600),
+    std::time::Duration::from_millis(1_500),
+];
 
 impl Vst3Instance {
     /// Starts the plugin `info` from `module` at `sample_rate`, with `state` if given.
@@ -409,6 +420,7 @@ impl Vst3Instance {
             state_looked: None,
             edited_at: None,
             looked_in_use: true,
+            probe: None,
             latency: 0,
         };
         match state {
@@ -584,6 +596,40 @@ fn state_hash(bytes: &[u8]) -> u64 {
 }
 
 impl Vst3Instance {
+    /// The probed parameter: (id, value Justice set, the controller's value now).
+    fn watched_value(&self) -> Option<(u32, f64, f64)> {
+        let (id, set, ..) = self.probe?;
+        let controller = self.controller.as_ref()?;
+        // SAFETY: on the UI thread.
+        Some((id, set, unsafe { controller.getParamNormalized(id) }))
+    }
+
+    /// With the param log on: whether the component's state changed since Justice's last
+    /// value, [`PROBES`] after it.
+    fn probe_state(&mut self, now: Instant) {
+        let Some((id, set, at, hash, done)) = self.probe else {
+            return;
+        };
+        let Some(&due) = PROBES.get(done) else {
+            self.probe = None;
+            return;
+        };
+        if now.duration_since(at) < due {
+            return;
+        }
+        self.probe = Some((id, set, at, hash, done + 1));
+        let changed = self
+            .component_state()
+            .is_some_and(|state| state_hash(&state) != hash);
+        eprintln!(
+            "param-log vst3: {:?} after setting param {id} to {set:.4}: component state {}, controller {:.4}, {} still queued for the audio side",
+            due,
+            if changed { "changed" } else { "UNCHANGED" },
+            self.watched_value().map_or(f64::NAN, |(_, _, now)| now),
+            self.params_in.buffer().capacity() - self.params_in.slots(),
+        );
+    }
+
     /// While the editor is open, hands the component's state to the controller when it
     /// changed. Returns whether it did.
     fn sync_controller(&mut self, now: Instant) -> bool {
@@ -628,10 +674,17 @@ impl Vst3Instance {
         self.looked_in_use = in_use;
         let changed = decision;
         if changed {
+            let watched = self.watched_value();
             // The component's own state, read just now: never older than what it plays.
             // The controller only takes it in (setComponentState changes nothing in the
             // component, so the next look finds the same hash: no second round).
             self.controller_takes(&state);
+            if let Some((id, set, before)) = watched {
+                eprintln!(
+                    "param-log vst3: round-trip; param {id} set to {set:.4}: controller held {before:.4}, now {:.4}",
+                    self.watched_value().map_or(f64::NAN, |(_, _, now)| now)
+                );
+            }
         }
         if crate::param_log() {
             eprintln!(
@@ -792,6 +845,11 @@ impl Instance for Vst3Instance {
             // SAFETY: on the UI thread.
             unsafe { controller.setParamNormalized(id, value) };
         }
+        if crate::param_log() {
+            let hash = self.component_state().map_or(0, |state| state_hash(&state));
+            eprintln!("param-log vst3: Justice sets param {id} to {value:.4}");
+            self.probe = Some((id, value, Instant::now(), hash, 0));
+        }
         let _ = self.params_in.push((id, value));
         // On its way to the component, as an edit in the editor is: its state may still be
         // older than this.
@@ -863,6 +921,9 @@ impl Instance for Vst3Instance {
             editor.plugin_resized(width, height);
         }
         self.flush_edits(&mut tick);
+        if crate::param_log() {
+            self.probe_state(now);
+        }
         if self.sync_controller(now) {
             tick.params_changed = true;
             tick.dirty = true;
