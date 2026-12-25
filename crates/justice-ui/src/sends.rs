@@ -37,15 +37,40 @@ pub(crate) fn letter(project: &Project, id: TrackId) -> Option<&'static str> {
         .map(|(letter, _)| letter)
 }
 
+/// A return track, with a fully wet Reverb when `reverb` gives its id: on a return the
+/// dry sound already comes from the tracks that send to it.
+fn new_return(id: TrackId, name: String, reverb: Option<justice_core::EffectId>) -> Track {
+    let mut track = Track::new(id, name, TrackKind::Bus);
+    if let Some(effect) = reverb {
+        let mut kind = crate::effects::EffectType::Reverb.kind();
+        if let justice_core::EffectKind::Reverb(settings) = &mut kind {
+            settings.mix = 1.0;
+        }
+        track.effects.push(justice_core::Effect::new(effect, kind));
+    }
+    track
+}
+
 impl Workspace {
     /// Adds a return track after the others, selected: effects go on it, and tracks send to it.
+    /// The song's first return comes with a Reverb, so a send does something at once.
     pub(crate) fn add_return_track(&mut self, cx: &mut Context<'_, Self>) {
         let index = self.project.tracks.len();
         let name = self.free_track_name("Return");
-        let track = Track::new(TrackId::new(self.alloc_id()), name, TrackKind::Bus);
+        let first = !self
+            .project
+            .tracks
+            .iter()
+            .any(|track| track.kind == TrackKind::Bus);
+        let id = TrackId::new(self.alloc_id());
+        let reverb = first.then(|| justice_core::EffectId::new(self.alloc_id()));
+        let track = new_return(id, name.clone(), reverb);
         let after = arrange::insert_track(&self.project.tracks, index, track);
         if self.set_tracks(after, "Add Return Track", Coalesce::No, cx) {
             self.select_track(index, cx);
+            if first {
+                self.notify_user(format!("Added {name}, with a Reverb: send to it"), cx);
+            }
         }
     }
 
@@ -567,6 +592,28 @@ mod tests {
         assert_eq!(whole_sends(5, 65.0, 32.0), (vec![2, 3, 4], 2, 0));
         // Not laid out yet: all show.
         assert_eq!(whole_sends(5, 0.0, 0.0).0.len(), 5);
+    }
+
+    #[test]
+    fn the_first_return_has_a_wet_reverb_and_later_ones_nothing() {
+        let first = new_return(
+            TrackId::new(1),
+            "Return 1".into(),
+            Some(justice_core::EffectId::new(2)),
+        );
+        assert_eq!(first.kind, TrackKind::Bus);
+        match &first.effects[..] {
+            [effect] => match &effect.kind {
+                justice_core::EffectKind::Reverb(reverb) => assert_eq!(reverb.mix, 1.0),
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        }
+        assert!(
+            new_return(TrackId::new(3), "Return 2".into(), None)
+                .effects
+                .is_empty()
+        );
     }
 
     #[test]
