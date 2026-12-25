@@ -675,10 +675,14 @@ impl Workspace {
                     (Arc::new(buffer), Arc::new(peaks))
                 })
         });
+        self.takes_placing += 1;
         cx.spawn(async move |this, cx| {
             let read = reading.await;
-            this.update(cx, |this, cx| this.place_take(take, landing, read, cx))
-                .ok();
+            this.update(cx, |this, cx| {
+                this.takes_placing -= 1;
+                this.place_take(take, landing, read, cx);
+            })
+            .ok();
         })
         .detach();
     }
@@ -858,7 +862,9 @@ impl Workspace {
         } else {
             ("Record", Coalesce::No)
         };
-        if self.set_tracks(tracks, label, coalesce, cx) {
+        // The new clips are selected, unless a time range was since the take ended: Delete,
+        // meant for the range, must not remove the recording.
+        if self.set_tracks(tracks, label, coalesce, cx) && !self.range_active {
             self.clips.selection = Arc::new(placed);
         }
         if over_pitched {

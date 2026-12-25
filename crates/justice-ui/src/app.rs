@@ -1499,6 +1499,8 @@ pub struct Workspace {
     pub(crate) record_armed: bool,
     /// The take being recorded, if any.
     pub(crate) take: Option<crate::recording::Take>,
+    /// Takes that ended and are being read back, before they are placed in the song.
+    pub(crate) takes_placing: usize,
     /// The played notes being recorded.
     pub(crate) note_take: Option<crate::note_take::NoteTake>,
     /// The clips or notes cut or copied last.
@@ -1757,6 +1759,7 @@ impl Workspace {
             record_armed: false,
             take: None,
             note_take: None,
+            takes_placing: 0,
             clipboard: Default::default(),
             effect_picker: None,
             recent_effects: crate::effect_picker::RecentEffects::load(),
@@ -2022,7 +2025,12 @@ impl Workspace {
     }
 
     pub(crate) fn locate(&mut self, tick: f64, cx: &mut Context<'_, Self>) {
-        self.transport.locate(tick);
+        if self.take.is_some() || self.note_take.is_some() {
+            // Moving the playhead would end the take: only the marker moves.
+            self.transport.marker_tick = tick.max(0.0);
+        } else {
+            self.transport.locate(tick);
+        }
         cx.notify();
     }
 
@@ -2372,7 +2380,7 @@ impl Workspace {
                 }
             }
             Command::ReturnToStart => {
-                self.transport.locate(0.0);
+                self.locate(0.0, cx);
                 self.timeline.scroll_tick = 0.0;
             }
             Command::ToggleRecord => self.toggle_recording(cx),

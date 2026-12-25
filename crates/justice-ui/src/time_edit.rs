@@ -91,6 +91,11 @@ impl Workspace {
             self.notify_user("Stop recording before changing the song's time.", cx);
             return false;
         }
+        if self.takes_placing > 0 {
+            // It lands where it was recorded: the time must not move under it.
+            self.notify_user("The recording is being placed: try again in a moment.", cx);
+            return false;
+        }
         let mut next = self.project.next_id;
         let edit = make(&self.project, &mut || {
             next += 1;

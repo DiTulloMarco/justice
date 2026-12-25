@@ -284,7 +284,7 @@ A built-in instrument modelled on struck strings rather than recordings, so it c
 - **Track headers:** double-click the name (or F2) to rename; Enter keeps, Escape gives up, one undo step. A track out of the mix (muted, or another track is soloed) has its colour bar and name dimmed, here and in the mixer.
 - **Live notes** (computer keyboard, and MIDI stamped in its input thread) are stamped when they arrive and play a fixed time later, one device buffer and one 64-frame block, at their own frame inside the buffer. Their timing is kept to the frame instead of moving by up to a buffer with when they happened to arrive.
 - **End of the song:** with no loop set, playback that reaches the end of the last clip (whole bars) starts again from the top, sample-accurately.
-- **Ruler:** bar numbers spaced at least 36 px apart, tick marks at labelled bars. Clicking places the start marker, snapped to the grid lines that show; hold Alt to bypass snapping.
+- **Ruler:** bar numbers spaced at least 36 px apart, tick marks at labelled bars. Clicking places the start marker, snapped to the grid lines that show (while recording, only the marker moves: the take goes on); hold Alt to bypass snapping.
 - **Playhead:** a 2 px `record` line under a rounded pointer in the ruler. During playback the view pages forward to keep it visible.
 - **Zoom-to-fit:** on open, and on every window resize until the user zooms or scrolls; Ctrl+0 re-enables it.
 
@@ -333,7 +333,7 @@ A built-in instrument modelled on struck strings rather than recordings, so it c
 | Double-click, then drag (ruler or lanes) | Select a time range, snapped to the grid lines that show, bar lines first when they are close together (Alt: free); its edges drag while it is what is selected, and it is drawn faintly once a track or clip is; Esc clears it; a looped selection is drawn in the accent colour |
 | Drag an edge of the selection (ruler or lanes) | Resize it; Justice's resize cursor shows over an edge, and a loop follows the new range |
 | Double-click the ruler | Clear the selection (and stop looping) |
-| Right-click the ruler | The selected time, on every track at once: Duplicate time (the copy is selected, so it can be repeated), Delete time (the rest closes the gap), Insert empty time; Insert a bar at the playhead; Loop. Clips are cut at the edges, and what follows moves with its automation, the master's and the punch range, as one undo step. Refused while recording |
+| Right-click the ruler | The selected time, on every track at once: Duplicate time (the copy is selected, so it can be repeated), Delete time (the rest closes the gap), Insert empty time; Insert a bar at the playhead; Loop. Clips are cut at the edges, and what follows moves with its automation, the master's and the punch range, as one undo step. Refused while recording, and until the take is placed |
 | Click lane, header, strip; Up / Down | Select a track; the arrangement scrolls to keep it in view |
 | Double-click a track header or mixer strip | Open that track's devices |
 | Double-click a MIDI clip | Open it in the piano roll |
