@@ -533,6 +533,9 @@ impl Workspace {
                         .w(px(640.0))
                         .px(px(14.0))
                         .py(px(8.0))
+                        // A press or scroll on the banner stays on it, not on the clips under
+                        // it; beside it the window takes them as usual.
+                        .occlude()
                         .rounded(theme::RADIUS_LARGE)
                         .bg(t.elevated)
                         .border_1()
