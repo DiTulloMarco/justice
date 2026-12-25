@@ -491,6 +491,8 @@ impl Workspace {
             div()
                 .absolute()
                 .inset_0()
+                // Nothing behind it takes clicks or scrolls.
+                .occlude()
                 .flex()
                 .justify_center()
                 .items_start()

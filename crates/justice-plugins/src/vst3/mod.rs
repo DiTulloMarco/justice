@@ -329,7 +329,7 @@ pub(crate) struct Vst3Instance {
     /// While the editor is open: when the component's state was last looked at, and a
     /// hash of it, to hand it to the controller when it changed (see [`STATE_LOOK`]).
     state_looked: Option<(Instant, u64)>,
-    /// When the editor last sent an edit: no round-trip while one may still be on its way
+    /// When the editor or Justice last set a parameter: no round-trip while one may still be on its way
     /// to the component.
     edited_at: Option<Instant>,
     /// The last look was while the window was in use: one more follows after it is not.
@@ -793,6 +793,9 @@ impl Instance for Vst3Instance {
             unsafe { controller.setParamNormalized(id, value) };
         }
         let _ = self.params_in.push((id, value));
+        // On its way to the component, as an edit in the editor is: its state may still be
+        // older than this.
+        self.edited_at = Some(Instant::now());
     }
 
     fn has_editor(&mut self) -> bool {

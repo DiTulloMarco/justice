@@ -168,6 +168,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A click or scroll beside an open dialog no longer reaches the song behind it.
 - Two takes meeting where a clip was cut cross over instead of dipping.
 - A VST3 plug-in's card follows a preset loaded in its window (Vital), within about a second.
 - The "+ Add effect" list fits the rows a search leaves, its search field staying where it is, and gets its height back when the search is cleared.
