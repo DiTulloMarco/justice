@@ -217,7 +217,37 @@ impl Workspace {
             if let Some(audio) = self.transport.audio_mut() {
                 audio.engine.share_sample(source, Arc::clone(buffer), rate);
             }
-            let length = (peaks.seconds() * self.ticks_per_second()).ceil().max(1.0) as u64;
+            // A loop follows the tempo; one made at another tempo is stretched to this one.
+            let bpm = self.project.tempo.bpm();
+            let bar_beats =
+                self.project.ticks_per_bar() as f64 / justice_core::TICKS_PER_QUARTER as f64;
+            let (follow_tempo, stretch) =
+                match crate::loops::detect(&sample.name, peaks.seconds(), bpm, bar_beats) {
+                    crate::loops::Loop::No => (false, 1.0),
+                    crate::loops::Loop::Bars(_) => (true, 1.0),
+                    crate::loops::Loop::Tempo(made) => {
+                        let stretch = made / bpm;
+                        let (shortest, longest) = justice_core::STRETCH_RANGE;
+                        if (shortest..=longest).contains(&stretch) {
+                            if (stretch - 1.0).abs() > 1e-9 {
+                                self.notify_user(
+                                    format!(
+                                        "{} is a loop at {made:.0} BPM: stretched to {bpm:.0} and \
+                                         following the tempo",
+                                        sample.name
+                                    ),
+                                    cx,
+                                );
+                            }
+                            (true, stretch)
+                        } else {
+                            (false, 1.0)
+                        }
+                    }
+                };
+            let length = (peaks.seconds() * stretch * self.ticks_per_second())
+                .ceil()
+                .max(1.0) as u64;
             waveforms.insert(source.to_string(), Some(Arc::clone(peaks)));
             let clip_id = ClipId::new(self.alloc_id());
             let clip = Clip::Audio(AudioClip {
@@ -232,8 +262,8 @@ impl Workspace {
                 fade_out_ms: 0.0,
                 gain_points: Vec::new(),
                 pitch_semitones: 0.0,
-                stretch: 1.0,
-                follow_tempo: false,
+                stretch,
+                follow_tempo,
                 muted: false,
                 takes: Vec::new(),
                 comp: Vec::new(),

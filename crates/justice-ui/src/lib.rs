@@ -27,6 +27,7 @@ mod help;
 mod hosted;
 mod icons;
 mod latency_check;
+mod loops;
 mod menu;
 mod meters;
 mod midi;

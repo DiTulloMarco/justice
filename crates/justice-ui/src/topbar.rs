@@ -994,6 +994,21 @@ impl Workspace {
                 if after == self.project.tempo {
                     return false;
                 }
+                // Once a gesture: audio that keeps its speed drifts off the beats.
+                if coalesce == Coalesce::No {
+                    let still = unstretched(&self.project.tracks);
+                    if still > 0 {
+                        let what = if still == 1 {
+                            "1 audio clip keeps its".to_owned()
+                        } else {
+                            format!("{still} audio clips keep their")
+                        };
+                        self.notify_user(
+                            format!("{what} speed; Follow tempo is in the clip editor"),
+                            cx,
+                        );
+                    }
+                }
                 self.tempo_edit(after, coalesce)
             }
             Field::Numerator | Field::Denominator => {
@@ -1068,6 +1083,15 @@ impl Workspace {
             clips,
         }
     }
+}
+
+/// How many audio clips a tempo change leaves at their own speed.
+fn unstretched(tracks: &[std::sync::Arc<justice_core::Track>]) -> usize {
+    tracks
+        .iter()
+        .flat_map(|track| &track.clips)
+        .filter(|clip| matches!(clip, justice_core::Clip::Audio(audio) if !audio.follow_tempo))
+        .count()
 }
 
 /// One step of a field: whole BPM (0.01 with Shift), one beat, one denominator position.

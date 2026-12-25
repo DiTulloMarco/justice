@@ -171,6 +171,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Loops dropped in or added from the browser follow the tempo: a whole number of bars at the project's tempo, or a tempo in the name with a length to match (stretched to the project's on import). A tempo change says how many audio clips keep their speed.
 - The audio clip editor shows the clip's fades, each with a handle to drag.
 - Automation is easier to find: "Show automation" is in a track's and a clip's right-click menus, and the help bar says what the toolbar's button does. A right-click beside the clips opens the track's menu.
 - Track colours have names (Blue, Teal, Olive…) instead of "Colour 1" to "Colour 6", no two alike.
