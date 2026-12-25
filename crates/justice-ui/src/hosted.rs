@@ -977,6 +977,17 @@ pub(crate) fn plugin_body(
     if !more.is_empty() {
         body = body.child(note(more));
     }
+    // With every knob taken off there is none to right-click for this.
+    if view.params.is_empty() && view.total > 0 {
+        let id = ("plugin-usual-card", crate::dock::device_number(key));
+        let first = button(t, id, "Show the first parameters").on_click(ws.listener(
+            move |this, _: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                this.choose_card(key, None, cx);
+            },
+        ));
+        body = body.child(div().flex().child(first));
+    }
     body
 }
 

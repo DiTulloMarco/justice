@@ -31,6 +31,8 @@ const RECENT_KEPT: usize = 6;
 /// The "All plug-ins" panel's size, at most.
 const ALL_WIDTH: f32 = 560.0;
 const ALL_HEIGHT: f32 = 620.0;
+/// Up to this many plug-ins, its groups are open from the start.
+const FEW: usize = 12;
 
 /// An effect that can be added.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +66,9 @@ struct Choice {
     /// The format of an installed one ("VST3").
     format: Option<SharedString>,
     starred: bool,
+    /// Listed under Starred: starred when the list opened, so that starring one moves no row
+    /// under the pointer.
+    pinned: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -111,6 +116,36 @@ pub(crate) struct EffectPicker {
     /// The highlighted row, an effect or a group; 0 when there is none.
     selected: usize,
     scroll: UniformListScrollHandle,
+}
+
+impl EffectPicker {
+    /// Lights or clears the star of every row of a plug-in; the rows stay where they are.
+    fn show_star(&mut self, key: &str, starred: bool) {
+        let rows = self.rows.iter_mut().filter_map(|row| match row {
+            Row::Effect(choice) => Some(choice),
+            _ => None,
+        });
+        for choice in rows.chain(&mut self.choices) {
+            if choice.key == key {
+                choice.starred = starred;
+            }
+        }
+    }
+}
+
+/// The groups open when the "All plug-ins" panel opens: all of them when the plug-ins are
+/// few enough to see at once.
+fn open_at_first(choices: &[Choice]) -> BTreeSet<SharedString> {
+    if choices.len() > FEW {
+        return BTreeSet::new();
+    }
+    rows_for(choices, Mode::All, &[], &BTreeSet::new(), "")
+        .into_iter()
+        .filter_map(|row| match row {
+            Row::Group { key, .. } => Some(key),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The effects added last, newest first.
@@ -203,7 +238,7 @@ fn rows_for(
     }
     let mut rows = Vec::new();
     if mode == Mode::All {
-        let mut starred: Vec<&Choice> = choices.iter().filter(|c| c.starred).collect();
+        let mut starred: Vec<&Choice> = choices.iter().filter(|c| c.pinned).collect();
         starred.sort_by_key(|choice| choice.name.to_lowercase());
         if !starred.is_empty() {
             rows.push(Row::Heading("Starred"));
@@ -361,6 +396,7 @@ impl Workspace {
                     maker: "Justice".into(),
                     format: None,
                     starred: false,
+                    pinned: false,
                 }
             });
         let installed = self
@@ -383,6 +419,7 @@ impl Workspace {
                     maker: info.vendor.clone().into(),
                     format: Some(info.format.label().into()),
                     starred: starred.contains(&info.id),
+                    pinned: starred.contains(&info.id),
                 }
             });
         builtin.chain(installed).collect()
@@ -405,7 +442,7 @@ impl Workspace {
         self.finish_text(true, cx);
         self.menu = None;
         let choices = self.picker_choices(Mode::All);
-        let open = BTreeSet::new();
+        let open = open_at_first(&choices);
         let rows = rows_for(
             &choices,
             Mode::All,
@@ -452,22 +489,8 @@ impl Workspace {
         let key = choice.key.clone();
         self.toggle_plugin_star(&key, cx);
         let starred = self.browser_settings.starred.contains(&key);
-        let query = self
-            .text_edit
-            .as_ref()
-            .filter(|edit| edit.target == TextTarget::EffectSearch)
-            .map(|edit| edit.text.clone())
-            .unwrap_or_default();
-        let mode = self.effect_picker.as_ref().map_or(Mode::All, |p| p.mode);
-        let recent = self.picker_recent(mode).to_vec();
         if let Some(picker) = &mut self.effect_picker {
-            for choice in &mut picker.choices {
-                if choice.key == key {
-                    choice.starred = starred;
-                }
-            }
-            picker.rows = rows_for(&picker.choices, mode, &recent, &picker.open, &query);
-            picker.selected = step(&picker.rows, index.min(picker.rows.len()), 0);
+            picker.show_star(&key, starred);
         }
     }
 
@@ -978,6 +1001,7 @@ mod tests {
             maker: maker.into(),
             format: None,
             starred: false,
+            pinned: false,
         }
     }
 
@@ -1004,6 +1028,7 @@ mod tests {
         drums.instrument = true;
         drums.rank = (0, "drums".to_owned());
         drums.starred = true;
+        drums.pinned = true;
         let mut out = vec![synth, drums];
         out.extend(
             choices()
@@ -1121,5 +1146,40 @@ mod tests {
         assert_eq!(step(&rows, first, -1), rows.len() - 1);
         assert_eq!(step(&rows, rows.len() - 1, 1), first);
         assert_eq!(step(&[], 0, 1), 0);
+    }
+
+    #[test]
+    fn a_star_moves_no_row_and_few_plugins_show_at_once() {
+        let choices = all_choices();
+        let open = open_at_first(&choices);
+        let rows = rows_for(&choices, Mode::All, &[], &open, "");
+        assert!(names(&rows).contains(&"Surge XT".to_owned()));
+        let before = names(&rows);
+        let mut picker = EffectPicker {
+            from: None,
+            mode: Mode::All,
+            anchor: point(px(0.0), px(0.0)),
+            width: ALL_WIDTH,
+            height: ALL_HEIGHT,
+            above: false,
+            choices,
+            rows,
+            open,
+            selected: 0,
+            scroll: UniformListScrollHandle::new(),
+        };
+        picker.show_star("Surge XT", true);
+        assert_eq!(names(&picker.rows), before);
+        // Opening a group makes the rows again: still no new section.
+        let rows = rows_for(&picker.choices, Mode::All, &[], &picker.open, "");
+        assert_eq!(names(&rows), before);
+        assert!(
+            picker
+                .choices
+                .iter()
+                .any(|c| c.key == "Surge XT" && c.starred)
+        );
+        let many: Vec<_> = (0..4).flat_map(|_| all_choices()).collect();
+        assert!(open_at_first(&many).is_empty());
     }
 }

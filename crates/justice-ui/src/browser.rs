@@ -1038,13 +1038,17 @@ impl Props for BrowserProps {
             elements: Vec::new(),
             index: HashMap::new(),
         };
+        let shows_plugins = self.filter.shows_instruments() || self.filter.shows_effects();
+        // Above the sections: in reach in a low window, and for both kinds.
+        if shows_plugins && !searching && !self.hosted.is_empty() {
+            rows.push(all_plugins_row(t, ws, self.hosted.len()).into_any_element());
+        }
         if self.filter.shows_instruments() {
             self.section(t, ws, Section::Instruments, searching, &matches, &mut rows);
         }
         if self.filter.shows_effects() {
             self.section(t, ws, Section::Effects, searching, &matches, &mut rows);
         }
-        let shows_plugins = self.filter.shows_instruments() || self.filter.shows_effects();
         if shows_plugins && !searching {
             if self.hosted.is_empty() {
                 rows.push(
@@ -1057,9 +1061,6 @@ impl Props for BrowserProps {
                 );
             }
             let hover = t.control;
-            if !self.hosted.is_empty() {
-                rows.push(all_plugins_row(t, ws, self.hosted.len()).into_any_element());
-            }
             rows.push(
                 div()
                     .id("clap-rescan")
