@@ -108,6 +108,17 @@ pub(crate) struct StepState {
 /// How much of the text colour shades every other beat's empty steps.
 const BEAT_SHADE: f32 = 0.12;
 
+/// The steps in a beat as a musician counts it, for the sequencer's shading and labels
+/// only: in compound time (6/8, 9/8, 12/8) a beat is a dotted quarter, three of the
+/// denominator's `per_beat` steps; elsewhere (3/8, 5/8, 7/8, 3/4, 4/4) it is `per_beat`.
+fn counted_beat(numerator: u8, denominator: u8, per_beat: usize) -> usize {
+    if denominator == 8 && numerator > 3 && numerator.is_multiple_of(3) {
+        per_beat * 3
+    } else {
+        per_beat
+    }
+}
+
 /// Whether `step` is in a shaded beat: the second, fourth… of each bar's beats, so a bar
 /// always starts unshaded (an odd count of beats, as 3/4, shades the second only).
 fn shaded(step: usize, per_beat: usize, per_bar: usize) -> bool {
@@ -158,7 +169,11 @@ pub(crate) fn view(
 ) -> AnyElement {
     let color = t.track_color(&project.tracks[track]);
     let steps = step_count(clip.length_ticks);
-    let per_beat = (project.ticks_per_beat() / STEP_TICKS).max(1) as usize;
+    let per_beat = counted_beat(
+        project.time_signature.numerator(),
+        project.time_signature.denominator(),
+        (project.ticks_per_beat() / STEP_TICKS).max(1) as usize,
+    );
     let per_bar = (project.ticks_per_bar() / STEP_TICKS).max(1) as usize;
     let grid = velocities(clip, drums, steps);
     let cell = bounds.0.clone();
@@ -632,6 +647,20 @@ mod tests {
     }
     use justice_core::{ClipId, DrumSound};
     use std::sync::Arc;
+
+    #[test]
+    fn compound_time_counts_dotted_quarters() {
+        // Eighths are 2 sixteenth steps.
+        assert_eq!(counted_beat(6, 8, 2), 6);
+        assert_eq!(counted_beat(9, 8, 2), 6);
+        assert_eq!(counted_beat(12, 8, 2), 6);
+        for (n, d, per) in [(3, 8, 2), (5, 8, 2), (7, 8, 2), (3, 4, 4), (4, 4, 4)] {
+            assert_eq!(counted_beat(n, d, per), per, "{n}/{d}");
+        }
+        // 6/8: a bar of 12 steps is two shaded groups of six, the second shaded.
+        let bar: Vec<bool> = (0..12).map(|step| shaded(step, 6, 12)).collect();
+        assert_eq!(bar, [[false; 6], [true; 6]].concat());
+    }
 
     #[test]
     fn every_other_beat_is_shaded_and_each_bar_starts_plain() {
