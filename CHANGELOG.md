@@ -161,6 +161,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Punch In/Out in the transport is an icon button like Loop and the metronome, instead of the word PUNCH, and stays in narrower windows.
 - The browser no longer keeps two lines of instructions under Instruments and Effects; the help bar says them when you point at the browser.
 - Text is easier to read: three text sizes instead of fifteen, greys that reach a readable contrast in every theme, clip and marker names dark or light by the colour under them, and values all in one face and size. Grid lines closer than 8 px are left out, and bar lines stand out more.
 - Piano roll: a drag on empty grid always draws a note, also with notes selected; Shift- or Ctrl-drag selects by box.

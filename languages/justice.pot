@@ -2854,10 +2854,6 @@ msgstr ""
 msgid "PLAY"
 msgstr ""
 
-#: crates/justice-ui/src/topbar.rs
-msgid "PUNCH"
-msgstr ""
-
 #: crates/justice-ui/src/dock.rs
 msgid "PW"
 msgstr ""

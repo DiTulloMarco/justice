@@ -37,7 +37,7 @@ const SIDE_WIDTH: f32 = 330.0;
 /// What the top bar keeps at a window width. As the window narrows, in this order: the
 /// transport stops being centred (the sides shrink to their content), the spacing
 /// tightens, the CPU meter goes, then the Drum editor and Audio clip buttons (their
-/// panels open from a clip, F8 and the palette), then the PUNCH button while it is off (it
+/// panels open from a clip, F8 and the palette), then the Punch button while it is off (it
 /// stays in the command palette), and last the keyboard chip keeps only its icon (its
 /// range in the help bar) while the name may shrink away. The name shortens with "…" all
 /// along. Stop, Play, Record, Loop, the
@@ -62,7 +62,7 @@ const KEYS_CHIP: f32 = 120.0;
 const KEYS_ICON: f32 = 30.0;
 const CPU_METER: f32 = 56.0;
 const PANEL_BUTTON: f32 = 30.0;
-const PUNCH: f32 = 46.0;
+const PUNCH: f32 = 28.0;
 
 impl Fit {
     /// Every step, from the roomiest.
@@ -141,7 +141,7 @@ impl Fit {
         buttons * PANEL_BUTTON + 6.0 + if self.cpu { 12.0 + CPU_METER } else { 0.0 }
     }
 
-    /// The transport: six buttons (PUNCH a word), tempo, metre, key and the time, with
+    /// The transport: six buttons, tempo, metre, key and the time, with
     /// nine gaps and its frame.
     fn transport(self, clock: f32) -> f32 {
         let buttons = 5.0 * 28.0 + 4.0 * 2.0 + if self.punch { PUNCH + 2.0 } else { 0.0 };
@@ -523,32 +523,22 @@ impl TopBarProps {
                     )
                     // On, it always shows: it limits what gets recorded.
                     .when(fit.punch || self.punch, |buttons| {
-                        buttons.child({
-                            // Punch In/Out: a word, as the transport has no glyph for it.
-                            let lit = self.punch.then_some(t.recording);
-                            div()
-                                .id("punch")
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .h(px(28.0))
-                                .px(px(6.0))
-                                .rounded(theme::RADIUS)
-                                .bg(lit.map_or(t.canvas, |c| widgets::mix_over(t.canvas, c, 0.22)))
-                                .hover(|style| style.bg(t.control))
-                                .cursor_pointer()
-                                .text_size(crate::theme::FONT_SMALL)
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(lit.unwrap_or(t.text_muted))
-                                .child(tr("PUNCH"))
-                                .hint(
+                        buttons.child(
+                            transport_button(
+                                "punch",
+                                Icon::Punch,
+                                self.punch.then_some(t.recording),
+                                (
                                     tr("Punch: record only inside the loop range"),
-                                    Some(Command::TogglePunch),
-                                )
-                                .on_click(ws.listener(|this, _, window, cx| {
+                                    Command::TogglePunch,
+                                ),
+                            )
+                            .on_click(ws.listener(
+                                |this, _, window, cx| {
                                     this.run_command(Command::TogglePunch, window, cx);
-                                }))
-                        })
+                                },
+                            )),
+                        )
                     })
                     .child(
                         transport_button(
