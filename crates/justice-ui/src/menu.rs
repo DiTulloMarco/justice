@@ -41,6 +41,8 @@ pub(crate) enum MenuKind {
     ScaleMode,
     /// The parameters a track's automation lane can show (the chip under its name).
     Automation(usize),
+    /// A song marker's menu (right-click on its flag).
+    Marker(justice_core::MarkerId),
 }
 
 /// An open menu, anchored in window coordinates at its top-left corner.
@@ -90,6 +92,8 @@ pub(crate) enum MenuAction {
     DuplicateTrack(usize),
     /// Give a track one of the track colours.
     TrackColor(usize, u8),
+    /// The marker menu's items, and the ruler's "Add Marker Here".
+    Marker(crate::song_markers::MarkerAction),
     /// An audio clip's volume back to 0 dB.
     ResetClipGain(justice_core::ClipId),
     /// Split the selected clips at a tick.
@@ -654,6 +658,7 @@ impl Workspace {
                     };
                 let keys = |keys| if self.time_has_keys() { keys } else { "" };
                 vec![
+                    self.add_marker_here_item(),
                     item(
                         tr("Duplicate time"),
                         if selected {
@@ -807,6 +812,7 @@ impl Workspace {
                 }
                 items
             }
+            MenuKind::Marker(id) => self.marker_menu(id),
             MenuKind::Automation(index) => {
                 let Some(track) = self.project.tracks.get(index) else {
                     // The master's row: its volume and limiter.
@@ -1037,6 +1043,7 @@ impl Workspace {
             }
             MenuAction::DuplicateTrack(index) => self.duplicate_tracks(&[index], cx),
             MenuAction::TrackColor(index, color) => self.set_track_color(index, color, cx),
+            MenuAction::Marker(action) => self.run_marker_action(action, cx),
             MenuAction::ForgetMidi(param) => self.forget_midi(param, cx),
             MenuAction::ShowAutomation(param) => self.show_automation(param, cx),
             MenuAction::ClearAutomation(param) => self.clear_automation(param, cx),
@@ -1170,9 +1177,10 @@ impl Workspace {
                             )
                             .when_some(
                                 match action {
-                                    MenuAction::TrackColor(_, color) => {
-                                        Some(t.clip_color(usize::from(color)))
-                                    }
+                                    MenuAction::TrackColor(_, color)
+                                    | MenuAction::Marker(
+                                        crate::song_markers::MarkerAction::Color(_, Some(color)),
+                                    ) => Some(t.clip_color(usize::from(color))),
                                     _ => None,
                                 },
                                 |row, color| {
@@ -1188,9 +1196,13 @@ impl Workspace {
                                     .truncate()
                                     .text_color(label_color)
                                     .child(match action {
-                                        MenuAction::TrackColor(_, color) => {
-                                            color_names[usize::from(color)].clone().into()
-                                        }
+                                        MenuAction::TrackColor(_, color)
+                                        | MenuAction::Marker(
+                                            crate::song_markers::MarkerAction::Color(
+                                                _,
+                                                Some(color),
+                                            ),
+                                        ) => color_names[usize::from(color)].clone().into(),
                                         _ => item.label,
                                     }),
                             )

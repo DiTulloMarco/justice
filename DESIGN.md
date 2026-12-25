@@ -287,6 +287,7 @@ A built-in instrument modelled on struck strings rather than recordings, so it c
 - **Live notes** (computer keyboard, and MIDI stamped in its input thread) are stamped when they arrive and play a fixed time later, one device buffer and one 64-frame block, at their own frame inside the buffer. Their timing is kept to the frame instead of moving by up to a buffer with when they happened to arrive.
 - **End of the song:** with no loop set, playback that reaches the end of the last clip (whole bars) starts again from the top, sample-accurately.
 - **Ruler:** bar numbers spaced at least 36 px apart, tick marks at labelled bars. Clicking places the start marker, snapped to the grid lines that show (while recording, only the marker moves: the take goes on); hold Alt to bypass snapping.
+- **Song markers** (`song_markers.rs`): named places in the song (Intro, Verse, Drop), each a flag in the ruler, with no extra row. A flag is a filled tag 14 px tall at the ruler's top from the marker's tick, holding its name in 10 px text (`readable_on` its colour), in the marker's track colour or `elevated` without one. It is cut where the next marker starts, but never narrower than a 4 px pole, and the later one is on top where poles overlap. A 1 px line in its colour runs down the rest of the ruler, and a faint one (30%) over the lanes. Bar numbers under a flag are left out; the tick marks stay. Painted in the arrangement's canvas with quads, after the ruler; only the names in view are shaped. The markers come with the project the arrangement already gets, so only edits that change them redraw it.
 - **Playhead:** a 2 px `record` line under a rounded pointer in the ruler. During playback the view pages forward to keep it visible.
 - **Zoom-to-fit:** on open, and on every window resize until the user zooms or scrolls; Ctrl+0 re-enables it.
 
@@ -335,7 +336,13 @@ A built-in instrument modelled on struck strings rather than recordings, so it c
 | Double-click, then drag (ruler or lanes) | Select a time range, snapped to the grid lines that show, bar lines first when they are close together (Alt: free); its edges drag while it is what is selected, and it is drawn faintly once a track or clip is; Esc clears it; a looped selection is drawn in the accent colour |
 | Drag an edge of the selection (ruler or lanes) | Resize it; Justice's resize cursor shows over an edge, and a loop follows the new range |
 | Double-click the ruler | Clear the selection (and stop looping) |
-| Right-click the ruler | The selected time, on every track at once: Duplicate time (the copy is selected, so it can be repeated), Delete time (the rest closes the gap), Insert empty time; Insert a bar at the playhead; Loop. Clips are cut at the edges, and what follows moves with its automation, the master's and the punch range, as one undo step. Refused while recording, and until the take is placed |
+| Click a marker's flag | The start marker goes to it, as a click on the ruler does (also while recording) |
+| Drag a marker's flag | Move the marker on the grid (Alt: off it), one undo step; it stays put over a tick another marker has |
+| Double-click a marker's flag | Select its section, up to the next marker or the song's end, as the time range Ctrl+L, Ctrl+D, Delete and Export's loop range act on |
+| Right-click a marker's flag | Rename, Select Section, Loop Section, the six track colours and No colour, Delete Marker |
+| Alt+M | Add Marker at the start marker, or at the playhead on the grid while playing, named "Marker 1", "Marker 2"… and open for typing, all selected (Enter or a click elsewhere keeps the name, Esc the default). On a marker already there, it renames that one |
+| Alt+Right / Alt+Left | Next Marker / Previous Marker: the start marker (or the playhead) jumps there |
+| Right-click the ruler | Add Marker Here (at the snapped tick pressed); then the selected time, on every track at once: Duplicate time (the copy is selected, so it can be repeated), Delete time (the rest closes the gap), Insert empty time; Insert a bar at the playhead; Loop. Clips are cut at the edges, and what follows moves with its automation, the master's and the punch range, as one undo step. Refused while recording, and until the take is placed |
 | Click lane, header, strip; Up / Down | Select a track; the arrangement scrolls to keep it in view |
 | Double-click a track header or mixer strip | Open that track's devices |
 | Double-click a MIDI clip | Open it in the piano roll |

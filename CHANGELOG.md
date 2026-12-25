@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Justice can be translated: Preferences has a Language list at its foot (searched by name when there are many), and languages are `.po` files that can be added without building Justice (`docs/translating.md`). So far only Preferences itself is ready; the rest follows.
-- Song markers in the project model (named places such as Intro, Verse and Drop), carried along by Insert, Delete and Duplicate Time; the interface comes next.
+- Song markers: named places such as Intro, Verse and Drop, flags in the arrangement's ruler. Alt+M adds one (named "Marker 1"… and ready for typing), Alt+Right and Alt+Left go to the next and previous one; drag a flag to move it, double-click it to select its section, right-click it to rename, colour, loop or delete it. Insert, Delete and Duplicate Time carry them along.
 - Justice can be translated: Preferences has a Language setting, and languages are `.po` files that can be added without building Justice (`docs/translating.md`). So far only Preferences itself is ready; the rest follows.
 - Arranging by sections: select a time range (double-click on the ruler and drag), then Ctrl+D repeats it after itself on every track, Delete removes it and closes the gap, and a right-click on the ruler also inserts empty time. Clips are cut at the edges; automation and the punch range move along.
 - Undo History…: the steps by name, newest first; a click goes to one, undoing or redoing step by step.

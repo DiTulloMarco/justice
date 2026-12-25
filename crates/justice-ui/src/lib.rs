@@ -54,6 +54,7 @@ mod samples;
 mod save_panel;
 mod sends;
 mod slicing;
+mod song_markers;
 mod spectrum;
 mod stale_editors;
 mod step_grid;

@@ -122,7 +122,12 @@ msgid "Add Instrument Track"
 msgstr ""
 
 #: crates/justice-core/src/markers.rs
+#: crates/justice-ui/src/app.rs
 msgid "Add Marker"
+msgstr ""
+
+#: crates/justice-ui/src/song_markers.rs
+msgid "Add Marker Here"
 msgstr ""
 
 #: crates/justice-ui/src/drag.rs
@@ -156,6 +161,10 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Add a note to the selection"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Add a song marker (on one: rename it)"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -681,6 +690,7 @@ msgid "Closed Hat"
 msgstr ""
 
 #: crates/justice-ui/src/menu.rs
+#: crates/justice-ui/src/song_markers.rs
 msgid "Colour"
 msgstr ""
 
@@ -882,6 +892,7 @@ msgid "Delete Clips"
 msgstr ""
 
 #: crates/justice-core/src/markers.rs
+#: crates/justice-ui/src/song_markers.rs
 msgid "Delete Marker"
 msgstr ""
 
@@ -1947,6 +1958,10 @@ msgstr ""
 msgid "Loop Recording On (A Take Each Pass)"
 msgstr ""
 
+#: crates/justice-ui/src/song_markers.rs
+msgid "Loop Section"
+msgstr ""
+
 #: crates/justice-ui/src/app.rs
 msgid "Loop Selection"
 msgstr ""
@@ -2072,6 +2087,10 @@ msgstr ""
 
 #: crates/justice-ui/src/browser.rs
 msgid "Manage plug-ins…"
+msgstr ""
+
+#: crates/justice-ui/src/song_markers.rs
+msgid "Marker: drag to move it (Alt: off the grid), double-click to select its section, right-click to rename, colour or delete it"
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
@@ -2342,6 +2361,14 @@ msgstr ""
 msgid "New track: a new track playing it"
 msgstr ""
 
+#: crates/justice-ui/src/app.rs
+msgid "Next Marker"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Next song marker"
+msgstr ""
+
 #: crates/justice-ui/src/audio_tracks.rs
 msgid "No audio clip that keeps its speed is a whole loop"
 msgstr ""
@@ -2374,6 +2401,10 @@ msgstr ""
 msgid "No clip to split at the playhead."
 msgstr ""
 
+#: crates/justice-ui/src/song_markers.rs
+msgid "No colour"
+msgstr ""
+
 #: crates/justice-ui/src/effect_picker.rs
 msgid "No effect fits. Esc closes the list."
 msgstr ""
@@ -2404,6 +2435,14 @@ msgstr ""
 
 #: crates/justice-ui/src/languages.rs
 msgid "No language fits"
+msgstr ""
+
+#: crates/justice-ui/src/song_markers.rs
+msgid "No marker after this point."
+msgstr ""
+
+#: crates/justice-ui/src/song_markers.rs
+msgid "No marker before this point."
 msgstr ""
 
 #: crates/justice-ui/src/note_take.rs
@@ -2874,6 +2913,14 @@ msgid "Preset: click to load a sound, or to save this one as your own"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
+msgid "Previous Marker"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Previous song marker"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
 msgid "Project"
 msgstr ""
 
@@ -3103,6 +3150,7 @@ msgid "Remove instrument: the track keeps its clips and effects, and is silent u
 msgstr ""
 
 #: crates/justice-ui/src/menu.rs
+#: crates/justice-ui/src/song_markers.rs
 msgid "Rename"
 msgstr ""
 
@@ -3556,6 +3604,10 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Select All Notes"
+msgstr ""
+
+#: crates/justice-ui/src/song_markers.rs
+msgid "Select Section"
 msgstr ""
 
 #: crates/justice-ui/src/time_edit.rs
@@ -4430,6 +4482,10 @@ msgstr ""
 
 #: crates/justice-ui/src/hosted.rs
 msgid "These plug-ins crashed while being scanned: {plugins}. The others were found. Block them in Settings → Plug-ins…."
+msgstr ""
+
+#: crates/justice-ui/src/song_markers.rs
+msgid "This marker is at the song's end: it has no section to select."
 msgstr ""
 
 #: crates/justice-ui/src/backups.rs

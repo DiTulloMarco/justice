@@ -376,6 +376,16 @@ impl Edit {
                     Place::Bars(first, last)
                 })
             }
+            // The bar of the marker added, moved, renamed, coloured or deleted.
+            Self::SetMarkers { before, after, .. } => {
+                let changed = after
+                    .iter()
+                    .find(|marker| !before.contains(marker))
+                    .or_else(|| before.iter().find(|marker| !after.contains(marker)))?;
+                Some(Place::Bar(
+                    changed.tick / project.ticks_per_bar().max(1) + 1,
+                ))
+            }
             Self::SetTrackMute { track, .. }
             | Self::SetTrackSolo { track, .. }
             | Self::SetTrackMonitor { track, .. }

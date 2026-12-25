@@ -120,6 +120,12 @@ pub enum Command {
     /// Audio clips that kept their speed but are whole loops follow the tempo, stretched
     /// onto its bars, as one undo step.
     LoopsFollowTempo,
+    /// A song marker at the start marker (the playhead while playing), named for typing.
+    AddMarker,
+    /// The start marker to the next song marker.
+    NextMarker,
+    /// The start marker to the song marker before it.
+    PreviousMarker,
     /// Delete the notes selected in the piano roll.
     DeleteNotes,
     /// Select every note in the piano roll.

@@ -46,6 +46,10 @@ pub(crate) struct ArrangementProps {
     /// The menu open, so the button that opened it is lit.
     pub open_menu: Option<MenuKind>,
     pub renaming: Option<(justice_core::TrackId, crate::text_input::Typed)>,
+    /// The song marker being named, and its text so far.
+    pub marker_renaming: Option<(justice_core::MarkerId, crate::text_input::Typed)>,
+    /// Where the markers' flags are, for the pointer.
+    pub marker_flags: crate::song_markers::Flags,
     /// Tracks whose takes are folded away.
     pub folded_takes: crate::take_lanes::FoldedTakes,
     /// The stretch of a take being dragged out.
@@ -566,7 +570,15 @@ impl ArrangementProps {
             automation: self.automation.clone(),
             lane_pictures: self.lane_pictures.clone(),
             take_pick: self.take_pick,
+            marker_flags: self.marker_flags.clone(),
         };
+        let marker_field = crate::song_markers::rename_field(
+            t,
+            &self.project,
+            &self.timeline,
+            self.marker_renaming.as_ref(),
+            &self.field_bounds,
+        );
         let bounds_cell = self.bounds.0.clone();
         let scene = Rc::new(scene);
         let hit_scene = Rc::clone(&scene);
@@ -641,16 +653,27 @@ impl ArrangementProps {
                             window.request_animation_frame();
                         }
                         let strips = strip_hitboxes(&hit_scene, bounds, window);
-                        (clip_edge_hitboxes(&hit_scene, bounds, window), strips)
+                        let flags = crate::song_markers::prepaint(
+                            &hit_scene.project,
+                            &hit_scene.timeline,
+                            &hit_scene.theme,
+                            &hit_scene.marker_flags,
+                            bounds,
+                            window,
+                        );
+                        (clip_edge_hitboxes(&hit_scene, bounds, window), strips, flags)
                     },
-                    move |bounds, (edges, strips), window, cx| {
+                    move |bounds, (edges, strips, (flags, flag_boxes)), window, cx| {
                         crate::help::over(strips, tr(crate::take_lanes::HELP), window);
+                        crate::help::over(flag_boxes, crate::song_markers::help_text(), window);
                         edge_cursor.claim("clips", &edges, window);
                         paint_timeline(&scene, bounds, window, cx);
+                        crate::song_markers::paint(flags, bounds, window, cx);
                     },
                 )
                 .size_full(),
             )
+            .children(marker_field)
     }
 }
 
@@ -669,6 +692,7 @@ struct Scene {
     automation: Option<Arc<Vec<justice_core::Param>>>,
     lane_pictures: crate::automation::LanePictures,
     take_pick: Option<crate::take_lanes::TakePick>,
+    marker_flags: crate::song_markers::Flags,
 }
 
 /// The takes' strips under each visible track, for the bar's text.
@@ -1052,8 +1076,10 @@ impl Workspace {
             return;
         };
         let x = f32::from(event.position.x - bounds.origin.x);
-        if event.position.y - bounds.origin.y < theme::STRIP_HEIGHT {
-            self.open_menu_at(crate::menu::MenuKind::Time, event.position, window, cx);
+        let y = event.position.y - bounds.origin.y;
+        if y < theme::STRIP_HEIGHT {
+            let menu = self.ruler_menu(x, f32::from(y));
+            self.open_menu_at(menu, event.position, window, cx);
             return;
         }
         let Some(lane) = self.lane_under(event.position.y) else {
@@ -1104,6 +1130,10 @@ impl Workspace {
         let x = f32::from(event.position.x - bounds.origin.x);
         let y = event.position.y - bounds.origin.y;
         let free = event.modifiers.alt;
+        // A song marker's flag, at the ruler's top.
+        if self.press_marker(x, f32::from(y), event.click_count, cx) {
+            return;
+        }
         let lane = (y >= theme::STRIP_HEIGHT)
             .then(|| self.rows().at(f32::from(y - theme::STRIP_HEIGHT)))
             .flatten();
@@ -1932,10 +1962,21 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                 ),
                 t.text_muted,
             ));
+            // A bar number under a flag is left out; the tick mark stays.
+            let number = format!("{}", bar + 1);
+            let label_width = 6.5 * number.len() as f32;
+            if crate::song_markers::covers(
+                &scene.marker_flags.0.borrow(),
+                x + 4.0,
+                x + 4.0 + label_width,
+            ) {
+                bar += label_every;
+                continue;
+            }
             paint_text(
                 window,
                 cx,
-                &format!("{}", bar + 1),
+                &number,
                 &mono,
                 px(10.0),
                 t.text_muted,

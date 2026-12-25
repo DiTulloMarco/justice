@@ -49,6 +49,12 @@ actions!(
         ContinuePlayback,
         /// Move the start marker to the beginning of the arrangement.
         ReturnToStart,
+        /// Add a song marker.
+        AddMarker,
+        /// Go to the next song marker.
+        NextMarker,
+        /// Go to the song marker before.
+        PreviousMarker,
         /// Arm or disarm recording.
         ToggleRecord,
         /// Loop the selected range, or stop looping.
@@ -182,6 +188,9 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("space", TogglePlayback, Some(CONTEXT)),
         KeyBinding::new("shift-space", ContinuePlayback, Some(CONTEXT)),
         KeyBinding::new("home", ReturnToStart, Some(CONTEXT)),
+        KeyBinding::new("alt-m", AddMarker, Some(CONTEXT)),
+        KeyBinding::new("alt-right", NextMarker, Some(CONTEXT)),
+        KeyBinding::new("alt-left", PreviousMarker, Some(CONTEXT)),
         KeyBinding::new("ctrl-r", ToggleRecord, Some(CONTEXT)),
         KeyBinding::new("ctrl-l", ToggleLoop, Some(CONTEXT)),
         KeyBinding::new("ctrl-shift-m", ToggleMetronome, Some(CONTEXT)),
@@ -351,6 +360,24 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Home",
         "Start marker to the beginning",
         Some(Command::ReturnToStart),
+    ),
+    shortcut(
+        "Transport",
+        "Alt+M",
+        "Add a song marker (on one: rename it)",
+        Some(Command::AddMarker),
+    ),
+    shortcut(
+        "Transport",
+        "Alt+Right",
+        "Next song marker",
+        Some(Command::NextMarker),
+    ),
+    shortcut(
+        "Transport",
+        "Alt+Left",
+        "Previous song marker",
+        Some(Command::PreviousMarker),
     ),
     shortcut(
         "Transport",
@@ -977,6 +1004,14 @@ pub enum Drag {
     },
     /// Moving the time cursor along the ruler.
     Cursor,
+    /// A song marker's flag along the ruler (`crate::song_markers`).
+    Marker {
+        id: justice_core::MarkerId,
+        /// Pointer x at the press, in the timeline.
+        press_x: f32,
+        /// It has moved: later steps join the first undo step.
+        moved: bool,
+    },
     /// Selecting a time range: double-click, then drag.
     Select {
         /// Where the drag started, in ticks.
@@ -1430,6 +1465,10 @@ pub struct Workspace {
     pub(crate) text_edit: Option<crate::text_input::TextEdit>,
     /// Where the edited field was painted: a click outside it ends the edit.
     pub(crate) text_bounds: crate::arrangement::BoundsCell,
+    /// The song markers' flags as last painted, for the pointer.
+    pub(crate) marker_flags: crate::song_markers::Flags,
+    /// Where the ruler's menu was opened, snapped: "Add Marker Here" puts one there.
+    pub(crate) marker_menu_tick: u64,
     /// The browser's search text and category filter.
     pub(crate) browser_query: String,
     /// Whether the left panel shows the browser or the channel (`channel.rs`), the effect
@@ -1738,6 +1777,8 @@ impl Workspace {
             menu: None,
             text_edit: None,
             text_bounds: crate::arrangement::BoundsCell::default(),
+            marker_flags: crate::song_markers::Flags::default(),
+            marker_menu_tick: 0,
             browser_query: String::new(),
             left_tab: crate::channel::LeftTab::default(),
             channel_open: None,
@@ -2044,7 +2085,7 @@ impl Workspace {
     }
 
     /// Loops the time selection, else the selected clips, else the whole song; or stops.
-    fn toggle_loop(&mut self, cx: &mut Context<'_, Self>) {
+    pub(crate) fn toggle_loop(&mut self, cx: &mut Context<'_, Self>) {
         if !self.looping && self.selection.is_none() {
             self.selection = self.selected_clips_range().or(self.transport.song);
             self.loop_picked_range = self.selection.is_some();
@@ -2477,6 +2518,9 @@ impl Workspace {
             Command::Backups => self.open_backups(cx),
             Command::UndoHistory => self.open_undo_history(cx),
             Command::LoopsFollowTempo => self.loops_follow_tempo(cx),
+            Command::AddMarker => self.add_marker(cx),
+            Command::NextMarker => self.jump_to_marker(true, cx),
+            Command::PreviousMarker => self.jump_to_marker(false, cx),
             Command::PluginManager => self.open_plugin_manager(cx),
             // Delete acts in the focused pane: the piano roll's selected notes; the
             // arrangement's selected clips, else its selected track.
@@ -2637,6 +2681,24 @@ impl Workspace {
                 tr("Return to Start").into(),
                 Command::ReturnToStart,
                 true,
+            ),
+            entry(
+                "Transport",
+                tr("Add Marker").into(),
+                Command::AddMarker,
+                true,
+            ),
+            entry(
+                "Transport",
+                tr("Next Marker").into(),
+                Command::NextMarker,
+                !self.project.markers.is_empty(),
+            ),
+            entry(
+                "Transport",
+                tr("Previous Marker").into(),
+                Command::PreviousMarker,
+                !self.project.markers.is_empty(),
             ),
             entry(
                 "Transport",
@@ -2973,6 +3035,7 @@ impl Workspace {
         }
         match drag {
             Drag::Cursor | Drag::Select { .. } => self.drag_timeline(event, cx),
+            Drag::Marker { .. } => self.drag_marker(event, cx),
             Drag::Notes { .. } => self.drag_piano(event, cx),
             Drag::Clips { .. } => self.drag_clips(event, cx),
             Drag::Take { .. } => self.drag_take(event, cx),
@@ -3209,6 +3272,11 @@ impl Workspace {
                 crate::text_input::TextTarget::TrackName(id) => Some((id, edit.typed())),
                 _ => None,
             }),
+            marker_renaming: self.text_edit.as_ref().and_then(|edit| match edit.target {
+                crate::text_input::TextTarget::MarkerName(id) => Some((id, edit.typed())),
+                _ => None,
+            }),
+            marker_flags: self.marker_flags.clone(),
             field_bounds: self.text_bounds.clone(),
             bounds: self.timeline_bounds.clone(),
             waveforms: self.waveforms.clone(),
@@ -3625,6 +3693,9 @@ impl Render for Workspace {
             .on_action(cx.listener(on_command!(TogglePlayback, Command::PlayStop)))
             .on_action(cx.listener(on_command!(ContinuePlayback, Command::Continue)))
             .on_action(cx.listener(on_command!(ReturnToStart, Command::ReturnToStart)))
+            .on_action(cx.listener(on_command!(AddMarker, Command::AddMarker)))
+            .on_action(cx.listener(on_command!(NextMarker, Command::NextMarker)))
+            .on_action(cx.listener(on_command!(PreviousMarker, Command::PreviousMarker)))
             .on_action(cx.listener(on_command!(ToggleRecord, Command::ToggleRecord)))
             .on_action(cx.listener(on_command!(ToggleLoop, Command::ToggleLoop)))
             .on_action(cx.listener(on_command!(ToggleMetronome, Command::ToggleMetronome)))

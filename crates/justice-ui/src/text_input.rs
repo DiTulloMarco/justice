@@ -31,6 +31,8 @@ pub(crate) enum TextTarget {
     ExportName,
     /// The search field of the languages in Preferences.
     LanguageSearch,
+    /// A song marker's name, typed in its flag.
+    MarkerName(justice_core::MarkerId),
 }
 
 /// A field being edited.
@@ -262,6 +264,11 @@ impl Workspace {
             TextTarget::PresetName(id) => {
                 if keep {
                     self.save_preset(id, &edit.text, cx);
+                }
+            }
+            TextTarget::MarkerName(id) => {
+                if keep {
+                    self.finish_marker_name(id, &edit.text, cx);
                 }
             }
             TextTarget::TrackName(id) => {
