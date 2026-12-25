@@ -174,7 +174,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Undo of a plug-in card turn works after a preset load in Vital's window. Its value came back from the plug-in rounded (1e-8 off) and was taken for a turn in the window, an empty undo step over the card's; a change smaller than a millionth of the parameter's range is now no turn. Separately, Vital tells a preset in two parts, so changes read within 2 s of a preset belong to it: a card turn between the parts, which the second part may overwrite, keeps no step.
 - A click or scroll beside an open dialog no longer reaches the song behind it.
 - Tooltips are short: the control's name and its shortcut; the help bar keeps the whole sentence. Buttons already labelled with their name and without a shortcut show none.
-- A plug-in card that shows some of its parameters says where to find the rest: "Turn a knob in the plug-in's window to add it here".
+- A plug-in card that shows some of its parameters says where to find the rest: "Turn a knob in its window to add it."
 - "All plug-ins…" leaves out Starred and Recent when every group is open below them, and is as tall as its rows (up to its usual size), keeping that height while open.
 - Mixer sends that do not fit a short strip are no longer cut through: only whole knobs show, and a "▾ 2" mark says how many are below and scrolls to them.
 - The Channel panel's sends are readable: a row each with the return's name, the level and pre/post at the panel's text size.

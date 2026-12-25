@@ -958,24 +958,19 @@ pub(crate) fn plugin_body(
             .max_w(px(4.0 * 64.0))
             .children(knobs),
     );
-    let more = if view.total > view.params.len() {
-        format!(
-            "{} of {} shown.{}",
-            view.params.len(),
-            view.total,
-            if view.editor {
-                " Turn a knob in the plug-in's window to add it here."
-            } else {
-                ""
-            }
-        )
+    // One line: a second does not fit under two rows of knobs. The help bar has the rest.
+    let hidden = view.total > view.params.len();
+    let shown = format!("{} of {} shown", view.params.len(), view.total);
+    if hidden && view.editor {
+        body = body.child(
+            note("Turn a knob in its window to add it.".to_owned()).help(format!(
+                "Parameters: {shown}; turn a knob in the plug-in's window to add it to this card"
+            )),
+        );
+    } else if hidden {
+        body = body.child(note(format!("{shown}.")));
     } else if view.total == 0 {
-        "No parameters to show here.".to_owned()
-    } else {
-        String::new()
-    };
-    if !more.is_empty() {
-        body = body.child(note(more));
+        body = body.child(note("No parameters to show here.".to_owned()));
     }
     // With every knob taken off there is none to right-click for this.
     if view.params.is_empty() && view.total > 0 {
