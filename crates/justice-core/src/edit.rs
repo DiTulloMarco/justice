@@ -8,6 +8,20 @@
 use crate::{ClipId, Monitor, Note, Param, Project, Tempo, TimeSignature, Track, TrackId};
 use std::sync::Arc;
 
+/// Where an edit acted, for its name in the undo history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// One bar, counted from 1.
+    Bar(u64),
+    /// The first and last bar, counted from 1.
+    Bars(u64, u64),
+    /// The one track it changed, by name.
+    Track(String),
+}
+
+/// A step of the history: its label (English, compared by code) and where it acted.
+pub type Step = (&'static str, Option<Place>);
+
 /// A single, invertible change to a project.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Edit {
@@ -119,6 +133,9 @@ pub enum Edit {
         punch_before: Option<(u64, u64)>,
         /// The punch range after the edit.
         punch_after: Option<(u64, u64)>,
+        /// The stretch of time it adds, removes or copies, in ticks, for its name in the
+        /// history ("Delete Time, bars 21–24").
+        range: (u64, u64),
     },
     /// Replaces the MIDI controller bindings (MIDI Learn).
     SetMidiMap {
@@ -286,6 +303,7 @@ impl Edit {
                 ref master_after,
                 punch_before,
                 punch_after,
+                ..
             } => {
                 tracks.set(project, forward)?;
                 project
@@ -308,6 +326,62 @@ impl Edit {
             Self::SetScale { before, after } => project.scale = *pick(forward, &before, &after),
         }
         Ok(())
+    }
+
+    /// Where the edit acted, worked out from what it holds: the bars of a time edit, or
+    /// the one track it changed, named as in `project`. `None` when it is not one place.
+    /// Parts, not a sentence: the UI words it ("Delete Time, bars 21–24").
+    #[must_use]
+    pub fn place(&self, project: &Project) -> Option<Place> {
+        let name = |id: TrackId| {
+            project
+                .tracks
+                .iter()
+                .find(|track| track.id == id)
+                .map(|track| track.name.clone())
+        };
+        match self {
+            Self::SetTime {
+                range: (from, to), ..
+            } => {
+                let bar = project.ticks_per_bar().max(1);
+                let first = from / bar + 1;
+                let last = to.div_ceil(bar).max(first);
+                Some(if first == last {
+                    Place::Bar(first)
+                } else {
+                    Place::Bars(first, last)
+                })
+            }
+            Self::SetTrackMute { track, .. }
+            | Self::SetTrackSolo { track, .. }
+            | Self::SetTrackMonitor { track, .. }
+            | Self::SetNotes { track, .. } => name(*track).map(Place::Track),
+            Self::SetParam { param, .. } => param.track().and_then(name).map(Place::Track),
+            Self::SetTracks { before, after, .. } => {
+                // The one track that differs, if only one does.
+                let mut changed = after
+                    .iter()
+                    .filter(|track| !before.iter().any(|old| Arc::ptr_eq(old, track)))
+                    .chain(
+                        before
+                            .iter()
+                            .filter(|old| !after.iter().any(|track| track.id == old.id)),
+                    )
+                    .map(|track| track.id);
+                let one = changed.next()?;
+                if changed.any(|other| other != one) {
+                    return None;
+                }
+                let held = after
+                    .iter()
+                    .chain(before)
+                    .find(|track| track.id == one)
+                    .map(|track| track.name.clone());
+                name(one).or(held).map(Place::Track)
+            }
+            _ => None,
+        }
     }
 
     /// A short, human-readable description for menus ("Undo Set Tempo").
@@ -458,6 +532,7 @@ impl Edit {
                 master_after,
                 punch_before,
                 punch_after,
+                ..
             } => tracks.is_noop() && master_before == master_after && punch_before == punch_after,
             Self::SetMidiMap { before, after, .. } => before == after,
             Self::SetMasterAutomation { before, after, .. } => before == after,
@@ -604,13 +679,21 @@ impl History {
         self.undo.last()
     }
 
-    /// The steps' labels: those that can be undone, oldest first, and those that can be
-    /// redone, the next first. Read-only, for a list of the history.
+    /// How many steps can be undone.
     #[must_use]
-    pub fn labels(&self) -> (Vec<&'static str>, Vec<&'static str>) {
+    pub fn undo_count(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// The steps, each its label and where it acted ([`Edit::place`]): those that can be
+    /// undone, oldest first, and those that can be redone, the next first. Read-only, for
+    /// a list of the history.
+    #[must_use]
+    pub fn steps(&self, project: &Project) -> (Vec<Step>, Vec<Step>) {
+        let step = |edit: &Edit| (edit.label(), edit.place(project));
         (
-            self.undo.iter().map(Edit::label).collect(),
-            self.redo.iter().rev().map(Edit::label).collect(),
+            self.undo.iter().map(step).collect(),
+            self.redo.iter().rev().map(step).collect(),
         )
     }
 
@@ -660,6 +743,57 @@ mod tests {
             SampleRate::new(48_000).expect("sample rate"),
             Tempo::new(120.0).expect("tempo"),
         )
+    }
+
+    #[test]
+    fn a_step_is_named_with_where_it_acted() {
+        let project = project();
+        let bar = project.ticks_per_bar();
+        let mut next = 10_000;
+        let mut alloc = || {
+            next += 1;
+            next
+        };
+        let delete = crate::sections::delete(&project, (0, 2 * bar), &mut alloc).expect("a delete");
+        assert_eq!(delete.place(&project), Some(Place::Bars(1, 2)));
+        let insert = crate::sections::insert(&project, bar, bar, &mut alloc).expect("an insert");
+        assert_eq!(insert.place(&project), Some(Place::Bar(2)));
+
+        // One track changed: named after it; two: just the label.
+        let first = &project.tracks[0];
+        let mut after = project.tracks.clone();
+        Arc::make_mut(&mut after[0]).mute = !first.mute;
+        let one = Edit::SetTracks {
+            label: "Move Clip",
+            before: project.tracks.clone(),
+            after: after.clone(),
+        };
+        assert_eq!(one.place(&project), Some(Place::Track(first.name.clone())));
+        Arc::make_mut(&mut after[1]).mute = !project.tracks[1].mute;
+        let two = Edit::SetTracks {
+            label: "Move Clips",
+            before: project.tracks.clone(),
+            after,
+        };
+        assert_eq!(two.place(&project), None);
+
+        // A track's parameter: its name.
+        let volume = Edit::SetParam {
+            param: Param::TrackVolume(first.id),
+            before: 0.0,
+            after: -6.0,
+        };
+        assert_eq!(
+            volume.place(&project),
+            Some(Place::Track(first.name.clone()))
+        );
+        // Nothing placed: the label alone.
+        let set = Edit::SetTempo {
+            before: tempo(120.0),
+            after: tempo(100.0),
+            clips: None,
+        };
+        assert_eq!(set.place(&project), None);
     }
 
     fn tempo(bpm: f64) -> Tempo {

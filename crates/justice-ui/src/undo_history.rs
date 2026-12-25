@@ -8,6 +8,7 @@ use crate::{
     theme::{self, Theme},
 };
 use gpui::{ClickEvent, Context, Div, MouseButton, Window, div, prelude::*, px};
+use justice_core::Place;
 
 /// What a row of the list is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,29 +22,29 @@ enum Kind {
 }
 
 /// A row: the state it stands for (how many steps are applied there), its label and kind.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Row {
     state: usize,
-    label: &'static str,
+    label: String,
     kind: Kind,
 }
 
 /// The list, newest first: the undone steps (the last to be redone at the top), the
 /// current one, the steps before it, and the start of the history (500 steps are kept).
-fn rows(done: &[&'static str], undone: &[&'static str]) -> Vec<Row> {
+fn rows(done: &[String], undone: &[String]) -> Vec<Row> {
     let mut rows: Vec<Row> = undone
         .iter()
         .enumerate()
         .rev()
         .map(|(index, label)| Row {
             state: done.len() + index + 1,
-            label,
+            label: label.clone(),
             kind: Kind::Undone,
         })
         .collect();
     rows.extend(done.iter().enumerate().rev().map(|(index, label)| Row {
         state: index + 1,
-        label,
+        label: label.clone(),
         kind: if index + 1 == done.len() {
             Kind::Current
         } else {
@@ -52,7 +53,7 @@ fn rows(done: &[&'static str], undone: &[&'static str]) -> Vec<Row> {
     }));
     rows.push(Row {
         state: 0,
-        label: "Start of the history",
+        label: "Start of the history".to_owned(),
         kind: if done.is_empty() {
             Kind::Current
         } else {
@@ -60,6 +61,17 @@ fn rows(done: &[&'static str], undone: &[&'static str]) -> Vec<Row> {
         },
     });
     rows
+}
+
+/// A step's name in the list, with where it acted: whole sentences with named values,
+/// for translation. The label itself stays English for the code that compares it.
+fn name((label, place): &justice_core::Step) -> String {
+    match place {
+        None => (*label).to_owned(),
+        Some(Place::Bar(bar)) => format!("{label}, bar {bar}"),
+        Some(Place::Bars(first, last)) => format!("{label}, bars {first}\u{2013}{last}"),
+        Some(Place::Track(track)) => format!("{label}, {track}"),
+    }
 }
 
 /// The steps from `now` to `to`: redos when positive, undos when negative.
@@ -80,7 +92,7 @@ impl Workspace {
 
     /// Goes to the state after `to` steps, one undo or redo at a time.
     fn jump_history(&mut self, to: usize, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let now = self.history.labels().0.len();
+        let now = self.history.undo_count();
         let count = steps(now, to);
         let command = if count > 0 {
             Command::Redo
@@ -96,7 +108,11 @@ impl Workspace {
         if !self.undo_history_open {
             return None;
         }
-        let (done, undone) = self.history.labels();
+        let (done, undone) = self.history.steps(&self.project);
+        let (done, undone): (Vec<String>, Vec<String>) = (
+            done.iter().map(name).collect(),
+            undone.iter().map(name).collect(),
+        );
         let hover = t.control;
         let list = rows(&done, &undone).into_iter().map(|row| {
             let (ink, mark) = match row.kind {
@@ -215,10 +231,14 @@ mod tests {
 
     #[test]
     fn the_list_is_newest_first_with_the_current_step_marked() {
-        let list = rows(&["Add Track", "Set Tempo"], &["Mute Track", "Add Clip"]);
+        let owned = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        let list = rows(
+            &owned(&["Add Track", "Set Tempo"]),
+            &owned(&["Mute Track", "Add Clip"]),
+        );
         let seen: Vec<(usize, &str, Kind)> = list
             .iter()
-            .map(|row| (row.state, row.label, row.kind))
+            .map(|row| (row.state, row.label.as_str(), row.kind))
             .collect();
         assert_eq!(
             seen,
@@ -232,6 +252,23 @@ mod tests {
         );
         // Nothing done: the start of the history (500 steps are kept) is current.
         assert_eq!(rows(&[], &[])[0].kind, Kind::Current);
+    }
+
+    #[test]
+    fn a_name_says_where() {
+        assert_eq!(
+            name(&("Insert Time", Some(Place::Bar(21)))),
+            "Insert Time, bar 21"
+        );
+        assert_eq!(
+            name(&("Delete Time", Some(Place::Bars(21, 24)))),
+            "Delete Time, bars 21\u{2013}24"
+        );
+        assert_eq!(
+            name(&("Move Clip", Some(Place::Track("Bass".into())))),
+            "Move Clip, Bass"
+        );
+        assert_eq!(name(&("Set Tempo", None)), "Set Tempo");
     }
 
     #[test]

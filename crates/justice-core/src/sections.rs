@@ -38,6 +38,7 @@ pub fn duplicate(
     edit(
         project,
         "Duplicate Time",
+        (from, to),
         tracks,
         |lane| {
             duplicate_points(lane, from, to);
@@ -73,6 +74,7 @@ pub fn delete(
     edit(
         project,
         "Delete Time",
+        (from, to),
         tracks,
         |lane| {
             delete_points(lane, from, to);
@@ -107,6 +109,7 @@ pub fn insert(
     edit(
         project,
         "Insert Time",
+        (at, at + length),
         tracks,
         |lane| {
             insert_points(lane, at, length);
@@ -133,6 +136,7 @@ fn cut(project: &Project, places: &[u64], alloc: &mut dyn FnMut() -> u64) -> Vec
 fn edit(
     project: &Project,
     label: &'static str,
+    range: (u64, u64),
     mut tracks: Vec<Arc<Track>>,
     points: impl Fn(&mut AutomationLane),
     moved: impl Fn(u64) -> u64,
@@ -158,6 +162,7 @@ fn edit(
         master_after: master,
         punch_before: project.punch,
         punch_after: punch,
+        range,
     };
     (!edit.is_noop()).then_some(edit)
 }

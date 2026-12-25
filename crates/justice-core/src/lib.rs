@@ -20,7 +20,7 @@ pub mod validation;
 pub use automation::{AutomationLane, AutomationPoint, automatable, bend};
 pub use demo::demo_project;
 
-pub use edit::{Coalesce, Edit, EditError, History};
+pub use edit::{Coalesce, Edit, EditError, History, Place, Step};
 pub use ids::{ClipId, DeviceId, EffectId, NoteId, SceneId, TrackId};
 pub use model::{
     AudioClip, AudioTake, ChorusSettings, Clip, CompSegment, CompressorSettings, DelaySettings,
