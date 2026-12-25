@@ -106,6 +106,20 @@ pub enum Edit {
         /// Tracks after the edit.
         after: Vec<Arc<Track>>,
     },
+    /// Adds or removes a stretch of the song's time ([`crate::sections`]): what lies after it
+    /// moves on every track, with the automation and the punch range.
+    SetTime {
+        /// What it does to the tracks, as an [`Edit::SetTracks`]; its label is this edit's.
+        tracks: Box<Edit>,
+        /// The master's automation before the edit.
+        master_before: Vec<crate::AutomationLane>,
+        /// The master's automation after the edit.
+        master_after: Vec<crate::AutomationLane>,
+        /// The punch range before the edit.
+        punch_before: Option<(u64, u64)>,
+        /// The punch range after the edit.
+        punch_after: Option<(u64, u64)>,
+    },
     /// Replaces the MIDI controller bindings (MIDI Learn).
     SetMidiMap {
         /// What the change was ("Learn MIDI").
@@ -266,6 +280,19 @@ impl Edit {
                     }
                 }
             }
+            Self::SetTime {
+                ref tracks,
+                ref master_before,
+                ref master_after,
+                punch_before,
+                punch_after,
+            } => {
+                tracks.set(project, forward)?;
+                project
+                    .master_automation
+                    .clone_from(pick(forward, master_before, master_after));
+                project.punch = pick(forward, punch_before, punch_after);
+            }
             Self::SetMidiMap {
                 ref before,
                 ref after,
@@ -302,6 +329,7 @@ impl Edit {
             | Self::SetTracks { label, .. }
             | Self::SetMidiMap { label, .. }
             | Self::SetMasterAutomation { label, .. } => label,
+            Self::SetTime { tracks, .. } => tracks.label(),
             Self::SetScale { .. } => "Set Scale",
         }
     }
@@ -400,7 +428,7 @@ impl Edit {
     }
 
     /// Whether applying the edit changes nothing.
-    fn is_noop(&self) -> bool {
+    pub(crate) fn is_noop(&self) -> bool {
         match self {
             Self::SetTempo { before, after, .. } => before == after,
             Self::SetTimeSignature { before, after } => before == after,
@@ -424,6 +452,13 @@ impl Edit {
                         .zip(after)
                         .all(|(a, b)| Arc::ptr_eq(a, b) || a == b)
             }
+            Self::SetTime {
+                tracks,
+                master_before,
+                master_after,
+                punch_before,
+                punch_after,
+            } => tracks.is_noop() && master_before == master_after && punch_before == punch_after,
             Self::SetMidiMap { before, after, .. } => before == after,
             Self::SetMasterAutomation { before, after, .. } => before == after,
             Self::SetScale { before, after } => before == after,

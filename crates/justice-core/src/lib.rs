@@ -13,6 +13,7 @@ pub mod notes;
 pub mod param;
 pub mod presets;
 pub mod scale;
+pub mod sections;
 pub mod time;
 pub mod validation;
 

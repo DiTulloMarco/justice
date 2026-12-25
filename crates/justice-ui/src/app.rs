@@ -865,6 +865,7 @@ impl Scope {
             // Linked controls of a plug-in, on its card.
             Edit::SetParams { .. } => only(false, false, true),
             Edit::SetTracks { .. }
+            | Edit::SetTime { .. }
             | Edit::SetMidiMap { .. }
             | Edit::SetScale { .. }
             | Edit::SetMasterAutomation { .. } => Self::ALL,
