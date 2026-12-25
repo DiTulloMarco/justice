@@ -792,6 +792,49 @@ impl Workspace {
                 placed.insert(host_id);
                 continue;
             }
+            // Over part of a clip, or several: the audio there stays, as takes.
+            let mut under = tracks[index].clips.iter().filter_map(|clip| match clip {
+                Clip::Audio(audio)
+                    if audio.start_tick < span_to
+                        && span_from < audio.start_tick + audio.length_ticks =>
+                {
+                    Some(audio.pitch_semitones == 0.0)
+                }
+                _ => None,
+            });
+            if under
+                .next()
+                .is_some_and(|plain| plain && under.all(|plain| plain))
+            {
+                let name = clip_name(&take.name, &tracks[index].name);
+                let mut next = self.project.next_id;
+                let (after, clips) = arrange::record_over(
+                    &tracks,
+                    index,
+                    (span_from, span_to),
+                    &name,
+                    plays,
+                    |into| {
+                        let into = into as f64 / tps;
+                        let takes = starts.iter().enumerate();
+                        takes
+                            .map(|(n, at)| {
+                                let name = format!("Take {}", n + 1);
+                                AudioTake::at(name, &take.source, frames(at + into))
+                            })
+                            .collect()
+                    },
+                    || {
+                        next += 1;
+                        next - 1
+                    },
+                    self.frames_per_tick(),
+                );
+                Arc::make_mut(&mut self.project).next_id = next;
+                tracks = after;
+                placed.extend(clips);
+                continue;
+            }
             over_pitched |= tracks[index].clips.iter().any(|clip| match clip {
                 Clip::Audio(audio) => {
                     audio.pitch_semitones != 0.0

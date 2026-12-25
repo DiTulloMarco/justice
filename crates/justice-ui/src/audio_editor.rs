@@ -644,7 +644,7 @@ pub(crate) fn paint_comp(
 }
 
 /// The comp's segments as tick ranges into the clip, with their takes.
-fn segments(audio: &AudioClip) -> Vec<(u64, u64, usize)> {
+pub(crate) fn segments(audio: &AudioClip) -> Vec<(u64, u64, usize)> {
     let length = audio.length_ticks;
     audio
         .comp
@@ -1383,10 +1383,11 @@ impl Workspace {
 
     /// Removes a take from a clip; what it played goes to a neighbouring take. The last
     /// take stays: a notice says so.
-    fn remove_take(&mut self, id: ClipId, index: usize, cx: &mut Context<'_, Self>) {
+    pub(crate) fn remove_take(&mut self, id: ClipId, index: usize, cx: &mut Context<'_, Self>) {
         let mut removed = false;
         self.edit_audio_clip(id, "Remove Take", Coalesce::No, cx, |a| {
             removed = a.remove_take(index);
+            a.settle_single_take();
         });
         if !removed {
             self.notify_user("A clip keeps at least one take.", cx);

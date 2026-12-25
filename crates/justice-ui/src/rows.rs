@@ -5,20 +5,25 @@
 //! view they are full height, to have room for their lanes, and the master's lane follows
 //! them. When these would take more than half of the height, they scroll with the tracks.
 //!
+//! A track whose clips have takes is taller: its clips stay at the top of the row, with the
+//! takes under them, one strip each (`take_lanes.rs`).
+//!
 //! Heights are measured from the top of the lanes (under the ruler). Rows are numbered as
 //! the project's tracks, the master's lane last.
 
 use crate::theme;
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 /// Height of the "Add track" row under the tracks, and of "Add return" under the returns.
 pub(crate) const ADD_TRACK: f32 = 36.0;
 pub(crate) const ADD_RETURN: f32 = 24.0;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Rows {
     /// Tracks that are not returns; the returns follow them.
     pub tracks: usize,
+    /// The top of each track's row from the first one's, and the end of the last.
+    pub tops: Arc<Vec<f32>>,
     pub returns: usize,
     /// The automation view: returns full height, and the master's lane after them.
     pub automation: bool,
@@ -30,6 +35,16 @@ pub(crate) struct Rows {
 impl Rows {
     fn full() -> f32 {
         f32::from(theme::TRACK_ROW_HEIGHT)
+    }
+
+    /// [`Rows::tops`] for tracks that need `extra` room each under their clips.
+    pub fn tops(extra: impl Iterator<Item = f32>) -> Arc<Vec<f32>> {
+        let mut top = 0.0;
+        let ends = extra.map(|extra| {
+            top += Self::full() + extra;
+            top
+        });
+        Arc::new(std::iter::once(0.0).chain(ends).collect())
     }
 
     /// These rows in a timeline laid out over `bounds`, ruler included.
@@ -46,7 +61,9 @@ impl Rows {
     }
 
     pub fn row_height(&self, index: usize) -> f32 {
-        if index >= self.tracks && !self.automation {
+        if index < self.tracks {
+            self.tops[index + 1] - self.tops[index]
+        } else if !self.automation {
             Self::full() / 2.0
         } else {
             Self::full()
@@ -68,7 +85,7 @@ impl Rows {
     }
 
     fn tracks_height(&self) -> f32 {
-        self.tracks as f32 * Self::full() + ADD_TRACK
+        self.tops[self.tracks] + ADD_TRACK
     }
 
     /// Where the foot starts.
@@ -83,7 +100,7 @@ impl Rows {
     /// The top of row `index`.
     pub fn top(&self, index: usize) -> f32 {
         if index < self.tracks {
-            index as f32 * Self::full() - self.scroll
+            self.tops[index] - self.scroll
         } else {
             self.foot_top() + (index - self.tracks) as f32 * self.row_height(index)
         }
@@ -99,15 +116,21 @@ impl Rows {
             let row = (into_foot / self.row_height(self.tracks)) as usize;
             return (row < self.foot().len()).then_some(self.tracks + row);
         }
-        let row = ((y + self.scroll) / Self::full()).floor() as usize;
+        let row = self.track_at(y + self.scroll);
         (row < self.tracks).then_some(row)
+    }
+
+    /// The track `y` from the first one's top; past the last, how many there are.
+    fn track_at(&self, y: f32) -> usize {
+        self.tops[1..].partition_point(|end| *end <= y)
     }
 
     /// The tracks (not the foot) that show in lanes `height` tall.
     pub fn visible_tracks(&self, height: f32) -> Range<usize> {
-        let row = Self::full();
-        let first = ((self.scroll / row).floor().max(0.0) as usize).min(self.tracks);
-        let last = (((self.scroll + height) / row).ceil().max(0.0) as usize).min(self.tracks);
+        let first = self.track_at(self.scroll);
+        // The rows that start above the bottom.
+        let bottom = self.scroll + height;
+        let last = self.tops[..self.tracks].partition_point(|top| *top < bottom);
         first..last.max(first)
     }
 
@@ -153,6 +176,7 @@ mod tests {
     fn rows(tracks: usize, returns: usize, height: f32) -> Rows {
         Rows {
             tracks,
+            tops: Rows::tops((0..tracks).map(|_| 0.0)),
             returns,
             automation: false,
             scroll: 0.0,
@@ -211,6 +235,17 @@ mod tests {
         assert_eq!(rows.scroll_to(1), 56.0);
         assert_eq!(rows.scroll_to(20), 300.0, "a pinned return is in view");
         assert_eq!(rows.max_scroll(), 20.0 * 56.0 + 36.0 - 508.0);
+    }
+
+    #[test]
+    fn a_track_with_takes_is_taller() {
+        let rows = Rows {
+            tops: Rows::tops([0.0, 52.0, 0.0].into_iter()),
+            ..rows(3, 0, 560.0)
+        };
+        assert_eq!((rows.row_height(1), rows.top(2)), (108.0, 164.0));
+        assert_eq!((rows.at(163.0), rows.at(164.0)), (Some(1), Some(2)));
+        assert_eq!(rows.visible_tracks(100.0), 0..2);
     }
 
     #[test]

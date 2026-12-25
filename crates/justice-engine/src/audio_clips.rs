@@ -182,6 +182,28 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
             });
         }
     }
+    // A clip that carries on where the one before it stops (a clip cut in two) plays on:
+    // the short fades against clicks would dip there.
+    for index in 1..regions.len() {
+        let (before, after) = regions.split_at_mut(index);
+        let (Some(a), Some(b)) = (before.last_mut(), after.first_mut()) else {
+            continue;
+        };
+        let next = a.offset + (a.end - a.start);
+        if a.end == b.start
+            && Arc::ptr_eq(&a.buffer, &b.buffer)
+            && next.abs_diff(b.offset) <= 1
+            && a.draw_out == b.draw_out
+            && a.crossfade_out == 0
+            && b.crossfade_in == 0
+            && a.fade_out <= edge
+            && b.fade_in <= edge
+        {
+            b.offset = next;
+            a.fade_out = 0;
+            b.fade_in = 0;
+        }
+    }
     regions
 }
 
@@ -390,6 +412,35 @@ mod tests {
         );
         assert_eq!(regions[1].buffer.len(), 48_000);
         assert_eq!(regions[1].offset, regions[1].clip_from + 1_000);
+    }
+
+    #[test]
+    fn a_clip_cut_in_two_plays_on_without_a_dip() {
+        let mut project = Project::new(
+            "Cut",
+            SampleRate::new(48_000).expect("rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        let mut track = Track::new(TrackId::new(1), "Voice", TrackKind::Audio);
+        track.clips.push(Clip::Audio(AudioClip::new(
+            ClipId::new(2),
+            "Voice",
+            0,
+            960,
+            "a.wav",
+        )));
+        let ids = std::collections::BTreeSet::from([ClipId::new(2)]);
+        let (cut, _) =
+            justice_core::arrange::split_clips(&[Arc::new(track)], &ids, 480, || 9, 25.0);
+        project.tracks = cut;
+        let mut samples = SampleCache::new(48_000);
+        let ones = vec![1.0; 48_000];
+        samples.insert("a.wav", Arc::new(SampleBuffer::stereo(ones.clone(), ones)));
+        let regions = regions(&project.tracks[0], &project, &mut samples);
+        let (mut left, mut right) = (vec![0.0; 20_000], vec![0.0; 20_000]);
+        render_add(&regions, 0, &mut left, &mut right);
+        assert_eq!(regions.len(), 2);
+        assert!(left.iter().all(|value| (value - 1.0).abs() < 1e-6));
     }
 
     #[test]

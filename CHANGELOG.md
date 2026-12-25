@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Takes on the track: recording over a clip stacks the recordings under it, with the playing one lit. Click a take to play it, split the clip to choose one for each piece, right-click to delete a take or all those not playing. The track's "takes" line folds them.
+- Recording over part of a clip, or several, keeps the audio that was there as takes.
 - Takes can go on being added to a clip after a tempo change stretched it: each take has its own stretch, and all stay on their beats.
 - Choose the knobs on a plug-in's card: move a control in its editor and the card offers it; right-click a knob to take it off. Kept for that plug-in in every project.
 - Your own synth presets: "Save preset…" in the device's preset menu, which lists them after the built-in ones.
@@ -165,6 +167,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- An audio clip cut in two plays on over the cut without a short dip.
 - Scrolling the Channel panel, the devices or the mixer no longer turns the controls that pass under the pointer.
 - In a song with automation, the mixer and the devices were drawn again on every frame.
 - An edit that changes the sound under the playhead (a new tempo, a stretched file now ready) fades over instead of clicking.

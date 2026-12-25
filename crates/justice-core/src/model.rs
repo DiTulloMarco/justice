@@ -1329,6 +1329,58 @@ impl AudioClip {
         true
     }
 
+    /// Whether the comp plays take `index` anywhere in the clip.
+    #[must_use]
+    pub fn plays_take(&self, index: usize) -> bool {
+        self.comp
+            .iter()
+            .any(|segment| segment.take as usize == index && segment.from_tick < self.length_ticks)
+    }
+
+    /// Plays take `take` for the section of the comp around `tick` (from the clip's start).
+    pub fn play_take_at(&mut self, tick: u64, take: usize) {
+        let from = self
+            .comp
+            .iter()
+            .rev()
+            .find(|segment| segment.from_tick <= tick)
+            .map_or(0, |segment| segment.from_tick);
+        let to = self
+            .comp
+            .iter()
+            .find(|segment| segment.from_tick > tick)
+            .map_or(self.length_ticks, |segment| segment.from_tick)
+            .min(self.length_ticks);
+        self.comp_range(from, to, take);
+    }
+
+    /// Removes the takes the clip does not play; returns how many.
+    pub fn keep_playing_takes(&mut self) -> usize {
+        let before = self.takes.len();
+        let length = self.length_ticks;
+        self.comp.retain(|segment| segment.from_tick < length);
+        for index in (0..before).rev() {
+            if !self.plays_take(index) {
+                self.remove_take(index);
+            }
+        }
+        before - self.takes.len()
+    }
+
+    /// A clip left with one take becomes a plain clip of its audio (unless that begins later
+    /// than the clip, which only a take can).
+    pub fn settle_single_take(&mut self) {
+        if let [take] = self.takes.as_slice()
+            && take.delay_frames == 0
+        {
+            let stretch = self.take_stretch(take);
+            self.sync_from_comp();
+            self.stretch = stretch;
+            self.takes.clear();
+            self.comp.clear();
+        }
+    }
+
     /// Moves where the clip starts in its audio by `ticks` (positive: later), as trimming
     /// its start or cutting it does: every take keeps its audio on the same moments and the
     /// comp keeps its times. `frames_per_tick` is the project's.
@@ -2139,6 +2191,29 @@ mod tests {
         clip.comp_range(1_500, 4_000, 0);
         assert_eq!(segments(&clip), [(0, 0)]);
         assert!(clip.takes_in_step());
+    }
+
+    #[test]
+    fn the_takes_not_playing_can_go_all_at_once() {
+        let mut clip = AudioClip::new(ClipId::new(1), "Voice", 0, 960, "a.wav");
+        for name in ["b.wav", "c.wav", "d.wav"] {
+            clip.add_take(AudioTake::at(name, name, 0), None);
+        }
+        // d plays; b for the second half.
+        clip.comp_range(480, 960, 1);
+        clip.play_take_at(600, 2);
+        clip.play_take_at(600, 1);
+        assert_eq!((clip.take_at(0), clip.take_at(600)), (Some(3), Some(1)));
+        assert_eq!(clip.keep_playing_takes(), 2);
+        let left: Vec<_> = clip.takes.iter().map(|take| take.source.as_str()).collect();
+        assert_eq!(left, ["b.wav", "d.wav"]);
+        assert_eq!((clip.take_at(0), clip.take_at(600)), (Some(1), Some(0)));
+        // Cut to its first half, only d is left: a plain clip again.
+        clip.length_ticks = 480;
+        assert_eq!(clip.keep_playing_takes(), 1);
+        clip.settle_single_take();
+        assert!(clip.takes.is_empty() && clip.comp.is_empty());
+        assert_eq!(clip.source, "d.wav");
     }
 
     #[test]

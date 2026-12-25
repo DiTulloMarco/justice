@@ -1450,6 +1450,8 @@ pub struct Workspace {
     /// The resizable ends under the pointer, for Justice's own resize cursor.
     pub(crate) edge_cursor: crate::edge_cursor::EdgeCursor,
     lane_pictures: crate::automation::LanePictures,
+    /// Tracks whose takes are folded away.
+    pub(crate) folded_takes: crate::take_lanes::FoldedTakes,
     pub(crate) moving_volumes: arrangement::MovingVolumes,
     /// Where the browser is painted, to tell presses inside it from others.
     pub(crate) browser_bounds: crate::arrangement::BoundsCell,
@@ -1717,6 +1719,7 @@ impl Workspace {
             pane: Pane::Arrangement,
             edge_cursor: crate::edge_cursor::EdgeCursor::default(),
             lane_pictures: crate::automation::LanePictures::default(),
+            folded_takes: Default::default(),
             moving_volumes: arrangement::MovingVolumes::default(),
             browser_bounds: crate::arrangement::BoundsCell::default(),
             browser_scroll: crate::browser::ListScroll::default(),
@@ -2999,6 +3002,7 @@ impl Workspace {
         ArrangementProps {
             edge_cursor: self.edge_cursor.clone(),
             lane_pictures: self.lane_pictures.clone(),
+            folded_takes: self.folded_takes.clone(),
             presets: self.user_presets.clone(),
             moving_volumes: self.moving_volumes.clone(),
             tool: self.tool,

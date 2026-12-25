@@ -45,6 +45,8 @@ pub(crate) struct ArrangementProps {
     /// The menu open, so the button that opened it is lit.
     pub open_menu: Option<MenuKind>,
     pub renaming: Option<(justice_core::TrackId, crate::text_input::Typed)>,
+    /// Tracks whose takes are folded away.
+    pub folded_takes: crate::take_lanes::FoldedTakes,
     /// The user's presets, which name a track's sound.
     pub presets: crate::user_presets::UserPresets,
     /// Where the rename field is painted, while it is edited.
@@ -234,6 +236,11 @@ impl ArrangementProps {
         let returns = self.project.tracks.len() - arrange::first_return(&self.project.tracks);
         Rows {
             tracks: self.project.tracks.len() - returns,
+            tops: crate::take_lanes::tops(
+                &self.project.tracks[..self.project.tracks.len() - returns],
+                &self.folded_takes,
+                self.automation.is_some(),
+            ),
             returns,
             automation: self.automation.is_some(),
             scroll: self.track_scroll,
@@ -421,7 +428,14 @@ impl ArrangementProps {
             silenced(project, track),
             height,
             name,
-            sound_name(track, &self.presets),
+            crate::take_lanes::sound_line(
+                t,
+                ws,
+                track,
+                sound_name(track, &self.presets),
+                &self.folded_takes,
+                self.automation.is_some(),
+            ),
             crate::monitoring::header_chips(index, track, t, ws),
             subtitle,
             volume_text,
@@ -645,7 +659,7 @@ struct Scene {
 fn clip_edge_hitboxes(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window) -> Vec<Hitbox> {
     let ruler = theme::STRIP_HEIGHT;
     let row = theme::TRACK_ROW_HEIGHT;
-    let rows = scene.rows.in_lanes(bounds);
+    let rows = scene.rows.clone().in_lanes(bounds);
     let top = bounds.origin.y + ruler;
     // Only the tracks have clips, and a pinned foot covers those under it.
     let lanes = Bounds::new(
@@ -947,6 +961,11 @@ impl Workspace {
         let tracks = arrange::first_return(&self.project.tracks);
         Rows {
             tracks,
+            tops: crate::take_lanes::tops(
+                &self.project.tracks[..tracks],
+                &self.folded_takes,
+                self.automation.view,
+            ),
             returns: self.project.tracks.len() - tracks,
             automation: self.automation.view,
             scroll: self.track_scroll,
@@ -983,6 +1002,13 @@ impl Workspace {
             self.clips.selection = Arc::new(std::collections::BTreeSet::from([id]));
         }
         self.clips.focused = true;
+        self.clips.menu_take = self
+            .take_under(
+                lane,
+                x,
+                f32::from(event.position.y - bounds.origin.y - theme::STRIP_HEIGHT),
+            )
+            .map(|(_, take)| take);
         self.clips.menu_tick = self.snap_tick(self.timeline.x_to_tick(x).max(0.0), false) as u64;
         self.select_track(lane, cx);
         self.open_menu_at(crate::menu::MenuKind::Clip(id), event.position, window, cx);
@@ -1088,6 +1114,14 @@ impl Workspace {
             // button down to drag it.
             self.locate(self.tick_at(x, free), cx);
             self.drag = Some(Drag::Cursor);
+            return;
+        }
+
+        // A take's strip: that take plays there.
+        if let Some(lane) = lane
+            && !event.modifiers.shift
+            && self.press_take(lane, x, f32::from(y - theme::STRIP_HEIGHT), cx)
+        {
             return;
         }
 
@@ -1456,7 +1490,7 @@ fn track_header(
     silenced: bool,
     height: f32,
     name: AnyElement,
-    sound: SharedString,
+    sound: AnyElement,
     chips: Div,
     subtitle: Option<AnyElement>,
     volume: Div,
@@ -1475,6 +1509,8 @@ fn track_header(
         .items_center()
         .gap(px(10.0))
         .h(px(height))
+        // The takes' strips stand under the header's own content.
+        .pb(px((height - f32::from(theme::TRACK_ROW_HEIGHT)).max(0.0)))
         .pl(px(8.0))
         .pr(theme::PADDING)
         .border_b_1()
@@ -1496,7 +1532,7 @@ fn track_header(
             div()
                 .flex_none()
                 .w(px(4.0))
-                .h(px(height - 20.0).max(px(16.0)))
+                .h(px(height.min(f32::from(theme::TRACK_ROW_HEIGHT)) - 20.0).max(px(16.0)))
                 .rounded(px(2.0))
                 .bg(if dimmed {
                     widgets::mix_over(t.panel, color, 0.35)
@@ -1524,7 +1560,7 @@ fn track_header(
                             .text_color(t.text_muted)
                             .w_full()
                             .h(px(16.0))
-                            .child(widgets::line(sound))
+                            .child(sound)
                             .child(volume),
                     }
                 })),
@@ -1552,7 +1588,7 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
 
         // Only the rows on screen are painted: lanes, then their clips. The foot (the returns
         // and the master's lane) stays in view, and the tracks stop above it.
-        let rows = scene.rows.in_lanes(bounds);
+        let rows = scene.rows.clone().in_lanes(bounds);
         let visible = rows.visible_tracks(rows.tracks_view());
         let lane_top = |index: usize| origin.y + ruler + px(rows.top(index));
         let tracks_area = Bounds::new(
@@ -1672,6 +1708,7 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                     .zip(visible.clone())
                 {
                     let top = lane_top(index);
+                    let has_strips = rows.row_height(index) > f32::from(theme::TRACK_ROW_HEIGHT);
                     for clip in &track.clips {
                         let x0 = timeline.tick_to_x(clip.start_tick() as f64);
                         let x1 = timeline.tick_to_x(clip.end_tick() as f64);
@@ -1703,6 +1740,22 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                                 origin.x,
                                 top,
                                 ticks_per_ms,
+                            );
+                        }
+                        if let Clip::Audio(audio) = clip
+                            && has_strips
+                        {
+                            crate::take_lanes::paint(
+                                window,
+                                cx,
+                                t,
+                                &ui_font,
+                                audio,
+                                track,
+                                (origin.x + px(x0 + 1.0), origin.x + px(x1 - 1.0)),
+                                top + row,
+                                &scene.waveforms,
+                                frames_per_tick,
                             );
                         }
                         // A muted clip: faded under a wash of the canvas, its name struck through.

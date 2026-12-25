@@ -525,6 +525,72 @@ pub fn split_clips(
     (tracks, made)
 }
 
+/// Records over part of track `index`: the audio clips there are cut at the ends of
+/// `from..to`, and each piece inside gets the new takes, the one at `plays` playing; what
+/// was empty becomes new clips named `name`. `take_at` gives the takes for a clip starting
+/// that many ticks after `from`. Returns the tracks and the clips that hold the recording.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn record_over(
+    base: &[Arc<Track>],
+    index: usize,
+    (from, to): (u64, u64),
+    name: &str,
+    plays: usize,
+    take_at: impl Fn(u64) -> Vec<crate::AudioTake>,
+    mut alloc: impl FnMut() -> u64,
+    frames_per_tick: f64,
+) -> (Vec<Arc<Track>>, BTreeSet<ClipId>) {
+    let under = |tracks: &[Arc<Track>]| -> BTreeSet<ClipId> {
+        tracks[index]
+            .clips
+            .iter()
+            .filter(|clip| clip.start_tick() < to && from < clip.end_tick())
+            .map(Clip::id)
+            .collect()
+    };
+    let (tracks, _) = split_clips(base, &under(base), from, &mut alloc, frames_per_tick);
+    let (mut tracks, _) = split_clips(&tracks, &under(&tracks), to, &mut alloc, frames_per_tick);
+    let mut placed = under(&tracks);
+    let track = Arc::make_mut(&mut tracks[index]);
+    let mut empty = from;
+    let mut gaps = Vec::new();
+    for clip in &mut track.clips {
+        let (start, end) = (clip.start_tick(), clip.end_tick());
+        let Clip::Audio(audio) = clip else { continue };
+        if !placed.contains(&audio.id) {
+            continue;
+        }
+        if start > empty {
+            gaps.push((empty, start));
+        }
+        empty = empty.max(end);
+        let first = audio.takes.len().max(1);
+        for (n, mut take) in take_at(start - from).into_iter().enumerate() {
+            take.name = format!("Take {}", first + n + 1);
+            // Played at this tempo: as recorded, whatever stretched the clip.
+            take.stretch = 1.0 / audio.stretch;
+            audio.add_take(take, None);
+        }
+        audio.comp_range(0, audio.length_ticks, first + plays);
+    }
+    if empty < to {
+        gaps.push((empty, to));
+    }
+    for (start, end) in gaps {
+        let id = ClipId::new(alloc());
+        let mut clip = crate::AudioClip::new(id, name, start, end - start, "");
+        clip.follow_tempo = true;
+        clip.takes = take_at(start - from);
+        clip.comp_range(0, end - start, plays);
+        clip.settle_single_take();
+        placed.insert(id);
+        track.clips.push(Clip::Audio(clip));
+    }
+    sort(track);
+    (tracks, placed)
+}
+
 /// Clears the space under the clips in `winners` on their own tracks, as Ableton does when
 /// a clip is dropped over others: a clip they cover entirely goes, one they overlap is cut
 /// back to where they start or made to begin where they end, and one they sit inside is
@@ -1294,6 +1360,60 @@ mod tests {
         assert_eq!(first.notes[0].duration_ticks, 480);
         assert_eq!(second.notes.len(), 1);
         assert_eq!(second.notes[0].start_tick, 520);
+    }
+
+    #[test]
+    fn recording_over_part_of_a_clip_keeps_both() {
+        use crate::AudioTake;
+        let mut tracks = audio_lane();
+        let old = crate::AudioClip::new(ClipId::new(10), "Voice", 0, 960, "samples/old.wav");
+        Arc::make_mut(&mut tracks[0]).clips = vec![Clip::Audio(old)];
+        let mut next = 100;
+        // From the middle of the clip to 480 ticks past its end.
+        let (after, placed) = record_over(
+            &tracks,
+            0,
+            (480, 1_440),
+            "New",
+            0,
+            |into| vec![AudioTake::at("Take 1", "samples/new.wav", into as i64 * 25)],
+            || {
+                next += 1;
+                next
+            },
+            25.0,
+        );
+        let clips: Vec<_> = after[0]
+            .clips
+            .iter()
+            .map(|clip| match clip {
+                Clip::Audio(a) => (
+                    a.start_tick,
+                    a.length_ticks,
+                    a.source.clone(),
+                    a.takes.len(),
+                ),
+                Clip::Midi(_) => unreachable!(),
+            })
+            .collect();
+        let named = |name: &str| format!("samples/{name}.wav");
+        assert_eq!(
+            clips,
+            [
+                (0, 480, named("old"), 0),
+                (480, 480, named("new"), 2),
+                (960, 480, named("new"), 0),
+            ]
+        );
+        assert_eq!(placed.len(), 2);
+        // The old audio is still there, on the same moments; the new one runs on.
+        let (Clip::Audio(over), Clip::Audio(past)) = (&after[0].clips[1], &after[0].clips[2])
+        else {
+            unreachable!()
+        };
+        assert_eq!(over.takes[0].offset_frames, 480 * 25);
+        assert_eq!(over.takes[1].offset_frames, 0);
+        assert_eq!(past.offset_frames, 480 * 25);
     }
 
     #[test]

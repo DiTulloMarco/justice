@@ -53,6 +53,7 @@ mod sends;
 mod slicing;
 mod spectrum;
 mod step_grid;
+mod take_lanes;
 mod tap;
 mod text_input;
 pub mod theme;

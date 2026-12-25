@@ -172,6 +172,8 @@ pub(crate) struct ClipEdit {
     pub copying: bool,
     /// Where the clip menu was opened, on the grid: "Split here" cuts there.
     pub menu_tick: u64,
+    /// The take whose strip was right-clicked, for the clip menu.
+    pub menu_take: Option<usize>,
     /// A Shift-click on a selected clip: deselect it on release, unless it was dragged.
     pub deselect_on_release: Option<ClipId>,
     /// The clips selected when a Shift+drag box began: the box adds to them.
@@ -716,10 +718,13 @@ impl Workspace {
         let to = (self.timeline.x_to_tick(x).max(0.0), y + self.track_scroll);
         let (t0, t1) = (from.0.min(to.0), from.0.max(to.0));
         let (y0, y1) = (from.1.min(to.1), from.1.max(to.1));
-        let row = f32::from(crate::theme::TRACK_ROW_HEIGHT);
+        let rows = self.rows();
         let mut selection = (*base).clone();
         for (lane, track) in self.project.tracks.iter().enumerate() {
-            let (top, bottom) = (lane as f32 * row, (lane + 1) as f32 * row);
+            if lane >= rows.tracks {
+                break;
+            }
+            let (top, bottom) = (rows.tops[lane], rows.tops[lane + 1]);
             if bottom <= y0 || top >= y1 {
                 continue;
             }

@@ -61,6 +61,10 @@ pub(crate) enum MenuAction {
     Grid(MenuKind, GridMode),
     ToggleSnap,
     LoadPreset(usize),
+    /// Remove one take of an audio clip.
+    DeleteTake(justice_core::ClipId, usize),
+    /// Remove the takes the selected clips do not play.
+    KeepPlayingTakes,
     /// Take a parameter off a plug-in's card.
     HideFromCard(crate::effects::DeviceKey, u32),
     /// A plug-in's card back to its first parameters.
@@ -387,6 +391,7 @@ impl Workspace {
                         }
                     },
                 ];
+                items.extend(self.take_items(id));
                 if audio_shaped.is_some() {
                     items.push(MenuItem {
                         label: "Normalize".into(),
@@ -786,6 +791,8 @@ impl Workspace {
             MenuAction::Grid(_, mode) => self.arrangement_grid = mode,
             MenuAction::ToggleSnap => self.toggle_snap(cx),
             MenuAction::LoadPreset(index) => self.load_preset(index, false, cx),
+            MenuAction::DeleteTake(clip, take) => self.remove_take(clip, take, cx),
+            MenuAction::KeepPlayingTakes => self.keep_playing_takes(cx),
             MenuAction::HideFromCard(key, id) => self.hide_from_card(key, id, cx),
             MenuAction::UsualCard(key) => self.choose_card(key, None, cx),
             MenuAction::LoadOwnPreset(index) => self.load_own_preset(index, cx),
