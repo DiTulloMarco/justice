@@ -1124,7 +1124,7 @@ fn paint_punch(
     if x1 < 0.0 || x0 > width {
         return;
     }
-    let ruler = f32::from(theme::STRIP_HEIGHT);
+    let ruler = f32::from(theme::RULER_HEIGHT);
     let origin = bounds.origin;
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
         let (left, right) = (x0.max(-1.0), x1.min(width + 1.0));
@@ -1170,7 +1170,7 @@ fn paint_take(
     if x1 <= x0 {
         return;
     }
-    let ruler = f32::from(theme::STRIP_HEIGHT);
+    let ruler = f32::from(theme::RULER_HEIGHT);
     // A pinned foot (the returns) covers the tracks under it.
     let tracks = Bounds::new(
         point(bounds.origin.x, bounds.origin.y + px(ruler)),
@@ -1234,7 +1234,7 @@ fn paint_wave(
             x += WAVE_STEP;
         }
     }
-    let ruler = f32::from(theme::STRIP_HEIGHT);
+    let ruler = f32::from(theme::RULER_HEIGHT);
     let tracks = Bounds::new(
         point(bounds.origin.x, bounds.origin.y + px(ruler)),
         size(bounds.size.width, px(view)),

@@ -457,7 +457,7 @@ impl Workspace {
     /// The lane's vertical position on screen for `lane_index`, as the arrangement paints it.
     fn lane_top_px(&self, lane_index: usize) -> Option<f32> {
         let bounds = self.timeline_bounds.0.get()?;
-        Some(f32::from(bounds.origin.y + theme::STRIP_HEIGHT) + self.rows().top(lane_index))
+        Some(f32::from(bounds.origin.y + theme::RULER_HEIGHT) + self.rows().top(lane_index))
     }
 
     /// Changes a track's lane for `param`, creating it if needed, as one edit. False when

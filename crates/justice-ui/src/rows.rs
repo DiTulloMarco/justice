@@ -50,7 +50,7 @@ impl Rows {
     /// These rows in a timeline laid out over `bounds`, ruler included.
     pub fn in_lanes(self, bounds: gpui::Bounds<gpui::Pixels>) -> Self {
         Self {
-            height: f32::from(bounds.size.height - theme::STRIP_HEIGHT),
+            height: f32::from(bounds.size.height - theme::RULER_HEIGHT),
             ..self
         }
     }

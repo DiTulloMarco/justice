@@ -172,6 +172,10 @@ msgid "Add a song marker (on one: rename it)"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
+msgid "Add a song marker there"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
 msgid "Add a strip to the selection"
 msgstr ""
 
@@ -405,6 +409,10 @@ msgstr ""
 msgid "Band"
 msgstr ""
 
+#: crates/justice-ui/src/ruler.rs
+msgid "Bars: drag to select a range on every track, click to select a bar; Ctrl+L loops it, Ctrl+D repeats it, Esc or its × clears it; right-click for more. Scroll to zoom"
+msgstr ""
+
 #: crates/justice-ui/src/topbar.rs
 msgid "Beats per bar go from 1 to 32"
 msgstr ""
@@ -601,6 +609,10 @@ msgstr ""
 msgid "Click a take's lane to play it there, or drag across it to play it over that range. Click a take here to play it throughout."
 msgstr ""
 
+#: crates/justice-ui/src/app.rs
+msgid "Click bar numbers"
+msgstr ""
+
 #: crates/justice-ui/src/help.rs
 msgid "Click for the next one, scroll for any; right-click for MIDI Learn"
 msgstr ""
@@ -618,7 +630,11 @@ msgid "Click keyboard"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
-msgid "Click ruler"
+msgid "Click markers' lane"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Click ruler's lower strip"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -1041,10 +1057,6 @@ msgstr ""
 msgid "Double-click on a sample"
 msgstr ""
 
-#: crates/justice-ui/src/app.rs
-msgid "Double-click ruler"
-msgstr ""
-
 #: crates/justice-ui/src/browser.rs
 msgid "Double-click to add a track playing it, or drag onto a track."
 msgstr ""
@@ -1078,7 +1090,15 @@ msgid "Drag a clip's end"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
+msgid "Drag bar numbers"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
 msgid "Drag corner"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Drag lanes"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -1090,7 +1110,7 @@ msgid "Drag note end"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
-msgid "Drag ruler"
+msgid "Drag ruler's lower strip"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -2072,6 +2092,10 @@ msgstr ""
 
 #: crates/justice-ui/src/song_markers.rs
 msgid "Marker: drag to move it (Alt: off the grid), double-click to select its section, right-click to rename, colour or delete it"
+msgstr ""
+
+#: crates/justice-ui/src/ruler.rs
+msgid "Markers: click to add a song marker; drag a flag to move it, double-click it to select its section, right-click for more"
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
@@ -3319,10 +3343,6 @@ msgstr ""
 msgid "Round trip measured by loopback: {ms} ms ({count} chirps within {spread} ms). Takes on this setup are placed with it."
 msgstr ""
 
-#: crates/justice-ui/src/arrangement.rs
-msgid "Ruler: click to place the start marker; double-click and drag to select a range on every track: Ctrl+L loops it, Ctrl+D repeats it, right-click for more. Scroll to zoom"
-msgstr ""
-
 #: crates/justice-ui/src/theme.rs
 msgid "Rust"
 msgstr ""
@@ -3634,6 +3654,10 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Select notes in a box, instead of the old ones (Ctrl+Shift adds them)"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Select that bar"
 msgstr ""
 
 #: crates/justice-ui/src/roll.rs
@@ -4224,6 +4248,10 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Start marker to the beginning"
+msgstr ""
+
+#: crates/justice-ui/src/ruler.rs
+msgid "Start marker: click or drag to place it, or the playhead while playing (Alt: off the grid); the loop's brace shows here"
 msgstr ""
 
 #: crates/justice-ui/src/undo_history.rs

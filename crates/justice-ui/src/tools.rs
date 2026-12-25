@@ -206,7 +206,7 @@ impl Workspace {
         let (timeline, rows) = (self.timeline, self.rows());
         let step = self.snap.then(|| self.grid_step());
         move |at| {
-            let ruler = f32::from(theme::STRIP_HEIGHT);
+            let ruler = f32::from(theme::RULER_HEIGHT);
             // Returns hold no clips to cut.
             let lane = rows
                 .at(f32::from(at.y) - ruler)

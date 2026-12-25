@@ -360,7 +360,7 @@ impl Workspace {
     /// The lane under a y in timeline pixels (below the ruler), clamped to the tracks.
     pub(crate) fn lane_at(&self, y: Pixels) -> usize {
         let rows = self.rows();
-        let y = f32::from(y - crate::theme::STRIP_HEIGHT).max(0.0);
+        let y = f32::from(y - crate::theme::RULER_HEIGHT).max(0.0);
         // Between the last track and the returns, or under them all: the nearest above.
         let lane = rows.at(y).unwrap_or(if y >= rows.foot_top() {
             rows.count()
@@ -373,7 +373,7 @@ impl Workspace {
     /// The track whose lane is under a window y, or `None` on the ruler or below the tracks.
     pub(crate) fn lane_under(&self, y: Pixels) -> Option<usize> {
         let bounds = self.timeline_bounds.0.get()?;
-        let y = f32::from(y - bounds.origin.y - crate::theme::STRIP_HEIGHT);
+        let y = f32::from(y - bounds.origin.y - crate::theme::RULER_HEIGHT);
         self.rows()
             .at(y)
             .filter(|lane| *lane < self.project.tracks.len())
@@ -802,7 +802,7 @@ impl Workspace {
         };
         let x = f32::from(event.position.x - bounds.origin.x);
         // Not under the returns, where tracks are out of sight.
-        let y = f32::from(event.position.y - bounds.origin.y - crate::theme::STRIP_HEIGHT)
+        let y = f32::from(event.position.y - bounds.origin.y - crate::theme::RULER_HEIGHT)
             .min(self.rows().tracks_view());
         let to = (self.timeline.x_to_tick(x).max(0.0), y + self.track_scroll);
         let (t0, t1) = (from.0.min(to.0), from.0.max(to.0));

@@ -228,7 +228,7 @@ pub(crate) fn paint(
     cx: &mut gpui::App,
 ) {
     let origin = bounds.origin;
-    let ruler = theme::STRIP_HEIGHT;
+    let ruler = theme::RULER_HEIGHT;
     for Painted {
         flag,
         name,

@@ -399,14 +399,32 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     ),
     shortcut(
         "Transport",
-        "Click ruler",
+        "Click ruler's lower strip",
         "Place the start marker on the grid",
         None,
     ),
-    shortcut("Transport", "Drag ruler", "Move the start marker", None),
     shortcut(
         "Transport",
-        "Double-click+Drag",
+        "Drag ruler's lower strip",
+        "Move the start marker",
+        None,
+    ),
+    shortcut(
+        "Transport",
+        "Drag bar numbers",
+        "Select a time range to loop",
+        None,
+    ),
+    shortcut("Transport", "Click bar numbers", "Select that bar", None),
+    shortcut(
+        "Transport",
+        "Click markers' lane",
+        "Add a song marker there",
+        None,
+    ),
+    shortcut(
+        "Transport",
+        "Double-click+Drag lanes",
         "Select a time range to loop",
         None,
     ),
@@ -418,13 +436,13 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     ),
     shortcut(
         "Transport",
-        "Double-click ruler",
+        "Esc, or the range's ×",
         "Clear the selection",
         None,
     ),
     shortcut(
         "Transport",
-        "Alt+Click ruler",
+        "Alt+Click ruler's lower strip",
         "Place the start marker without snapping",
         None,
     ),
@@ -1004,6 +1022,9 @@ pub enum Drag {
     },
     /// Moving the time cursor along the ruler.
     Cursor,
+    /// A press in the ruler's bar strip: a drag past a few pixels selects a range from
+    /// `anchor`; let go before that, it selects the bar at `press_x`.
+    Bars { anchor: f64, press_x: f32 },
     /// A song marker's flag along the ruler (`crate::song_markers`).
     Marker {
         id: justice_core::MarkerId,
@@ -1469,6 +1490,8 @@ pub struct Workspace {
     pub(crate) marker_flags: crate::song_markers::Flags,
     /// Where the ruler's menu was opened, snapped: "Add Marker Here" puts one there.
     pub(crate) marker_menu_tick: u64,
+    /// The faint "+" in the ruler's markers lane, at the x a click would add one.
+    pub(crate) marker_plus: Option<f32>,
     /// The browser's search text and category filter.
     pub(crate) browser_query: String,
     /// Whether the left panel shows the browser or the channel (`channel.rs`), the effect
@@ -1783,6 +1806,7 @@ impl Workspace {
             text_bounds: crate::arrangement::BoundsCell::default(),
             marker_flags: crate::song_markers::Flags::default(),
             marker_menu_tick: 0,
+            marker_plus: None,
             browser_query: String::new(),
             left_tab: crate::channel::LeftTab::default(),
             channel_open: None,
@@ -3051,6 +3075,7 @@ impl Workspace {
         match drag {
             Drag::Cursor | Drag::Select { .. } => self.drag_timeline(event, cx),
             Drag::Marker { .. } => self.drag_marker(event, cx),
+            Drag::Bars { .. } => self.drag_bars(event, cx),
             Drag::Notes { .. } => self.drag_piano(event, cx),
             Drag::Clips { .. } => self.drag_clips(event, cx),
             Drag::Take { .. } => self.drag_take(event, cx),
@@ -3973,6 +3998,7 @@ impl Render for Workspace {
                                 }
                                 _ => None,
                             },
+                            self.marker_plus,
                             &self.timeline_bounds,
                             self.edge_cursor.clone(),
                         )
@@ -4018,7 +4044,7 @@ impl Render for Workspace {
                 self.tool,
                 cx.entity_id(),
                 &self.timeline_bounds,
-                (theme::STRIP_HEIGHT, px(0.0), px(0.0)),
+                (theme::RULER_HEIGHT, px(0.0), px(0.0)),
                 self.arrangement_cut(),
                 t,
             ))

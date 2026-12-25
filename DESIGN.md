@@ -70,7 +70,7 @@ One window. The arrangement is always visible; every other panel can be opened a
 ┌─────────────────────────────── top bar (44 px) ───────────────────────────────┐
 │                       ■ ▶ ● ⟳ │ 120.00 BPM │ 4/4 │ [1.1.1]          ▯ ▯▯▯ ⫶ │ CPU │
 ├──────────┬──────────────┬─────────────────────────────────────────────────────┤
-│ browser  │ track headers│ ruler (28 px)                ┌── floating panel ──┐ │
+│ browser  │ track headers│ ruler (40 px)                ┌── floating panel ──┐ │
 │ (240 px) │ (200 px)     │ arrangement: lanes of 56 px  │ title  ⇲ ×         │ │
 │ docked   │              │                              │ content         ◢  │ │
 ├──────────┴──────────────┴──────────────────────────────└────────────────────┘─┤
@@ -291,9 +291,13 @@ A built-in instrument modelled on struck strings rather than recordings, so it c
 - **Track headers:** double-click the name (or F2) to rename; Enter keeps, Escape gives up, one undo step. A track out of the mix (muted, or another track is soloed) has its colour bar and name dimmed, here and in the mixer.
 - **Live notes** (computer keyboard, and MIDI stamped in its input thread) are stamped when they arrive and play a fixed time later, one device buffer and one 64-frame block, at their own frame inside the buffer. Their timing is kept to the frame instead of moving by up to a buffer with when they happened to arrive.
 - **End of the song:** with no loop set, playback that reaches the end of the last clip (whole bars) starts again from the top, sample-accurately.
-- **Ruler:** bar numbers spaced at least 36 px apart, tick marks at labelled bars. Clicking places the start marker, snapped to the grid lines that show (while recording, only the marker moves: the take goes on); hold Alt to bypass snapping.
+- **Ruler** (`ruler.rs`, 40 px, `RULER_HEIGHT`; the track headers' top cell beside it is as tall): three strips, each with its own cursor and help text.
+  - **Markers' lane** (14 px, always shown): the song markers' flags. Over empty space a faint "+" shows where a click adds a marker (on the grid; Alt: off it), which opens for typing at once.
+  - **Bar strip** (18 px): bar numbers spaced at least 36 px apart, with tick marks at labelled bars. A drag always selects a range on every track, snapped to the grid lines that show (bars when zoomed out, with the 9 px pull to bar lines; Alt: free); a click without a drag selects the bar. The active range's edges can be dragged here, within 5 px of one; a press further away starts a new range. The range is a band in this strip and a tint with edge lines over every lane; the active one has a "×" at its right end (when it is at least 24 px wide), which clears it, as Esc does. A cleared range draws nothing. One left behind by selecting a track or clip stays faint and inert, for Export's loop range and Ctrl+L.
+  - **Lower strip** (8 px): a click or drag places the start marker, or the playhead while playing, snapped to the grid (Alt: free; while recording, only the marker moves: the take goes on). A loop's brace runs here in the accent colour, with its two ends turned down.
+  - Right-click anywhere on the ruler but a flag opens the Time menu.
 - **Song markers** (`song_markers.rs`): named places in the song (Intro, Verse, Drop), each a flag in the ruler, with no extra row. A flag is a filled tag 14 px tall at the ruler's top from the marker's tick, holding its name in 10 px text (`readable_on` its colour), in the marker's track colour or `elevated` without one. It is cut where the next marker starts, but never narrower than a 4 px pole, and the later one is on top where poles overlap. A 1 px line in its colour runs down the rest of the ruler, and a faint one (30%) over the lanes. Bar numbers under a flag are left out; the tick marks stay. Painted in the arrangement's canvas with quads, after the ruler; only the names in view are shaped. The markers come with the project the arrangement already gets, so only edits that change them redraw it.
-- **Playhead:** a 2 px `record` line under a rounded pointer in the ruler. During playback the view pages forward to keep it visible.
+- **Playhead:** a 2 px `record` line under a rounded pointer that ends at the foot of the ruler's lower strip. During playback the view pages forward to keep it visible.
 - **Zoom-to-fit:** on open, and on every window resize until the user zooms or scrolls; Ctrl+0 re-enables it.
 
 ---
@@ -336,11 +340,12 @@ A built-in instrument modelled on struck strings rather than recordings, so it c
 | Scroll | Scroll through tracks (a horizontal swipe still moves in time) |
 | Shift+Scroll | Scroll the timeline horizontally |
 | Middle-drag | Pan the timeline |
-| Click ruler | Place the start marker (Alt: no snapping) |
-| Drag ruler | Move the start marker (time cursor) along the grid; during playback, playback follows it |
-| Double-click, then drag (ruler or lanes) | Select a time range, snapped to the grid lines that show, bar lines first when they are close together (Alt: free); its edges drag while it is what is selected, and it is drawn faintly once a track or clip is; Esc clears it; a looped selection is drawn in the accent colour |
-| Drag an edge of the selection (ruler or lanes) | Resize it; Justice's resize cursor shows over an edge, and a loop follows the new range |
-| Double-click the ruler | Clear the selection (and stop looping) |
+| Click the ruler's lower strip | Place the start marker (Alt: no snapping) |
+| Drag the ruler's lower strip | Move the start marker (time cursor) along the grid; during playback, playback follows it |
+| Click the markers' lane | Add a song marker there, ready for typing |
+| Click the bar numbers | Select that bar |
+| Drag the bar numbers; double-click, then drag the lanes | Select a time range, snapped to the grid lines that show, bar lines first when they are close together (Alt: free); its edges drag while it is what is selected, and it is drawn faintly once a track or clip is; Esc or its × clears it; a looped selection is drawn in the accent colour |
+| Drag an edge of the selection (bar numbers or lanes) | Resize it; Justice's resize cursor shows over an edge, and a loop follows the new range |
 | Click a marker's flag | The start marker goes to it, as a click on the ruler does (also while recording) |
 | Drag a marker's flag | Move the marker on the grid (Alt: off it), one undo step; it stays put over a tick another marker has |
 | Double-click a marker's flag | Select its section, up to the next marker or the song's end, as the time range Ctrl+L, Ctrl+D, Delete and Export's loop range act on |

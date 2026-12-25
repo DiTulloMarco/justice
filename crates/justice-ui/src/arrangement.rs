@@ -255,7 +255,7 @@ impl ArrangementProps {
             automation: self.automation.is_some(),
             scroll: self.track_scroll,
             height: self.bounds.0.get().map_or(0.0, |bounds| {
-                f32::from(bounds.size.height - theme::STRIP_HEIGHT)
+                f32::from(bounds.size.height - theme::RULER_HEIGHT)
             }),
         }
     }
@@ -314,7 +314,7 @@ impl ArrangementProps {
                     .flex_none()
                     .items_center()
                     .justify_between()
-                    .h(theme::STRIP_HEIGHT)
+                    .h(theme::RULER_HEIGHT)
                     .px(theme::PADDING)
                     .border_b_1()
                     .border_color(t.border)
@@ -598,12 +598,7 @@ impl ArrangementProps {
                 tr("Arrangement: drag clips or their ends, double-click one to open it; drag empty \
                  space to draw or select (Shift: always select); Ctrl+scroll zooms")
             })
-            .child(crate::help::top_strip(
-                tr("Ruler: click to place the start marker; double-click and drag to select a \
-                 range on every track: Ctrl+L loops it, Ctrl+D repeats it, right-click for more. \
-                 Scroll to zoom"),
-                theme::STRIP_HEIGHT,
-            ))
+            .child(crate::ruler::strips())
             .on_scroll_wheel(ws.listener(Workspace::on_timeline_scroll))
             .on_drop(ws.listener(|this, dragged: &Dragged, window, cx| {
                 let pointer = window.mouse_position();
@@ -632,6 +627,14 @@ impl ArrangementProps {
                 ws.listener(|this, _: &MouseUpEvent, _, _| this.pan_anchor = None),
             )
             .on_mouse_move(ws.listener(|this, event: &MouseMoveEvent, _, cx| {
+                if let Some(bounds) = this.timeline_bounds.0.get() {
+                    this.hover_marker_lane(
+                        f32::from(event.position.x - bounds.origin.x),
+                        f32::from(event.position.y - bounds.origin.y),
+                        event.modifiers.alt,
+                        cx,
+                    );
+                }
                 let Some(anchor) = this.pan_anchor else {
                     return;
                 };
@@ -699,7 +702,7 @@ struct Scene {
 fn strip_hitboxes(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window) -> Vec<Hitbox> {
     let row = f32::from(theme::TRACK_ROW_HEIGHT);
     let rows = scene.rows.clone().in_lanes(bounds);
-    let top = bounds.origin.y + theme::STRIP_HEIGHT;
+    let top = bounds.origin.y + theme::RULER_HEIGHT;
     let lanes = Bounds::new(
         point(bounds.origin.x, top),
         size(bounds.size.width, px(rows.tracks_view())),
@@ -735,7 +738,7 @@ fn strip_hitboxes(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window) ->
 
 /// A thin hitbox over the right end of each visible clip: the pointer shows it can be resized.
 fn clip_edge_hitboxes(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window) -> Vec<Hitbox> {
-    let ruler = theme::STRIP_HEIGHT;
+    let ruler = theme::RULER_HEIGHT;
     let row = theme::TRACK_ROW_HEIGHT;
     let rows = scene.rows.clone().in_lanes(bounds);
     let top = bounds.origin.y + ruler;
@@ -810,9 +813,12 @@ pub(crate) fn overlay(
     // A Shift+drag selection box: its two corners (tick, height under the ruler) and the
     // track scroll they are measured against.
     clip_box: Option<ClipBox>,
+    // Where a click in the markers' lane would add one.
+    marker_plus: Option<f32>,
     bounds: &BoundsCell,
     edge_cursor: crate::edge_cursor::EdgeCursor,
 ) -> Canvas<Vec<Hitbox>> {
+    let muted = t.text_muted;
     let box_ink = t.text;
     let cell = bounds.0.clone();
     let prepaint_cell = bounds.0.clone();
@@ -857,11 +863,14 @@ pub(crate) fn overlay(
                 let x1 = timeline.tick_to_x(end).clamp(0.0, width);
                 if x1 > x0 {
                     paint_range(window, bounds, x0, x1, range, active, looping);
+                    if active {
+                        paint_clear(window, cx, bounds, x0, x1, box_ink);
+                    }
                 }
             }
             if let Some((from, to, scroll)) = clip_box {
                 let height = f32::from(bounds.size.height);
-                let ruler = f32::from(theme::STRIP_HEIGHT);
+                let ruler = f32::from(theme::RULER_HEIGHT);
                 let x = |tick: f64| timeline.tick_to_x(tick).clamp(0.0, width);
                 let y = |at: f32| (at - scroll + ruler).clamp(ruler, height);
                 let (x0, x1) = (x(from.0.min(to.0)), x(from.0.max(to.0)));
@@ -880,23 +889,74 @@ pub(crate) fn overlay(
                     ));
                 });
             }
+            if let Some(plus) = marker_plus.filter(|x| (0.0..=width).contains(x)) {
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    paint_plus(window, cx, bounds, plus, muted);
+                });
+            }
             let x = timeline.tick_to_x(tick);
             if !(0.0..=width).contains(&x) {
                 return;
             }
             let x = bounds.origin.x + px(x.floor());
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                // Its head ends at the lower strip's foot.
+                let (_, head) = crate::icons::PLAYHEAD_SIZE;
+                let top = bounds.origin.y + theme::RULER_HEIGHT - px(head);
                 widgets::paint_playhead(
                     window,
                     cx,
                     x,
-                    bounds.origin.y + px(3.0),
-                    bounds.size.height - px(3.0),
+                    top,
+                    bounds.size.height - (top - bounds.origin.y),
                     color,
                 );
             });
         },
     )
+}
+
+/// The "×" at the active range's right end in the bar strip: a press there clears it.
+fn paint_clear(
+    window: &mut Window,
+    cx: &mut App,
+    bounds: Bounds<Pixels>,
+    x0: f32,
+    x1: f32,
+    ink: Rgba,
+) {
+    if !crate::ruler::on_clear(x1 - 1.0, x0, x1) {
+        return;
+    }
+    let font = window.text_style().font();
+    paint_text(
+        window,
+        cx,
+        "×",
+        &font,
+        px(12.0),
+        with_alpha(ink, 0.75),
+        point(
+            bounds.origin.x + px(x1 - crate::ruler::CLEAR_WIDTH / 2.0),
+            bounds.origin.y + px(crate::ruler::MARKER_LANE + 1.0),
+        ),
+        Align::Center,
+    );
+}
+
+/// The faint "+" in the markers' lane where a click would add a marker.
+fn paint_plus(window: &mut Window, cx: &mut App, bounds: Bounds<Pixels>, x: f32, ink: Rgba) {
+    let font = window.text_style().font();
+    paint_text(
+        window,
+        cx,
+        "+",
+        &font,
+        px(12.0),
+        with_alpha(ink, 0.45),
+        point(bounds.origin.x + px(x), bounds.origin.y - px(1.0)),
+        Align::Center,
+    );
 }
 
 /// Half the width, in pixels, of the zone around a selection edge that grabs it.
@@ -918,15 +978,30 @@ fn paint_range(
     };
     let left = bounds.origin.x + px(x0);
     let width = px(x1 - x0);
-    let lanes_top = bounds.origin.y + theme::STRIP_HEIGHT;
-    let lanes_height = (bounds.size.height - theme::STRIP_HEIGHT).max(px(0.0));
+    let lanes_top = bounds.origin.y + theme::RULER_HEIGHT;
+    let lanes_height = (bounds.size.height - theme::RULER_HEIGHT).max(px(0.0));
+    // The band in the bar strip; a loop's brace in the lower strip.
     window.paint_quad(fill(
         Bounds::new(
-            point(left, bounds.origin.y),
-            size(width, theme::STRIP_HEIGHT),
+            point(left, bounds.origin.y + px(crate::ruler::MARKER_LANE)),
+            size(width, px(crate::ruler::BAR_STRIP)),
         ),
-        alpha(if looping { 0.55 } else { 0.35 }),
+        alpha(0.35),
     ));
+    if looping {
+        let brace_top =
+            bounds.origin.y + px(crate::ruler::MARKER_LANE + crate::ruler::BAR_STRIP + 2.0);
+        window.paint_quad(fill(
+            Bounds::new(point(left, brace_top), size(width, px(3.0))),
+            alpha(0.9),
+        ));
+        for x in [left, left + width - px(2.0)] {
+            window.paint_quad(fill(
+                Bounds::new(point(x, brace_top), size(px(2.0), px(6.0))),
+                alpha(0.9),
+            ));
+        }
+    }
     window.paint_quad(fill(
         Bounds::new(point(left, lanes_top), size(width, lanes_height)),
         alpha(0.14),
@@ -968,7 +1043,7 @@ impl Workspace {
         };
         let delta = event.delta.pixel_delta(window.line_height());
         let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
-        let on_ruler = event.position.y - bounds.origin.y < theme::STRIP_HEIGHT;
+        let on_ruler = event.position.y - bounds.origin.y < theme::RULER_HEIGHT;
         if event.modifiers.control || on_ruler {
             // Scroll over the ruler, or Ctrl+Scroll anywhere: zoom in time at the pointer.
             self.auto_fit = false;
@@ -1033,7 +1108,7 @@ impl Workspace {
     /// Height of the lane area: the timeline below the ruler.
     fn lanes_height(&self) -> f32 {
         self.timeline_bounds.0.get().map_or(0.0, |bounds| {
-            f32::from(bounds.size.height - theme::STRIP_HEIGHT)
+            f32::from(bounds.size.height - theme::RULER_HEIGHT)
         })
     }
 
@@ -1077,7 +1152,7 @@ impl Workspace {
         };
         let x = f32::from(event.position.x - bounds.origin.x);
         let y = event.position.y - bounds.origin.y;
-        if y < theme::STRIP_HEIGHT {
+        if y < theme::RULER_HEIGHT {
             let menu = self.ruler_menu(x, f32::from(y));
             self.open_menu_at(menu, event.position, window, cx);
             return;
@@ -1110,7 +1185,7 @@ impl Workspace {
             .take_under(
                 lane,
                 x,
-                f32::from(event.position.y - bounds.origin.y - theme::STRIP_HEIGHT),
+                f32::from(event.position.y - bounds.origin.y - theme::RULER_HEIGHT),
             )
             .map(|(_, take)| take);
         self.clips.menu_tick = self.snap_tick(self.timeline.x_to_tick(x).max(0.0), false) as u64;
@@ -1130,12 +1205,13 @@ impl Workspace {
         let x = f32::from(event.position.x - bounds.origin.x);
         let y = event.position.y - bounds.origin.y;
         let free = event.modifiers.alt;
-        // A song marker's flag, at the ruler's top.
-        if self.press_marker(x, f32::from(y), event.click_count, cx) {
+        // The ruler's three strips (`crate::ruler`).
+        if y < theme::RULER_HEIGHT && self.press_ruler(x, f32::from(y), event.click_count, free, cx)
+        {
             return;
         }
-        let lane = (y >= theme::STRIP_HEIGHT)
-            .then(|| self.rows().at(f32::from(y - theme::STRIP_HEIGHT)))
+        let lane = (y >= theme::RULER_HEIGHT)
+            .then(|| self.rows().at(f32::from(y - theme::RULER_HEIGHT)))
             .flatten();
         // The master's lane, after the last track in the automation view.
         if self.automation.view
@@ -1217,18 +1293,10 @@ impl Workspace {
             return;
         }
 
-        if y < theme::STRIP_HEIGHT {
-            // Ruler: place the start marker on the grid (Alt bypasses snapping); keep the
-            // button down to drag it.
-            self.locate(self.tick_at(x, free), cx);
-            self.drag = Some(Drag::Cursor);
-            return;
-        }
-
         // A take's strip: that take plays there.
         if let Some(lane) = lane
             && !event.modifiers.shift
-            && self.press_take(lane, x, f32::from(y - theme::STRIP_HEIGHT), free, cx)
+            && self.press_take(lane, x, f32::from(y - theme::RULER_HEIGHT), free, cx)
         {
             return;
         }
@@ -1254,7 +1322,7 @@ impl Workspace {
             }
             let at = (
                 self.timeline.x_to_tick(x).max(0.0),
-                f32::from(y - theme::STRIP_HEIGHT) + self.track_scroll,
+                f32::from(y - theme::RULER_HEIGHT) + self.track_scroll,
             );
             self.drag = Some(Drag::ClipBox { from: at, to: at });
             self.clips.box_base = Arc::clone(&self.clips.selection);
@@ -1272,7 +1340,7 @@ impl Workspace {
             && !self.press_clip(
                 lane,
                 x,
-                f32::from(y - theme::STRIP_HEIGHT) - self.rows().top(lane),
+                f32::from(y - theme::RULER_HEIGHT) - self.rows().top(lane),
                 event.modifiers.shift,
                 event.modifiers.control,
                 cx,
@@ -1306,7 +1374,7 @@ impl Workspace {
 
     /// If `x` (timeline pixels) is on an edge of the selection, the opposite edge: the one
     /// that stays while this one is dragged.
-    fn selection_edge_at(&self, x: f32) -> Option<f64> {
+    pub(crate) fn selection_edge_at(&self, x: f32) -> Option<f64> {
         // Only while it is what is selected: a range left behind must not catch presses.
         let (start, end) = self
             .selection
@@ -1364,6 +1432,10 @@ impl Workspace {
     /// Ends a timeline drag: a double-click that selected nothing opens the clip under it in
     /// the piano roll or creates one on an empty lane, or on the ruler clears the selection.
     pub(crate) fn end_timeline_drag(&mut self, drag: Drag, cx: &mut Context<'_, Self>) {
+        if let Drag::Bars { press_x, .. } = drag {
+            self.click_bars(press_x, cx);
+            return;
+        }
         if let Drag::Select {
             lane,
             clip,
@@ -1701,7 +1773,7 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
     let origin = bounds.origin;
     let width = f32::from(bounds.size.width);
     let height = bounds.size.height;
-    let ruler = theme::STRIP_HEIGHT;
+    let ruler = theme::RULER_HEIGHT;
     let row = theme::TRACK_ROW_HEIGHT;
     let timeline = scene.timeline;
     let (first_tick, last_tick) = timeline.visible_range(width);
@@ -1942,8 +2014,23 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
         scene.lane_pictures.sweep(window);
 
         // Ruler.
+        // Three strips: the markers' lane, the bar numbers, and the start marker's strip.
         let ruler_bounds = Bounds::new(origin, size(bounds.size.width, ruler));
         window.paint_quad(fill(ruler_bounds, t.panel));
+        let lower_top = origin.y + px(crate::ruler::MARKER_LANE + crate::ruler::BAR_STRIP);
+        window.paint_quad(fill(
+            Bounds::new(
+                point(origin.x, lower_top),
+                size(bounds.size.width, px(crate::ruler::LOWER_STRIP)),
+            ),
+            widgets::mix_over(t.panel, t.canvas, 0.6),
+        ));
+        for y in [origin.y + px(crate::ruler::MARKER_LANE), lower_top] {
+            window.paint_quad(fill(
+                Bounds::new(point(origin.x, y), size(bounds.size.width, px(1.0))),
+                with_alpha(t.border, 0.6),
+            ));
+        }
         window.paint_quad(fill(
             Bounds::new(
                 point(origin.x, origin.y + ruler - px(1.0)),
@@ -1962,8 +2049,8 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
             let x = timeline.tick_to_x((bar * scene.ticks_per_bar) as f64);
             window.paint_quad(fill(
                 Bounds::new(
-                    point(origin.x + px(x.floor()), origin.y + ruler - px(8.0)),
-                    size(px(1.0), px(8.0)),
+                    point(origin.x + px(x.floor()), lower_top - px(6.0)),
+                    size(px(1.0), px(6.0)),
                 ),
                 t.text_muted,
             ));
@@ -1985,7 +2072,10 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                 &mono,
                 px(10.0),
                 t.text_muted,
-                point(origin.x + px(x + 4.0), origin.y + px(5.0)),
+                point(
+                    origin.x + px(x + 4.0),
+                    origin.y + px(crate::ruler::MARKER_LANE + 2.0),
+                ),
                 Align::Left,
             );
             bar += label_every;

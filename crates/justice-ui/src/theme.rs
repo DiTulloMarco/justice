@@ -616,6 +616,9 @@ pub const TOP_BAR_HEIGHT: Pixels = px(44.0);
 pub const STATUS_BAR_HEIGHT: Pixels = px(24.0);
 /// Height of a panel title strip (ruler, dock tabs, browser header).
 pub const STRIP_HEIGHT: Pixels = px(28.0);
+/// Height of the arrangement's ruler: its markers' lane, bar strip and lower strip
+/// (`crate::ruler`).
+pub const RULER_HEIGHT: Pixels = px(40.0);
 /// Default width of the browser.
 pub const BROWSER_WIDTH: Pixels = px(240.0);
 /// Default and smallest height of the bottom dock: the sequencer's with its eight pads, which
