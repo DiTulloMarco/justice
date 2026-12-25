@@ -231,6 +231,35 @@ fn drawn_span(
     (from < end).then_some((from, end))
 }
 
+/// The tracks after M or S (`solo`) set to `on` on `track`: on every selected track (the
+/// main one and `also`) when `track` is one of several selected; `None` otherwise, for the
+/// caller to set it on `track` alone.
+fn flag_on_selection(
+    tracks: &[Arc<Track>],
+    main: Option<TrackId>,
+    also: &std::collections::BTreeSet<TrackId>,
+    track: TrackId,
+    solo: bool,
+    on: bool,
+) -> Option<Vec<Arc<Track>>> {
+    let chosen = |id: TrackId| Some(id) == main || also.contains(&id);
+    if also.is_empty() || !chosen(track) {
+        return None;
+    }
+    let mut after = tracks.to_vec();
+    for entry in &mut after {
+        if chosen(entry.id) {
+            let entry = Arc::make_mut(entry);
+            if solo {
+                entry.solo = on;
+            } else {
+                entry.mute = on;
+            }
+        }
+    }
+    Some(after)
+}
+
 impl Workspace {
     /// Commits a new track list; false if nothing changed.
     pub(crate) fn set_tracks(
@@ -1275,28 +1304,20 @@ impl Workspace {
         on: bool,
         cx: &mut Context<'_, Self>,
     ) -> bool {
-        if self.also_selected.is_empty() {
-            return false;
-        }
         let main = self
             .selected_track
             .and_then(|index| self.project.tracks.get(index))
             .map(|track| track.id);
-        let chosen = |id: TrackId| Some(id) == main || self.also_selected.contains(&id);
-        if !chosen(track) {
+        let Some(after) = flag_on_selection(
+            &self.project.tracks,
+            main,
+            &self.also_selected,
+            track,
+            solo,
+            on,
+        ) else {
             return false;
-        }
-        let mut after = self.project.tracks.clone();
-        for entry in &mut after {
-            if chosen(entry.id) {
-                let entry = Arc::make_mut(entry);
-                if solo {
-                    entry.solo = on;
-                } else {
-                    entry.mute = on;
-                }
-            }
-        }
+        };
         let label = match (solo, on) {
             (false, true) => "Mute Tracks",
             (false, false) => "Unmute Tracks",
@@ -1541,6 +1562,33 @@ fn copy_name(name: &str, taken: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn m_on_one_of_several_selected_tracks_mutes_them_all() {
+        let tracks: Vec<Arc<Track>> = (1..=3)
+            .map(|id| {
+                Arc::new(Track::new(
+                    TrackId::new(id),
+                    format!("T{id}"),
+                    justice_core::TrackKind::Instrument,
+                ))
+            })
+            .collect();
+        let (one, two, three) = (TrackId::new(1), TrackId::new(2), TrackId::new(3));
+        // Track 1 selected, track 3 Shift-selected with it.
+        let also: std::collections::BTreeSet<TrackId> = [three].into();
+        let after = flag_on_selection(&tracks, Some(one), &also, three, false, true)
+            .expect("a selected track");
+        let muted: Vec<bool> = after.iter().map(|track| track.mute).collect();
+        assert_eq!(muted, [true, false, true]);
+        // Solo the same way, from the main one.
+        let after = flag_on_selection(&tracks, Some(one), &also, one, true, true).expect("main");
+        assert!(after[0].solo && !after[1].solo && after[2].solo);
+        // A track outside the selection, or one selected alone: only that track (None).
+        assert!(flag_on_selection(&tracks, Some(one), &also, two, false, true).is_none());
+        let alone = std::collections::BTreeSet::new();
+        assert!(flag_on_selection(&tracks, Some(one), &alone, one, false, true).is_none());
+    }
 
     #[test]
     fn clips_are_drawn_both_ways_between_their_neighbours() {
