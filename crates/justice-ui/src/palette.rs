@@ -18,6 +18,7 @@ use gpui::{
     Context, Div, FontWeight, KeyDownEvent, MouseButton, SharedString, Window, actions, div,
     prelude::*, px,
 };
+use justice_i18n::{tr, tr_format};
 
 actions!(
     command_center,
@@ -342,7 +343,7 @@ impl Workspace {
         for (index, entry) in entries.iter().enumerate() {
             if entry.group != last_group && !filtering {
                 last_group = entry.group;
-                rows.push(group_heading(t, entry.group).into_any_element());
+                rows.push(group_heading(t, tr(entry.group)).into_any_element());
             }
             rows.push(
                 entry_row(t, entry, index == selected, filtering, mode)
@@ -358,14 +359,17 @@ impl Workspace {
                     .px(px(16.0))
                     .py(px(18.0))
                     .text_color(t.text_muted)
-                    .child(format!("Nothing matches \u{201c}{}\u{201d}", palette.query))
+                    .child(tr_format!(
+                        "Nothing matches “{query}”",
+                        query = palette.query
+                    ))
                     .into_any_element(),
             );
         }
 
         let (title, placeholder) = match mode {
-            Mode::Commands => ("COMMANDS", "Type a command, a panel or a setting"),
-            Mode::Shortcuts => ("SHORTCUTS", "Search shortcuts by key or action"),
+            Mode::Commands => (tr("COMMANDS"), tr("Type a command, a panel or a setting")),
+            Mode::Shortcuts => (tr("SHORTCUTS"), tr("Search shortcuts by key or action")),
         };
         let query = if palette.query.is_empty() {
             div().text_color(t.text_muted).child(placeholder)
@@ -481,12 +485,12 @@ impl Workspace {
                     .bg(t.panel)
                     .text_size(px(11.0))
                     .text_color(t.text_muted)
-                    .child(hint(t, "\u{2191}\u{2193}", "move"))
-                    .child(hint(t, "\u{21b5}", "run"))
-                    .child(hint(t, "Esc", "close"))
+                    .child(hint(t, "\u{2191}\u{2193}", tr("move")))
+                    .child(hint(t, "\u{21b5}", tr("run")))
+                    .child(hint(t, "Esc", tr("close")))
                     .child(match mode {
-                        Mode::Commands => hint(t, "Ctrl+K", "shortcuts"),
-                        Mode::Shortcuts => hint(t, "Ctrl+P", "commands"),
+                        Mode::Commands => hint(t, "Ctrl+K", tr("shortcuts")),
+                        Mode::Shortcuts => hint(t, "Ctrl+P", tr("commands")),
                     })
                     .child(div().flex_1())
                     .child(
@@ -562,7 +566,7 @@ fn entry_row(
             .flex()
             .flex_wrap()
             .gap(px(3.0))
-            .children(split_keys(shortcut).map(|key| keycap(t, key).max_w(px(KEYS_WIDTH))))
+            .children(split_keys(shortcut).map(|key| keycap(t, tr(key)).max_w(px(KEYS_WIDTH))))
     });
     // Commands keep to one line; a shortcut's description wraps, so it is read whole.
     let label = div()
@@ -581,7 +585,7 @@ fn entry_row(
             .flex_none()
             .text_size(px(11.0))
             .text_color(t.text_muted)
-            .child(entry.group)
+            .child(tr(entry.group))
     });
 
     let row = div()

@@ -43,12 +43,12 @@ impl PanelId {
     #[must_use]
     pub fn title(self) -> &'static str {
         match self {
-            Self::Browser => "Browser",
-            Self::Devices => "Devices",
-            Self::Mixer => "Mixer",
-            Self::PianoRoll => "Piano Roll",
-            Self::Sequencer => "Sequencer",
-            Self::AudioClip => "Audio Clip",
+            Self::Browser => justice_i18n::msg("Browser"),
+            Self::Devices => justice_i18n::msg("Devices"),
+            Self::Mixer => justice_i18n::msg("Mixer"),
+            Self::PianoRoll => justice_i18n::msg("Piano Roll"),
+            Self::Sequencer => justice_i18n::msg("Sequencer"),
+            Self::AudioClip => justice_i18n::msg("Audio Clip"),
         }
     }
 

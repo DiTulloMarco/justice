@@ -15,6 +15,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, px,
 };
 use justice_core::{EffectParam, Param, PianoParam, SamplerParam, SynthParam};
+use justice_i18n::{msg, tr};
 use std::cell::RefCell;
 
 /// The bar's height.
@@ -155,7 +156,7 @@ impl Props for HelpProps {
         if self.text.is_empty() {
             return bar
                 .text_color(t.text_disabled)
-                .child("Point at a control to see what it does")
+                .child(tr("Point at a control to see what it does"))
                 .into_any_element();
         }
         bar.child(div().flex_none().text_color(t.text).child(name))
@@ -171,66 +172,67 @@ impl Props for HelpProps {
 }
 
 /// How a knob or fader is moved, after what it does.
-const MOVES: &str = "Drag (Shift: fine steps); double-click resets; right-click for MIDI Learn";
+const MOVES: &str =
+    msg("Drag (Shift: fine steps); double-click resets; right-click for MIDI Learn");
 
 /// The bar's text for a knob or fader of `param`.
 pub(crate) fn param_text(param: Param) -> String {
-    text_of(param, MOVES)
+    text_of(param, tr(MOVES))
 }
 
 /// The bar's text for a selector of `param`.
 pub(crate) fn choice_text(param: Param) -> String {
     text_of(
         param,
-        "Click for the next one, scroll for any; right-click for MIDI Learn",
+        tr("Click for the next one, scroll for any; right-click for MIDI Learn"),
     )
 }
 
 fn text_of(param: Param, moves: &str) -> String {
     let what = match param {
-        Param::TrackVolume(_) => "how loud the track is in the mix",
-        Param::TrackPan(_) => "where the track sits between left and right",
-        Param::Send(..) => "how much of the track goes to this return",
-        Param::MasterVolume => "how loud the whole song is",
-        Param::MasterLimiter => "keeps the song's peaks under -1 dB",
+        Param::TrackVolume(_) => tr("how loud the track is in the mix"),
+        Param::TrackPan(_) => tr("where the track sits between left and right"),
+        Param::Send(..) => tr("how much of the track goes to this return"),
+        Param::MasterVolume => tr("how loud the whole song is"),
+        Param::MasterLimiter => tr("keeps the song's peaks under -1 dB"),
         Param::Piano(_, param) => match param {
-            PianoParam::Tone => "softer, mellow strings to the left, bright ones to the right",
-            PianoParam::Decay => "how long a held note rings",
-            PianoParam::Release => "how long a note sounds after its key is let go",
-            PianoParam::Gain => "how loud the piano is",
+            PianoParam::Tone => tr("softer, mellow strings to the left, bright ones to the right"),
+            PianoParam::Decay => tr("how long a held note rings"),
+            PianoParam::Release => tr("how long a note sounds after its key is let go"),
+            PianoParam::Gain => tr("how loud the piano is"),
         },
         Param::Synth(_, param) => match param {
-            SynthParam::Waveform => "the raw sound the filter then shapes",
-            SynthParam::Octave => "moves the sound up or down by octaves",
-            SynthParam::Detune => "moves the pitch by a little, in cents",
-            SynthParam::PulseWidth => "how wide the pulse wave is: narrow is thin and nasal",
-            SynthParam::FilterKind => "which part of the sound the filter lets through",
-            SynthParam::Cutoff => "where the filter starts to cut",
-            SynthParam::Resonance => "a peak at the cutoff: more whistle and bite",
-            SynthParam::EnvAmount => "how far the filter's envelope moves the cutoff",
-            SynthParam::AmpAttack => "how long a note takes to reach full level",
-            SynthParam::AmpDecay => "how long it takes to fall from there to the sustain level",
-            SynthParam::AmpSustain => "the level it holds while the key is down",
-            SynthParam::AmpRelease => "how long it fades after the key is let go",
-            SynthParam::FilterAttack => "how long the filter takes to open",
-            SynthParam::FilterDecay => "how long it takes to fall to its sustain",
-            SynthParam::FilterSustain => "how open it stays while the key is down",
-            SynthParam::FilterRelease => "how long it takes to close after the key is let go",
-            SynthParam::Gain => "how loud the synth is",
-            SynthParam::Voices => "how many notes can sound at once",
+            SynthParam::Waveform => tr("the raw sound the filter then shapes"),
+            SynthParam::Octave => tr("moves the sound up or down by octaves"),
+            SynthParam::Detune => tr("moves the pitch by a little, in cents"),
+            SynthParam::PulseWidth => tr("how wide the pulse wave is: narrow is thin and nasal"),
+            SynthParam::FilterKind => tr("which part of the sound the filter lets through"),
+            SynthParam::Cutoff => tr("where the filter starts to cut"),
+            SynthParam::Resonance => tr("a peak at the cutoff: more whistle and bite"),
+            SynthParam::EnvAmount => tr("how far the filter's envelope moves the cutoff"),
+            SynthParam::AmpAttack => tr("how long a note takes to reach full level"),
+            SynthParam::AmpDecay => tr("how long it takes to fall from there to the sustain level"),
+            SynthParam::AmpSustain => tr("the level it holds while the key is down"),
+            SynthParam::AmpRelease => tr("how long it fades after the key is let go"),
+            SynthParam::FilterAttack => tr("how long the filter takes to open"),
+            SynthParam::FilterDecay => tr("how long it takes to fall to its sustain"),
+            SynthParam::FilterSustain => tr("how open it stays while the key is down"),
+            SynthParam::FilterRelease => tr("how long it takes to close after the key is let go"),
+            SynthParam::Gain => tr("how loud the synth is"),
+            SynthParam::Voices => tr("how many notes can sound at once"),
         },
         Param::Sampler(_, param) => match param {
-            SamplerParam::Root => "the key that plays the sample at its own pitch",
-            SamplerParam::Tune => "moves the pitch by a little",
-            SamplerParam::Gain => "how loud the sample is",
-            SamplerParam::Attack => "how long it fades in",
-            SamplerParam::Release => "how long it fades after the key is let go",
-            SamplerParam::Start => "where in the file it starts",
-            SamplerParam::End => "where in the file it ends",
-            SamplerParam::LowKey => "the lowest key that plays it",
-            SamplerParam::HighKey => "the highest key that plays it",
-            SamplerParam::Sensitivity => "how small a hit still starts a slice",
-            SamplerParam::Slices => "how many slices the file is cut into",
+            SamplerParam::Root => tr("the key that plays the sample at its own pitch"),
+            SamplerParam::Tune => tr("moves the pitch by a little"),
+            SamplerParam::Gain => tr("how loud the sample is"),
+            SamplerParam::Attack => tr("how long it fades in"),
+            SamplerParam::Release => tr("how long it fades after the key is let go"),
+            SamplerParam::Start => tr("where in the file it starts"),
+            SamplerParam::End => tr("where in the file it ends"),
+            SamplerParam::LowKey => tr("the lowest key that plays it"),
+            SamplerParam::HighKey => tr("the highest key that plays it"),
+            SamplerParam::Sensitivity => tr("how small a hit still starts a slice"),
+            SamplerParam::Slices => tr("how many slices the file is cut into"),
         },
         Param::Effect(_, _, param) => effect_text(param),
         Param::Drum(..) | Param::Plugin(..) => "",
@@ -246,49 +248,53 @@ fn text_of(param: Param, moves: &str) -> String {
 fn effect_text(param: EffectParam) -> &'static str {
     match param {
         EffectParam::EqLowGain | EffectParam::EqMidGain | EffectParam::EqHighGain => {
-            "how much louder or quieter this part of the sound gets"
+            tr("how much louder or quieter this part of the sound gets")
         }
         EffectParam::EqBell1Gain | EffectParam::EqBell2Gain | EffectParam::EqBell3Gain => {
-            "how much louder or quieter the sound gets around this band's frequency"
+            tr("how much louder or quieter the sound gets around this band's frequency")
         }
         EffectParam::EqLowFreq
         | EffectParam::EqMidFreq
         | EffectParam::EqHighFreq
         | EffectParam::EqBell1Freq
         | EffectParam::EqBell2Freq
-        | EffectParam::EqBell3Freq => "the frequency this band works at: low is bass, high is air",
+        | EffectParam::EqBell3Freq => {
+            tr("the frequency this band works at: low is bass, high is air")
+        }
         EffectParam::EqMidQ
         | EffectParam::EqBell1Q
         | EffectParam::EqBell2Q
-        | EffectParam::EqBell3Q => "how narrow the band is: higher touches less around it",
-        EffectParam::EqLowCut => "removes what is below this frequency, such as rumble",
-        EffectParam::EqHighCut => "removes what is above this frequency, such as hiss",
-        EffectParam::CompThreshold => "sound louder than this is turned down",
-        EffectParam::CompRatio => "how hard it is turned down: 4:1 lets 1 dB through for every 4",
-        EffectParam::CompAttack => "how quickly it turns down: slower lets the hits through",
-        EffectParam::CompRelease => "how quickly it lets go again",
-        EffectParam::CompMakeup => "makes up the level that was lost",
-        EffectParam::DelayTime => "the time between echoes",
-        EffectParam::DelayFeedback => "how many echoes follow: each is this much of the last",
-        EffectParam::DelayPingPong => "echoes go from side to side",
-        EffectParam::ReverbSize => "how large the room is: larger rings longer",
-        EffectParam::ReverbDamping => "how fast the room's high end dies away: more is darker",
-        EffectParam::ReverbPredelay => "the gap before the room answers: keeps the sound clear",
+        | EffectParam::EqBell3Q => tr("how narrow the band is: higher touches less around it"),
+        EffectParam::EqLowCut => tr("removes what is below this frequency, such as rumble"),
+        EffectParam::EqHighCut => tr("removes what is above this frequency, such as hiss"),
+        EffectParam::CompThreshold => tr("sound louder than this is turned down"),
+        EffectParam::CompRatio => {
+            tr("how hard it is turned down: 4:1 lets 1 dB through for every 4")
+        }
+        EffectParam::CompAttack => tr("how quickly it turns down: slower lets the hits through"),
+        EffectParam::CompRelease => tr("how quickly it lets go again"),
+        EffectParam::CompMakeup => tr("makes up the level that was lost"),
+        EffectParam::DelayTime => tr("the time between echoes"),
+        EffectParam::DelayFeedback => tr("how many echoes follow: each is this much of the last"),
+        EffectParam::DelayPingPong => tr("echoes go from side to side"),
+        EffectParam::ReverbSize => tr("how large the room is: larger rings longer"),
+        EffectParam::ReverbDamping => tr("how fast the room's high end dies away: more is darker"),
+        EffectParam::ReverbPredelay => tr("the gap before the room answers: keeps the sound clear"),
         EffectParam::DelayMix
         | EffectParam::ReverbMix
         | EffectParam::FilterMix
         | EffectParam::SaturationMix
-        | EffectParam::ChorusMix => {
-            "how much of the effect is heard against the sound without it. On a return track, all"
-        }
-        EffectParam::FilterType => "which part of the sound the filter lets through",
-        EffectParam::FilterCutoff => "where the filter starts to cut",
-        EffectParam::FilterResonance => "a peak at the cutoff: more whistle and bite",
-        EffectParam::SaturationDrive => "how hard the sound is pushed: warm, then distorted",
-        EffectParam::SaturationOutput => "the level after it, to make up for the drive",
-        EffectParam::ChorusRate => "how fast the copies waver",
-        EffectParam::ChorusDepth => "how far they waver",
-        EffectParam::Enabled => "whether the effect is heard",
+        | EffectParam::ChorusMix => tr(
+            "how much of the effect is heard against the sound without it. On a return track, all",
+        ),
+        EffectParam::FilterType => tr("which part of the sound the filter lets through"),
+        EffectParam::FilterCutoff => tr("where the filter starts to cut"),
+        EffectParam::FilterResonance => tr("a peak at the cutoff: more whistle and bite"),
+        EffectParam::SaturationDrive => tr("how hard the sound is pushed: warm, then distorted"),
+        EffectParam::SaturationOutput => tr("the level after it, to make up for the drive"),
+        EffectParam::ChorusRate => tr("how fast the copies waver"),
+        EffectParam::ChorusDepth => tr("how far they waver"),
+        EffectParam::Enabled => tr("whether the effect is heard"),
     }
 }
 

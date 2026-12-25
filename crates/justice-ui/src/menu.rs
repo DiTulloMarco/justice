@@ -10,6 +10,7 @@ use gpui::{
     AnyElement, BoxShadow, ClickEvent, Context, FontWeight, MouseButton, Pixels, Point,
     SharedString, Window, div, hsla, point, prelude::*, px,
 };
+use justice_i18n::{tr, tr_format};
 
 /// Which menu is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -235,9 +236,9 @@ impl Workspace {
         let shown = self.automation.view;
         Some(MenuItem {
             label: if shown {
-                "Hide automation"
+                tr("Hide automation")
             } else {
-                "Show automation"
+                tr("Show automation")
             }
             .into(),
             hint: crate::app::shortcut_for(crate::palette::Command::ToggleAutomation)
@@ -263,8 +264,8 @@ impl Workspace {
                     self.arrangement_grid
                 };
                 let mut items = vec![MenuItem {
-                    label: "Adaptive".into(),
-                    hint: Some("follows zoom".into()),
+                    label: tr("Adaptive").into(),
+                    hint: Some(tr("follows zoom").into()),
                     checked: current == GridMode::Adaptive,
                     separated: false,
                     enabled: true,
@@ -281,7 +282,7 @@ impl Workspace {
                     action: MenuAction::Grid(kind, GridMode::Fixed(division)),
                 }));
                 items.push(MenuItem {
-                    label: "Snap to grid".into(),
+                    label: tr("Snap to grid").into(),
                     hint: Some("Ctrl+4".into()),
                     checked: self.snap,
                     separated: true,
@@ -294,7 +295,7 @@ impl Workspace {
             MenuKind::Notes => {
                 use crate::piano_roll::NoteEdit;
                 let selected = self.has_selected_notes();
-                let scope = if selected { "selected" } else { "all" };
+                let scoped = |some: &str, all: &str| if selected { some } else { all }.to_owned();
                 let item = |label: String, hint: &str, separated, enabled, command| MenuItem {
                     label: label.into(),
                     hint: Some(SharedString::from(hint.to_owned())),
@@ -306,70 +307,88 @@ impl Workspace {
                 };
                 vec![
                     item(
-                        "Select all".into(),
+                        tr("Select all").into(),
                         "Ctrl+A",
                         false,
                         true,
                         NoteCommand::SelectAll,
                     ),
                     item(
-                        format!("Quantize starts ({scope})"),
+                        scoped(
+                            tr("Quantize starts (selected)"),
+                            tr("Quantize starts (all)"),
+                        ),
                         "Ctrl+U",
                         true,
                         true,
                         NoteCommand::Quantize,
                     ),
                     item(
-                        format!("Quantize lengths ({scope})"),
+                        scoped(
+                            tr("Quantize lengths (selected)"),
+                            tr("Quantize lengths (all)"),
+                        ),
                         "Ctrl+Shift+U",
                         false,
                         true,
                         NoteCommand::Edit(NoteEdit::QuantizeLengths),
                     ),
                     item(
-                        format!("Legato ({scope})"),
+                        scoped(tr("Legato (selected)"), tr("Legato (all)")),
                         "Ctrl+Shift+L",
                         false,
                         true,
                         NoteCommand::Edit(NoteEdit::Legato),
                     ),
                     item(
-                        "Velocity +10".into(),
+                        tr("Velocity +10").into(),
                         "Alt+Up",
                         true,
                         true,
                         NoteCommand::Edit(NoteEdit::Velocity(10)),
                     ),
                     item(
-                        "Velocity −10".into(),
+                        tr("Velocity −10").into(),
                         "Alt+Down",
                         false,
                         true,
                         NoteCommand::Edit(NoteEdit::Velocity(-10)),
                     ),
                     item(
-                        "Octave up".into(),
+                        tr("Octave up").into(),
                         "Ctrl+Up",
                         true,
                         selected,
                         NoteCommand::Transpose(12),
                     ),
                     item(
-                        "Octave down".into(),
+                        tr("Octave down").into(),
                         "Ctrl+Down",
                         false,
                         selected,
                         NoteCommand::Transpose(-12),
                     ),
                     item(
-                        format!("Duplicate ({scope})"),
+                        scoped(tr("Duplicate (selected)"), tr("Duplicate (all)")),
                         "Ctrl+D",
                         false,
                         true,
                         NoteCommand::Duplicate,
                     ),
-                    item("Roll…".into(), "Alt+R", false, selected, NoteCommand::Roll),
-                    item("Delete".into(), "Del", false, selected, NoteCommand::Delete),
+                    item(
+                        tr("Roll…").into(),
+                        "Alt+R",
+                        false,
+                        selected,
+                        NoteCommand::Roll,
+                    ),
+                    item(
+                        tr("Delete").into(),
+                        "Del",
+                        false,
+                        selected,
+                        NoteCommand::Delete,
+                    ),
                 ]
             }
             MenuKind::Clip(id) => {
@@ -393,11 +412,11 @@ impl Workspace {
                 items.extend([
                     MenuItem {
                         label: if several {
-                            "Duplicate clips"
+                            tr("Duplicate clips")
                         } else if named {
-                            "Duplicate clip"
+                            tr("Duplicate clip")
                         } else {
-                            "Duplicate"
+                            tr("Duplicate")
                         }
                         .into(),
                         hint: Some("Ctrl+D".into()),
@@ -409,11 +428,11 @@ impl Workspace {
                     },
                     MenuItem {
                         label: if several {
-                            "Delete clips"
+                            tr("Delete clips")
                         } else if named {
-                            "Delete clip and its takes"
+                            tr("Delete clip and its takes")
                         } else {
-                            "Delete"
+                            tr("Delete")
                         }
                         .into(),
                         hint: Some("Del".into()),
@@ -424,8 +443,8 @@ impl Workspace {
                         action: MenuAction::Run(crate::palette::Command::DeleteClips),
                     },
                     MenuItem {
-                        label: "Split here".into(),
-                        hint: Some("Ctrl+E at the playhead".into()),
+                        label: tr("Split here").into(),
+                        hint: Some(tr("Ctrl+E at the playhead").into()),
                         checked: false,
                         separated: false,
                         enabled: true,
@@ -440,8 +459,8 @@ impl Workspace {
                             })
                         });
                         MenuItem {
-                            label: if mute { "Mute" } else { "Unmute" }.into(),
-                            hint: Some("Alt+3: mute tool".into()),
+                            label: if mute { tr("Mute") } else { tr("Unmute") }.into(),
+                            hint: Some(tr("Alt+3: mute tool").into()),
                             checked: false,
                             separated: false,
                             enabled: true,
@@ -455,7 +474,7 @@ impl Workspace {
                 }
                 if audio_shaped.is_some() {
                     items.push(MenuItem {
-                        label: "Slice at hits".into(),
+                        label: tr("Slice at hits").into(),
                         hint: None,
                         checked: false,
                         separated: true,
@@ -465,12 +484,12 @@ impl Workspace {
                     });
                     let one_file = self.plays_one_file(id);
                     items.push(MenuItem {
-                        label: "Slice to Sampler".into(),
+                        label: tr("Slice to Sampler").into(),
                         hint: Some(
                             if one_file {
-                                "a key for each hit"
+                                tr("a key for each hit")
                             } else {
-                                "one take only"
+                                tr("one take only")
                             }
                             .into(),
                         ),
@@ -481,8 +500,8 @@ impl Workspace {
                         action: MenuAction::SliceToSampler(id),
                     });
                     items.push(MenuItem {
-                        label: "Normalize".into(),
-                        hint: Some("peak at -0.3 dB".into()),
+                        label: tr("Normalize").into(),
+                        hint: Some(tr("peak at -0.3 dB").into()),
                         checked: false,
                         separated: true,
                         enabled: true,
@@ -492,8 +511,8 @@ impl Workspace {
                 }
                 if let Some(shaped) = audio_shaped {
                     items.push(MenuItem {
-                        label: "Reset volume line".into(),
-                        hint: Some("0 dB".into()),
+                        label: tr("Reset volume line").into(),
+                        hint: Some(tr("0 dB").into()),
                         checked: false,
                         separated: false,
                         enabled: shaped,
@@ -513,7 +532,7 @@ impl Workspace {
                 let slot = self.project.tracks.get(index).map(|t| t.color_slot());
                 let mut items = vec![
                     MenuItem {
-                        label: "Rename".into(),
+                        label: tr("Rename").into(),
                         hint: Some("F2".into()),
                         checked: false,
                         separated: false,
@@ -522,7 +541,7 @@ impl Workspace {
                         action: MenuAction::RenameTrack(index),
                     },
                     MenuItem {
-                        label: "Duplicate track".into(),
+                        label: tr("Duplicate track").into(),
                         hint: Some("Ctrl+Shift+D".into()),
                         checked: false,
                         separated: false,
@@ -531,7 +550,7 @@ impl Workspace {
                         action: MenuAction::DuplicateTrack(index),
                     },
                     MenuItem {
-                        label: "Remove instrument".into(),
+                        label: tr("Remove instrument").into(),
                         hint: None,
                         checked: false,
                         separated: true,
@@ -544,7 +563,7 @@ impl Workspace {
                         action: MenuAction::RemoveInstrument(index),
                     },
                     MenuItem {
-                        label: "Delete track".into(),
+                        label: tr("Delete track").into(),
                         hint: Some("Ctrl+Del".into()),
                         checked: false,
                         separated: false,
@@ -556,7 +575,7 @@ impl Workspace {
                 items.extend(self.automation_item(index));
                 items.extend((0..justice_core::TRACK_COLORS).map(|color| MenuItem {
                     // Named when drawn, from the theme's colour.
-                    label: "Colour".into(),
+                    label: tr("Colour").into(),
                     hint: None,
                     checked: slot == Some(usize::from(color)),
                     separated: color == 0,
@@ -592,8 +611,12 @@ impl Workspace {
                         .collect()
                 } else {
                     let root = current.map_or(0, |scale| scale.root);
-                    let mut items =
-                        vec![item("No scale".to_owned(), current.is_none(), false, None)];
+                    let mut items = vec![item(
+                        tr("No scale").to_owned(),
+                        current.is_none(),
+                        false,
+                        None,
+                    )];
                     items.extend(Mode::ALL.iter().enumerate().map(|(index, &mode)| {
                         item(
                             mode.name().to_owned(),
@@ -623,39 +646,43 @@ impl Workspace {
                 let keys = |keys| if self.time_has_keys() { keys } else { "" };
                 vec![
                     item(
-                        "Duplicate time",
+                        tr("Duplicate time"),
                         if selected {
                             keys("Ctrl+D")
                         } else {
-                            "select a range"
+                            tr("select a range")
                         },
                         false,
                         selected,
                         Command::DuplicateTime,
                     ),
                     item(
-                        "Delete time",
+                        tr("Delete time"),
                         keys("Del"),
                         false,
                         selected,
                         Command::DeleteTime,
                     ),
                     item(
-                        "Insert empty time",
+                        tr("Insert empty time"),
                         "",
                         false,
                         selected,
                         Command::InsertTime,
                     ),
                     item(
-                        "Insert a bar at the playhead",
+                        tr("Insert a bar at the playhead"),
                         "",
                         true,
                         true,
                         Command::InsertBar,
                     ),
                     item(
-                        if self.looping { "Stop looping" } else { "Loop" },
+                        if self.looping {
+                            tr("Stop looping")
+                        } else {
+                            tr("Loop")
+                        },
                         "Ctrl+L",
                         true,
                         self.looping || selected,
@@ -677,10 +704,10 @@ impl Workspace {
                 let recent =
                     !self.recent_projects().is_empty() || !self.unsaved_sessions().is_empty();
                 let mut items = vec![
-                    item("New project", "Ctrl+N", false, Command::NewProject),
-                    item("Open project…", "Ctrl+O", false, Command::OpenProject),
+                    item(tr("New project"), "Ctrl+N", false, Command::NewProject),
+                    item(tr("Open project…"), "Ctrl+O", false, Command::OpenProject),
                     MenuItem {
-                        label: "Recent projects".into(),
+                        label: tr("Recent projects").into(),
                         hint: (!recent).then(|| "none".into()),
                         checked: false,
                         separated: false,
@@ -688,24 +715,29 @@ impl Workspace {
                         command: true,
                         action: MenuAction::RecentProjects,
                     },
-                    item("Save", "Ctrl+S", true, Command::Save),
-                    item("Save as…", "Ctrl+Shift+S", false, Command::SaveAs),
-                    item("Export…", "Ctrl+Shift+R", false, Command::Export),
-                    item("Backups…", "", false, Command::Backups),
-                    item("Undo History…", "", true, Command::UndoHistory),
+                    item(tr("Save"), "Ctrl+S", true, Command::Save),
+                    item(tr("Save as…"), "Ctrl+Shift+S", false, Command::SaveAs),
+                    item(tr("Export…"), "Ctrl+Shift+R", false, Command::Export),
+                    item(tr("Backups…"), "", false, Command::Backups),
+                    item(tr("Undo History…"), "", true, Command::UndoHistory),
                 ];
                 items.extend([
-                    item("Preferences…", "Ctrl+.", true, Command::Preferences),
-                    item("Audio settings…", "Ctrl+,", false, Command::AudioSettings),
-                    item("Plug-ins…", "", false, Command::PluginManager),
+                    item(tr("Preferences…"), "Ctrl+.", true, Command::Preferences),
                     item(
-                        "Keyboard shortcuts",
+                        tr("Audio settings…"),
+                        "Ctrl+,",
+                        false,
+                        Command::AudioSettings,
+                    ),
+                    item(tr("Plug-ins…"), "", false, Command::PluginManager),
+                    item(
+                        tr("Keyboard shortcuts"),
                         "Ctrl+K",
                         false,
                         Command::ShowShortcuts,
                     ),
                     item(
-                        "All commands…",
+                        tr("All commands…"),
                         "Ctrl+P",
                         false,
                         Command::OpenCommandPalette,
@@ -717,9 +749,9 @@ impl Workspace {
                 let learning = self.midi.learning == Some(param);
                 let mut items = vec![MenuItem {
                     label: if learning {
-                        "Learning: move a control…".into()
+                        tr("Learning: move a control…").into()
                     } else {
-                        "Learn MIDI".into()
+                        tr("Learn MIDI").into()
                     },
                     hint: Some(param.label().trim_start_matches("Set ").to_owned().into()),
                     checked: learning,
@@ -730,7 +762,7 @@ impl Workspace {
                 }];
                 if let Some(mapping) = self.project.midi_map.iter().find(|m| m.param == param) {
                     items.push(MenuItem {
-                        label: "Forget MIDI".into(),
+                        label: tr("Forget MIDI").into(),
                         hint: Some(
                             format!("CC {} · ch {}", mapping.controller, mapping.channel + 1)
                                 .into(),
@@ -744,7 +776,7 @@ impl Workspace {
                 }
                 if param.track().is_some() || crate::automation::MASTER_PARAMS.contains(&param) {
                     items.push(MenuItem {
-                        label: "Show automation".into(),
+                        label: tr("Show automation").into(),
                         hint: Some("Alt+A".into()),
                         checked: false,
                         separated: true,
@@ -754,7 +786,7 @@ impl Workspace {
                     });
                     if crate::automation::is_automated(&self.project, param) {
                         items.push(MenuItem {
-                            label: "Clear automation".into(),
+                            label: tr("Clear automation").into(),
                             hint: None,
                             checked: false,
                             separated: false,
@@ -781,9 +813,9 @@ impl Workspace {
                                 label: self.param_name(param).into(),
                                 hint: Some(
                                     if automated {
-                                        "Master · automated"
+                                        tr("Master · automated")
                                     } else {
-                                        "Master"
+                                        tr("Master")
                                     }
                                     .into(),
                                 ),
@@ -808,7 +840,7 @@ impl Workspace {
                             label: self.param_name(param).into(),
                             hint: Some(
                                 if automated {
-                                    format!("{group} · automated")
+                                    tr_format!("{group} · automated", group = group)
                                 } else {
                                     group.clone()
                                 }
@@ -837,19 +869,19 @@ impl Workspace {
                 let param = justice_core::Param::Plugin(key.0, key.1, id);
                 vec![
                     item(
-                        "Show automation",
+                        tr("Show automation"),
                         false,
                         true,
                         MenuAction::ShowAutomation(param),
                     ),
                     item(
-                        "Remove from card",
+                        tr("Remove from card"),
                         true,
                         true,
                         MenuAction::HideFromCard(key, id),
                     ),
                     item(
-                        "Back to the first parameters",
+                        tr("Back to the first parameters"),
                         false,
                         self.has_card_choice(key),
                         MenuAction::UsualCard(key),
@@ -873,7 +905,7 @@ impl Workspace {
                 };
                 // First: in reach however many presets there are, and far from Delete.
                 let mut items = vec![command(
-                    "Save preset…".into(),
+                    tr("Save preset…").into(),
                     false,
                     MenuAction::SavePreset,
                 )];
@@ -902,7 +934,8 @@ impl Workspace {
                 }));
                 // Only the one that is loaded: a slip can be undone by saving it again.
                 if let Some((index, preset)) = own.and_then(|i| Some((i, presets.get(i)?))) {
-                    let label = format!("Delete “{}”", shortened(&preset.name, 32)).into();
+                    let label =
+                        tr_format!("Delete “{name}”", name = shortened(&preset.name, 32)).into();
                     items.push(command(label, true, MenuAction::DeletePreset(index)));
                 }
                 items
@@ -1020,9 +1053,9 @@ impl Workspace {
         self.snap = !self.snap;
         self.notify_user(
             if self.snap {
-                "Snap to grid on"
+                tr("Snap to grid on")
             } else {
-                "Snap to grid off (Alt snaps while held)"
+                tr("Snap to grid off (Alt snaps while held)")
             },
             cx,
         );
@@ -1201,7 +1234,7 @@ impl Workspace {
     }
 
     /// Recent projects' "Unsaved sessions": the automatic backups of projects never saved
-    /// (this session's own left out), newest first, each "Unsaved session" and its age.
+    /// (this session's own left out), newest first, each tr("Unsaved session") and its age.
     fn unsaved_rows(&self, t: &Theme, cx: &mut Context<'_, Self>) -> Vec<AnyElement> {
         let sessions = self.unsaved_sessions();
         if sessions.is_empty() {
@@ -1222,7 +1255,7 @@ impl Workspace {
                 })
                 .text_size(px(10.0))
                 .text_color(t.text_muted)
-                .child("UNSAVED SESSIONS")
+                .child(tr("UNSAVED SESSIONS"))
                 .into_any_element(),
         ];
         rows.extend(sessions.iter().enumerate().map(|(index, (_, written))| {
@@ -1244,7 +1277,7 @@ impl Workspace {
                         .min_w(px(0.0))
                         .truncate()
                         .text_color(t.text)
-                        .child("Unsaved session"),
+                        .child(tr("Unsaved session")),
                 )
                 .child(
                     div()

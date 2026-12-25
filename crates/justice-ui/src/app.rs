@@ -36,6 +36,7 @@ use gpui::{
 };
 use justice_audio::AudioSettings;
 use justice_core::{Coalesce, Edit, History, Param, Project, TICKS_PER_QUARTER};
+use justice_i18n::{tr, tr_format};
 use justice_project::ProjectStore;
 use std::{cell::Cell, sync::Arc, time::Duration, time::Instant};
 
@@ -1888,7 +1889,11 @@ impl Workspace {
                 self.toggle_playback();
             }
             let notice = match self.restart_audio() {
-                Ok(name) => format!("{lost} was disconnected; playback stopped. Play uses {name}."),
+                Ok(name) => tr_format!(
+                    "{lost} was disconnected; playback stopped. Play uses {name}.",
+                    lost = lost,
+                    name = name
+                ),
                 Err(error) => format!(
                     "{lost} was disconnected; playback stopped. {}",
                     crate::audio_sheet::output_trouble(&self.audio_settings, &error)
@@ -1909,9 +1914,11 @@ impl Workspace {
         if xruns > self.reported_xruns {
             self.reported_xruns = xruns;
             self.notify_user(
-                format!(
+                tr_format!(
                     "Audio dropout ({xruns} so far). The project needs more than a \
-                     {buffer}-frame buffer allows."
+                     {buffer}-frame buffer allows.",
+                    xruns = xruns,
+                    buffer = buffer
                 ),
                 cx,
             );
@@ -2048,7 +2055,7 @@ impl Workspace {
             self.transport.set_loop(Some(selection));
         } else {
             self.notify_user(
-                "Nothing to loop yet: add a clip, or double-click on the timeline and drag.",
+                tr("Nothing to loop yet: add a clip, or double-click on the timeline and drag."),
                 cx,
             );
         }
@@ -2090,7 +2097,10 @@ impl Workspace {
         cx: &mut Context<'_, Self>,
     ) {
         self.notify_user_for(
-            format!("NOT saved, your changes are only in this window: {error}"),
+            tr_format!(
+                "NOT saved, your changes are only in this window: {error}",
+                error = error
+            ),
             Duration::from_secs(20),
             cx,
         );
@@ -2128,7 +2138,7 @@ impl Workspace {
             .commit(Arc::make_mut(&mut self.project), edit, coalesce);
         self.after_project_change(position, scope);
         if let Err(error) = result {
-            self.notify_user(format!("Edit failed: {error}"), cx);
+            self.notify_user(tr_format!("Edit failed: {error}", error = error), cx);
         }
         cx.notify();
     }
@@ -2170,9 +2180,9 @@ impl Workspace {
         self.keep_selected_track(&tracks);
         self.after_project_change(position, scope);
         match result {
-            Ok(Some(label)) => self.notify_user(format!("Undo {label}"), cx),
-            Ok(None) => self.notify_user("Nothing to undo", cx),
-            Err(error) => self.notify_user(format!("Undo failed: {error}"), cx),
+            Ok(Some(label)) => self.notify_user(tr_format!("Undo {label}", label = label), cx),
+            Ok(None) => self.notify_user(tr("Nothing to undo"), cx),
+            Err(error) => self.notify_user(tr_format!("Undo failed: {error}", error = error), cx),
         }
     }
 
@@ -2188,9 +2198,9 @@ impl Workspace {
         self.keep_selected_track(&tracks);
         self.after_project_change(position, scope);
         match result {
-            Ok(Some(label)) => self.notify_user(format!("Redo {label}"), cx),
-            Ok(None) => self.notify_user("Nothing to redo", cx),
-            Err(error) => self.notify_user(format!("Redo failed: {error}"), cx),
+            Ok(Some(label)) => self.notify_user(tr_format!("Redo {label}", label = label), cx),
+            Ok(None) => self.notify_user(tr("Nothing to redo"), cx),
+            Err(error) => self.notify_user(tr_format!("Redo failed: {error}", error = error), cx),
         }
     }
 
@@ -2223,7 +2233,7 @@ impl Workspace {
             .filter(|name| !name.is_empty())
         else {
             self.after_save = None;
-            self.notify_user("Give the project a name to save it.", cx);
+            self.notify_user(tr("Give the project a name to save it."), cx);
             return;
         };
         let exists = ProjectStore::open(&root).is_ok();
@@ -2333,7 +2343,7 @@ impl Workspace {
                         this.after_project_change(position, Scope::ALL);
                     }
                     this.save_view();
-                    this.notify_user("Saved", cx);
+                    this.notify_user(tr("Saved"), cx);
                 }
                 Err(error) => {
                     this.history.mark_unsaved();
@@ -2424,7 +2434,14 @@ impl Workspace {
                 self.transport.set_metronome(on);
                 self.app_settings.metronome = on;
                 self.app_settings.save();
-                self.notify_user(if on { "Metronome on" } else { "Metronome off" }, cx);
+                self.notify_user(
+                    if on {
+                        tr("Metronome on")
+                    } else {
+                        tr("Metronome off")
+                    },
+                    cx,
+                );
             }
             Command::TogglePanel(id) => self.panels.toggle(id),
             Command::TogglePlacement(id) => self.panels.toggle_placement(id),
@@ -2571,49 +2588,53 @@ impl Workspace {
         let undo = self.history.undo_label();
         let redo = self.history.redo_label();
         let mut entries = vec![
-            entry("Project", "Save".into(), Command::Save, true),
-            entry("Project", "Save as…".into(), Command::SaveAs, true),
-            entry("Project", "Quit".into(), Command::Quit, true),
+            entry("Project", tr("Save").into(), Command::Save, true),
+            entry("Project", tr("Save as…").into(), Command::SaveAs, true),
+            entry("Project", tr("Quit").into(), Command::Quit, true),
             entry(
                 "Edit",
-                undo.map_or("Undo".into(), |label| format!("Undo {label}").into()),
+                undo.map_or(tr("Undo").into(), |step| {
+                    tr_format!("Undo {step}", step = tr(step)).into()
+                }),
                 Command::Undo,
                 undo.is_some(),
             ),
             entry(
                 "Edit",
-                redo.map_or("Redo".into(), |label| format!("Redo {label}").into()),
+                redo.map_or(tr("Redo").into(), |step| {
+                    tr_format!("Redo {step}", step = tr(step)).into()
+                }),
                 Command::Redo,
                 redo.is_some(),
             ),
             entry(
                 "Transport",
                 if self.transport.is_playing() {
-                    "Stop".into()
+                    tr("Stop").into()
                 } else {
-                    "Play".into()
+                    tr("Play").into()
                 },
                 Command::PlayStop,
                 true,
             ),
             entry(
                 "Transport",
-                "Continue from Stop Position".into(),
+                tr("Continue from Stop Position").into(),
                 Command::Continue,
                 !self.transport.is_playing(),
             ),
             entry(
                 "Transport",
-                "Return to Start".into(),
+                tr("Return to Start").into(),
                 Command::ReturnToStart,
                 true,
             ),
             entry(
                 "Transport",
                 if self.take.is_some() || self.note_take.is_some() {
-                    "Stop Recording".into()
+                    tr("Stop Recording").into()
                 } else {
-                    "Record".into()
+                    tr("Record").into()
                 },
                 Command::ToggleRecord,
                 true,
@@ -2621,9 +2642,9 @@ impl Workspace {
             entry(
                 "Transport",
                 if self.project.punch.is_some() {
-                    "Clear Punch Range".into()
+                    tr("Clear Punch Range").into()
                 } else {
-                    "Punch In/Out".into()
+                    tr("Punch In/Out").into()
                 },
                 Command::TogglePunch,
                 self.project.punch.is_some()
@@ -2632,16 +2653,16 @@ impl Workspace {
             ),
             entry(
                 "Transport",
-                "Set Punch from Selection".into(),
+                tr("Set Punch from Selection").into(),
                 Command::SetPunchFromSelection,
                 self.selection.is_some(),
             ),
             entry(
                 "Transport",
                 if self.loop_takes {
-                    "Loop Recording Off (Record Straight On)".into()
+                    tr("Loop Recording Off (Record Straight On)").into()
                 } else {
-                    "Loop Recording On (A Take Each Pass)".into()
+                    tr("Loop Recording On (A Take Each Pass)").into()
                 },
                 Command::ToggleLoopTakes,
                 true,
@@ -2649,9 +2670,9 @@ impl Workspace {
             entry(
                 "Transport",
                 if self.looping {
-                    "Stop Looping".into()
+                    tr("Stop Looping").into()
                 } else {
-                    "Loop Selection".into()
+                    tr("Loop Selection").into()
                 },
                 Command::ToggleLoop,
                 self.looping || self.selection.is_some(),
@@ -2659,9 +2680,9 @@ impl Workspace {
             entry(
                 "Transport",
                 if self.transport.metronome {
-                    "Metronome Off".into()
+                    tr("Metronome Off").into()
                 } else {
-                    "Metronome On".into()
+                    tr("Metronome On").into()
                 },
                 Command::ToggleMetronome,
                 true,
@@ -2672,7 +2693,12 @@ impl Workspace {
             let visible = self.panels.is_visible(id);
             entries.push(entry(
                 "Panels",
-                format!("{} {}", if visible { "Hide" } else { "Show" }, id.title()).into(),
+                if visible {
+                    tr_format!("Hide {panel}", panel = tr(id.title()))
+                } else {
+                    tr_format!("Show {panel}", panel = tr(id.title()))
+                }
+                .into(),
                 Command::TogglePanel(id),
                 true,
             ));
@@ -2680,7 +2706,12 @@ impl Workspace {
                 let floating = self.panels.get(id).placement == Placement::Floating;
                 entries.push(entry(
                     "Panels",
-                    format!("{} {}", if floating { "Dock" } else { "Float" }, id.title()).into(),
+                    if floating {
+                        tr_format!("Dock {panel}", panel = tr(id.title()))
+                    } else {
+                        tr_format!("Float {panel}", panel = tr(id.title()))
+                    }
+                    .into(),
                     Command::TogglePlacement(id),
                     true,
                 ));
@@ -2690,193 +2721,208 @@ impl Workspace {
         entries.extend([
             entry(
                 "Settings",
-                "Audio Settings".into(),
+                tr("Audio Settings").into(),
                 Command::AudioSettings,
                 true,
             ),
-            entry("Settings", "Preferences".into(), Command::Preferences, true),
             entry(
                 "Settings",
-                "Plug-in Manager".into(),
+                tr("Preferences").into(),
+                Command::Preferences,
+                true,
+            ),
+            entry(
+                "Settings",
+                tr("Plug-in Manager").into(),
                 Command::PluginManager,
                 true,
             ),
-            entry("Project", "New Project".into(), Command::NewProject, true),
             entry(
                 "Project",
-                "Open Project…".into(),
+                tr("New Project").into(),
+                Command::NewProject,
+                true,
+            ),
+            entry(
+                "Project",
+                tr("Open Project…").into(),
                 Command::OpenProject,
                 true,
             ),
-            entry("Project", "Export…".into(), Command::Export, true),
-            entry("Edit", "Undo History…".into(), Command::UndoHistory, true),
+            entry("Project", tr("Export…").into(), Command::Export, true),
+            entry(
+                "Edit",
+                tr("Undo History…").into(),
+                Command::UndoHistory,
+                true,
+            ),
             entry(
                 "Transport",
                 if self.keys.enabled {
-                    "Stop Computer Keyboard".into()
+                    tr("Stop Computer Keyboard").into()
                 } else {
-                    "Play from Computer Keyboard".into()
+                    tr("Play from Computer Keyboard").into()
                 },
                 Command::ToggleComputerKeys,
                 true,
             ),
             entry(
                 "Edit",
-                "Delete Notes".into(),
+                tr("Delete Notes").into(),
                 Command::DeleteNotes,
                 self.has_selected_notes(),
             ),
             entry(
                 "Edit",
-                "Delete Clips".into(),
+                tr("Delete Clips").into(),
                 Command::DeleteClips,
                 !self.clips.selection.is_empty(),
             ),
             entry(
                 "Edit",
-                "Duplicate Time (Every Track)".into(),
+                tr("Duplicate Time (Every Track)").into(),
                 Command::DuplicateTime,
                 self.selection.is_some(),
             ),
             entry(
                 "Edit",
-                "Delete Time (Every Track)".into(),
+                tr("Delete Time (Every Track)").into(),
                 Command::DeleteTime,
                 self.selection.is_some(),
             ),
             entry(
                 "Edit",
-                "Insert Empty Time".into(),
+                tr("Insert Empty Time").into(),
                 Command::InsertTime,
                 self.selection.is_some(),
             ),
             entry(
                 "Edit",
-                "Insert a Bar at the Playhead".into(),
+                tr("Insert a Bar at the Playhead").into(),
                 Command::InsertBar,
                 true,
             ),
             entry(
                 "Edit",
-                "Split Clips at Playhead".into(),
+                tr("Split Clips at Playhead").into(),
                 Command::SplitClips,
                 true,
             ),
             entry(
                 "Edit",
-                "Cut".into(),
+                tr("Cut").into(),
                 Command::Cut,
                 self.has_selected_notes() || !self.clips.selection.is_empty(),
             ),
             entry(
                 "Edit",
-                "Copy".into(),
+                tr("Copy").into(),
                 Command::Copy,
                 self.has_selected_notes() || !self.clips.selection.is_empty(),
             ),
             entry(
                 "Edit",
-                "Paste".into(),
+                tr("Paste").into(),
                 Command::Paste,
                 !matches!(self.clipboard, crate::clipboard::Clipboard::Empty),
             ),
             entry(
                 "Edit",
-                "Duplicate".into(),
+                tr("Duplicate").into(),
                 Command::Duplicate,
                 self.has_selected_notes() || !self.clips.selection.is_empty(),
             ),
             entry(
                 "Edit",
                 if self.has_selected_notes() {
-                    "Quantize Selected Notes".into()
+                    tr("Quantize Selected Notes").into()
                 } else {
-                    "Quantize Notes".into()
+                    tr("Quantize Notes").into()
                 },
                 Command::Quantize,
                 self.piano_clip().is_some() && self.panels.is_visible(PanelId::PianoRoll),
             ),
             entry(
                 "Edit",
-                "Quantize Note Lengths".into(),
+                tr("Quantize Note Lengths").into(),
                 Command::QuantizeLengths,
                 self.piano_clip().is_some() && self.panels.is_visible(PanelId::PianoRoll),
             ),
             entry(
                 "Edit",
-                "Legato".into(),
+                tr("Legato").into(),
                 Command::Legato,
                 self.piano_clip().is_some() && self.panels.is_visible(PanelId::PianoRoll),
             ),
             entry(
                 "Edit",
-                "Roll Selected Notes…".into(),
+                tr("Roll Selected Notes…").into(),
                 Command::RollNotes,
                 self.has_selected_notes() && self.panels.is_visible(PanelId::PianoRoll),
             ),
             entry(
                 "Edit",
-                "Clear Selection".into(),
+                tr("Clear Selection").into(),
                 Command::ClearSelection,
                 true,
             ),
             entry(
                 "Track",
-                "Add Instrument Track".into(),
+                tr("Add Instrument Track").into(),
                 Command::AddTrack,
                 true,
             ),
             entry(
                 "Track",
-                "Add Audio Track".into(),
+                tr("Add Audio Track").into(),
                 Command::AddAudioTrack,
                 true,
             ),
             entry(
                 "Track",
-                "Add Return Track".into(),
+                tr("Add Return Track").into(),
                 Command::AddReturnTrack,
                 true,
             ),
             entry(
                 "Track",
-                "Delete Track".into(),
+                tr("Delete Track").into(),
                 Command::DeleteTrack,
                 self.selected_track.is_some(),
             ),
             entry(
                 "Track",
-                "Duplicate Track".into(),
+                tr("Duplicate Track").into(),
                 Command::DuplicateTrack,
                 self.selected_track.is_some(),
             ),
             entry(
                 "Edit",
-                "Select All Clips".into(),
+                tr("Select All Clips").into(),
                 Command::SelectAllClips,
                 true,
             ),
             entry(
                 "Edit",
-                "Select All Notes".into(),
+                tr("Select All Notes").into(),
                 Command::SelectAllNotes,
                 self.piano_clip().is_some() && self.panels.is_visible(PanelId::PianoRoll),
             ),
-            entry("View", "Zoom In".into(), Command::ZoomIn, true),
-            entry("View", "Zoom Out".into(), Command::ZoomOut, true),
-            entry("View", "Zoom to Fit".into(), Command::ZoomToFit, true),
+            entry("View", tr("Zoom In").into(), Command::ZoomIn, true),
+            entry("View", tr("Zoom Out").into(), Command::ZoomOut, true),
+            entry("View", tr("Zoom to Fit").into(), Command::ZoomToFit, true),
             entry(
                 "View",
                 match self.time_format {
-                    TimeFormat::Bars => "Show Time as Minutes and Seconds".into(),
-                    TimeFormat::Clock => "Show Time as Bars and Beats".into(),
+                    TimeFormat::Bars => tr("Show Time as Minutes and Seconds").into(),
+                    TimeFormat::Clock => tr("Show Time as Bars and Beats").into(),
                 },
                 Command::ToggleTimeFormat,
                 true,
             ),
             entry(
                 "Help",
-                "Keyboard Shortcuts".into(),
+                tr("Keyboard Shortcuts").into(),
                 Command::ShowShortcuts,
                 true,
             ),
@@ -2892,7 +2938,7 @@ impl Workspace {
             .map(|shortcut| Entry {
                 command: shortcut.command,
                 group: shortcut.group,
-                label: shortcut.action.into(),
+                label: tr(shortcut.action).into(),
                 shortcut: Some(shortcut.keys),
                 enabled: true,
             })
@@ -3946,8 +3992,8 @@ pub fn run(
                             }
                             if safe && workspace.has_plugins() {
                                 workspace.notify_user(
-                                    "Safe mode: plug-ins are not loaded. \u{201c}Load \
-                                     plug-ins\u{201d} on any of their devices starts them.",
+                                    tr("Safe mode: plug-ins are not loaded. \u{201c}Load \
+                                     plug-ins\u{201d} on any of their devices starts them."),
                                     cx,
                                 );
                             }
@@ -3957,7 +4003,7 @@ pub fn run(
                             if recovered {
                                 workspace.history.mark_unsaved();
                                 workspace.notify_user(
-                                    "Opened the automatic backup: save to keep it.",
+                                    tr("Opened the automatic backup: save to keep it."),
                                     cx,
                                 );
                             }

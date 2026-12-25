@@ -1,28 +1,471 @@
 msgid ""
 msgstr "Content-Type: text/plain; charset=UTF-8\nLanguage: \nX-Language-Name: \nPlural-Forms: nplurals=2; plural=(n != 1);\n"
 
+#: crates/justice-ui/src/menu.rs
+msgid "0 dB"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Adaptive"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Add Audio Track"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Add Instrument Track"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Add Return Track"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Add a note to the selection"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Add a strip to the selection"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Add an audio track, to record on"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Add an instrument track"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "All commands…"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Alt+3: mute tool"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
 #: crates/justice-ui/src/recovery.rs
 msgid "Arrangement"
+msgstr ""
+
+#: crates/justice-ui/src/panels.rs
+msgid "Audio Clip"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Audio Settings"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Audio dropout ({xruns} so far). The project needs more than a {buffer}-frame buffer allows."
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Audio settings"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Audio settings…"
 msgstr ""
 
 #: crates/justice-ui/src/projects.rs
 msgid "Auto-backup"
 msgstr ""
 
+#: crates/justice-ui/src/app.rs
+msgid "Automation view: draw a parameter over each track; press to add a point, drag one to move it, double-click to remove it"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Back to the first parameters"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Backups…"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+#: crates/justice-ui/src/panels.rs
+msgid "Browser"
+msgstr ""
+
 #: crates/justice-ui/src/projects.rs
 msgid "Browser entries"
+msgstr ""
+
+#: crates/justice-ui/src/palette.rs
+msgid "COMMANDS"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Change tempo or time signature"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Clear Punch Range"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Clear Selection"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Clear automation"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Clear the selection"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Click"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Click M / S"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "Click for the next one, scroll for any; right-click for MIDI Learn"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Click keyboard"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Click ruler"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Click time"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Colour"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Command palette"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Continue from Stop Position"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Continue from stop position"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Copy"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Copy the selected clips (notes in the piano roll)"
 msgstr ""
 
 #: crates/justice-ui/src/languages.rs
 msgid "Could not read {problem}"
 msgstr ""
 
+#: crates/justice-ui/src/app.rs
+msgid "Create a one-bar clip and edit it"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Ctrl+E at the playhead"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Cut"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Cut the selected clips (notes in the piano roll)"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+#: crates/justice-ui/src/menu.rs
+msgid "Delete"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Delete Clips"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Delete Notes"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Delete Time (Every Track)"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Delete Track"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Delete a note (or the selection)"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Delete clip and its takes"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Delete clips"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Delete the selected clips"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Delete the selected notes"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Delete the selected track"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Delete time"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Delete track"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Delete “{name}”"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+#: crates/justice-ui/src/panels.rs
+msgid "Devices"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Dock {panel}"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Double-click"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Double-click clip"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Double-click empty lane"
+msgstr ""
+
 #: crates/justice-ui/src/projects.rs
 msgid "Double-click on a sample"
 msgstr ""
 
+#: crates/justice-ui/src/app.rs
+msgid "Double-click ruler"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Double-click track"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Drag"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "Drag (Shift: fine steps); double-click resets; right-click for MIDI Learn"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Drag a clip"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Drag a clip's end"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Drag corner"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Drag note"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Drag note end"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Drag ruler"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Drag selection edge"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Drag stem"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Drag the dock's top edge"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Drag title"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Draw a note; drag to set its length"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+#: crates/justice-ui/src/menu.rs
+msgid "Duplicate"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Duplicate (all)"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Duplicate (selected)"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Duplicate Time (Every Track)"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Duplicate Track"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Duplicate clip"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Duplicate clips"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Duplicate the selected notes right after themselves"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Duplicate the selected tracks, with their clips and devices"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Duplicate time"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Duplicate track"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Duplicate what is selected: clips, a time range on every track, else the selected tracks (notes in the piano roll)"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Edit"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Edit failed: {error}"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Export: the song or the loop to WAV, FLAC or MP3, with stems if wanted"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+#: crates/justice-ui/src/menu.rs
+msgid "Export…"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Fine tempo steps (0.01 BPM)"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Float {panel}"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Forget MIDI"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "General"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Give the project a name to save it."
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Grow or shrink the selection"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Hear a pitch; slide to hear others"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Help"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Hide automation"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Hide {panel}"
+msgstr ""
+
 #: crates/justice-ui/src/projects.rs
 msgid "How often a saved project with changes is backed up beside it, and how many backups it keeps (the oldest goes first). After a crash Justice offers the newest. Your own saves are never overwritten."
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Insert Empty Time"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Insert a Bar at the Playhead"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Insert a bar at the playhead"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Insert empty time"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Keyboard"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Keyboard Shortcuts"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+#: crates/justice-ui/src/menu.rs
+msgid "Keyboard shortcuts"
 msgstr ""
 
 #: crates/justice-ui/src/projects.rs
@@ -33,24 +476,650 @@ msgstr ""
 msgid "Large"
 msgstr ""
 
+#: crates/justice-ui/src/menu.rs
+msgid "Learn MIDI"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Learning: move a control…"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Legato"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Legato (all)"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Legato (selected)"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Legato: each selected note (or all) lasts until the next"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Loop"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Loop Recording Off (Record Straight On)"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Loop Recording On (A Take Each Pass)"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Loop Selection"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Loop the selection / stop looping"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "MIDI Learn: bind a controller's knob or fader to it"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Master"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Master · automated"
+msgstr ""
+
 #: crates/justice-ui/src/places.rs
 msgid "Medium"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Metronome Off"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Metronome On"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Metronome off"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Metronome on"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Metronome on / off"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Middle-drag"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+#: crates/justice-ui/src/panels.rs
+msgid "Mixer"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Move a floating panel"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Move it (Shift duplicates, Alt: no snapping)"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Move or resize without snapping"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Move the selected notes"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Move the selected notes a grid step"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Move the selected notes, or every note when none is selected, a semitone or a grid step"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Move the selected tracks"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Move the selected tracks up or down (also Shift+scroll on track names)"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Move the start marker"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Mute"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Mute / solo a track"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Mute tool: mute or unmute the clip you press, and the ones you drag across (notes, in the piano roll)"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "NOT saved, your changes are only in this window: {error}"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "New Project"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+#: crates/justice-ui/src/menu.rs
+msgid "New project"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "No scale"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Normalize"
+msgstr ""
+
+#: crates/justice-ui/src/palette.rs
+msgid "Nothing matches “{query}”"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Nothing to loop yet: add a clip, or double-click on the timeline and drag."
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Nothing to redo"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Nothing to undo"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Octave down"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Octave down / up"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Octave up"
 msgstr ""
 
 #: crates/justice-ui/src/projects.rs
 msgid "Off"
 msgstr ""
 
+#: crates/justice-ui/src/app.rs
+msgid "Open Project…"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Open a project"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Open project…"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Open the clip in the piano roll"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Open the track's devices"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Opened the automatic backup: save to keep it."
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Pan"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Panels"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Paste"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Paste at the playhead"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+#: crates/justice-ui/src/panels.rs
+msgid "Piano Roll"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Piano roll"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Pitches / time / zoom"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Place the start marker on the grid"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Place the start marker without snapping"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Play"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Play from Computer Keyboard"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Play from start marker / stop"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Play the selected track from the computer keyboard"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Plug-in Manager"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Plug-ins…"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "Point at a control to see what it does"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Pointer tool: select, move, resize and draw clips (notes, in the piano roll)"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
 #: crates/justice-ui/src/projects.rs
 msgid "Preferences"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Preferences…"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Project"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Punch In/Out"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Quantize Note Lengths"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Quantize Notes"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Quantize Selected Notes"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Quantize lengths (all)"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Quantize lengths (selected)"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Quantize starts (all)"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Quantize starts (selected)"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Quantize the lengths of the selected notes (or all)"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Quantize the selected notes (or all) to the grid"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Quit"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Raise or lower the velocity of the selected notes (or all)"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Recent projects"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Record"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Record on the armed tracks / stop recording"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Redo"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Redo failed: {error}"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Redo {label}"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Redo {step}"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Remove from card"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Remove instrument"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Rename"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Reset volume line"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Resize a floating panel"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Resize it"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Resize the bottom dock"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Resize the selected notes"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Resize the selection"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Return to Start"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Right-click"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Right-click a knob or fader"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Roll Selected Notes…"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Roll: split the selected notes into repeats"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Roll…"
+msgstr ""
+
+#: crates/justice-ui/src/palette.rs
+msgid "SHORTCUTS"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Safe mode: plug-ins are not loaded. “Load plug-ins” on any of their devices starts them."
 msgstr ""
 
 #: crates/justice-ui/src/recovery.rs
 msgid "Sampler"
 msgstr ""
 
+#: crates/justice-ui/src/app.rs
+#: crates/justice-ui/src/menu.rs
+msgid "Save"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Save as: choose the project's name and folder"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+#: crates/justice-ui/src/menu.rs
+msgid "Save as…"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Save preset…"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Save project"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Saved"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Scroll"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Scroll / Shift / Ctrl"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Scroll in time"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Scroll on the ruler, Ctrl"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Scroll through tracks"
+msgstr ""
+
+#: crates/justice-ui/src/palette.rs
+msgid "Search shortcuts by key or action"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Select All Clips"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Select All Notes"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Select a time range to loop"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Select all"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Select every clip"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Select every note"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Select notes in a box, instead of the old ones (Ctrl+Shift adds them)"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Select the track above"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Select the track below"
+msgstr ""
+
+#: crates/justice-ui/src/panels.rs
+msgid "Sequencer"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Set Punch from Selection"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Set velocity (velocity lane)"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Settings"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Shift-drag, Ctrl-drag"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Show Time as Bars and Beats"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Show Time as Minutes and Seconds"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Show automation"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Show {panel}"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Slice at hits"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Slice to Sampler"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Slice tool: cut clips where you press; drag up or down to cut other tracks there too (notes, in the piano roll)"
+msgstr ""
+
 #: crates/justice-ui/src/places.rs
 msgid "Small"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Snap to grid"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Snap to grid off (Alt snaps while held)"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Snap to grid on"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Split Clips at Playhead"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Split here"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Split the selected clips (or the selected track's) at the playhead"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Start marker to the beginning"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Step sequencer"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Step tempo or time signature"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Stop"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Stop Computer Keyboard"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Stop Looping"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Stop Recording"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Stop looping"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Stretch it: audio plays slower or faster at the same pitch, notes spread out"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Switch bars and minutes:seconds"
 msgstr ""
 
 #: crates/justice-ui/src/projects.rs
@@ -61,12 +1130,125 @@ msgstr ""
 msgid "The height of every entry in the browser, with its text, icons and waveforms."
 msgstr ""
 
+#: crates/justice-ui/src/app.rs
+msgid "Track"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Transport"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Transpose the selected notes a semitone (Ctrl: an octave)"
+msgstr ""
+
+#: crates/justice-ui/src/palette.rs
+msgid "Type a command, a panel or a setting"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "UNSAVED SESSIONS"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Undo"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+#: crates/justice-ui/src/menu.rs
+msgid "Undo History…"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Undo failed: {error}"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Undo {label}"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Undo {step}"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Unmute"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Unsaved session"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Values"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Velocity +10"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Velocity down / up"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Velocity −10"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "View"
+msgstr ""
+
 #: crates/justice-ui/src/projects.rs
 msgid "What a double-click (or Enter) on a sample in the browser does: an audio clip on a new track at the playhead, or a new track whose sampler plays it."
 msgstr ""
 
 #: crates/justice-ui/src/languages.rs
 msgid "What is not translated yet shows in English. To add or try a language, put its .po file in {folder} and open Preferences again."
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "White keys from C; A S F G H K L the black keys"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "White keys from the C above; 2 3 5 6 7 9 0 the black keys"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Zoom In"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Zoom Out"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Zoom at the pointer"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Zoom in"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Zoom out"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Zoom to Fit"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Zoom to fit"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "a key for each hit"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "a peak at the cutoff: more whistle and bite"
 msgstr ""
 
 #: crates/justice-ui/src/recovery.rs
@@ -79,11 +1261,191 @@ msgid_plural "backups"
 msgstr[0] ""
 msgstr[1] ""
 
+#: crates/justice-ui/src/palette.rs
+msgid "close"
+msgstr ""
+
+#: crates/justice-ui/src/palette.rs
+msgid "commands"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "drag a clip's end"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "echoes go from side to side"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "follows zoom"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how far the filter's envelope moves the cutoff"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how far they waver"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how fast the copies waver"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how fast the room's high end dies away: more is darker"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how hard it is turned down: 4:1 lets 1 dB through for every 4"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how hard the sound is pushed: warm, then distorted"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how large the room is: larger rings longer"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how long a held note rings"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how long a note sounds after its key is let go"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how long a note takes to reach full level"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how long it fades after the key is let go"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how long it fades in"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how long it takes to close after the key is let go"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how long it takes to fall from there to the sustain level"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how long it takes to fall to its sustain"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how long the filter takes to open"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how loud the piano is"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how loud the sample is"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how loud the synth is"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how loud the track is in the mix"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how loud the whole song is"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how many echoes follow: each is this much of the last"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how many notes can sound at once"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how many slices the file is cut into"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how much louder or quieter the sound gets around this band's frequency"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how much louder or quieter this part of the sound gets"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how much of the effect is heard against the sound without it. On a return track, all"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how much of the track goes to this return"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how narrow the band is: higher touches less around it"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how open it stays while the key is down"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how quickly it lets go again"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how quickly it turns down: slower lets the hits through"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how small a hit still starts a slice"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "how wide the pulse wave is: narrow is thin and nasal"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "keeps the song's peaks under -1 dB"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "makes up the level that was lost"
+msgstr ""
+
 #: crates/justice-ui/src/projects.rs
 msgid "minute"
 msgid_plural "minutes"
 msgstr[0] ""
 msgstr[1] ""
+
+#: crates/justice-ui/src/palette.rs
+msgid "move"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "moves the pitch by a little"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "moves the pitch by a little, in cents"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "moves the sound up or down by octaves"
+msgstr ""
 
 #: crates/justice-ui/src/recovery.rs
 msgid "new track's sampler"
@@ -93,8 +1455,112 @@ msgstr ""
 msgid "no backups"
 msgstr ""
 
+#: crates/justice-ui/src/menu.rs
+msgid "one take only"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "peak at -0.3 dB"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "removes what is above this frequency, such as hiss"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "removes what is below this frequency, such as rumble"
+msgstr ""
+
+#: crates/justice-ui/src/palette.rs
+msgid "run"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "select a range"
+msgstr ""
+
+#: crates/justice-ui/src/palette.rs
+msgid "shortcuts"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "softer, mellow strings to the left, bright ones to the right"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "sound louder than this is turned down"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "the frequency this band works at: low is bass, high is air"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "the gap before the room answers: keeps the sound clear"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "the highest key that plays it"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "the key that plays the sample at its own pitch"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "the level after it, to make up for the drive"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "the level it holds while the key is down"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "the lowest key that plays it"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "the raw sound the filter then shapes"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "the time between echoes"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "where in the file it ends"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "where in the file it starts"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "where the filter starts to cut"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "where the track sits between left and right"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "whether the effect is heard"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "which part of the sound the filter lets through"
+msgstr ""
+
 #: crates/justice-ui/src/projects.rs
 msgid "your computer's language"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "{group} · automated"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "{lost} was disconnected; playback stopped. Play uses {name}."
 msgstr ""
 
 #: crates/justice-ui/src/projects.rs

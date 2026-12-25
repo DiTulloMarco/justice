@@ -25,6 +25,31 @@ pub fn texts(source: &str) -> Vec<Text> {
     for (index, token) in tokens.iter().enumerate() {
         let Token::Word(word) = token else { continue };
         let rest = &tokens[index + 1..];
+        // The guide's rows and the palette's entries (justice-ui's app.rs): a group first.
+        if word == "shortcut"
+            && let [
+                Token::Mark('('),
+                Token::Text(group),
+                Token::Mark(','),
+                Token::Text(keys),
+                Token::Mark(','),
+                Token::Text(action),
+                ..,
+            ] = rest
+        {
+            found.push((None, group.clone(), None));
+            // Gestures ("Drag ruler") are translated, keys ("Ctrl") are as on the keyboard.
+            let gestures = keys.split('+').filter(|key| is_gesture(key));
+            found.extend(gestures.map(|key| (None, key.to_owned(), None)));
+            found.push((None, action.clone(), None));
+            continue;
+        }
+        if word == "entry"
+            && let [Token::Mark('('), Token::Text(group), Token::Mark(','), ..] = rest
+        {
+            found.push((None, group.clone(), None));
+            continue;
+        }
         let (first, second) = match rest {
             [
                 Token::Mark('('),
@@ -46,6 +71,14 @@ pub fn texts(source: &str) -> Vec<Text> {
         }
     }
     found
+}
+
+/// Whether a part of a shortcut is something the pointer does, not a key.
+fn is_gesture(part: &str) -> bool {
+    ["lick", "rag", "croll"]
+        .iter()
+        .any(|word| part.contains(word))
+        || part == "Delete"
 }
 
 /// A `.po` file of `texts` (each with the files it is in), translated by `translate`: empty
@@ -209,5 +242,9 @@ mod tests { tr("in a test") }
                 (None, "{n} clip".to_owned(), Some("{n} clips".to_owned())),
             ]
         );
+        let table =
+            r#"shortcut("Mixer", "Ctrl+Drag ruler", "Move", None), entry("View", tr("Zoom"))"#;
+        let found: Vec<String> = texts(table).into_iter().map(|(_, text, _)| text).collect();
+        assert_eq!(found, ["Mixer", "Drag ruler", "Move", "View", "Zoom"]);
     }
 }

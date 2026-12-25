@@ -9,6 +9,8 @@ Justice's interface is written in English and translated with gettext `.po` file
 3. Translate. Keep the words in braces, such as `{folder}`, as they are: Justice puts a value there. They may move within the sentence. A translation that lacks one is not used.
 4. To try it, put the file in `~/.config/justice/languages/`, open Preferences and choose the language. After changing the file, choose another language and yours again.
 
+Many texts have the form "Name: what it does". Keep the colon and the space after it: Justice shows the name apart from the rest.
+
 What is not translated, or is marked fuzzy, shows in English. Track, preset and plug-in names are the user's or the plug-in's and are never translated.
 
 ## For developers
