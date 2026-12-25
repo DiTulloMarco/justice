@@ -575,7 +575,8 @@ impl ArrangementProps {
                  its track, chosen on the header. Alt+A goes back to the clips"
             } else {
                 "Arrangement: drag clips to move them and their ends to resize; drag on an empty \
-                 instrument lane to draw one, double-click a clip to open it. Ctrl+scroll zooms"
+                 instrument lane to draw one, elsewhere (or Shift+drag anywhere) to select clips \
+                 by box; double-click a clip to open it. Ctrl+scroll zooms"
             })
             .child(crate::help::top_strip(
                 "Ruler: click to place the start marker; double-click and drag to select a \
@@ -1186,8 +1187,9 @@ impl Workspace {
             return;
         }
 
-        // A drag from empty space is a selection box: below the tracks and on audio tracks,
-        // where nothing can be drawn, and with Shift anywhere, adding to the selection.
+        // A drag from empty space is a selection box: below the tracks and on audio and
+        // return tracks, where nothing can be drawn, and with Shift anywhere, adding to the
+        // selection.
         let on_clip = lane.is_some_and(|lane| {
             justice_core::arrange::clip_at(
                 &self.project.tracks,
@@ -1197,8 +1199,9 @@ impl Workspace {
             .is_some()
         });
         let shift = event.modifiers.shift;
-        let draws = lane
-            .is_some_and(|lane| self.project.tracks[lane].kind != justice_core::TrackKind::Audio);
+        let draws = lane.is_some_and(|lane| {
+            self.project.tracks[lane].kind == justice_core::TrackKind::Instrument
+        });
         if !on_clip && (shift || !draws) && !lane.is_some_and(|lane| self.on_clip_edge(lane, x)) {
             if !shift {
                 self.clips.selection = Arc::default();

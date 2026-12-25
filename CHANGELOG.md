@@ -172,6 +172,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A drag on an empty part of a return track selects clips by box, as on audio tracks and below the tracks; the help bar names Shift+drag for a box anywhere.
 - After Ctrl+D on clips the arrangement scrolls just enough to show the copies.
 - The "Justice closed unexpectedly" banner no longer lets a click through to the clips under it.
 - Loops dropped in or added from the browser follow the tempo: a whole number of bars at the project's tempo, or a tempo in the name with a length to match (stretched to the project's on import). A tempo change says how many audio clips keep their speed.
