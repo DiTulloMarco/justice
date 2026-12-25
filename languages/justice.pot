@@ -3871,7 +3871,7 @@ msgstr ""
 msgid "Set Amp Sustain"
 msgstr ""
 
-#: crates/justice-ui/src/drum_pads.rs
+#: crates/justice-core/src/patterns.rs
 msgid "Set Choke Group"
 msgstr ""
 

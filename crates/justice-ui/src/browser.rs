@@ -889,11 +889,14 @@ impl BrowserProps {
         let selected = self.selected_sample.as_deref() == Some(sample.path.as_path());
         let clicked = sample.clone();
         let hover = t.control;
-        let wave_color = if playing {
-            t.accent
-        } else {
-            mix_over(t.panel, t.hue(Hue::Sample), 0.85)
-        };
+        let wave_colors = crate::waveform::WaveColors::on(
+            t,
+            if playing {
+                t.accent
+            } else {
+                mix_over(t.panel, t.hue(Hue::Sample), 0.85)
+            },
+        );
         let extension = sample
             .path
             .extension()
@@ -972,7 +975,7 @@ impl BrowserProps {
                                     window,
                                     bounds,
                                     columns,
-                                    crate::waveform::WaveColors::on(wave_color),
+                                    wave_colors,
                                 );
                             }
                         },
@@ -1159,7 +1162,7 @@ impl Props for BrowserProps {
                     .flex()
                     .flex_wrap()
                     .gap(px(2.0))
-                    .px(px(8.0))
+                    .px(px(6.0))
                     .pb(px(8.0))
                     .children(BrowserFilter::ALL.into_iter().map(|filter| {
                         chip(t, tr(filter.label()), filter == self.filter, filter.hue())
@@ -1447,7 +1450,8 @@ fn chip(t: &Theme, label: &'static str, active: bool, hue: Option<Hue>) -> Div {
     };
     let hover = t.control;
     div()
-        .px(px(6.0))
+        // Four of them in the browser's width.
+        .px(px(4.0))
         .h(px(22.0))
         .flex()
         .items_center()

@@ -307,6 +307,10 @@ pub const MAX_DRUM_PADS: usize = 16;
 pub struct DrumSettings {
     /// Pads, top to bottom in the step grid; 1..=16, each on its own note.
     pub pads: Vec<DrumPad>,
+    /// Pads choke by their groups alone, even with none in a group. False in a kit made
+    /// before there were groups; see [`DrumSettings::chokes_by_group`].
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub choke_groups: bool,
 }
 
 impl Default for DrumSettings {
@@ -321,6 +325,7 @@ impl Default for DrumSettings {
                     ..DrumPad::new(sound)
                 })
                 .collect(),
+            choke_groups: true,
         }
     }
 }
@@ -332,11 +337,28 @@ impl DrumSettings {
         self.pads.iter().position(|pad| pad.pitch == pitch)
     }
 
-    /// Whether the kit chokes by its groups. A kit with no pad in a group (every kit made
-    /// before there were groups) chokes as it always did: a closed hat silences open hats.
+    /// Whether the kit chokes by its groups. A kit made before there were groups chokes as it
+    /// always did, a closed hat over open hats, until a group is chosen in it.
     #[must_use]
     pub fn chokes_by_group(&self) -> bool {
-        self.pads.iter().any(|pad| pad.choke.is_some())
+        self.choke_groups || self.pads.iter().any(|pad| pad.choke.is_some())
+    }
+
+    /// Puts a pad in a choke group, or in none. An older kit's hats, which choke without a
+    /// group, are put in group 1 first: choosing one pad's group leaves the others as heard.
+    pub fn set_choke(&mut self, pad: usize, group: Option<u8>) {
+        if !self.chokes_by_group() {
+            for hat in &mut self.pads {
+                if matches!(hat.sound, DrumSound::ClosedHat | DrumSound::OpenHat) {
+                    hat.choke = Some(1);
+                }
+            }
+        }
+        self.choke_groups = true;
+        if let Some(pad) = self.pads.get_mut(pad) {
+            pad.choke = group;
+            pad.mend();
+        }
     }
 
     /// Whether a pad's hits are heard: not muted, and soloed if any pad is.

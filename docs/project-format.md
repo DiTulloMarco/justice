@@ -159,7 +159,7 @@ A hosted plug-in's parameter is automated with a lane whose parameter is `{"plug
 - 1–16 pads, each on its own `pitch`. `sample` (optional) is a file played instead of the built-in `sound`.
 - `level_db` -60–12, `tune` -24–24 semitones, `decay` 0.1–4.
 - Optional, each left out at its default: `pan` -1–1 (0), `mute` and `solo` (false), `choke` 1–8 (none). While any pad is soloed only soloed pads play; a muted pad never does.
-- A hit silences the other pads of its `choke` group. A kit with no pad in a group chokes as kits always did: a closed hat silences open hats. New kits put both hats in group 1.
+- A hit silences the other pads of its `choke` group. `"choke_groups": true` on the instrument (left out when false) says that groups are all there is. Without it, a kit with no pad in a group chokes as kits always did: a closed hat silences open hats. New kits have it, and both hats in group 1.
 - Repair puts a `pan` out of range back in it and drops a `choke` group outside 1–8.
 
 ### Instrument: subtractive

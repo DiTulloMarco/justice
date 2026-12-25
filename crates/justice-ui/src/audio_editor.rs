@@ -529,7 +529,7 @@ fn wave_canvas(
                 peaks,
                 0.0,
                 frames_per_px,
-                WaveColors::on(color),
+                WaveColors::on(&t, color),
                 &|x| {
                     let frame = f64::from(x) * frames_per_px - audio.offset_frames as f64;
                     audio.level_at((frame / fpt).max(0.0))
@@ -664,6 +664,7 @@ impl Lanes {
 /// faint line where one hands over to the next. `frames_per_tick` is the project's.
 pub(crate) fn paint_comp(
     window: &mut Window,
+    t: &Theme,
     body: Bounds<Pixels>,
     audio: &AudioClip,
     waveforms: &Waveforms,
@@ -695,7 +696,7 @@ pub(crate) fn paint_comp(
                 &peaks,
                 at.max(0.0),
                 frames_per_px,
-                WaveColors::on(color),
+                WaveColors::on(t, color),
                 &|x| audio.level_at(f64::from(x + skip) * ticks_per_px),
             );
         });
@@ -946,7 +947,7 @@ fn comp_lanes(
                                     peaks,
                                     at.max(0.0),
                                     frames_per_px,
-                                    WaveColors::on(color),
+                                    WaveColors::on(&t, color),
                                 );
                             }
                         }

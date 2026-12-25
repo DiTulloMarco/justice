@@ -785,7 +785,12 @@ impl Workspace {
                 });
             }
             DrumAction::Choke(pad, group) => {
-                self.edit_pad(pad, msg("Set Choke Group"), cx, |pad| pad.choke = group);
+                if let Some(target) = self.sequencer.target
+                    && let Some(edit) =
+                        patterns::choke_edit(&self.project, target.track, pad, group)
+                {
+                    self.commit(edit, Coalesce::No, cx);
+                }
             }
         }
         cx.notify();
@@ -1052,6 +1057,7 @@ mod tests {
         let mut track = Track::new(TrackId::new(1), "Drums", TrackKind::Instrument);
         track.instrument = Some(Instrument::Drums(DrumSettings {
             pads: vec![DrumPad::new(DrumSound::Kick)],
+            choke_groups: true,
         }));
         assert!(!remove_pad(&mut track, 0));
     }

@@ -121,7 +121,7 @@ pub fn pattern_length(bars: u64, ticks_per_bar: u64) -> u64 {
     bars.max(1) * ticks_per_bar
 }
 
-/// One undoable step changing a drum pad's settings (mute, solo, choke group, name…), or
+/// One undoable step changing a drum pad's settings (mute, solo, name…), or
 /// `None` when nothing would change. Pan and the knobs go through [`crate::Param::Drum`].
 #[must_use]
 pub fn pad_edit(
@@ -138,6 +138,22 @@ pub fn pad_edit(
         if let Some(pad) = drums.pads.get_mut(pad) {
             change(pad);
             pad.mend();
+        }
+    })
+}
+
+/// One undoable step putting a pad in a choke group, or in none ([`crate::DrumSettings::set_choke`]).
+#[must_use]
+pub fn choke_edit(
+    project: &Project,
+    track: TrackId,
+    pad: usize,
+    group: Option<u8>,
+) -> Option<Edit> {
+    let label = justice_i18n::msg("Set Choke Group");
+    edit_track(project, track, label, |track| {
+        if let Some(Instrument::Drums(drums)) = track.instrument.as_mut() {
+            drums.set_choke(pad, group);
         }
     })
 }

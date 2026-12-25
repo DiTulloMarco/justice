@@ -1,5 +1,6 @@
 //! Waveforms: each audio file reduced once to min/max pairs, then drawn at any zoom.
 
+use crate::theme::{Mode, Theme};
 use gpui::{Bounds, Pixels, Rgba, Window, fill, point, px, size};
 use std::collections::HashMap;
 use std::path::Path;
@@ -146,12 +147,17 @@ pub(crate) struct WaveColors {
 }
 
 impl WaveColors {
-    /// FL Studio's look: the wave in a light tint of `color`, its loudness lighter still.
-    pub(crate) fn on(color: Rgba) -> Self {
+    /// FL Studio's look: the wave in a light tint of `color`, its loudness lighter still. A
+    /// light theme's clips are pale, so there both are shades of it instead.
+    pub(crate) fn on(t: &Theme, color: Rgba) -> Self {
+        let end = match t.mode {
+            Mode::Dark => 1.0,
+            Mode::Light => 0.0,
+        };
         let tint = |amount: f32, alpha: f32| Rgba {
-            r: color.r + (1.0 - color.r) * amount,
-            g: color.g + (1.0 - color.g) * amount,
-            b: color.b + (1.0 - color.b) * amount,
+            r: color.r + (end - color.r) * amount,
+            g: color.g + (end - color.g) * amount,
+            b: color.b + (end - color.b) * amount,
             a: alpha,
         };
         Self {

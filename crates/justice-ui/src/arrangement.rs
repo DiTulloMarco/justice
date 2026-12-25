@@ -2187,7 +2187,15 @@ fn paint_clip(
         );
         let ticks_per_px = audio.length_ticks as f64 / f64::from(bounds.size.width).max(1.0);
         if !audio.takes.is_empty() {
-            crate::audio_editor::paint_comp(window, body, audio, waveforms, frames_per_tick, color);
+            crate::audio_editor::paint_comp(
+                window,
+                t,
+                body,
+                audio,
+                waveforms,
+                frames_per_tick,
+                color,
+            );
             return;
         }
         let Some(peaks) = waveforms.get(&audio.source) else {
@@ -2202,7 +2210,7 @@ fn paint_clip(
                 peaks,
                 audio.offset_frames as f64,
                 ticks_per_px * frames_per_tick / audio.stretch,
-                crate::waveform::WaveColors::on(color),
+                crate::waveform::WaveColors::on(t, color),
                 &|x| audio.level_at(f64::from(x) * ticks_per_px),
             );
         });

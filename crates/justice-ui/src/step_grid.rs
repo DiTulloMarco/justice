@@ -743,11 +743,19 @@ impl Editor<'_> {
                         .when(chosen, |name| name.font_weight(FontWeight::SEMIBOLD)),
                 )
                 .child(
-                    one_line(sound_name(settings))
-                        .flex_none()
-                        .w(px(72.0))
-                        .text_size(crate::theme::FONT_SMALL)
-                        .text_color(if heard { t.text_muted } else { t.text_disabled }),
+                    one_line(match settings.sample {
+                        Some(_) => sound_name(settings),
+                        // No room for "Built-in" here; the field below the grid has it.
+                        None => tr(settings.sound.name()).into(),
+                    })
+                    .flex_none()
+                    .w(px(72.0))
+                    .text_size(crate::theme::FONT_SMALL)
+                    .text_color(if heard {
+                        t.text_muted
+                    } else {
+                        t.text_disabled
+                    }),
                 )
                 .into_any_element(),
         };

@@ -1656,7 +1656,8 @@ fn sampler_card(
             |n| n.to_string_lossy().into_owned(),
         );
     let peaks = waveforms.0.get(&sampler.sample).cloned().flatten();
-    let (color, accent, canvas_bg) = (t.accent, t.accent, t.canvas);
+    let (accent, canvas_bg) = (t.accent, t.canvas);
+    let wave_colors = crate::waveform::WaveColors::on(t, t.accent);
     let missing = peaks.is_none();
     let (start, end) = (sampler.start, sampler.end);
     // Slice mode: the markers, drawn and grabbed on the waveform.
@@ -1778,14 +1779,7 @@ fn sampler_card(
                         return;
                     };
                     let frames_per_px = peaks.frames as f64 / f64::from(bounds.size.width).max(1.0);
-                    crate::waveform::paint(
-                        window,
-                        bounds,
-                        peaks,
-                        0.0,
-                        frames_per_px,
-                        crate::waveform::WaveColors::on(color),
-                    );
+                    crate::waveform::paint(window, bounds, peaks, 0.0, frames_per_px, wave_colors);
                     // What is left out, shaded; each point a line with a tab to grab.
                     let width = f32::from(bounds.size.width);
                     let x_at = |fraction: f32| bounds.left() + px(fraction * width);

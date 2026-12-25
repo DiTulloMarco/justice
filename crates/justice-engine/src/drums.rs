@@ -435,6 +435,7 @@ impl DrumKit {
 pub fn render_sound(sound: DrumSound, sample_rate: f32) -> Vec<f32> {
     let settings = DrumSettings {
         pads: vec![DrumPad::new(sound)],
+        choke_groups: false,
     };
     let mut kit = DrumKit::new(sample_rate, &settings, &[]);
     kit.note_on(NoteId::new(1), sound.pitch(), 127);
@@ -466,6 +467,7 @@ mod tests {
         for sound in DrumSound::ALL {
             let settings = DrumSettings {
                 pads: vec![DrumPad::new(sound)],
+                choke_groups: false,
             };
             let mut kit = DrumKit::new(48_000.0, &settings, &[]);
             kit.note_on(NoteId::new(1), sound.pitch(), 127);
@@ -518,6 +520,7 @@ mod tests {
     fn a_centred_kit_stays_mono_and_a_panned_pad_goes_to_its_side() {
         let mut settings = DrumSettings {
             pads: vec![DrumPad::new(DrumSound::Snare)],
+            choke_groups: false,
         };
         let kit = DrumKit::new(48_000.0, &settings, &[]);
         assert!(!kit.is_stereo());
@@ -587,6 +590,7 @@ mod tests {
     fn a_kit_without_groups_chokes_as_before() {
         let settings = DrumSettings {
             pads: DrumSound::ALL.into_iter().map(DrumPad::new).collect(),
+            choke_groups: false,
         };
         let mut kit = DrumKit::new(48_000.0, &settings, &[]);
         // The open hat does not choke the closed one: only closed over open, as always.
@@ -594,5 +598,34 @@ mod tests {
         kit.note_on(NoteId::new(2), DrumSound::OpenHat.pitch(), 127);
         render(&mut kit, 480);
         assert_eq!(kit.active_voice_count(), 2);
+    }
+
+    #[test]
+    fn hats_taken_out_of_their_group_ring_over_each_other() {
+        let ringing = |settings: &DrumSettings| {
+            let mut kit = DrumKit::new(48_000.0, settings, &[]);
+            kit.note_on(NoteId::new(1), DrumSound::OpenHat.pitch(), 127);
+            render(&mut kit, 48);
+            kit.note_on(NoteId::new(2), DrumSound::ClosedHat.pitch(), 127);
+            render(&mut kit, 4_800);
+            kit.active_voice_count()
+        };
+        let old = DrumSettings {
+            pads: DrumSound::ALL.into_iter().map(DrumPad::new).collect(),
+            choke_groups: false,
+        };
+        for mut settings in [DrumSettings::default(), old] {
+            assert_eq!(ringing(&settings), 1);
+            // Another pad's group changes nothing for the hats.
+            let kick = settings.pad_for(DrumSound::Kick.pitch()).unwrap();
+            settings.set_choke(kick, Some(2));
+            assert_eq!(ringing(&settings), 1);
+            settings.set_choke(kick, None);
+            for hat in [DrumSound::ClosedHat, DrumSound::OpenHat] {
+                let pad = settings.pad_for(hat.pitch()).unwrap();
+                settings.set_choke(pad, None);
+            }
+            assert_eq!(ringing(&settings), 2);
+        }
     }
 }

@@ -192,7 +192,7 @@ pub(crate) fn paint(
                         peaks,
                         at.max(0.0),
                         frames_per_px,
-                        WaveColors::on(color),
+                        WaveColors::on(t, color),
                     );
                 });
             }

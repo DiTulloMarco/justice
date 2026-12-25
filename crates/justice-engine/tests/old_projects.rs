@@ -35,12 +35,14 @@ fn an_older_project_renders_byte_for_byte_as_before() {
         if let Some(Instrument::Drums(_)) = track.instrument {
             track.instrument = Some(Instrument::Drums(DrumSettings {
                 pads: DrumSound::ALL.into_iter().map(DrumPad::new).collect(),
+                choke_groups: false,
             }));
         }
     }
     // A drum track too: every sound, an open hat choked by closed ones, on sixteenths.
     let kit = DrumSettings {
         pads: DrumSound::ALL.into_iter().map(DrumPad::new).collect(),
+        choke_groups: false,
     };
     let mut drums = Track::instrument(TrackId::new(9_000), "Drums", Instrument::Drums(kit));
     let mut clip = MidiClip::new(ClipId::new(9_001), "Beat", 0, 4 * 3_840);
