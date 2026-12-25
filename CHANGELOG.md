@@ -182,6 +182,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A time range left behind is drawn faintly and no longer catches presses near its edges; Escape clears it.
 - Pasting right after using a menu works, and says where to click when it cannot.
 - A click in a VST3 editor such as Vital's preset arrow no longer waits, at random, up to several seconds before the plug-in sees it.
+- The piano roll no longer slides sideways when the clip shown is clicked again after notes drawn past its end grew it.
 - Loops imported before loops followed the tempo: a tempo change says which clips are loops, and Loops Follow the Tempo (palette, audio clip menu) makes them follow, on the bars, in one undo step.
 - The Undo History names where each step acted: the bars of a time edit, the track of a one-track edit or parameter.
 - After a crash, the backup is offered also when the project's folder holds other songs, and always for the song that was open.

@@ -1007,9 +1007,15 @@ impl Workspace {
             return;
         };
         let target = Target { track, clip };
-        // Every opening fits the clip to the view, even the clip already shown: it may have
-        // grown or the view may have been zoomed away since.
-        self.piano.center_pending = true;
+        // An opening fits the clip to the view, also of the clip shown before while the
+        // roll was hidden. A click on the clip already in view leaves it as it is: notes
+        // drawn past its end grow it, and a refit then would slide every bar under the
+        // pointer (bar 2 from x 258 to 215 when it grew from 4 bars to 5).
+        let shown = self.piano.target == Some(target)
+            && self.panels.is_visible(crate::panels::PanelId::PianoRoll);
+        if !shown {
+            self.piano.center_pending = true;
+        }
         if self.piano.target != Some(target) {
             self.piano.selection = Arc::default();
             // Fit the clip's length to the view once its width is known; until then, a
