@@ -1560,6 +1560,14 @@ fn subtractive_card(
     presets_open: bool,
     presets: &crate::user_presets::PresetSlot,
 ) -> Div {
+    let settings = project
+        .tracks
+        .iter()
+        .find(|one| one.id == track)
+        .and_then(|one| match &one.instrument {
+            Some(Instrument::Subtractive(settings)) => Some(settings),
+            _ => None,
+        });
     let p = |param| Param::Synth(track, param);
     let knob = |param, label, format: fn(f64) -> String| {
         controls::knob(t, ws, project, p(param), label, format)
@@ -1590,47 +1598,50 @@ fn subtractive_card(
                     }),
                 ],
             ))
-            .child(section(
-                t,
-                tr("FILTER"),
-                vec![
-                    controls::selector(
-                        t,
-                        ws,
-                        project,
-                        p(SynthParam::FilterKind),
-                        tr("Type"),
-                        &FILTERS,
-                    ),
-                    knob(SynthParam::Cutoff, tr("Cutoff"), |v| {
-                        format::hertz(v as f32)
-                    }),
-                    knob(SynthParam::Resonance, tr("Res"), |v| format!("{v:.2}")),
-                    knob(SynthParam::EnvAmount, tr("Env"), |v| {
-                        format!("{:+.0}%", v * 100.0)
-                    }),
-                ],
-            ))
-            .child(section(
-                t,
-                tr("AMP ENV"),
-                vec![
-                    knob(SynthParam::AmpAttack, "A", millis),
-                    knob(SynthParam::AmpDecay, "D", millis),
-                    knob(SynthParam::AmpSustain, "S", percent),
-                    knob(SynthParam::AmpRelease, "R", millis),
-                ],
-            ))
-            .child(section(
-                t,
-                tr("FILTER ENV"),
-                vec![
-                    knob(SynthParam::FilterAttack, "A", millis),
-                    knob(SynthParam::FilterDecay, "D", millis),
-                    knob(SynthParam::FilterSustain, "S", percent),
-                    knob(SynthParam::FilterRelease, "R", millis),
-                ],
-            ))
+            .children(settings.map(|settings| {
+                let wrap = || {
+                    div()
+                        .flex()
+                        .gap(px(6.0))
+                        .px(px(6.0))
+                        .py(px(4.0))
+                        .border_r_1()
+                        .border_color(t.border)
+                };
+                let envelope = |which, shape| {
+                    wrap().child(crate::synth_graphs::envelope(
+                        t, ws, project, track, which, shape,
+                    ))
+                };
+                div()
+                    .flex()
+                    .child(
+                        wrap()
+                            .child(div().flex().items_center().child(controls::selector(
+                                t,
+                                ws,
+                                project,
+                                p(SynthParam::FilterKind),
+                                tr("Type"),
+                                &FILTERS,
+                            )))
+                            .child(crate::synth_graphs::filter(
+                                t,
+                                ws,
+                                project,
+                                track,
+                                &settings.filter,
+                            )),
+                    )
+                    .child(envelope(
+                        crate::synth_graphs::Envelope::Amp,
+                        &settings.amp_envelope,
+                    ))
+                    .child(envelope(
+                        crate::synth_graphs::Envelope::Filter,
+                        &settings.filter_envelope,
+                    ))
+            }))
             .child(
                 section(
                     t,

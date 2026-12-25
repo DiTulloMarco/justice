@@ -91,7 +91,7 @@ msgstr ""
 msgid "A sampler holds at most {slices} slices."
 msgstr ""
 
-#: crates/justice-ui/src/dock.rs
+#: crates/justice-ui/src/synth_graphs.rs
 msgid "AMP ENV"
 msgstr ""
 
@@ -884,8 +884,8 @@ msgid "Cut the selected clips (notes in the piano roll)"
 msgstr ""
 
 #: crates/justice-core/src/param.rs
-#: crates/justice-ui/src/dock.rs
 #: crates/justice-ui/src/effects.rs
+#: crates/justice-ui/src/synth_graphs.rs
 msgid "Cutoff"
 msgstr ""
 
@@ -1469,8 +1469,12 @@ msgstr ""
 msgid "Enter or click: instruments load on {name}, effects join its devices.  ☆ keeps a plug-in in the browser.  Esc closes."
 msgstr ""
 
-#: crates/justice-ui/src/dock.rs
+#: crates/justice-ui/src/synth_graphs.rs
 msgid "Env"
+msgstr ""
+
+#: crates/justice-ui/src/synth_graphs.rs
+msgid "Envelope: drag the first dot for the attack, the second for the decay and the sustain level, the last for the release; Shift drags finely, a double-click resets a dot"
 msgstr ""
 
 #: crates/justice-ui/src/dock.rs
@@ -1520,12 +1524,12 @@ msgstr ""
 msgid "Export…"
 msgstr ""
 
-#: crates/justice-ui/src/dock.rs
 #: crates/justice-ui/src/effects.rs
+#: crates/justice-ui/src/synth_graphs.rs
 msgid "FILTER"
 msgstr ""
 
-#: crates/justice-ui/src/dock.rs
+#: crates/justice-ui/src/synth_graphs.rs
 msgid "FILTER ENV"
 msgstr ""
 
@@ -1620,6 +1624,10 @@ msgstr ""
 
 #: crates/justice-core/src/param.rs
 msgid "Filter Type"
+msgstr ""
+
+#: crates/justice-ui/src/synth_graphs.rs
+msgid "Filter: drag the dot across for the cutoff, up and down for the resonance; Shift drags finely, a double-click resets it"
 msgstr ""
 
 #: crates/justice-ui/src/sample_files.rs
@@ -3362,8 +3370,8 @@ msgstr ""
 msgid "Replaced preset “{name}”."
 msgstr ""
 
-#: crates/justice-ui/src/dock.rs
 #: crates/justice-ui/src/effects.rs
+#: crates/justice-ui/src/synth_graphs.rs
 msgid "Res"
 msgstr ""
 
@@ -3863,6 +3871,10 @@ msgstr ""
 msgid "Set Amp Decay"
 msgstr ""
 
+#: crates/justice-ui/src/synth_graphs.rs
+msgid "Set Amp Envelope"
+msgstr ""
+
 #: crates/justice-core/src/param.rs
 msgid "Set Amp Release"
 msgstr ""
@@ -3999,6 +4011,10 @@ msgstr ""
 msgid "Set Feedback"
 msgstr ""
 
+#: crates/justice-ui/src/synth_graphs.rs
+msgid "Set Filter"
+msgstr ""
+
 #: crates/justice-core/src/param.rs
 msgid "Set Filter Attack"
 msgstr ""
@@ -4013,6 +4029,10 @@ msgstr ""
 
 #: crates/justice-core/src/param.rs
 msgid "Set Filter Env Amount"
+msgstr ""
+
+#: crates/justice-ui/src/synth_graphs.rs
+msgid "Set Filter Envelope"
 msgstr ""
 
 #: crates/justice-core/src/param.rs

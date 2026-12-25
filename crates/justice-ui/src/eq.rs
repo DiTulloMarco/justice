@@ -716,15 +716,15 @@ fn paint_curve(
     ys
 }
 
-struct Dot {
-    color: Rgba,
-    on: bool,
-    picked: bool,
+pub(crate) struct Dot {
+    pub color: Rgba,
+    pub on: bool,
+    pub picked: bool,
 }
 
 /// A band's dot at `x`, `y` (fractions of the graph), whole at the graph's edges: filled in
 /// its colour, faintly while the band is off, with a light ring around it when picked.
-fn paint_dot(
+pub(crate) fn paint_dot(
     window: &mut Window,
     t: &Theme,
     bounds: Bounds<Pixels>,
@@ -999,7 +999,7 @@ impl Workspace {
 }
 
 /// A point of the window as fractions of the graph.
-fn fractions(bounds: Bounds<Pixels>, position: Point<Pixels>) -> Option<(f32, f32)> {
+pub(crate) fn fractions(bounds: Bounds<Pixels>, position: Point<Pixels>) -> Option<(f32, f32)> {
     let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     (width > 0.0 && height > 0.0).then(|| {
         (

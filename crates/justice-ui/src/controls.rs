@@ -90,7 +90,7 @@ pub(crate) fn knob(
 
 /// The colour of the dot that marks a control: red for one with automation, accent for one
 /// bound to a MIDI controller.
-fn marker(t: &Theme, project: &Project, param: Param) -> Option<gpui::Rgba> {
+pub(crate) fn marker(t: &Theme, project: &Project, param: Param) -> Option<gpui::Rgba> {
     if crate::automation::is_automated(project, param) {
         return Some(t.record);
     }

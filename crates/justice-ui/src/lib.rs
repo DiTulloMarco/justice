@@ -62,6 +62,7 @@ mod song_markers;
 mod spectrum;
 mod stale_editors;
 mod step_grid;
+mod synth_graphs;
 mod take_lanes;
 mod tap;
 mod text_input;

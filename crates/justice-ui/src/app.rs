@@ -989,6 +989,8 @@ pub enum Drag {
     },
     /// A band of the EQ curve (`channel.rs`).
     EqBand(crate::eq::BandDrag),
+    /// A dot of the synth's envelopes or filter (`synth_graphs.rs`).
+    SynthGraph(crate::synth_graphs::GraphDrag),
     /// The drum pattern's swing: the pointer and the amount at the press, and whether it
     /// changed yet (one undo step per drag).
     Swing {
@@ -3225,6 +3227,7 @@ impl Workspace {
             Drag::Value { .. } => self.drag_value(event, cx),
             Drag::Param { .. } => self.drag_param(event.position, event.modifiers.shift, cx),
             Drag::EqBand(drag) => self.drag_eq_band(drag, event, cx),
+            Drag::SynthGraph(drag) => self.drag_synth_graph(drag, event, cx),
             Drag::Swing { .. } => self.drag_swing(event.position, cx),
             Drag::SampleEdge {
                 param,
