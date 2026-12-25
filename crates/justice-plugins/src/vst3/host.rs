@@ -207,7 +207,9 @@ struct Timer {
 pub(super) struct PlugFrame {
     /// A size the plugin asked for, not applied yet.
     pub resize: Cell<Option<(i32, i32)>>,
-    handlers: RefCell<Vec<(ComPtr<IEventHandler>, FileDescriptor)>>,
+    /// Each handler, its descriptor, and whether that is a connection to the X server
+    /// (decided once, on registering).
+    handlers: RefCell<Vec<(ComPtr<IEventHandler>, FileDescriptor, bool)>>,
     timers: RefCell<Vec<Timer>>,
 }
 
@@ -224,17 +226,37 @@ impl PlugFrame {
         })
     }
 
-    /// Calls the handlers whose descriptors are ready, and the timers that are due.
+    /// Calls the handlers whose descriptors are ready or are X connections, and the
+    /// timers that are due. Runs only while the editor is open: the view registers its
+    /// handlers and they are cleared when it closes.
     pub fn run(&self, now: Instant) {
-        let handlers: Vec<(ComPtr<IEventHandler>, FileDescriptor)> = self.handlers.borrow().clone();
-        let watched: Vec<(i32, bool, bool)> =
-            handlers.iter().map(|(_, fd)| (*fd, true, false)).collect();
-        for ready in crate::ready_fds(&watched) {
-            for (handler, fd) in &handlers {
-                if *fd == ready.fd {
-                    // SAFETY: a handler the plugin registered and has not unregistered.
-                    unsafe { handler.onFDIsSet(*fd) };
-                }
+        // An X connection's handler is called on every run, readable or not. A plug-in
+        // reading X through Xlib (JUCE, so Vital) may already hold a click in Xlib's own
+        // queue, pulled in during another call, and then the socket stays quiet until some
+        // unrelated event arrives: with the pointer still, a preset click in Vital waited
+        // up to more than 8 s (median 815 ms); called every run, it lands at the load's
+        // length plus about 50 ms, at no measurable CPU cost. Any other descriptor (a pipe
+        // or eventfd of the plug-in's own) only when ready: its handler may block reading.
+        let handlers: Vec<(ComPtr<IEventHandler>, FileDescriptor, bool)> =
+            self.handlers.borrow().clone();
+        let watched: Vec<(i32, bool, bool)> = handlers
+            .iter()
+            .map(|(_, fd, _)| (*fd, true, false))
+            .collect();
+        let ready: Vec<i32> = crate::ready_fds(&watched).iter().map(|r| r.fd).collect();
+        for (handler, fd, x) in &handlers {
+            if !*x && !ready.contains(fd) {
+                continue;
+            }
+            // An earlier handler in this run may have unregistered this one.
+            let still = self
+                .handlers
+                .borrow()
+                .iter()
+                .any(|(registered, ..)| registered.as_ptr() == handler.as_ptr());
+            if still {
+                // SAFETY: a handler the plugin registered and has not unregistered.
+                unsafe { handler.onFDIsSet(*fd) };
             }
         }
         let due: Vec<ComPtr<ITimerHandler>> = {
@@ -285,14 +307,20 @@ impl IRunLoopTrait for PlugFrame {
         let Some(handler) = (unsafe { ComRef::from_raw(handler) }) else {
             return kInvalidArgument;
         };
-        self.handlers.borrow_mut().push((handler.to_com_ptr(), fd));
+        let x = is_x_connection(fd);
+        if crate::param_log() {
+            eprintln!("param-log vst3: event handler on fd {fd}, X connection {x}");
+        }
+        self.handlers
+            .borrow_mut()
+            .push((handler.to_com_ptr(), fd, x));
         kResultOk
     }
 
     unsafe fn unregisterEventHandler(&self, handler: *mut IEventHandler) -> tresult {
         self.handlers
             .borrow_mut()
-            .retain(|(registered, _)| registered.as_ptr() != handler);
+            .retain(|(registered, ..)| registered.as_ptr() != handler);
         kResultOk
     }
 
@@ -316,6 +344,25 @@ impl IRunLoopTrait for PlugFrame {
             .retain(|timer| timer.handler.as_ptr() != handler);
         kResultOk
     }
+}
+
+/// Whether `fd` is a socket connected to a local X server: its peer is a Unix socket
+/// whose path (or abstract name) contains ".X11-unix/X". A TCP display is not counted.
+fn is_x_connection(fd: i32) -> bool {
+    // SAFETY: a zeroed sockaddr_un is valid; getpeername writes at most `len` bytes.
+    let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    let mut len = std::mem::size_of::<libc::sockaddr_un>() as libc::socklen_t;
+    // SAFETY: as above; a descriptor that is not a socket just fails.
+    let got = unsafe { libc::getpeername(fd, std::ptr::addr_of_mut!(addr).cast(), &raw mut len) };
+    if got != 0 || i32::from(addr.sun_family) != libc::AF_UNIX {
+        return false;
+    }
+    let offset = std::mem::offset_of!(libc::sockaddr_un, sun_path);
+    let used = (len as usize)
+        .saturating_sub(offset)
+        .min(addr.sun_path.len());
+    let path: Vec<u8> = addr.sun_path[..used].iter().map(|c| *c as u8).collect();
+    path.windows(11).any(|w| w == b".X11-unix/X")
 }
 
 /// Most events in one block.
@@ -571,5 +618,40 @@ impl IParameterChangesTrait for ParamChanges {
             unsafe { *index = position as int32 };
         }
         Self::queue_ptr(queue)
+    }
+}
+
+#[cfg(test)]
+mod x_tests {
+    use super::is_x_connection;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    #[test]
+    fn only_a_socket_to_an_x_server_path_counts() {
+        let mut fds = [0; 2];
+        // SAFETY: two descriptors written into `fds`.
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        assert!(!is_x_connection(fds[0]));
+        // SAFETY: a plain eventfd.
+        let event = unsafe { libc::eventfd(0, 0) };
+        assert!(!is_x_connection(event));
+        let (a, _b) = UnixStream::pair().expect("socketpair");
+        assert!(!is_x_connection(a.as_raw_fd()));
+        let dir = std::env::temp_dir().join(format!("justice-x-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".X11-unix")).expect("dir");
+        let path = dir.join(".X11-unix/X99");
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).expect("bind");
+        let x = UnixStream::connect(&path).expect("connect");
+        assert!(is_x_connection(x.as_raw_fd()));
+        drop(listener);
+        let _ = std::fs::remove_dir_all(&dir);
+        // SAFETY: closing what was opened above.
+        unsafe {
+            libc::close(fds[0]);
+            libc::close(fds[1]);
+            libc::close(event);
+        }
     }
 }
