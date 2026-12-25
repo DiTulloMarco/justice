@@ -170,7 +170,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - A song with a Sampler that has no sample yet could not be saved ("instrument parameter sample = 60 is out of range"). A save that fails now says so for 20 seconds instead of 3.
-- A card turn made just after a preset load in Vital's window no longer leaves an undo step that does nothing: changes read within 2 s of a preset belong to it.
+- Undo of a plug-in card turn works after a preset load in Vital's window. Its value came back from the plug-in rounded (1e-8 off) and was taken for a turn in the window, an empty undo step over the card's; a change smaller than a millionth of the parameter's range is now no turn. Separately, Vital tells a preset in two parts, so changes read within 2 s of a preset belong to it: a card turn between the parts, which the second part may overwrite, keeps no step.
 - A click or scroll beside an open dialog no longer reaches the song behind it.
 - Tooltips are short: the control's name and its shortcut; the help bar keeps the whole sentence. Buttons already labelled with their name and without a shortcut show none.
 - A plug-in card that shows some of its parameters says where to find the rest: "Turn a knob in the plug-in's window to add it here".

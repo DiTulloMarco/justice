@@ -90,6 +90,14 @@ pub(crate) struct Known {
 }
 
 impl Known {
+    /// Whether `plain` differs from the value seen by more than a plug-in's rounding. A
+    /// value comes back through its state or its 32-bit floats a little off (Vital: 1e-8),
+    /// which is not a turn: taken for one, it would be an undo step that does nothing.
+    pub fn moved_to(&self, plain: f64) -> bool {
+        let span = (self.max - self.min).abs().max(f64::EPSILON);
+        (plain - self.value).abs() / span > 1e-6
+    }
+
     pub fn normalize(&self, plain: f64) -> f64 {
         let span = self.max - self.min;
         if span.abs() < f64::EPSILON {
@@ -155,10 +163,24 @@ impl PluginParams {
                 min: view.min,
                 max: view.max,
             };
-            if let Some(was) = known.insert(view.id, now)
-                && (was.value - now.value).abs() > 1e-9
-            {
-                moved.push((view.id, was.normalize(was.value), now.normalize(now.value)));
+            match known.get(&view.id).copied() {
+                Some(was) if was.moved_to(now.value) => {
+                    known.insert(view.id, now);
+                    moved.push((view.id, was.normalize(was.value), now.normalize(now.value)));
+                }
+                // Rounding: the value seen stays the reference, so slow moves add up.
+                Some(was) => {
+                    known.insert(
+                        view.id,
+                        Known {
+                            value: was.value,
+                            ..now
+                        },
+                    );
+                }
+                None => {
+                    known.insert(view.id, now);
+                }
             }
             let param = param_of(key, view.id);
             if self.names.get(&param) != Some(&view.name) {
@@ -255,14 +277,14 @@ impl Workspace {
             let moved = values.iter().any(|&(id, value)| {
                 self.plugin_params
                     .known(*key, id)
-                    .is_some_and(|known| (known.value - value).abs() > 1e-9)
+                    .is_some_and(|known| known.moved_to(value))
             });
             if log {
                 let differ = |list: &mut dyn Iterator<Item = (u32, f64)>| {
                     list.filter(|&(id, value)| {
                         self.plugin_params
                             .known(*key, id)
-                            .is_some_and(|known| (known.value - value).abs() > 1e-9)
+                            .is_some_and(|known| known.moved_to(value))
                     })
                     .count()
                 };
@@ -569,6 +591,63 @@ mod tests {
         );
         let known = params.known(key, 3).expect("known");
         assert!((known.plain(0.25) - 70.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_value_back_from_the_plugin_rounded_is_not_a_turn() {
+        let known = Known {
+            value: 0.294_337_460_994_720_47,
+            min: 0.0,
+            max: 1.0,
+        };
+        // Vital, after a round-trip of its state (the d0afd93 log).
+        assert!(!known.moved_to(0.294_337_451_457_977_3));
+        // The smallest card step is far above it.
+        assert!(known.moved_to(0.314_337_46));
+        // Plain ranges count relative to their span.
+        let hz = Known {
+            value: 1_000.0,
+            min: 20.0,
+            max: 20_000.0,
+        };
+        assert!(!hz.moved_to(1_000.000_1));
+        assert!(hz.moved_to(1_001.0));
+        // A real small turn, a thousandth of the range.
+        assert!(known.moved_to(known.value + 0.001));
+        // No span: any change is a move, none is not.
+        let fixed = Known {
+            value: 3.0,
+            min: 3.0,
+            max: 3.0,
+        };
+        assert!(!fixed.moved_to(3.0));
+    }
+
+    #[test]
+    fn tiny_steps_add_up_until_they_count() {
+        let mut params = PluginParams::default();
+        let key = (justice_core::TrackId::new(1), None);
+        let view = |value: f64| ParamView {
+            min: 0.0,
+            max: 1.0,
+            ..view(1, value)
+        };
+        params.learn(key, &[view(0.5)]);
+        let mut moved = 0;
+        for step in 1..=10 {
+            // 4e-7 each: under the rounding alone, over it after three.
+            moved += params
+                .learn(key, &[view(0.5 + f64::from(step) * 4e-7)])
+                .len();
+        }
+        assert!(moved >= 2, "{moved}");
+        // The log's two values: not a move.
+        params.learn(key, &[view(0.294_337_460_994_720_47)]);
+        assert!(
+            params
+                .learn(key, &[view(0.294_337_451_457_977_3)])
+                .is_empty()
+        );
     }
 
     #[test]
