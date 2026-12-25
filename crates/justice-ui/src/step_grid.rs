@@ -106,6 +106,16 @@ pub(crate) struct StepState {
 }
 
 /// Number of steps a clip shows: its length in sixteenths, at least one.
+/// How much of the text colour shades every other beat's empty steps.
+const BEAT_SHADE: f32 = 0.12;
+
+/// Whether `step` is in a shaded beat: the second, fourth… of each bar's beats, so a bar
+/// always starts unshaded (an odd count of beats, as 3/4, shades the second only).
+fn shaded(step: usize, per_beat: usize, per_bar: usize) -> bool {
+    let in_bar = step % per_bar.max(1);
+    (in_bar / per_beat.max(1)) % 2 == 1
+}
+
 pub(crate) fn step_count(length: u64) -> usize {
     length.div_ceil(STEP_TICKS).max(1) as usize
 }
@@ -257,8 +267,14 @@ pub(crate) fn view(
                 }),
             );
         let cells = grid[pad].iter().enumerate().map(|(step, velocity)| {
-            let beat_group = (step / per_beat) % 2 == 1;
-            let off = if beat_group { t.elevated } else { t.control };
+            // Every other beat shaded, so the beats show at a glance: a step of text over the
+            // control colour reads on light themes and dark alike, and stays well under a
+            // lit step.
+            let off = if shaded(step, per_beat, per_bar) {
+                crate::widgets::mix_over(t.control, t.text, BEAT_SHADE)
+            } else {
+                t.control
+            };
             let fill = velocity.map_or(off, |v| {
                 let strength = 0.35 + 0.65 * f32::from(v) / 127.0;
                 Rgba {
@@ -616,6 +632,20 @@ mod tests {
     }
     use justice_core::{ClipId, DrumSound};
     use std::sync::Arc;
+
+    #[test]
+    fn every_other_beat_is_shaded_and_each_bar_starts_plain() {
+        // 4/4 in sixteenths: beats 2 and 4.
+        let four: Vec<bool> = (0..16).map(|step| shaded(step, 4, 16)).collect();
+        assert_eq!(
+            four,
+            [[false; 4], [true; 4], [false; 4], [true; 4]].concat()
+        );
+        // 3/4: the second beat only, and the next bar plain again.
+        let three: Vec<bool> = (0..16).map(|step| shaded(step, 4, 12)).collect();
+        assert_eq!(three[4..8], [true; 4]);
+        assert!(!three[8] && !three[12]);
+    }
 
     #[test]
     fn steps_cover_the_clip_in_sixteenths() {
