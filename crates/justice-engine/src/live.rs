@@ -3439,6 +3439,34 @@ mod tests {
     }
 
     #[test]
+    fn an_instrument_taken_away_while_playing_falls_silent_and_comes_back() {
+        let mut project = demo();
+        for track in project.tracks.iter_mut().skip(1) {
+            Arc::make_mut(track).mute = true;
+        }
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        handle.play(0.0);
+        let mut out = vec![0.0; 2 * 4_800];
+        player.process(&mut out, 2);
+        assert!(out.iter().any(|s| s.abs() > 1.0e-3));
+        let instrument = Arc::make_mut(&mut project.tracks[0]).instrument.take();
+        project.validate().expect("a track may have no instrument");
+        handle.set_project(&project);
+        // Past the fade over the change, nothing sounds, not even a note that was on.
+        player.process(&mut out, 2);
+        out.fill(1.0);
+        player.process(&mut out, 2);
+        assert!(out.iter().all(|s| s.abs() < 1.0e-6));
+        // As after Ctrl+Z.
+        Arc::make_mut(&mut project.tracks[0]).instrument = instrument;
+        handle.set_project(&project);
+        let mut out = vec![0.0; 2 * 48_000];
+        player.process(&mut out, 2);
+        assert!(out.iter().any(|s| s.abs() > 1.0e-3));
+    }
+
+    #[test]
     fn a_reverb_rings_on_after_a_knob_change_and_after_stopping() {
         let mut project = demo_with_effects();
         let (mut handle, mut player) = EngineHandle::new(project.sample_rate);

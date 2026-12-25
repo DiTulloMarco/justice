@@ -82,6 +82,7 @@ pub(crate) enum MenuAction {
     ClearAutomation(justice_core::Param),
     ForgetMidi(justice_core::Param),
     RenameTrack(usize),
+    RemoveInstrument(usize),
     DeleteTrack(usize),
     DuplicateTrack(usize),
     /// Give a track one of the track colours.
@@ -466,10 +467,23 @@ impl Workspace {
                         action: MenuAction::DuplicateTrack(index),
                     },
                     MenuItem {
+                        label: "Remove instrument".into(),
+                        hint: None,
+                        checked: false,
+                        separated: true,
+                        enabled: self
+                            .project
+                            .tracks
+                            .get(index)
+                            .is_some_and(|track| track.instrument.is_some()),
+                        command: true,
+                        action: MenuAction::RemoveInstrument(index),
+                    },
+                    MenuItem {
                         label: "Delete track".into(),
                         hint: Some("Ctrl+Del".into()),
                         checked: false,
-                        separated: true,
+                        separated: false,
                         enabled: true,
                         command: true,
                         action: MenuAction::DeleteTrack(index),
@@ -837,6 +851,11 @@ impl Workspace {
             MenuAction::SplitAt(tick) => {
                 let selection = (*self.clips.selection).clone();
                 self.split_clips(&selection, tick, cx);
+            }
+            MenuAction::RemoveInstrument(index) => {
+                if let Some(track) = self.project.tracks.get(index).map(|track| track.id) {
+                    self.remove_instrument(track, cx);
+                }
             }
             // On one of several selected tracks, the menu deletes them all.
             MenuAction::DeleteTrack(_) if !self.also_selected.is_empty() => {

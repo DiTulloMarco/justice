@@ -1317,6 +1317,22 @@ fn device_card(
                     this.remove_effect(track, effect, cx);
                 })),
             );
+    } else {
+        let track = key.0;
+        bar = bar.child(
+            title_button(
+                t,
+                ("instrument-remove", number),
+                Icon::Close,
+                t.text_muted,
+                "Remove instrument: the track keeps its clips and effects, and is silent until \
+                 you load another",
+            )
+            .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                this.remove_instrument(track, cx);
+            })),
+        );
     }
     div()
         .flex()

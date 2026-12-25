@@ -130,6 +130,25 @@ impl Workspace {
         });
     }
 
+    /// Takes a track's instrument away, leaving its clips, effects and automation: it is
+    /// silent until another is loaded.
+    pub(crate) fn remove_instrument(&mut self, track: TrackId, cx: &mut Context<'_, Self>) {
+        let mut after = self.project.tracks.clone();
+        let Some(slot) = after
+            .iter_mut()
+            .find(|candidate| candidate.id == track && candidate.instrument.is_some())
+        else {
+            return;
+        };
+        let slot = Arc::make_mut(slot);
+        slot.instrument = None;
+        // "Piano 1" without its piano is a plain track again; a name typed in stays.
+        if crate::clips::is_automatic_name(&slot.name, &self.user_presets) {
+            slot.name = self.free_track_name("Track");
+        }
+        self.set_tracks(after, "Remove Instrument", Coalesce::No, cx);
+    }
+
     /// Moves an effect `by` places along its chain.
     pub(crate) fn move_effect(
         &mut self,
