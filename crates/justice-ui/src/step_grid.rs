@@ -11,6 +11,7 @@ use crate::{
     app::Workspace,
     arrangement::BoundsCell,
     drag::Dragged,
+    help::Help as _,
     panels::PanelId,
     piano_roll::Target,
     region::{ProjectRef, Props, WorkspaceHandle},
@@ -104,6 +105,10 @@ pub(crate) struct StepState {
     /// The last step scrolled, and when: quick scrolls over it are one undo step.
     pub wheel: Option<(usize, usize, Instant)>,
 }
+
+/// The help bar's text over the steps, as `press_step`, `sweep_step` and `scroll_step` do.
+const STEPS_HELP: &str = "Steps: click one to set or clear it (it plays), drag across to set or \
+     clear the others alike; scroll over a set step for its velocity";
 
 /// How much of the text colour shades every other beat's empty steps.
 const BEAT_SHADE: f32 = 0.12;
@@ -336,7 +341,17 @@ pub(crate) fn view(
             .h(px(ROW_HEIGHT))
             .mb(px(2.0))
             .child(header)
-            .children(cells)
+            // One text for a row's cells: a hitbox each would cost every cell a listener.
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .h_full()
+                    .help(STEPS_HELP)
+                    .children(cells),
+            )
     });
 
     div()

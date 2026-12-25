@@ -169,6 +169,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Pointing at the step sequencer's steps says in the help bar what they do: click, drag across, and scroll for velocity.
 - The step sequencer counts 6/8, 9/8 and 12/8 in dotted quarters: its shading and beat labels group six steps, not two.
 - The tail of an exported loop is its own sound dying away, not the start of the bars after the loop.
 - An empty clip opens in the piano roll where the track's other notes are, or low for a bass, instead of always at C4. The help bar says how to draw, resize and select notes.
