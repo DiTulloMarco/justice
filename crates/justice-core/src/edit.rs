@@ -71,6 +71,15 @@ pub enum Edit {
         /// Value after the edit.
         after: f64,
     },
+    /// Change several parameters at once, as one step: linked controls in a plug-in's
+    /// editor. Each is (parameter, before, after); they are set in order, and undone in
+    /// reverse.
+    SetParams {
+        /// What the step is called ("Plug-in Controls").
+        label: &'static str,
+        /// The parameters and their values.
+        changes: Arc<Vec<(Param, f64, f64)>>,
+    },
     /// Replace a MIDI clip's notes: drawing, moving, resizing, deleting, velocity. Both lists
     /// are shared, so a step costs two pointers however many notes the clip holds.
     SetNotes {
@@ -209,6 +218,17 @@ impl Edit {
                 before,
                 after,
             } => param.set(project, pick(forward, before, after))?,
+            Self::SetParams { ref changes, .. } => {
+                if forward {
+                    for &(param, _, after) in changes.iter() {
+                        param.set(project, after)?;
+                    }
+                } else {
+                    for &(param, before, _) in changes.iter().rev() {
+                        param.set(project, before)?;
+                    }
+                }
+            }
             Self::SetNotes {
                 track,
                 clip,
@@ -278,6 +298,7 @@ impl Edit {
             Self::SetPunch { after: None, .. } => "Clear Punch Range",
             Self::SetParam { param, .. } => param.label(),
             Self::SetNotes { label, .. }
+            | Self::SetParams { label, .. }
             | Self::SetTracks { label, .. }
             | Self::SetMidiMap { label, .. }
             | Self::SetMasterAutomation { label, .. } => label,
@@ -320,6 +341,16 @@ impl Edit {
                 },
             ) if param == next_param => {
                 *after = *next;
+                true
+            }
+            (Self::SetParams { changes, .. }, Self::SetParams { changes: next, .. })
+                if changes.len() == next.len()
+                    && changes.iter().zip(next.iter()).all(|(a, b)| a.0 == b.0) =>
+            {
+                let changes = Arc::make_mut(changes);
+                for (change, next) in changes.iter_mut().zip(next.iter()) {
+                    change.2 = next.2;
+                }
                 true
             }
             (
@@ -379,6 +410,7 @@ impl Edit {
             Self::SetTrackMonitor { before, after, .. } => before == after,
             Self::SetPunch { before, after } => before == after,
             Self::SetParam { before, after, .. } => before == after,
+            Self::SetParams { changes, .. } => changes.iter().all(|(_, b, a)| b == a),
             Self::SetNotes {
                 before,
                 after,
@@ -482,6 +514,22 @@ impl History {
             self.saved_depth = self.saved_depth.and_then(|depth| depth.checked_sub(1));
         }
         Ok(())
+    }
+
+    /// Drops the steps `stale` picks from both stacks, keeping the rest in order. For steps
+    /// that no longer mean anything, such as a plug-in's knob turns once it loaded another
+    /// preset: they change nothing in the project itself. The saved depth follows the
+    /// steps dropped under it.
+    pub fn forget(&mut self, stale: impl Fn(&Edit) -> bool) {
+        if let Some(depth) = self.saved_depth {
+            let below = self.undo[..depth.min(self.undo.len())]
+                .iter()
+                .filter(|edit| stale(edit))
+                .count();
+            self.saved_depth = Some(depth - below);
+        }
+        self.undo.retain(|edit| !stale(edit));
+        self.redo.retain(|edit| !stale(edit));
     }
 
     /// Reverts the most recent edit. Returns its label, or `None` if there was nothing to undo.
@@ -882,6 +930,57 @@ mod tests {
             Some("Set Cutoff")
         );
         assert_eq!(cutoff.get(&project).expect("cutoff"), start);
+        assert_eq!(history.undo(&mut project).expect("undo"), None);
+    }
+
+    #[test]
+    fn forgotten_steps_leave_the_others() {
+        let mut project = project();
+        let mut history = History::default();
+        for bpm in [100.0, 101.0, 102.0] {
+            let edit = set_tempo(&project, bpm);
+            history
+                .commit(&mut project, edit, Coalesce::No)
+                .expect("commit");
+        }
+        history
+            .forget(|edit| matches!(edit, Edit::SetTempo { after, .. } if *after == tempo(101.0)));
+        assert_eq!(history.undo(&mut project).expect("undo"), Some("Set Tempo"));
+        assert_eq!(history.undo(&mut project).expect("undo"), Some("Set Tempo"));
+        assert_eq!(history.undo(&mut project).expect("undo"), None);
+        assert_eq!(project.tempo, tempo(120.0));
+    }
+
+    #[test]
+    fn several_parameters_are_one_step() {
+        use crate::{Param, SynthParam};
+        let mut project = project();
+        let mut history = History::default();
+        let track = project.tracks[0].id;
+        let cutoff = Param::Synth(track, SynthParam::Cutoff);
+        let volume = Param::TrackVolume(track);
+        let (cutoff_was, volume_was) = (
+            cutoff.get(&project).expect("cutoff"),
+            volume.get(&project).expect("volume"),
+        );
+        let edit = Edit::SetParams {
+            label: "Plug-in Controls",
+            changes: Arc::new(vec![
+                (cutoff, cutoff_was, 500.0),
+                (volume, volume_was, -6.0),
+            ]),
+        };
+        history
+            .commit(&mut project, edit, Coalesce::No)
+            .expect("commit");
+        assert_eq!(cutoff.get(&project).expect("cutoff"), 500.0);
+        assert_eq!(volume.get(&project).expect("volume"), -6.0);
+        assert_eq!(
+            history.undo(&mut project).expect("undo"),
+            Some("Plug-in Controls")
+        );
+        assert_eq!(cutoff.get(&project).expect("cutoff"), cutoff_was);
+        assert_eq!(volume.get(&project).expect("volume"), volume_was);
         assert_eq!(history.undo(&mut project).expect("undo"), None);
     }
 

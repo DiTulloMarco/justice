@@ -20,6 +20,35 @@ use std::time::{Duration, Instant};
 /// Editor turns of one parameter this close together are one undo step.
 const EDITOR_GESTURE: Duration = Duration::from_millis(800);
 
+/// More parameters than this moving between two reads is a preset loaded in the editor.
+/// Linked controls (a macro, a stereo link) move a few; a preset moves most of them.
+const PRESET_MOVES: usize = 8;
+
+/// What one read of a device's parameters found the editor did.
+#[derive(Debug, PartialEq)]
+enum EditorChange {
+    Nothing,
+    /// One control turned: (id, before, after), normalized.
+    Turn(u32, f64, f64),
+    /// A few moved together: one undo step.
+    Linked(Vec<(u32, f64, f64)>),
+    /// A preset was loaded. It is not an undo step: undoing it would need the plug-in's
+    /// whole earlier state (wavetables, samples), which Justice cannot put back in a
+    /// running plug-in, and its parameters alone would restore half a sound.
+    Preset,
+}
+
+impl EditorChange {
+    fn of(turns: Vec<(u32, f64, f64)>) -> Self {
+        match turns[..] {
+            [] => Self::Nothing,
+            [(id, before, after)] => Self::Turn(id, before, after),
+            _ if turns.len() <= PRESET_MOVES => Self::Linked(turns),
+            _ => Self::Preset,
+        }
+    }
+}
+
 /// A parameter as last seen: its plain value and range.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Known {
@@ -54,6 +83,17 @@ pub(crate) struct PluginParams {
     pub dragging: bool,
     /// The last editor turn, to join quick ones into one undo step.
     editor_turn: Option<(Param, Instant)>,
+}
+
+/// Whether an undo step turns a parameter of the device `key`.
+fn edit_touches(edit: &Edit, key: DeviceKey) -> bool {
+    let of =
+        |param: &Param| matches!(*param, Param::Plugin(track, effect, _) if (track, effect) == key);
+    match edit {
+        Edit::SetParam { param, .. } => of(param),
+        Edit::SetParams { changes, .. } => changes.iter().any(|(param, ..)| of(param)),
+        _ => false,
+    }
 }
 
 fn param_of(key: DeviceKey, id: u32) -> Param {
@@ -175,6 +215,19 @@ impl Workspace {
 
     /// After undo or redo of a plug-in parameter's step: the plug-in takes the value.
     pub(crate) fn replay_plugin_edit(&mut self, edit: &Edit, forward: bool) {
+        if let Edit::SetParams { changes, .. } = edit {
+            for &(param, before, after) in changes.iter() {
+                self.replay_plugin_edit(
+                    &Edit::SetParam {
+                        param,
+                        before,
+                        after,
+                    },
+                    forward,
+                );
+            }
+            return;
+        }
         let Edit::SetParam {
             param: Param::Plugin(track, effect, id),
             before,
@@ -202,21 +255,52 @@ impl Workspace {
         cx: &mut Context<'_, Self>,
     ) {
         for (key, params) in lists {
-            let turns = self.plugin_params.learn(key, &params);
+            let moved = self.plugin_params.learn(key, &params);
             // One control moved, not a preset loaded: the card offers a knob for it.
-            if let [(id, ..)] = turns[..]
+            if let [(id, ..)] = moved[..]
                 && self.hosted.last_moved.insert(key, id) != Some(id)
             {
                 self.hosted.invalidate();
             }
-            for (id, before, after) in turns {
-                let param = param_of(key, id);
-                // Its lane moves it while playing: not a turn.
-                if crate::automation::is_automated(&self.project, param) {
-                    continue;
+            // Its lane moves it while playing: not a turn.
+            let turns: Vec<(u32, f64, f64)> = moved
+                .into_iter()
+                .filter(|(id, ..)| {
+                    !crate::automation::is_automated(&self.project, param_of(key, *id))
+                })
+                .collect();
+            match EditorChange::of(turns) {
+                EditorChange::Nothing => {}
+                EditorChange::Preset => {
+                    // The device's earlier turns were of the sound it had before: undoing
+                    // one now would change a single knob of the new preset.
+                    self.history.forget(|edit| edit_touches(edit, key));
                 }
-                let coalesce = self.plugin_params.editor_coalesce(param);
-                self.record_plugin_param(param, before, after, coalesce, cx);
+                EditorChange::Turn(id, before, after) => {
+                    let param = param_of(key, id);
+                    let coalesce = self.plugin_params.editor_coalesce(param);
+                    self.record_plugin_param(param, before, after, coalesce, cx);
+                }
+                EditorChange::Linked(turns) => {
+                    // One step for them all, joining the last while the control keeps moving.
+                    let coalesce = self
+                        .plugin_params
+                        .editor_coalesce(param_of(key, turns[0].0));
+                    let mut changes = Vec::new();
+                    for (id, before, after) in turns {
+                        let param = param_of(key, id);
+                        if !self.write_automation(param, after, coalesce, cx) {
+                            changes.push((param, before, after));
+                        }
+                    }
+                    if !changes.is_empty() {
+                        let edit = Edit::SetParams {
+                            label: "Set Plug-in Controls",
+                            changes: Arc::new(changes),
+                        };
+                        self.commit(edit, coalesce, cx);
+                    }
+                }
             }
         }
     }
@@ -328,5 +412,39 @@ mod tests {
         );
         let known = params.known(key, 3).expect("known");
         assert!((known.plain(0.25) - 70.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_preset_forgets_the_devices_turns_only() {
+        let a = (TrackId::new(1), None);
+        let b = (TrackId::new(1), Some(justice_core::EffectId::new(2)));
+        let turn = |key: DeviceKey| Edit::SetParam {
+            param: param_of(key, 7),
+            before: 0.0,
+            after: 1.0,
+        };
+        assert!(edit_touches(&turn(a), a));
+        assert!(!edit_touches(&turn(b), a));
+        let linked = Edit::SetParams {
+            label: "x",
+            changes: Arc::new(vec![(param_of(a, 1), 0.0, 1.0)]),
+        };
+        assert!(edit_touches(&linked, a) && !edit_touches(&linked, b));
+    }
+
+    #[test]
+    fn one_control_is_a_turn_a_few_are_linked_many_are_a_preset() {
+        assert_eq!(EditorChange::of(Vec::new()), EditorChange::Nothing);
+        assert_eq!(
+            EditorChange::of(vec![(3, 0.1, 0.4)]),
+            EditorChange::Turn(3, 0.1, 0.4)
+        );
+        let linked = vec![(1, 0.0, 0.5), (2, 1.0, 0.5)];
+        assert_eq!(
+            EditorChange::of(linked.clone()),
+            EditorChange::Linked(linked)
+        );
+        let preset: Vec<_> = (0..772).map(|id| (id, 0.2, 0.7)).collect();
+        assert_eq!(EditorChange::of(preset), EditorChange::Preset);
     }
 }

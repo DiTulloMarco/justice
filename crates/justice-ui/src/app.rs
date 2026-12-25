@@ -862,6 +862,8 @@ impl Scope {
                 // A plug-in's parameter shows on its card.
                 Param::Plugin(..) => only(false, false, true),
             },
+            // Linked controls of a plug-in, on its card.
+            Edit::SetParams { .. } => only(false, false, true),
             Edit::SetTracks { .. }
             | Edit::SetMidiMap { .. }
             | Edit::SetScale { .. }
