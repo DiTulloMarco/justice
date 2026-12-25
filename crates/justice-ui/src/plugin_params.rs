@@ -59,6 +59,18 @@ impl EditorChange {
         }
     }
 
+    /// [`Self::settled`] at `now`, and when the last preset was then read. Only a read that
+    /// is a preset by itself starts the wait again: turns during it do not, or a user who
+    /// goes on turning knobs after a load would never get an undo step.
+    fn settling(self, preset_at: Option<Instant>, now: Instant) -> (Self, Option<Instant>) {
+        let loaded = self == Self::Preset;
+        let since = preset_at.map(|at| now.duration_since(at));
+        (
+            self.settled(since),
+            if loaded { Some(now) } else { preset_at },
+        )
+    }
+
     fn of(turns: Vec<(u32, f64, f64)>) -> Self {
         match turns[..] {
             [] => Self::Nothing,
@@ -401,10 +413,10 @@ impl Workspace {
                     !crate::automation::is_automated(&self.project, param_of(key, *id))
                 })
                 .collect();
-            let since = self.plugin_params.preset_at.get(&key).map(Instant::elapsed);
-            let change = EditorChange::of(turns).settled(since);
-            if change == EditorChange::Preset {
-                self.plugin_params.preset_at.insert(key, Instant::now());
+            let preset_at = self.plugin_params.preset_at.get(&key).copied();
+            let (change, preset_at) = EditorChange::of(turns).settling(preset_at, Instant::now());
+            if let Some(at) = preset_at {
+                self.plugin_params.preset_at.insert(key, at);
             }
             if justice_plugins::param_log() && change != EditorChange::Nothing {
                 eprintln!("param-log read {key:?}: {change:?}");
@@ -573,6 +585,25 @@ mod tests {
         assert_eq!(turn().settled(Some(Duration::from_secs(3))), turn());
         assert_eq!(turn().settled(None), turn());
         assert_eq!(EditorChange::Nothing.settled(late), EditorChange::Nothing);
+    }
+
+    #[test]
+    fn turning_on_after_a_preset_gets_undo_steps_again() {
+        let start = Instant::now();
+        let at = |millis| start + Duration::from_millis(millis);
+        let turn = || EditorChange::Turn(7, 0.1, 0.4);
+        let (_, mut preset) = EditorChange::Preset.settling(None, start);
+        // A knob turned without a pause: two seconds after the load it counts.
+        for millis in [500, 1_000, 1_500, 1_900] {
+            let change;
+            (change, preset) = turn().settling(preset, at(millis));
+            assert_eq!(change, EditorChange::Preset, "{millis}");
+        }
+        assert_eq!(turn().settling(preset, at(2_100)).0, turn());
+        // The preset's second part starts the wait again.
+        let (_, preset) = EditorChange::Preset.settling(preset, at(900));
+        assert_eq!(turn().settling(preset, at(2_100)).0, EditorChange::Preset);
+        assert_eq!(turn().settling(preset, at(3_000)).0, turn());
     }
 
     #[test]
