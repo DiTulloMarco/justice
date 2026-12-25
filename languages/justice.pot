@@ -216,6 +216,10 @@ msgstr ""
 msgid "Add “{name}”: a knob here for the control last moved in the editor"
 msgstr ""
 
+#: crates/justice-ui/src/browser.rs
+msgid "Add: on the selected track's devices"
+msgstr ""
+
 #: crates/justice-ui/src/sends.rs
 msgid "Added {name}, with a Reverb: send to it"
 msgstr ""
@@ -476,7 +480,7 @@ msgid "Browser entries"
 msgstr ""
 
 #: crates/justice-ui/src/browser.rs
-msgid "Browser: double-click an instrument to load it on the selected track (+ on a new one) or an effect to add it to the track's devices, or drag either onto a track; click a sample to hear it, drag it into the song"
+msgid "Browser: double-click an instrument (or its +) for a new track playing it, an effect to add it to the selected track's devices; drag either onto a track to put it there; click a sample to hear it, drag it into the song"
 msgstr ""
 
 #: crates/justice-ui/src/audio_sheet.rs
@@ -1058,19 +1062,15 @@ msgid "Double-click on a sample"
 msgstr ""
 
 #: crates/justice-ui/src/browser.rs
-msgid "Double-click to add a track playing it, or drag onto a track."
+msgid "Double-click or +: a new track playing it. Drag it onto a track to replace that track's instrument."
+msgstr ""
+
+#: crates/justice-ui/src/browser.rs
+msgid "Double-click or +: add to {track}'s devices.  Or drag onto a track."
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Double-click track"
-msgstr ""
-
-#: crates/justice-ui/src/browser.rs
-msgid "Double-click: add to {track}'s devices.  Or drag onto a track."
-msgstr ""
-
-#: crates/justice-ui/src/browser.rs
-msgid "Double-click: load on {track}.  +: on a new track.  Or drag onto a track."
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -1617,10 +1617,6 @@ msgstr ""
 msgid "Grid and snapping: the step clips and notes move by; Alt while dragging goes off it"
 msgstr ""
 
-#: crates/justice-ui/src/browser.rs
-msgid "Group by"
-msgstr ""
-
 #: crates/justice-ui/src/app.rs
 msgid "Grow or shrink the selection"
 msgstr ""
@@ -2072,10 +2068,6 @@ msgstr ""
 
 #: crates/justice-ui/src/dock.rs
 msgid "Make clip: a clip that plays the slices in order"
-msgstr ""
-
-#: crates/justice-ui/src/browser.rs
-msgid "Maker"
 msgstr ""
 
 #: crates/justice-ui/src/effects.rs
@@ -3623,6 +3615,7 @@ msgstr ""
 msgid "Select a time range to punch in and out over."
 msgstr ""
 
+#: crates/justice-ui/src/browser.rs
 #: crates/justice-ui/src/drag.rs
 #: crates/justice-ui/src/hosted.rs
 msgid "Select a track to add the effect to."
@@ -3637,7 +3630,7 @@ msgid "Select a track to see its devices."
 msgstr ""
 
 #: crates/justice-ui/src/browser.rs
-msgid "Select a track, then double-click to add it; or drag onto a track."
+msgid "Select a track, then double-click or + to add it; or drag onto a track."
 msgstr ""
 
 #: crates/justice-ui/src/menu.rs
@@ -4612,7 +4605,6 @@ msgstr ""
 msgid "Turn on"
 msgstr ""
 
-#: crates/justice-ui/src/browser.rs
 #: crates/justice-ui/src/dock.rs
 #: crates/justice-ui/src/effects.rs
 msgid "Type"
@@ -5811,10 +5803,6 @@ msgstr ""
 
 #: crates/justice-ui/src/plugin_manager.rs
 msgid "{track} (instrument)"
-msgstr ""
-
-#: crates/justice-ui/src/browser.rs
-msgid "{track} takes effects, not instruments.  Double-click: on a new track."
 msgstr ""
 
 #: crates/justice-ui/src/effects.rs

@@ -97,14 +97,14 @@ impl RowSize {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct BrowserSettings {
+    /// How the "All plug-ins" panel groups them (the browser itself lists them flat). Older
+    /// files also hold `open_groups` and `closed_groups`, from when the browser had groups:
+    /// they are read past.
     pub group_by: GroupBy,
     /// Folders linked into the browser, in the order they were linked.
     pub folders: Vec<PathBuf>,
     /// Folders shown open.
     pub open_folders: BTreeSet<PathBuf>,
-    /// Plug-in groups opened or closed by hand; the others follow [`group_open_by_default`].
-    pub open_groups: BTreeSet<String>,
-    pub closed_groups: BTreeSet<String>,
     /// How big its entries are.
     pub row_size: RowSize,
     /// Sections folded to their heading: "instruments", "effects", "samples".
@@ -117,15 +117,6 @@ pub(crate) struct BrowserSettings {
 
 /// How many recently loaded plug-ins the browser lists.
 pub(crate) const RECENT_PLUGINS: usize = 8;
-
-/// Groups this small start open; bigger ones start closed so a long list stays short.
-pub(crate) const OPEN_GROUP_LIMIT: usize = 8;
-
-/// Whether a group with `count` items starts open.
-#[must_use]
-pub(crate) fn group_open_by_default(count: usize) -> bool {
-    count <= OPEN_GROUP_LIMIT
-}
 
 impl BrowserSettings {
     fn path() -> Option<PathBuf> {
@@ -142,12 +133,12 @@ impl BrowserSettings {
             .started()
     }
 
-    /// The settings as a new session starts with them: the Instruments section open, so a
-    /// double-click meant for an instrument never lands on an effect below a folded list.
-    /// Everything else stays as it was left, the groups inside the sections too.
+    /// The settings as a new session starts with them: every section open, so folding never
+    /// hides a whole tab (folded only for the session that folded it). The rest stays as it
+    /// was left.
     #[must_use]
     pub(crate) fn started(mut self) -> Self {
-        self.closed_sections.remove("instruments");
+        self.closed_sections.clear();
         self
     }
 
@@ -176,32 +167,6 @@ impl BrowserSettings {
         self.recent_plugins.retain(|kept| kept != id);
         self.recent_plugins.insert(0, id.to_owned());
         self.recent_plugins.truncate(RECENT_PLUGINS);
-    }
-
-    /// Whether a group is open, given how many items it has.
-    #[must_use]
-    pub(crate) fn group_open(&self, key: &str, count: usize) -> bool {
-        if self.open_groups.contains(key) {
-            true
-        } else if self.closed_groups.contains(key) {
-            false
-        } else {
-            group_open_by_default(count)
-        }
-    }
-
-    /// Opens or closes a group.
-    pub(crate) fn toggle_group(&mut self, key: &str, count: usize) {
-        let open = !self.group_open(key, count);
-        self.open_groups.remove(key);
-        self.closed_groups.remove(key);
-        if open != group_open_by_default(count) {
-            if open {
-                self.open_groups.insert(key.to_owned());
-            } else {
-                self.closed_groups.insert(key.to_owned());
-            }
-        }
     }
 
     /// Links a folder; returns false if it was linked already (or is the library).
@@ -387,27 +352,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Opens or closes a plug-in group.
-    pub(crate) fn toggle_browser_group(
-        &mut self,
-        key: &str,
-        count: usize,
-        cx: &mut Context<'_, Self>,
-    ) {
-        Arc::make_mut(&mut self.browser_settings).toggle_group(key, count);
-        self.save_browser_settings();
-        cx.notify();
-    }
-
-    /// Groups plug-ins by type or by maker.
-    pub(crate) fn set_group_by(&mut self, by: GroupBy, cx: &mut Context<'_, Self>) {
-        if self.browser_settings.group_by != by {
-            Arc::make_mut(&mut self.browser_settings).group_by = by;
-            self.save_browser_settings();
-            cx.notify();
-        }
-    }
-
     /// From the search field to the list: picks the first result, and gives the list the
     /// keys, so Enter adds it and the arrows go on.
     pub(crate) fn browser_results(&mut self, cx: &mut Context<'_, Self>) {
@@ -469,13 +413,6 @@ impl Workspace {
             BrowserKey::Up => land(self, index.saturating_sub(1), cx),
             BrowserKey::Down => land(self, (index + 1).min(entries.len() - 1), cx),
             BrowserKey::Left => match &entry.item {
-                NavItem::Group {
-                    key,
-                    count,
-                    open: true,
-                } => {
-                    self.toggle_browser_group(key, *count, cx);
-                }
                 NavItem::Folder { path, open: true } => self.toggle_folder(path, cx),
                 _ => {
                     // To the folder or group that holds it.
@@ -488,15 +425,8 @@ impl Workspace {
                 }
             },
             BrowserKey::Right => match &entry.item {
-                NavItem::Group {
-                    key,
-                    count,
-                    open: false,
-                } => {
-                    self.toggle_browser_group(key, *count, cx);
-                }
                 NavItem::Folder { path, open: false } => self.toggle_folder(path, cx),
-                NavItem::Group { open: true, .. } | NavItem::Folder { open: true, .. }
+                NavItem::Folder { open: true, .. }
                     if entries
                         .get(index + 1)
                         .is_some_and(|next| next.depth > entry.depth) =>
@@ -512,21 +442,12 @@ impl Workspace {
                 _ => {}
             },
             BrowserKey::Enter => match entry.item {
-                NavItem::Group { key, count, .. } => self.toggle_browser_group(&key, count, cx),
                 NavItem::Folder { path, .. } => self.toggle_folder(&path, cx),
                 NavItem::Sample(sample) => {
                     self.stop_preview(cx);
                     self.add_sample_track(&sample, cx);
                 }
-                NavItem::Plugin(crate::browser::Action::Builtin(kind)) => {
-                    match (kind.effect().is_some(), self.selected_track) {
-                        (false, Some(track)) => self.load_plugin_on(kind, track, cx),
-                        _ => self.add_plugin_track(kind, cx),
-                    }
-                }
-                NavItem::Plugin(crate::browser::Action::Hosted(info)) => {
-                    self.load_hosted(&info, self.selected_track, cx);
-                }
+                NavItem::Plugin(action) => self.use_browser_plugin(&action, cx),
             },
         }
     }
@@ -887,33 +808,22 @@ mod tests {
     }
 
     #[test]
-    fn groups_remember_only_what_differs_from_their_default() {
-        let mut settings = BrowserSettings::default();
-        assert!(settings.group_open("small", 3));
-        assert!(!settings.group_open("big", 40));
-        settings.toggle_group("big", 40);
-        assert!(settings.group_open("big", 40));
-        settings.toggle_group("big", 40);
-        assert!(!settings.group_open("big", 40));
-        assert!(settings.open_groups.is_empty() && settings.closed_groups.is_empty());
-        settings.toggle_group("small", 3);
-        assert!(!settings.group_open("small", 3));
-    }
-
-    #[test]
     fn the_browser_lists_starred_and_recent_plugins() {
         // A file saved before stars existed still loads, with its other settings.
-        let old: BrowserSettings =
-            serde_json::from_str(r#"{"group_by":"maker","open_groups":["a"]}"#).unwrap();
-        // A new session opens the Instruments section and keeps the rest.
+        // So does one from when the browser had groups, opened and closed by hand.
+        let old: BrowserSettings = serde_json::from_str(
+            r#"{"group_by":"maker","open_groups":["a"],"closed_groups":["b"],"row_size":"large"}"#,
+        )
+        .unwrap();
+        assert_eq!(old.row_size, RowSize::Large);
+        // A new session opens every section and keeps the rest.
         let left: BrowserSettings = serde_json::from_str(
             r#"{"closed_sections":["instruments","effects"],"closed_groups":["i:Synths"]}"#,
         )
         .unwrap();
         let started = left.clone().started();
-        assert!(!started.closed_sections.contains("instruments"));
-        assert!(started.closed_sections.contains("effects"));
-        assert_eq!(started.closed_groups, left.closed_groups);
+        assert!(started.closed_sections.is_empty());
+        assert_eq!(started.folders, left.folders);
         assert_eq!(old.group_by, GroupBy::Maker);
         assert!(old.starred.is_empty() && old.recent_plugins.is_empty());
 

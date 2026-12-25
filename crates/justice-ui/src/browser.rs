@@ -1,8 +1,9 @@
 //! The browser: what can be added to the project.
 //!
 //! A search field and filter chips (All, Instruments, Effects, Samples) on top, then the
-//! matching items. Instruments and effects (built-in and installed) are grouped by type or by
-//! maker, the user's choice; groups open and close. Samples are shown as folder trees: the
+//! matching items. Instruments and effects (built-in and installed) are one flat list each,
+//! starred first, then built-in, then plug-ins by name, each row tagged with its maker or
+//! format; the search finds type and maker words too. Samples are shown as folder trees: the
 //! library and the folders the user links (`places`). It lists plug-ins, not their presets:
 //! presets are chosen on the device itself, in its header.
 
@@ -60,21 +61,9 @@ pub(crate) struct Nav {
 
 #[derive(Clone)]
 pub(crate) enum NavItem {
-    Group {
-        key: String,
-        count: usize,
-        open: bool,
-    },
     Plugin(Action),
-    Folder {
-        path: PathBuf,
-        open: bool,
-    },
+    Folder { path: PathBuf, open: bool },
     Sample(SampleFile),
-}
-
-fn group_id(key: &str) -> SharedString {
-    SharedString::from(format!("group:{key}"))
 }
 
 fn folder_id(path: &Path) -> SharedString {
@@ -86,7 +75,12 @@ pub(crate) fn sample_id(path: &Path) -> SharedString {
 }
 
 fn plugin_id(row: &Row) -> SharedString {
-    SharedString::from(format!("plugin:{}:{}:{}", row.group, row.name, row.detail))
+    SharedString::from(format!(
+        "plugin:{}:{}:{}",
+        row.section.key(),
+        row.name,
+        row.detail
+    ))
 }
 
 /// The list being built: its rows, and where each entry landed among them.
@@ -441,9 +435,65 @@ pub(crate) enum Action {
 /// A plug-in row.
 struct Row {
     name: SharedString,
+    /// Its tag: "built-in", or the plug-in's maker, else its format.
     detail: SharedString,
-    group: String,
+    section: Section,
+    starred: bool,
+    builtin: bool,
     action: Action,
+}
+
+/// Where a row sits in its tab: starred first, then built-in, then the rest, each by name.
+fn row_order(starred: bool, builtin: bool, name: &str) -> (bool, bool, String) {
+    (!starred, !builtin, name.to_lowercase())
+}
+
+/// What a double-click, the "+" or Enter does with a plug-in: an instrument always gets a
+/// new track (only a drag onto a track replaces one), an effect goes on the selected track.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PluginUse {
+    /// A new track playing it.
+    New,
+    /// On this track (an effect).
+    On(usize),
+    /// An effect with no track selected: said so, no track guessed.
+    Nowhere,
+}
+
+pub(crate) fn plugin_use(effect: bool, selected: Option<usize>) -> PluginUse {
+    match (effect, selected) {
+        (false, _) => PluginUse::New,
+        (true, Some(track)) => PluginUse::On(track),
+        (true, None) => PluginUse::Nowhere,
+    }
+}
+
+impl Action {
+    fn is_effect(&self) -> bool {
+        match self {
+            Self::Builtin(kind) => kind.effect().is_some(),
+            Self::Hosted(info) => info.kind == justice_plugins::PluginKind::Effect,
+        }
+    }
+}
+
+impl crate::app::Workspace {
+    /// A plug-in double-clicked in the browser, its "+", or Enter on it (`plugin_use`).
+    pub(crate) fn use_browser_plugin(&mut self, action: &Action, cx: &mut gpui::Context<'_, Self>) {
+        match (plugin_use(action.is_effect(), self.selected_track), action) {
+            (PluginUse::Nowhere, _) => {
+                self.notify_user(tr("Select a track to add the effect to."), cx);
+            }
+            (PluginUse::New, Action::Builtin(kind)) => self.add_plugin_track(*kind, cx),
+            (PluginUse::New, Action::Hosted(info)) => self.load_hosted(info, None, cx),
+            (PluginUse::On(track), Action::Builtin(kind)) => {
+                self.load_plugin_on(*kind, track, cx);
+            }
+            (PluginUse::On(track), Action::Hosted(info)) => {
+                self.load_hosted(info, Some(track), cx);
+            }
+        }
+    }
 }
 
 /// Props of the browser region.
@@ -483,9 +533,9 @@ pub(crate) struct BrowserProps {
 }
 
 impl BrowserProps {
-    /// The rows of a section that match the search, built-in first.
+    /// The rows of a section that match the search, in their order (`row_order`). The search
+    /// also finds type words ("reverb") and makers ("LSP").
     fn rows(&self, section: Section, matches: &dyn Fn(&str) -> bool) -> Vec<Row> {
-        let by = self.settings.group_by;
         let builtins: &[Plugin] = match section {
             Section::Instruments => &PLUGINS,
             Section::Effects => &EFFECTS,
@@ -505,10 +555,9 @@ impl BrowserProps {
             .map(|plugin| Row {
                 name: plugin.name.into(),
                 detail: msg("built-in").into(),
-                group: match by {
-                    GroupBy::Type => plugin.group.to_owned(),
-                    GroupBy::Maker => BUILT_IN_MAKER.to_owned(),
-                },
+                section,
+                starred: false,
+                builtin: true,
                 action: Action::Builtin(plugin.plugin),
             });
         let hosted = self
@@ -526,40 +575,19 @@ impl BrowserProps {
             })
             .map(|info| Row {
                 name: info.name.clone().into(),
-                detail: info.format.label().into(),
-                group: match by {
-                    GroupBy::Type => hosted_type(info).to_owned(),
-                    GroupBy::Maker if info.vendor.trim().is_empty() => UNKNOWN_MAKER.to_owned(),
-                    GroupBy::Maker => info.vendor.clone(),
+                detail: if info.vendor.trim().is_empty() {
+                    info.format.label().into()
+                } else {
+                    info.vendor.clone().into()
                 },
+                section,
+                starred: self.settings.starred.contains(&info.id),
+                builtin: false,
                 action: Action::Hosted(info.clone()),
             });
-        builtin.chain(hosted).collect()
-    }
-
-    /// A section's rows in groups, sorted: groups by rank, members by name.
-    fn groups(&self, section: Section, matches: &dyn Fn(&str) -> bool) -> Vec<(String, Vec<Row>)> {
-        let by = self.settings.group_by;
-        let mut groups: Vec<(String, Vec<Row>)> = Vec::new();
-        for row in self.rows(section, matches) {
-            match groups.iter_mut().find(|(name, _)| *name == row.group) {
-                Some((_, members)) => members.push(row),
-                None => groups.push((row.group.clone(), vec![row])),
-            }
-        }
-        groups.sort_by_key(|(name, _)| group_rank(name, by, section));
-        for (_, members) in &mut groups {
-            members.sort_by_key(|row| row.name.to_lowercase());
-        }
-        groups
-    }
-
-    fn group_key(&self, section: Section, name: &str) -> String {
-        format!(
-            "{}:{}:{name}",
-            section.key(),
-            group_by_key(self.settings.group_by)
-        )
+        let mut rows: Vec<Row> = builtin.chain(hosted).collect();
+        rows.sort_by_cached_key(|row| row_order(row.starred, row.builtin, &row.name));
+        rows
     }
 
     /// The entries the arrow keys walk, in the order the browser shows them.
@@ -575,23 +603,14 @@ impl BrowserProps {
             if !shown {
                 continue;
             }
-            for (name, members) in self.groups(section, &matches) {
-                let key = self.group_key(section, &name);
-                let count = members.len();
-                let open = searching || self.settings.group_open(&key, count);
-                out.push(Nav {
-                    id: group_id(&key),
-                    depth: 0,
-                    item: NavItem::Group { key, count, open },
-                });
-                if open {
-                    out.extend(members.into_iter().map(|row| Nav {
-                        id: plugin_id(&row),
-                        depth: 1,
-                        item: NavItem::Plugin(row.action),
-                    }));
-                }
+            if !searching && self.settings.closed_sections.contains(section.key()) {
+                continue;
             }
+            out.extend(self.rows(section, &matches).into_iter().map(|row| Nav {
+                id: plugin_id(&row),
+                depth: 0,
+                item: NavItem::Plugin(row.action),
+            }));
         }
         if self.filter.shows_samples() {
             if searching {
@@ -642,7 +661,7 @@ impl BrowserProps {
         }
     }
 
-    /// A plug-in section: its groups, each with a header that opens and closes it.
+    /// A plug-in section: its heading, then one flat list.
     fn section(
         &self,
         t: &Theme,
@@ -652,89 +671,42 @@ impl BrowserProps {
         matches: &dyn Fn(&str) -> bool,
         out: &mut Rows,
     ) {
-        let groups = self.groups(section, matches);
-        if groups.is_empty() && searching {
+        let rows = self.rows(section, matches);
+        if rows.is_empty() && searching {
             return;
         }
-        let hue = section.hue();
-        let size = self.settings.row_size;
-        let total: usize = groups.iter().map(|(_, members)| members.len()).sum();
         let key = section.key();
         let open = searching || !self.settings.closed_sections.contains(key);
         out.push(category(
             t,
             section.icon(),
-            hue,
+            section.hue(),
             tr(section.title()),
-            Some(total),
+            Some(rows.len()),
             (!searching).then_some((ws, key, open)),
         ));
         if !open {
             return;
         }
-        let guide = mix_over(t.panel, t.hue(hue), 0.45);
-        for (name, members) in groups {
-            let count = members.len();
-            let key = self.group_key(section, &name);
-            let open = searching || self.settings.group_open(&key, count);
-            let id = group_id(&key);
-            let focused = self.cursor.as_ref() == Some(&id);
-            out.entry(
-                id,
-                group_header(
-                    t,
-                    ws,
-                    size,
-                    &key,
-                    &shown(&name),
-                    count,
-                    open,
-                    searching,
-                    hue,
-                    focused,
-                ),
-            );
-            if open {
-                // The group's members hang from a guide line in the section's colour; each is
-                // a row of the list of its own, so the arrow keys can scroll to it.
-                let last = members.len().saturating_sub(1);
-                for (index, row) in members.into_iter().enumerate() {
-                    let id = plugin_id(&row);
-                    let element = div()
-                        .flex_none()
-                        .ml(px(13.0))
-                        .when(index == last, |row| row.mb(px(2.0)))
-                        .border_l_1()
-                        .border_color(guide)
-                        .child(self.plugin_row(t, ws, row));
-                    out.entry(id, element);
-                }
-            }
+        // Each is a row of the list of its own, so the arrow keys can scroll to it; only
+        // the plain rows are built, as cheap as before.
+        for row in rows {
+            let id = plugin_id(&row);
+            out.entry(id, self.plugin_row(t, ws, row));
         }
         let hint = match (section, &self.target) {
-            (Section::Instruments, Some(track)) if !self.target_plays => {
-                tr_format!(
-                    "{track} takes effects, not instruments.  Double-click: on a new track.",
-                    track = track
-                )
-            }
-            (Section::Instruments, Some(track)) => {
-                tr_format!(
-                    "Double-click: load on {track}.  +: on a new track.  Or drag onto a track.",
-                    track = track
-                )
-            }
-            (Section::Instruments, None) => {
-                tr("Double-click to add a track playing it, or drag onto a track.").to_owned()
-            }
-            (Section::Effects, Some(track)) => {
-                tr_format!(
-                    "Double-click: add to {track}'s devices.  Or drag onto a track.",
-                    track = track
-                )
-            }
+            (Section::Instruments, _) => tr(
+                "Double-click or +: a new track playing it. Drag it onto a track to replace \
+                 that track's instrument.",
+            )
+            .to_owned(),
+            (Section::Effects, Some(track)) => tr_format!(
+                "Double-click or +: add to {track}'s devices.  Or drag onto a track.",
+                track = track
+            ),
             (Section::Effects, None) => {
-                tr("Select a track, then double-click to add it; or drag onto a track.").to_owned()
+                tr("Select a track, then double-click or + to add it; or drag onto a track.")
+                    .to_owned()
             }
         };
         out.push(note(t, hint));
@@ -756,45 +728,27 @@ impl BrowserProps {
                 }),
             )
             .id(id.clone());
-        match row.action {
-            Action::Builtin(kind) => {
-                let effect = kind.effect().is_some();
-                let base = base
-                    .on_drag(Dragged::Plugin(kind), move |dragged, _, _, cx| {
-                        crate::drag::ghost(dragged, &theme, cx)
-                    })
-                    .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
-                        // One click only picks the row: loading replaces an instrument.
-                        if event.click_count() != 2 {
-                            cx.notify();
-                        } else if effect {
-                            this.add_plugin_track(kind, cx);
-                        } else {
-                            match this.selected_track {
-                                Some(track) => this.load_plugin_on(kind, track, cx),
-                                None => this.add_plugin_track(kind, cx),
-                            }
-                        }
-                    }));
-                if effect {
-                    base
-                } else {
-                    base.child(add_button(t, ws, id, kind))
+        let used = row.action.clone();
+        let base = base
+            .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
+                // One click only picks the row.
+                if event.click_count() == 2 {
+                    this.use_browser_plugin(&used, cx);
                 }
-            }
+                cx.notify();
+            }))
+            .child(add_button(t, ws, id, row.action.clone()));
+        match row.action {
+            Action::Builtin(kind) => base
+                .on_drag(Dragged::Plugin(kind), move |dragged, _, _, cx| {
+                    crate::drag::ghost(dragged, &theme, cx)
+                }),
             Action::Hosted(info) => {
-                let loaded = info.clone();
                 let starred = self.settings.starred.contains(&info.id);
                 base.child(star_button(t, ws, &info.id, starred))
                     .on_drag(Dragged::Hosted(info), move |dragged, _, _, cx| {
                         crate::drag::ghost(dragged, &theme, cx)
                     })
-                    .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
-                        if event.click_count() == 2 {
-                            this.load_hosted(&loaded, this.selected_track, cx);
-                        }
-                        cx.notify();
-                    }))
             }
         }
     }
@@ -1078,13 +1032,6 @@ const INDENT: f32 = 12.0;
 /// The deepest a folder tree opens.
 const MAX_TREE_DEPTH: usize = 12;
 
-fn group_by_key(by: GroupBy) -> &'static str {
-    match by {
-        GroupBy::Type => "type",
-        GroupBy::Maker => "maker",
-    }
-}
-
 impl Props for BrowserProps {
     fn render(&self, t: &Theme, ws: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
         let query = self.query.to_lowercase();
@@ -1188,15 +1135,14 @@ impl Props for BrowserProps {
             .children(rows);
 
         let drop_tint = crate::widgets::mix_over(t.panel, t.accent, 0.22);
-        let by = self.settings.group_by;
         let painted = self.bounds.0.clone();
         div()
             .id("browser")
             .relative()
             .help(tr(
-                "Browser: double-click an instrument to load it on the selected track (+ on a \
-                 new one) or an effect to add it to the track's devices, or drag either onto a \
-                 track; click a sample to hear it, drag it into the song",
+                "Browser: double-click an instrument (or its +) for a new track playing it, an \
+                 effect to add it to the selected track's devices; drag either onto a track to \
+                 put it there; click a sample to hear it, drag it into the song",
             ))
             .flex()
             .flex_col()
@@ -1241,47 +1187,6 @@ impl Props for BrowserProps {
                             }))
                     })),
             )
-            .when(shows_plugins, |column| {
-                column.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .px(px(10.0))
-                        .pb(px(8.0))
-                        .text_size(px(10.5))
-                        .text_color(t.text_muted)
-                        .child(tr("Group by"))
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(2.0))
-                                .p(px(2.0))
-                                .rounded(theme::RADIUS)
-                                .bg(t.canvas)
-                                .border_1()
-                                .border_color(t.border)
-                                .children([GroupBy::Type, GroupBy::Maker].into_iter().map(
-                                    |choice| {
-                                        segment(
-                                            t,
-                                            match choice {
-                                                GroupBy::Type => tr("Type"),
-                                                GroupBy::Maker => tr("Maker"),
-                                            },
-                                            choice == by,
-                                        )
-                                        .id(group_by_key(choice))
-                                        .on_click(
-                                            ws.listener(move |this, _: &ClickEvent, _, cx| {
-                                                this.set_group_by(choice, cx);
-                                            }),
-                                        )
-                                    },
-                                )),
-                        ),
-                )
-            })
             .child(div().h(px(1.0)).flex_none().bg(t.border))
             .child(list)
             .into_any_element()
@@ -1346,73 +1251,6 @@ fn all_plugins_row(t: &Theme, ws: &WorkspaceHandle, count: usize) -> Stateful<Di
         .on_click(ws.listener(|this, _: &ClickEvent, window, cx| {
             this.open_plugin_picker(window, cx);
         }))
-}
-
-/// A plug-in group's header: a chevron, the group, and how many it holds in a pill.
-#[allow(clippy::too_many_arguments)]
-fn group_header(
-    t: &Theme,
-    ws: &WorkspaceHandle,
-    size: RowSize,
-    key: &str,
-    name: &str,
-    count: usize,
-    open: bool,
-    searching: bool,
-    hue: Hue,
-    focused: bool,
-) -> Stateful<Div> {
-    let hover = t.control;
-    let toggle = key.to_owned();
-    let cursor = group_id(key);
-    div()
-        .id(group_id(key))
-        .on_mouse_down(
-            MouseButton::Left,
-            ws.listener(move |this, _, _, _| {
-                this.browser_cursor = Some(cursor.clone());
-            }),
-        )
-        .when(focused, |row| cursor_style(t, row))
-        .flex()
-        .items_center()
-        .gap(px(6.0))
-        .flex_none()
-        .h(px(size.row()))
-        .mx(px(4.0))
-        .px(px(5.0))
-        .rounded(theme::RADIUS_SMALL)
-        .text_size(px(size.text()))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(if open { t.text } else { t.text_muted })
-        .when(!searching, |row| {
-            row.cursor_pointer()
-                .hover(move |style| style.bg(hover))
-                .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.toggle_browser_group(&toggle, count, cx);
-                }))
-        })
-        .child(crate::icons::icon(
-            if open {
-                Icon::ChevronDown
-            } else {
-                Icon::ChevronRight
-            },
-            10.0,
-            if open {
-                t.hue_ink(hue)
-            } else {
-                t.text_disabled
-            },
-        ))
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .truncate()
-                .child(name.to_owned()),
-        )
-        .child(pill(t, count.to_string()))
 }
 
 /// The entry the arrow keys are on: the accent wash and bar of a selected sample.
@@ -1643,44 +1481,24 @@ fn chip(t: &Theme, label: &'static str, active: bool, hue: Option<Hue>) -> Div {
         .child(label)
 }
 
-/// One side of the grouping switch.
-fn segment(t: &Theme, label: &'static str, active: bool) -> Div {
-    let hover = t.control;
-    div()
-        .flex()
-        .items_center()
-        .h(px(18.0))
-        .px(px(8.0))
-        .rounded(px(4.0))
-        .text_size(px(10.5))
-        .cursor_pointer()
-        .when(active, |segment| segment.bg(t.control).text_color(t.text))
-        .when(!active, |segment| {
-            segment
-                .text_color(t.text_muted)
-                .hover(move |style| style.bg(hover))
-        })
-        .child(label)
-}
-
-/// The "+" at an item's right: adds a track playing it. Shown on hover of the row.
+/// The "+" at a plug-in row's right, always shown: what a double-click does (`plugin_use`).
 fn add_button(
     t: &Theme,
     ws: &WorkspaceHandle,
     id: SharedString,
-    kind: PluginKind,
+    action: Action,
 ) -> impl IntoElement {
     let hover = t.border;
+    let effect = action.is_effect();
     div()
         .id(SharedString::from(format!("add:{id}")))
         .flex()
+        .flex_none()
         .items_center()
         .justify_center()
         .size(px(18.0))
         .ml(px(6.0))
         .rounded(theme::RADIUS_SMALL)
-        .invisible()
-        .group_hover("browser-item", |style| style.visible())
         .hover(move |style| style.bg(hover))
         .child(crate::icons::icon(
             crate::icons::Icon::Plus,
@@ -1688,12 +1506,16 @@ fn add_button(
             t.text_muted,
         ))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .help(tr("New track: a new track playing it"))
+        .help(if effect {
+            tr("Add: on the selected track's devices")
+        } else {
+            tr("New track: a new track playing it")
+        })
         .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
             cx.stop_propagation();
             // The row stays the one just used, not the one pressed before.
             this.browser_cursor = Some(id.clone());
-            this.add_plugin_track(kind, cx);
+            this.use_browser_plugin(&action, cx);
         }))
 }
 
@@ -1782,4 +1604,33 @@ fn item(t: &Theme, size: RowSize, label: impl Into<SharedString>) -> Div {
         .text_size(px(size.text()))
         .text_color(t.text)
         .child(crate::widgets::line(label))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_double_click_never_replaces_an_instrument() {
+        // An instrument: a new track, whatever is selected.
+        assert_eq!(plugin_use(false, Some(2)), PluginUse::New);
+        assert_eq!(plugin_use(false, None), PluginUse::New);
+        // An effect: on the selected track, or said so.
+        assert_eq!(plugin_use(true, Some(2)), PluginUse::On(2));
+        assert_eq!(plugin_use(true, None), PluginUse::Nowhere);
+    }
+
+    #[test]
+    fn starred_first_then_built_in_then_by_name() {
+        let mut rows = [
+            ("Zebra", false, false),
+            ("drums", false, true),
+            ("Surge", true, false),
+            ("Piano", false, true),
+            ("amp", false, false),
+        ];
+        rows.sort_by_key(|(name, starred, builtin)| row_order(*starred, *builtin, name));
+        let names: Vec<&str> = rows.iter().map(|(name, ..)| *name).collect();
+        assert_eq!(names, ["Surge", "drums", "Piano", "amp", "Zebra"]);
+    }
 }
