@@ -142,8 +142,10 @@ impl Workspace {
         };
         let slot = Arc::make_mut(slot);
         slot.instrument = None;
-        // "Piano 1" without its piano is a plain track again; a name typed in stays.
-        if crate::clips::is_automatic_name(&slot.name, &self.user_presets) {
+        // "Piano 1" without its piano is a plain track again. A name typed in stays, and so
+        // does any name once there are clips, which are called after it.
+        if slot.clips.is_empty() && crate::clips::is_automatic_name(&slot.name, &self.user_presets)
+        {
             slot.name = self.free_track_name("Track");
         }
         self.set_tracks(after, "Remove Instrument", Coalesce::No, cx);

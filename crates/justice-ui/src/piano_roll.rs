@@ -6,7 +6,7 @@
 //! and the playhead is painted over it by [`overlay`], like the arrangement's.
 //!
 //! Editing:
-//! - click empty grid: draw a note (last used length), keep the button down to set its length
+//! - click empty grid: draw a note (last used length), keep the button down to move it
 //! - click a note: select it alone (a selected one keeps the selection, to drag it all);
 //!   Ctrl+Shift-click adds a note to the selection or takes it out
 //! - drag a note: move it, and every selected note with it; Shift while dragging notes
@@ -24,6 +24,7 @@
 use crate::{
     app::{Drag, Workspace},
     arrangement::BoundsCell,
+    help::Help as _,
     region::{ProjectRef, Props, WorkspaceHandle},
     theme::{self, Theme},
     timeline::Timeline,
@@ -337,6 +338,13 @@ impl Props for PianoProps {
         let scene = Rc::new(scene);
         let hit_scene = Rc::clone(&scene);
         let edge_cursor = self.edge_cursor.clone();
+        let help = if self.selection.is_empty() {
+            "Notes: click to draw one, dragging moves it; drag a note's right end to change its \
+             length; Shift+drag selects; right-click deletes"
+        } else {
+            "Notes: some are selected, so a click beside them lets them go and a drag selects \
+             others; then a click draws again"
+        };
         // Only the pointer resizes notes.
         let resizes = self.tool == crate::tools::Tool::Pointer;
         div()
@@ -367,6 +375,7 @@ impl Props for PianoProps {
                 )
                 .size_full(),
             )
+            .help(help)
             .into_any_element()
     }
 }
@@ -381,6 +390,37 @@ impl Scene {
             row: self.row_height,
         }
     }
+}
+
+/// The pitch a clip opens centred on: the middle of its notes, else of the track's other
+/// clips, else low for a bass sound and C4 for any other.
+fn middle_pitch(track: &justice_core::Track, clip: &MidiClip) -> f32 {
+    let of = |notes: &mut dyn Iterator<Item = &Note>| {
+        notes
+            .map(|note| (note.pitch, note.pitch))
+            .reduce(|(lo, hi), (a, b)| (lo.min(a), hi.max(b)))
+            .map(|(lo, hi)| (f32::from(lo) + f32::from(hi)) / 2.0)
+    };
+    let others = || {
+        of(&mut track
+            .clips
+            .iter()
+            .filter_map(|other| match other {
+                justice_core::Clip::Midi(midi) => Some(midi),
+                justice_core::Clip::Audio(_) => None,
+            })
+            .flat_map(|midi| midi.notes.iter()))
+    };
+    let bass = || {
+        track.name.to_lowercase().contains("bass")
+            || matches!(&track.instrument, Some(justice_core::Instrument::Subtractive(settings))
+                if justice_core::presets::presets()
+                    .iter()
+                    .any(|preset| preset.kind == "bass" && preset.settings == *settings))
+    };
+    of(&mut clip.notes.iter())
+        .or_else(others)
+        .unwrap_or_else(|| if bass() { 42.0 } else { 60.0 })
 }
 
 /// The x range that grabs a note's right end for resizing: a little inside it and a little
@@ -1008,7 +1048,7 @@ impl Workspace {
         let Some((_, g)) = self.piano_geometry() else {
             return;
         };
-        let Some((_, clip)) = self.piano_clip() else {
+        let Some((index, clip)) = self.piano_clip() else {
             return;
         };
         let width = g.width - KEYS_WIDTH;
@@ -1022,14 +1062,7 @@ impl Workspace {
         let mut view = Timeline::new(DEFAULT_PX_PER_QUARTER, TICKS_PER_QUARTER);
         view.zoom_at(width / length / view.px_per_tick, 0.0, TICKS_PER_QUARTER);
         view.scroll_tick = 0.0;
-        let middle = if clip.notes.is_empty() {
-            60.0
-        } else {
-            let (low, high) = clip.notes.iter().fold((MAX_PITCH, 0), |(lo, hi), note| {
-                (lo.min(note.pitch), hi.max(note.pitch))
-            });
-            (f32::from(low) + f32::from(high)) / 2.0
-        };
+        let middle = middle_pitch(&self.project.tracks[index], clip);
         let max = g.max_scroll_y();
         self.piano.view = view;
         self.piano.scroll_y =
@@ -1852,6 +1885,34 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clip_opens_where_its_notes_or_its_tracks_are() {
+        use justice_core::{Clip, Track, TrackKind};
+        let clip = |id, pitches: &[u8]| {
+            let mut clip = MidiClip::new(ClipId::new(id), "Part", 0, 3_840);
+            let notes = pitches.iter().enumerate().map(|(at, pitch)| {
+                Note::new(
+                    NoteId::new(id * 100 + at as u64),
+                    *pitch,
+                    DEFAULT_VELOCITY,
+                    0,
+                    240,
+                )
+            });
+            clip.notes = Arc::new(notes.collect());
+            clip
+        };
+        let mut track = Track::new(TrackId::new(1), "Track 1", TrackKind::Instrument);
+        let empty = clip(2, &[]);
+        assert_eq!(middle_pitch(&track, &empty), 60.0);
+        track.name = "Deep Bass 1".into();
+        assert_eq!(middle_pitch(&track, &empty), 42.0);
+        // What the track already plays says more than its name; the clip's own notes most.
+        track.clips.push(Clip::Midi(clip(3, &[30, 40])));
+        assert_eq!(middle_pitch(&track, &empty), 35.0);
+        assert_eq!(middle_pitch(&track, &clip(4, &[70, 80])), 75.0);
+    }
 
     fn geometry() -> Geometry {
         Geometry {
