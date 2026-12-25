@@ -252,8 +252,13 @@ pub fn filter(entries: &[Entry], query: &str) -> Vec<Entry> {
             let label = fuzzy_score(query, &entry.label);
             let with_group = fuzzy_score(query, &format!("{} {}", entry.group, entry.label))
                 .map(|score| score - 3);
+            // In another language, by its English name too: a guide or a video may use it.
+            let english = justice_i18n::english(&entry.label)
+                .and_then(|english| fuzzy_score(query, english))
+                .map(|score| score - 1);
             label
                 .max(with_group)
+                .max(english)
                 .map(|score| (score + if entry.enabled { 0 } else { -20 }, index, entry))
         })
         .collect();

@@ -631,9 +631,9 @@ impl Workspace {
             choice(
                 t,
                 ("export-format", format as usize).into(),
-                format.label().to_owned(),
+                tr(format.label()).to_owned(),
                 if allowed {
-                    format.detail().to_owned()
+                    tr(format.detail()).to_owned()
                 } else {
                     tr("needs lame").to_owned()
                 },
@@ -769,7 +769,7 @@ impl Workspace {
                 .child(
                     div()
                         .flex_none()
-                        .w(px(48.0))
+                        .min_w(px(48.0))
                         .text_size(px(12.0))
                         .text_color(t.text_muted)
                         .child(label),

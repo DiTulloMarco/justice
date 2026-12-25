@@ -6,6 +6,7 @@
 
 use crate::PluginError;
 use justice_core::PluginFormat;
+use justice_i18n::msg;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -217,7 +218,7 @@ fn scan_clap(path: &Path) -> Result<Vec<PluginInfo>, PluginError> {
 
 /// Why a library made for another system cannot load here, or `None` for one that is not.
 fn foreign(path: &Path) -> Option<&'static str> {
-    const WINDOWS: &str = "Windows plug-in: needs a bridge such as yabridge";
+    const WINDOWS: &str = msg("Windows plug-in: needs a bridge such as yabridge");
     if path.is_dir() {
         let has = |folder: &str| path.join("Contents").join(folder).is_dir();
         return if has("x86_64-linux") || has("aarch64-linux") {
@@ -225,7 +226,7 @@ fn foreign(path: &Path) -> Option<&'static str> {
         } else if has("x86_64-win") || has("x86-win") {
             Some(WINDOWS)
         } else if has("MacOS") {
-            Some("macOS plug-in: does not run on Linux")
+            Some(msg("macOS plug-in: does not run on Linux"))
         } else {
             None
         };

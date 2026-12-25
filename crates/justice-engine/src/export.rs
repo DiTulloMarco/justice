@@ -7,7 +7,7 @@
 use crate::error::EngineError;
 use crate::render::{RenderStats, RenderedAudio};
 use justice_dsp::loudness::Loudness;
-use justice_i18n::{tr, tr_format};
+use justice_i18n::{msg, tr, tr_format};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -44,7 +44,7 @@ impl ExportFormat {
     pub fn label(self) -> &'static str {
         match self {
             Self::Wav24 => "WAV",
-            Self::WavFloat => "WAV float",
+            Self::WavFloat => msg("WAV float"),
             Self::Flac => "FLAC",
             Self::Mp3 => "MP3",
         }
@@ -54,9 +54,9 @@ impl ExportFormat {
     #[must_use]
     pub fn detail(self) -> &'static str {
         match self {
-            Self::Wav24 => "24-bit",
-            Self::WavFloat => "32-bit float",
-            Self::Flac => "24-bit lossless",
+            Self::Wav24 => msg("24-bit"),
+            Self::WavFloat => msg("32-bit float"),
+            Self::Flac => msg("24-bit lossless"),
             Self::Mp3 => "320 kbit/s",
         }
     }

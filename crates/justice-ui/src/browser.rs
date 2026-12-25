@@ -1223,18 +1223,24 @@ impl Props for BrowserProps {
                 self.searching.as_ref(),
                 &self.field_bounds,
             ))
-            .child(div().flex().gap(px(2.0)).px(px(8.0)).pb(px(8.0)).children(
-                BrowserFilter::ALL.into_iter().map(|filter| {
-                    chip(t, tr(filter.label()), filter == self.filter, filter.hue())
-                        .id(filter.label())
-                        .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.browser_filter = filter;
-                            // Files may have been added since: look again.
-                            this.refresh_places();
-                            cx.notify();
-                        }))
-                }),
-            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(2.0))
+                    .px(px(8.0))
+                    .pb(px(8.0))
+                    .children(BrowserFilter::ALL.into_iter().map(|filter| {
+                        chip(t, tr(filter.label()), filter == self.filter, filter.hue())
+                            .id(filter.label())
+                            .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.browser_filter = filter;
+                                // Files may have been added since: look again.
+                                this.refresh_places();
+                                cx.notify();
+                            }))
+                    })),
+            )
             .when(shows_plugins, |column| {
                 column.child(
                     div()

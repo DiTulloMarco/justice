@@ -8,6 +8,7 @@
 
 use crate::scan::PluginInfo;
 use justice_core::PluginFormat;
+use justice_i18n::{tr, tr_format};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -116,11 +117,11 @@ impl Status {
     #[must_use]
     pub fn label(self) -> String {
         match self {
-            Self::On => "On".to_owned(),
-            Self::Off => "Off".to_owned(),
-            Self::FormatOff => "Format off".to_owned(),
-            Self::Duplicate(format) => format!("Using {}", format.label()),
-            Self::Blocked => "Blocked".to_owned(),
+            Self::On => tr("On").to_owned(),
+            Self::Off => tr("Off").to_owned(),
+            Self::FormatOff => tr("Format off").to_owned(),
+            Self::Duplicate(format) => tr_format!("Using {format}", format = format.label()),
+            Self::Blocked => tr("Blocked").to_owned(),
         }
     }
 }

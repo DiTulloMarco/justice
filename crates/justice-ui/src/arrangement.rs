@@ -1432,13 +1432,14 @@ fn add_track_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
         .child(
             div()
                 .id("add-audio-track")
-                .flex_none()
+                .flex()
+                .min_w(px(0.0))
                 .px(px(6.0))
                 .py(px(3.0))
                 .rounded(theme::RADIUS_SMALL)
                 .text_size(px(11.0))
                 .hover(|style| style.bg(t.control))
-                .child(tr("Audio track"))
+                .child(widgets::line(tr("Audio track")))
                 // Only in the bar: a tooltip would lie over the new track's arm button.
                 .help(crate::help::with_keys(
                     tr("Add an audio track"),

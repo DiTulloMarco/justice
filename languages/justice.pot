@@ -47,6 +47,18 @@ msgstr ""
 msgid "1/{n} each"
 msgstr ""
 
+#: crates/justice-engine/src/export.rs
+msgid "24-bit"
+msgstr ""
+
+#: crates/justice-engine/src/export.rs
+msgid "24-bit lossless"
+msgstr ""
+
+#: crates/justice-engine/src/export.rs
+msgid "32-bit float"
+msgstr ""
+
 #: crates/justice-ui/src/undo_history.rs
 msgid "A click goes to that step, undoing or redoing the ones between."
 msgstr ""
@@ -414,6 +426,10 @@ msgstr ""
 
 #: crates/justice-ui/src/hosted.rs
 msgid "Block plug-in"
+msgstr ""
+
+#: crates/justice-plugins/src/manager.rs
+msgid "Blocked"
 msgstr ""
 
 #: crates/justice-ui/src/theme.rs
@@ -1516,6 +1532,10 @@ msgstr ""
 msgid "Format"
 msgstr ""
 
+#: crates/justice-plugins/src/manager.rs
+msgid "Format off"
+msgstr ""
+
 #: crates/justice-ui/src/plugin_manager.rs
 msgid "Formats"
 msgstr ""
@@ -2522,6 +2542,7 @@ msgid "Octave up"
 msgstr ""
 
 #: crates/justice-core/src/model.rs
+#: crates/justice-plugins/src/manager.rs
 #: crates/justice-ui/src/channel.rs
 #: crates/justice-ui/src/effects.rs
 #: crates/justice-ui/src/plugin_manager.rs
@@ -2538,6 +2559,7 @@ msgid "Olive"
 msgstr ""
 
 #: crates/justice-core/src/model.rs
+#: crates/justice-plugins/src/manager.rs
 #: crates/justice-ui/src/effects.rs
 #: crates/justice-ui/src/plugin_manager.rs
 msgid "On"
@@ -4588,6 +4610,10 @@ msgstr ""
 msgid "Used on {tracks}"
 msgstr ""
 
+#: crates/justice-plugins/src/manager.rs
+msgid "Using {format}"
+msgstr ""
+
 #: crates/justice-ui/src/browser.rs
 msgid "Utility"
 msgstr ""
@@ -4645,6 +4671,10 @@ msgstr ""
 msgid "Voices"
 msgstr ""
 
+#: crates/justice-engine/src/export.rs
+msgid "WAV float"
+msgstr ""
+
 #: crates/justice-ui/src/dock.rs
 msgid "Wave"
 msgstr ""
@@ -4675,6 +4705,10 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "White keys from the C above; 2 3 5 6 7 9 0 the black keys"
+msgstr ""
+
+#: crates/justice-plugins/src/scan.rs
+msgid "Windows plug-in: needs a bridge such as yabridge"
 msgstr ""
 
 #: crates/justice-ui/src/recovery.rs
@@ -4755,8 +4789,17 @@ msgstr[1] ""
 msgid "backup not found: {folder}"
 msgstr ""
 
+#: crates/justice-ui/src/topbar.rs
+msgid "bars"
+msgstr ""
+
 #: crates/justice-ui/src/backups.rs
 msgid "before a save"
+msgstr ""
+
+#: crates/justice-ui/src/tap.rs
+#: crates/justice-ui/src/topbar.rs
+msgid "bpm"
 msgstr ""
 
 #: crates/justice-ui/src/browser.rs
@@ -5016,6 +5059,10 @@ msgstr ""
 msgid "loop range"
 msgstr ""
 
+#: crates/justice-plugins/src/scan.rs
+msgid "macOS plug-in: does not run on Linux"
+msgstr ""
+
 #: crates/justice-ui/src/help.rs
 msgid "makes up the level that was lost"
 msgstr ""
@@ -5225,6 +5272,10 @@ msgstr ""
 #: crates/justice-ui/src/plugin_cards.rs
 #: crates/justice-ui/src/user_presets.rs
 msgid "there is no settings folder"
+msgstr ""
+
+#: crates/justice-ui/src/topbar.rs
+msgid "time"
 msgstr ""
 
 #: crates/justice-ui/src/save_panel.rs

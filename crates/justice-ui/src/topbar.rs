@@ -588,7 +588,7 @@ impl TopBarProps {
                         self.value_field(t, Field::Tempo, self.tempo.clone(), ws)
                             .w(px(70.0)),
                     )
-                    .child(div().relative().child(unit(t, "bpm")).child(
+                    .child(div().relative().child(unit(t, tr("bpm"))).child(
                         tap_dot(t, self.tapping).on_click(ws.listener(
                             |this, event: &ClickEvent, _, cx| {
                                 this.toggle_tap_panel(event.position(), cx);
@@ -808,9 +808,12 @@ impl ClockProps {
         let (time, caption) = match format {
             TimeFormat::Bars => (
                 format::bar_beat_sixteenth(position.max(0.0) as u64, signature),
-                "bars",
+                msg("bars"),
             ),
-            TimeFormat::Clock => (format::clock(position.max(0.0) / ticks_per_second), "time"),
+            TimeFormat::Clock => (
+                format::clock(position.max(0.0) / ticks_per_second),
+                msg("time"),
+            ),
         };
         Self {
             time: time.into(),
@@ -853,7 +856,7 @@ impl Props for ClockProps {
                             .text_color(if self.playing { t.accent } else { t.text })
                             .child(self.time.clone()),
                     )
-                    .child(unit(t, self.caption)),
+                    .child(unit(t, tr(self.caption))),
             )
             .into_any_element()
     }

@@ -458,7 +458,9 @@ impl Workspace {
                                 .h(px(15.0))
                                 .text_size(px(10.0))
                                 .text_color(t.text_muted)
-                                .child(crate::widgets::line(why.clone())),
+                                .child(crate::widgets::line(
+                                    justice_i18n::tr_stored(why).to_owned(),
+                                )),
                         ),
                 )
                 .into_any_element()

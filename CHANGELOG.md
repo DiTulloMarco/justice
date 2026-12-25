@@ -175,6 +175,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- In another language, the command palette also finds commands by their English names; units, export formats and plug-in statuses are translated; and longer texts no longer push the browser's Samples button out of view.
 - The Audio track button's tooltip no longer covers the new track's arm button; the help bar shows it.
 - The browser's Instruments section starts open in every session; the groups inside it and the other sections stay as they were left.
 - The crash banner names the project's folder too when it differs from the song's name.

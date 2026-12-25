@@ -47,6 +47,21 @@ pub fn tr(text: &'static str) -> &'static str {
         .unwrap_or(text)
 }
 
+/// [`tr`] for a text that was stored or sent in English, and marked with [`msg`] where it was
+/// written: as it is when there is no such text.
+#[must_use]
+pub fn tr_stored(text: &str) -> &str {
+    current()
+        .and_then(|catalog| catalog.get(None, text))
+        .unwrap_or(text)
+}
+
+/// The English of a text in the language in use, so that a search finds both.
+#[must_use]
+pub fn english(shown: &str) -> Option<&'static str> {
+    current()?.english(shown)
+}
+
 /// Marks a text for the translators where it is only kept, in a table or a `label()`: what
 /// shows it calls [`tr`].
 #[must_use]
@@ -186,6 +201,10 @@ msgstr[1] "{n} clip insieme"
         set_catalog(Some(Catalog::parse(po).expect("parses")));
         assert_eq!(tr("Save"), "Salva");
         assert_eq!(tr("Open"), "Open");
+        assert_eq!(tr_stored(&String::from("Save")), "Salva");
+        assert_eq!(tr_stored("a file's own words"), "a file's own words");
+        assert_eq!(english("Salva"), Some("Save"));
+        assert_eq!(english("Save"), None);
         assert_eq!(tr_in("music", "Key"), "Tonalità");
         assert_eq!(tr("Key"), "Key");
         assert_eq!(tr_format!("Undo {step}", step = "X"), "Annulla X");

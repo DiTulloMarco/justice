@@ -793,7 +793,7 @@ impl Workspace {
                 .gap(px(10.0))
                 .child(
                     div()
-                        .w(px(70.0))
+                        .min_w(px(70.0))
                         .flex_none()
                         .text_size(px(12.0))
                         .text_color(t.text_muted)
@@ -851,7 +851,7 @@ impl Workspace {
                     .gap(px(10.0))
                     .child(
                         div()
-                            .w(px(70.0))
+                            .min_w(px(70.0))
                             .flex_none()
                             .text_size(px(12.0))
                             .text_color(t.text_muted)

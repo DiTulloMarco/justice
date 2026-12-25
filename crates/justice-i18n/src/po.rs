@@ -199,6 +199,15 @@ impl Catalog {
         self.len() == 0
     }
 
+    /// The English of a translated text.
+    pub(crate) fn english(&self, shown: &str) -> Option<&str> {
+        self.texts
+            .get(&None)?
+            .iter()
+            .find(|(_, forms)| forms.iter().any(|form| form == shown))
+            .map(|(english, _)| english.as_str())
+    }
+
     pub(crate) fn get(&self, context: Option<&str>, id: &str) -> Option<&str> {
         // Contexts are few: a look through them needs no owned key.
         let (_, texts) = self

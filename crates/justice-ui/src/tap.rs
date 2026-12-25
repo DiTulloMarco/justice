@@ -181,7 +181,7 @@ impl Workspace {
                         div()
                             .text_size(px(11.0))
                             .text_color(t.text_muted)
-                            .child("bpm"),
+                            .child(tr("bpm")),
                     ),
             )
             .child(
