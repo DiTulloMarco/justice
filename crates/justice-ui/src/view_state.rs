@@ -148,6 +148,7 @@ impl Workspace {
         // As the loop button does it: the button, the ruler and playback agree.
         self.looping = state.looping;
         self.set_selection(state.selection);
+        self.range_active = false;
         self.loop_picked_range = state.picked_range;
         if let Some((zoom, scroll)) = state.timeline {
             self.auto_fit = false;

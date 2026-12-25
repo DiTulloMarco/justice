@@ -579,7 +579,8 @@ impl ArrangementProps {
             })
             .child(crate::help::top_strip(
                 "Ruler: click to place the start marker; double-click and drag to select a \
-                 range, Ctrl+L loops it. Scroll to zoom",
+                 range on every track: Ctrl+L loops it, Ctrl+D repeats it, right-click for more. \
+                 Scroll to zoom",
                 theme::STRIP_HEIGHT,
             ))
             .on_scroll_wheel(ws.listener(Workspace::on_timeline_scroll))
@@ -1034,6 +1035,10 @@ impl Workspace {
             return;
         };
         let x = f32::from(event.position.x - bounds.origin.x);
+        if event.position.y - bounds.origin.y < theme::STRIP_HEIGHT {
+            self.open_menu_at(crate::menu::MenuKind::Time, event.position, window, cx);
+            return;
+        }
         let Some(lane) = self.lane_under(event.position.y) else {
             return;
         };
@@ -1294,6 +1299,10 @@ impl Workspace {
                     resizing,
                 });
                 self.set_selection(moved.then(|| (anchor.min(tick), anchor.max(tick))));
+                if moved && !resizing {
+                    // The time is what is selected now, not the clip pressed first.
+                    self.clips.selection = Arc::default();
+                }
                 cx.notify();
             }
             _ => {}

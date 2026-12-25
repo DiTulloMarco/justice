@@ -58,6 +58,7 @@ mod take_lanes;
 mod tap;
 mod text_input;
 pub mod theme;
+mod time_edit;
 pub mod timeline;
 mod tools;
 mod topbar;

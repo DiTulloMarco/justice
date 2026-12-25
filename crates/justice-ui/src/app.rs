@@ -553,7 +553,8 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     shortcut(
         "Arrangement",
         "Ctrl+D",
-        "Duplicate what is selected: clips, else the selected tracks (notes in the piano roll)",
+        "Duplicate what is selected: clips, a time range on every track, else the selected \
+         tracks (notes in the piano roll)",
         Some(Command::Duplicate),
     ),
     shortcut(
@@ -1546,6 +1547,8 @@ pub struct Workspace {
     pub(crate) device_watch: crate::audio_sheet::DeviceWatch,
     /// Time range selected by double-click and drag, in ticks.
     pub(crate) selection: Option<(f64, f64)>,
+    /// The time was selected after any track: Ctrl+D and Delete act on it.
+    pub(crate) range_active: bool,
     /// Whether playback loops the selection.
     pub(crate) looping: bool,
     /// The loop button chose the time selection itself (from the clips, or the song).
@@ -1780,6 +1783,7 @@ impl Workspace {
             audio_settings,
             audio_sheet: None,
             selection: None,
+            range_active: false,
             looping: false,
             loop_picked_range: false,
             levels: meters::Levels::default(),
@@ -1954,6 +1958,7 @@ impl Workspace {
     pub(crate) fn select_track(&mut self, index: usize, cx: &mut Context<'_, Self>) {
         if index < self.project.tracks.len() {
             self.selected_track = Some(index);
+            self.range_active = false;
             self.also_selected = Arc::default();
             self.reveal_track(index);
             self.hosted.invalidate();
@@ -1971,6 +1976,7 @@ impl Workspace {
     /// Sets the time selection; a looping transport follows it.
     pub(crate) fn set_selection(&mut self, selection: Option<(f64, f64)>) {
         self.selection = selection;
+        self.range_active = selection.is_some();
         self.loop_picked_range = false;
         if self.looping {
             if selection.is_none() {
@@ -1985,6 +1991,7 @@ impl Workspace {
         if !self.looping && self.selection.is_none() {
             self.selection = self.selected_clips_range().or(self.transport.song);
             self.loop_picked_range = self.selection.is_some();
+            self.range_active = false;
         }
         if self.looping {
             self.looping = false;
@@ -2399,6 +2406,7 @@ impl Workspace {
                 Pane::Panel(PanelId::PianoRoll) if self.has_selected_notes() => {
                     self.delete_selected_notes(cx);
                 }
+                Pane::Arrangement if self.time_has_keys() => self.delete_time(cx),
                 Pane::Arrangement | Pane::Panel(PanelId::Mixer) => {
                     if self.clips.selection.is_empty() {
                         self.delete_selected_track(cx);
@@ -2409,6 +2417,10 @@ impl Workspace {
                 _ => {}
             },
             Command::DeleteClips => self.delete_selected_clips(cx),
+            Command::DuplicateTime => self.duplicate_time(cx),
+            Command::DeleteTime => self.delete_time(cx),
+            Command::InsertTime => self.insert_time(cx),
+            Command::InsertBar => self.insert_bar(cx),
             Command::SplitClips => self.split_clips_at_playhead(cx),
             // The piano roll has its own tool, picked with the same keys while it has them.
             Command::SetTool(tool) if self.notes_have_keys() => self.set_piano_tool(tool, cx),
@@ -2420,6 +2432,7 @@ impl Workspace {
                 Pane::Panel(PanelId::PianoRoll) => {
                     self.duplicate_selected_notes(cx);
                 }
+                Pane::Arrangement if self.time_has_keys() => self.duplicate_time(cx),
                 Pane::Arrangement | Pane::Panel(PanelId::Mixer) => {
                     if self.clips.selection.is_empty() {
                         self.duplicate_selected_tracks(cx);
@@ -2659,6 +2672,30 @@ impl Workspace {
                 "Delete Clips".into(),
                 Command::DeleteClips,
                 !self.clips.selection.is_empty(),
+            ),
+            entry(
+                "Edit",
+                "Duplicate Time (Every Track)".into(),
+                Command::DuplicateTime,
+                self.selection.is_some(),
+            ),
+            entry(
+                "Edit",
+                "Delete Time (Every Track)".into(),
+                Command::DeleteTime,
+                self.selection.is_some(),
+            ),
+            entry(
+                "Edit",
+                "Insert Empty Time".into(),
+                Command::InsertTime,
+                self.selection.is_some(),
+            ),
+            entry(
+                "Edit",
+                "Insert a Bar at the Playhead".into(),
+                Command::InsertBar,
+                true,
             ),
             entry(
                 "Edit",

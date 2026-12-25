@@ -30,6 +30,8 @@ pub(crate) enum MenuKind {
     Track(usize),
     /// A clip's menu (right-click on it): duplicate, delete; an audio clip's volume.
     Clip(justice_core::ClipId),
+    /// The ruler's menu (right-click on it): edit the selected time on every track.
+    Time,
     /// The settings button at the top bar's left: audio settings, shortcuts, commands.
     App,
     /// The scale's root note, in the top bar.
@@ -602,6 +604,64 @@ impl Workspace {
                     }));
                     items
                 }
+            }
+            MenuKind::Time => {
+                use crate::palette::Command;
+                let selected = self.selection.is_some();
+                let item =
+                    |label: &'static str, hint: &'static str, separated, enabled, command| {
+                        MenuItem {
+                            label: label.into(),
+                            hint: (!hint.is_empty()).then(|| hint.into()),
+                            checked: false,
+                            separated,
+                            enabled,
+                            command: true,
+                            action: MenuAction::Run(command),
+                        }
+                    };
+                let keys = |keys| if self.time_has_keys() { keys } else { "" };
+                vec![
+                    item(
+                        "Duplicate time",
+                        if selected {
+                            keys("Ctrl+D")
+                        } else {
+                            "select a range"
+                        },
+                        false,
+                        selected,
+                        Command::DuplicateTime,
+                    ),
+                    item(
+                        "Delete time",
+                        keys("Del"),
+                        false,
+                        selected,
+                        Command::DeleteTime,
+                    ),
+                    item(
+                        "Insert empty time",
+                        "",
+                        false,
+                        selected,
+                        Command::InsertTime,
+                    ),
+                    item(
+                        "Insert a bar at the playhead",
+                        "",
+                        true,
+                        true,
+                        Command::InsertBar,
+                    ),
+                    item(
+                        if self.looping { "Stop looping" } else { "Loop" },
+                        "Ctrl+L",
+                        true,
+                        self.looping || selected,
+                        Command::ToggleLoop,
+                    ),
+                ]
             }
             MenuKind::App => {
                 use crate::palette::Command;

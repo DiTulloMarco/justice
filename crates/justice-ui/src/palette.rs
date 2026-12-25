@@ -140,6 +140,14 @@ pub enum Command {
     Duplicate,
     /// Delete the selected clips.
     DeleteClips,
+    /// Repeat the selected time after itself, on every track.
+    DuplicateTime,
+    /// Remove the selected time from every track.
+    DeleteTime,
+    /// Insert empty time as long as the selection, at its start.
+    InsertTime,
+    /// Insert an empty bar at the playhead.
+    InsertBar,
     /// Split the selected clips (or the selected track's) at the playhead.
     SplitClips,
     /// Pick the arrangement's tool.

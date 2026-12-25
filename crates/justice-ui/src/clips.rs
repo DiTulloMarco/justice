@@ -1046,6 +1046,7 @@ impl Workspace {
         let Some(id) = self.project.tracks.get(index).map(|track| track.id) else {
             return;
         };
+        self.range_active = false;
         let mut also = (*self.also_selected).clone();
         match self.selected_track {
             None => {
