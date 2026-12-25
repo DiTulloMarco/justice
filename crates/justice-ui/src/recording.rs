@@ -748,51 +748,16 @@ impl Workspace {
             let Some(index) = tracks.iter().position(|track| track.id == *id) else {
                 continue;
             };
-            // A plain clip covering the span takes the recording as takes.
-            let host = tracks[index].clips.iter().find_map(|clip| match clip {
-                Clip::Audio(audio)
-                    if audio.start_tick <= span_from
-                        && audio.start_tick + audio.length_ticks >= span_to
-                        && audio.pitch_semitones == 0.0 =>
-                {
-                    Some(audio.clone())
-                }
-                _ => None,
-            });
-            let clip_start = host.as_ref().map_or(span_from, |host| host.start_tick);
-            // Counted over what was recorded, not all of a longer clip it goes into.
             let length = (span_to - span_from) as f64 / tps;
-            let mut starts = pass_starts(span_from as f64 / tps - land, length, period, duration);
+            let starts = pass_starts(span_from as f64 / tps - land, length, period, duration);
             if starts.is_empty() {
                 continue;
             }
             passes_placed = passes_placed.max(starts.len());
             let plays = playing_pass(&starts, length, duration);
-            // From here on as the clip has them: where its own start would be in the file.
-            for at in &mut starts {
-                *at -= (span_from - clip_start) as f64 / tps;
-            }
-            if let Some(mut host) = host {
-                let first = host.takes.len().max(1) + 1;
-                let range = (span_from - clip_start, span_to - clip_start);
-                for (n, at) in starts.iter().enumerate() {
-                    let mut added =
-                        AudioTake::at(format!("Take {}", first + n), &take.source, frames(*at));
-                    // Played at this tempo: over a clip another tempo stretched, as recorded.
-                    added.stretch = 1.0 / host.stretch;
-                    host.add_take(added, Some(range));
-                }
-                host.comp_range(range.0, range.1, first - 1 + plays);
-                let host_id = host.id;
-                let mut track = tracks[index].as_ref().clone();
-                if let Some(slot) = track.clips.iter_mut().find(|clip| clip.id() == host_id) {
-                    *slot = Clip::Audio(host);
-                }
-                tracks[index] = Arc::new(track);
-                placed.insert(host_id);
-                continue;
-            }
-            // Over part of a clip, or several: the audio there stays, as takes.
+            // Over clips, or parts of them: the audio there stays, as takes. A take covers what
+            // was recorded and no more, so a longer clip is cut there: past its loop, a pass's
+            // file goes on with the next pass.
             let mut under = tracks[index].clips.iter().filter_map(|clip| match clip {
                 Clip::Audio(audio)
                     if audio.start_tick < span_to
@@ -899,7 +864,9 @@ impl Workspace {
             );
         } else if passes_placed > 1 {
             self.notify_user(
-                format!("{passes_placed} takes recorded: pick and comp them in the clip editor."),
+                format!(
+                    "{passes_placed} takes recorded, stacked under the clip: click one to play it."
+                ),
                 cx,
             );
         } else if landing.estimated && !self.estimated_noted {

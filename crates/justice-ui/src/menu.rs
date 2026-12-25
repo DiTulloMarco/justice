@@ -349,23 +349,40 @@ impl Workspace {
                     })
                 });
                 let several = self.clips.selection.len() > 1;
-                let mut items = vec![
+                // On a take's strip its own commands come first, and the clip's say "clip".
+                let on_take = self.clips.menu_take.is_some();
+                let mut items = if on_take {
+                    self.take_items(id)
+                } else {
+                    Vec::new()
+                };
+                let named = !items.is_empty();
+                items.extend([
                     MenuItem {
                         label: if several {
                             "Duplicate clips"
+                        } else if named {
+                            "Duplicate clip"
                         } else {
                             "Duplicate"
                         }
                         .into(),
                         hint: Some("Ctrl+D".into()),
                         checked: false,
-                        separated: false,
+                        separated: named,
                         enabled: true,
                         command: true,
                         action: MenuAction::Run(crate::palette::Command::Duplicate),
                     },
                     MenuItem {
-                        label: if several { "Delete clips" } else { "Delete" }.into(),
+                        label: if several {
+                            "Delete clips"
+                        } else if named {
+                            "Delete clip and its takes"
+                        } else {
+                            "Delete"
+                        }
+                        .into(),
                         hint: Some("Del".into()),
                         checked: false,
                         separated: false,
@@ -399,8 +416,10 @@ impl Workspace {
                             action: MenuAction::MuteSelected(mute),
                         }
                     },
-                ];
-                items.extend(self.take_items(id));
+                ]);
+                if !on_take {
+                    items.extend(self.take_items(id));
+                }
                 if audio_shaped.is_some() {
                     items.push(MenuItem {
                         label: "Normalize".into(),

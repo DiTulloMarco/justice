@@ -68,12 +68,14 @@ pub(crate) fn sound_line(
     }
     let id = track.id;
     let mark = if folded.contains(&id) { "▸" } else { "▾" };
-    let hover = t.text;
+    let hover = t.accent;
     div()
         .id(("track-takes", id.get()))
         .flex_1()
         .min_w(px(0.0))
         .cursor_pointer()
+        .text_size(px(11.0))
+        .text_color(t.text)
         .hover(move |style| style.text_color(hover))
         .help("Takes: click to show or hide this track's recordings under its clips")
         .child(format!("{mark} {takes} takes"))
@@ -260,7 +262,7 @@ impl Workspace {
         });
         if let Some((take, name)) = &picked {
             let action = MenuAction::DeleteTake(id, *take);
-            items.push(item(format!("Delete “{name}”"), None, true, true, action));
+            items.push(item(format!("Delete “{name}”"), None, false, true, action));
         }
         items.push(item(
             "Delete takes not playing".to_owned(),

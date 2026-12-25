@@ -1417,6 +1417,51 @@ mod tests {
     }
 
     #[test]
+    fn loop_passes_stay_inside_the_loop() {
+        use crate::AudioTake;
+        let mut tracks = audio_lane();
+        let old = crate::AudioClip::new(ClipId::new(10), "Voice", 0, 2_400, "samples/old.wav");
+        Arc::make_mut(&mut tracks[0]).clips = vec![Clip::Audio(old)];
+        let mut next = 100;
+        // Three passes of a loop in the middle of the clip, all in one file.
+        let (after, placed) = record_over(
+            &tracks,
+            0,
+            (480, 960),
+            "New",
+            1,
+            |into| {
+                (0..3)
+                    .map(|pass| {
+                        let at = (pass * 480 + into as i64) * 25;
+                        AudioTake::at("Take", "samples/new.wav", at)
+                    })
+                    .collect()
+            },
+            || {
+                next += 1;
+                next
+            },
+            25.0,
+        );
+        let clips: Vec<_> = after[0]
+            .clips
+            .iter()
+            .map(|clip| match clip {
+                Clip::Audio(a) => (a.start_tick, a.length_ticks, a.takes.len()),
+                Clip::Midi(_) => unreachable!(),
+            })
+            .collect();
+        // Past the loop's end a pass's file holds the next pass: no take reaches there.
+        assert_eq!(clips, [(0, 480, 0), (480, 480, 4), (960, 1_440, 0)]);
+        assert_eq!(placed.len(), 1);
+        let Clip::Audio(over) = &after[0].clips[1] else {
+            unreachable!()
+        };
+        assert!(over.plays_take(2) && over.takes[2].offset_frames == 480 * 25);
+    }
+
+    #[test]
     fn takes_recorded_at_different_tempos_stay_on_their_beats() {
         use crate::{AudioTake, Tempo};
         let tempo = |bpm| Tempo::new(bpm).expect("tempo");
