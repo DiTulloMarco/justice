@@ -169,6 +169,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - A click or scroll beside an open dialog no longer reaches the song behind it.
+- "All plug-ins…" leaves out Starred and Recent when every group is open below them, and is as tall as its rows (up to its usual size), keeping that height while open.
 - Mixer sends that do not fit a short strip are no longer cut through: only whole knobs show, and a "▾ 2" mark says how many are below and scrolls to them.
 - The Channel panel's sends are readable: a row each with the return's name, the level and pre/post at the panel's text size.
 - Volume faders are finer around 0 dB (−6 to +6 dB is a third of the travel), their marks have minus signs and "6" and "0" stand apart; the Channel panel's fader takes the free height. Saved volumes are unchanged.

@@ -240,6 +240,16 @@ fn rows_for(
             .collect();
     }
     let mut rows = Vec::new();
+    // With every group open the whole list shows below: Starred and Recent would only
+    // repeat it.
+    let everything_shown = mode == Mode::All
+        && choices.iter().all(|choice| {
+            let prefix = if choice.instrument { "i" } else { "e" };
+            open.contains(&SharedString::from(format!("{prefix}:{}", choice.group)))
+        });
+    if everything_shown {
+        return groups_rows(choices, mode, open, rows);
+    }
     if mode == Mode::All {
         let mut starred: Vec<&Choice> = choices.iter().filter(|c| c.pinned).collect();
         starred.sort_by_key(|choice| choice.name.to_lowercase());
@@ -257,6 +267,16 @@ fn rows_for(
         rows.push(Row::Heading("Recent"));
         rows.extend(recent);
     }
+    groups_rows(choices, mode, open, rows)
+}
+
+/// `rows` followed by the sections' groups, each with its members when open.
+fn groups_rows(
+    choices: &[Choice],
+    mode: Mode,
+    open: &BTreeSet<SharedString>,
+    mut rows: Vec<Row>,
+) -> Vec<Row> {
     let sections: &[(bool, &'static str, &'static str)] = match mode {
         Mode::Effects => &[(false, "", "e")],
         Mode::All => &[(true, "Instruments", "i"), (false, "Effects", "e")],
@@ -301,6 +321,15 @@ fn rows_for(
         }
     }
     rows
+}
+
+/// The hint at the "All plug-ins" panel's foot, two lines at most.
+const ALL_FOOT: f32 = 40.0;
+
+/// The "All plug-ins" panel's height for the rows it opens with: as tall as they need, up
+/// to [`ALL_HEIGHT`]. It keeps that height while open; more rows scroll.
+fn all_height(rows: usize) -> f32 {
+    (SEARCH_HEIGHT + rows.max(1) as f32 * ROW + ALL_FOOT + 10.0).min(ALL_HEIGHT)
 }
 
 /// Height of the "No effect fits" line under the search field.
@@ -473,7 +502,7 @@ impl Workspace {
         );
         let viewport = window.viewport_size();
         let width = ALL_WIDTH.min(f32::from(viewport.width) - 16.0);
-        let height = ALL_HEIGHT.min(f32::from(viewport.height) - 16.0);
+        let height = all_height(rows.len()).min(f32::from(viewport.height) - 16.0);
         let selected = step(&rows, 0, 0);
         self.effect_picker = Some(EffectPicker {
             from: None,
@@ -1083,6 +1112,29 @@ mod tests {
 
     fn open(keys: &[&'static str]) -> BTreeSet<SharedString> {
         keys.iter().map(|key| SharedString::from(*key)).collect()
+    }
+
+    #[test]
+    fn the_all_plugins_panel_fits_its_rows_and_repeats_nothing() {
+        assert_eq!(all_height(3), SEARCH_HEIGHT + 3.0 * ROW + ALL_FOOT + 10.0);
+        assert_eq!(all_height(500), ALL_HEIGHT);
+        // Every group open: no Starred or Recent over the whole list.
+        let mut choices = all_choices();
+        choices[0].pinned = true;
+        let open = open_at_first(&choices);
+        let recent = ["Impulse Reverb Mono".to_owned()];
+        let rows = names(&rows_for(&choices, Mode::All, &recent, &open, ""));
+        assert!(!rows.contains(&"[Starred]".to_owned()), "{rows:?}");
+        assert!(!rows.contains(&"[Recent]".to_owned()), "{rows:?}");
+        // Some groups closed: they are back.
+        let rows = names(&rows_for(
+            &choices,
+            Mode::All,
+            &recent,
+            &BTreeSet::new(),
+            "",
+        ));
+        assert!(rows.contains(&"[Starred]".to_owned()) && rows.contains(&"[Recent]".to_owned()));
     }
 
     #[test]
