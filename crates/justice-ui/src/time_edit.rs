@@ -39,7 +39,12 @@ impl Workspace {
         if self.edit_time(cx, |project, alloc| {
             sections::duplicate(project, (from, to), alloc)
         }) {
-            self.set_selection(Some((to as f64, (to + to - from) as f64)));
+            let copy = (to as f64, (to + to - from) as f64);
+            self.set_selection(Some(copy));
+            if let Some(bounds) = self.timeline_bounds.0.get() {
+                self.timeline
+                    .reveal(copy.0, copy.1, f32::from(bounds.size.width));
+            }
         }
     }
 
