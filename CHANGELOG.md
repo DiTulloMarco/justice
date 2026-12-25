@@ -171,6 +171,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - An empty clip opens in the piano roll where the track's other notes are, or low for a bass, instead of always at C4. The help bar says how to draw, resize and select notes.
 - Removing an instrument keeps the name of a track that has clips.
+- The browser's help bar says what its hint does (double-click loads, + adds a new track), and after + the highlighted row is the instrument just added.
 - A song's first return comes with a fully wet Reverb, so a send is heard at once; later returns start empty.
 - A send dragged up from "off" starts at about -24 dB and reaches -6 dB within 40 px, finest around 0 dB; saved send levels are unchanged. As on faders, a double-click on its value types it.
 - Export's Tail defaults to "Until silence" (up to 10 s), so reverbs and delays ring out instead of being cut at the last bar; None, 1, 2 and 5 s stay, and a choice is remembered.

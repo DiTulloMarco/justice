@@ -1132,8 +1132,9 @@ impl Props for BrowserProps {
             .id("browser")
             .relative()
             .help(
-                "Browser: click an instrument or effect to put it on the selected track, or drag \
-                 it onto one; click a sample to hear it, drag it into the song",
+                "Browser: double-click an instrument to load it on the selected track (+ on a \
+                 new one) or an effect to add it to the track's devices, or drag either onto a \
+                 track; click a sample to hear it, drag it into the song",
             )
             .flex()
             .flex_col()
@@ -1619,8 +1620,11 @@ fn add_button(
             t.text_muted,
         ))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .help("New track: a new track playing it")
         .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
             cx.stop_propagation();
+            // The row stays the one just used, not the one pressed before.
+            this.browser_cursor = Some(id.clone());
             this.add_plugin_track(kind, cx);
         }))
 }
