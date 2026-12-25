@@ -51,6 +51,8 @@ pub(crate) struct AppSettings {
     pub name_template: String,
     /// The metronome clicks while playing.
     pub metronome: bool,
+    /// The interface's language, such as "it"; `None` follows the system.
+    pub language: Option<String>,
 }
 
 /// Where a sample double-clicked in the browser goes.
@@ -69,15 +71,15 @@ impl SampleDoubleClick {
 
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Arrangement => "Arrangement",
-            Self::Sampler => "Sampler",
+            Self::Arrangement => justice_i18n::msg("Arrangement"),
+            Self::Sampler => justice_i18n::msg("Sampler"),
         }
     }
 
     pub(crate) fn detail(self) -> &'static str {
         match self {
-            Self::Arrangement => "audio clip at the playhead",
-            Self::Sampler => "new track's sampler",
+            Self::Arrangement => justice_i18n::msg("audio clip at the playhead"),
+            Self::Sampler => justice_i18n::msg("new track's sampler"),
         }
     }
 }
@@ -92,6 +94,7 @@ impl Default for AppSettings {
             save_folder: None,
             name_template: crate::save_panel::DEFAULT_TEMPLATE.to_owned(),
             metronome: false,
+            language: None,
         }
     }
 }

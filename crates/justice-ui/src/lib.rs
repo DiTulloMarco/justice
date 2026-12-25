@@ -26,6 +26,7 @@ mod grid;
 mod help;
 mod hosted;
 mod icons;
+mod languages;
 mod latency_check;
 mod loops;
 mod menu;

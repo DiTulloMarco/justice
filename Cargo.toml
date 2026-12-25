@@ -7,6 +7,7 @@ members = [
     "crates/justice-project",
     "crates/justice-audio",
     "crates/justice-midi",
+    "crates/justice-i18n",
     "crates/justice-ui",
     "crates/justice-app",
     "crates/justice-testkit",
@@ -35,6 +36,7 @@ justice-engine = { path = "crates/justice-engine" }
 justice-project = { path = "crates/justice-project" }
 justice-audio = { path = "crates/justice-audio" }
 justice-midi = { path = "crates/justice-midi" }
+justice-i18n = { path = "crates/justice-i18n" }
 justice-ui = { path = "crates/justice-ui" }
 justice-testkit = { path = "crates/justice-testkit" }
 justice-plugins = { path = "crates/justice-plugins" }

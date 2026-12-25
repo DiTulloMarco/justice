@@ -1,0 +1,213 @@
+//! Finding the texts to translate in Rust source, for the translators' template.
+
+use std::collections::BTreeMap;
+use std::fmt::Write;
+
+/// A text to translate: its context, the English, and the plural form if it has one.
+pub type Text = (Option<String>, String, Option<String>);
+
+#[derive(Debug, PartialEq)]
+enum Token {
+    Word(String),
+    Mark(char),
+    Text(String),
+}
+
+/// The texts in `source` given to `tr`, `msg`, `tr_in`, `plural`, `tr_format!` or
+/// `tr_plural!`, leaving out its tests.
+#[must_use]
+pub fn texts(source: &str) -> Vec<Text> {
+    let code = source.split("#[cfg(test)]\nmod ").next().unwrap_or(source);
+    let mut tokens = tokens(code);
+    // A macro's "!" says nothing here.
+    tokens.retain(|token| *token != Token::Mark('!'));
+    let mut found = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        let Token::Word(word) = token else { continue };
+        let rest = &tokens[index + 1..];
+        let (first, second) = match rest {
+            [
+                Token::Mark('('),
+                Token::Text(a),
+                Token::Mark(','),
+                Token::Text(b),
+                ..,
+            ] => (a, Some(b)),
+            [Token::Mark('('), Token::Text(a), ..] => (a, None),
+            _ => continue,
+        };
+        match (word.as_str(), second) {
+            ("tr" | "msg" | "tr_format", _) => found.push((None, first.clone(), None)),
+            ("tr_in", Some(text)) => found.push((Some(first.clone()), text.clone(), None)),
+            ("plural" | "tr_plural", Some(many)) => {
+                found.push((None, first.clone(), Some(many.clone())));
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// A `.po` file of `texts` (each with the files it is in), translated by `translate`: empty
+/// texts make a template.
+#[must_use]
+pub fn write_po(
+    header: &str,
+    texts: &BTreeMap<Text, Vec<String>>,
+    translate: impl Fn(&str) -> String,
+) -> String {
+    let mut out = format!("msgid \"\"\nmsgstr {}\n", quoted(header));
+    for ((context, one, many), files) in texts {
+        out.push('\n');
+        for file in files {
+            let _ = writeln!(out, "#: {file}");
+        }
+        if let Some(context) = context {
+            let _ = writeln!(out, "msgctxt {}", quoted(context));
+        }
+        let _ = writeln!(out, "msgid {}", quoted(one));
+        if let Some(many) = many {
+            let _ = writeln!(out, "msgid_plural {}", quoted(many));
+            let _ = writeln!(out, "msgstr[0] {}", quoted(&translate(one)));
+            let _ = writeln!(out, "msgstr[1] {}", quoted(&translate(many)));
+        } else {
+            let _ = writeln!(out, "msgstr {}", quoted(&translate(one)));
+        }
+    }
+    out
+}
+
+fn quoted(text: &str) -> String {
+    let escaped = text
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\t', "\\t")
+        .replace('\n', "\\n");
+    format!("\"{escaped}\"")
+}
+
+fn tokens(code: &str) -> Vec<Token> {
+    let chars: Vec<char> = code.chars().collect();
+    let mut tokens = Vec::new();
+    let mut at = 0;
+    while let Some(&c) = chars.get(at) {
+        let next = chars.get(at + 1).copied();
+        if c == '/' && next == Some('/') {
+            while chars.get(at).is_some_and(|c| *c != '\n') {
+                at += 1;
+            }
+        } else if c == '"' {
+            let (text, end) = string(&chars, at + 1);
+            tokens.push(Token::Text(text));
+            at = end;
+        } else if c == '\'' {
+            // A character ('x', '\n', '"'), or else a lifetime.
+            if next == Some('\\') {
+                at += 3;
+                while chars.get(at).is_some_and(|c| *c != '\'') {
+                    at += 1;
+                }
+                at += 1;
+            } else if chars.get(at + 2) == Some(&'\'') {
+                at += 3;
+            } else {
+                at += 1;
+            }
+        } else if c.is_alphanumeric() || c == '_' {
+            let start = at;
+            while chars
+                .get(at)
+                .is_some_and(|c| c.is_alphanumeric() || *c == '_')
+            {
+                at += 1;
+            }
+            let word: String = chars[start..at].iter().collect();
+            let hashes = chars[at..].iter().take_while(|c| **c == '#').count();
+            if matches!(word.as_str(), "r" | "br") && chars.get(at + hashes) == Some(&'"') {
+                // A raw string: to its closing quote and as many '#'.
+                let from = at + hashes + 1;
+                let mut end = from;
+                while end < chars.len()
+                    && !(chars[end] == '"'
+                        && chars[end + 1..].iter().take(hashes).all(|c| *c == '#'))
+                {
+                    end += 1;
+                }
+                tokens.push(Token::Text(chars[from..end].iter().collect()));
+                at = end + 1 + hashes;
+            } else {
+                tokens.push(Token::Word(word));
+            }
+        } else {
+            if !c.is_whitespace() {
+                tokens.push(Token::Mark(c));
+            }
+            at += 1;
+        }
+    }
+    tokens
+}
+
+/// The string starting at `at`, after its quote, and where the code goes on.
+fn string(chars: &[char], mut at: usize) -> (String, usize) {
+    let mut text = String::new();
+    while let Some(&c) = chars.get(at) {
+        at += 1;
+        match c {
+            '"' => break,
+            '\\' => {
+                let escape = chars.get(at).copied().unwrap_or('\\');
+                at += 1;
+                match escape {
+                    'n' => text.push('\n'),
+                    't' => text.push('\t'),
+                    '\n' => {
+                        while chars.get(at).is_some_and(|c| c.is_whitespace()) {
+                            at += 1;
+                        }
+                    }
+                    'u' => {
+                        let end = chars[at..].iter().position(|c| *c == '}');
+                        let end = end.map_or(chars.len(), |end| at + end);
+                        let code: String = chars[at..end].iter().filter(|c| **c != '{').collect();
+                        text.extend(u32::from_str_radix(&code, 16).ok().and_then(char::from_u32));
+                        at = end + 1;
+                    }
+                    other => text.push(other),
+                }
+            }
+            _ => text.push(c),
+        }
+    }
+    (text, at)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marked_texts_are_found_and_others_are_not() {
+        let source = r##"
+            // tr("a comment")
+            let quote = '"'; let x: &'static str = "plain"; let raw = r#"tr("raw")"#;
+            tr("Save"); tr(label); tr_in("music", "Key");
+            tr_format!(
+                "One \
+                 \"two\" {n}\u{2026}", n = 1);
+            tr_plural!("{n} clip", "{n} clips", n);
+            #[cfg(test)]
+mod tests { tr("in a test") }
+        "##;
+        let one = |text: &str| (None, text.to_owned(), None);
+        assert_eq!(
+            texts(source),
+            [
+                one("Save"),
+                (Some("music".to_owned()), "Key".to_owned(), None),
+                one("One \"two\" {n}…"),
+                (None, "{n} clip".to_owned(), Some("{n} clips".to_owned())),
+            ]
+        );
+    }
+}

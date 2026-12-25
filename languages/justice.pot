@@ -1,0 +1,102 @@
+msgid ""
+msgstr "Content-Type: text/plain; charset=UTF-8\nLanguage: \nX-Language-Name: \nPlural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: crates/justice-ui/src/recovery.rs
+msgid "Arrangement"
+msgstr ""
+
+#: crates/justice-ui/src/projects.rs
+msgid "Auto-backup"
+msgstr ""
+
+#: crates/justice-ui/src/projects.rs
+msgid "Browser entries"
+msgstr ""
+
+#: crates/justice-ui/src/languages.rs
+msgid "Could not read {problem}"
+msgstr ""
+
+#: crates/justice-ui/src/projects.rs
+msgid "Double-click on a sample"
+msgstr ""
+
+#: crates/justice-ui/src/projects.rs
+msgid "How often a saved project with changes is backed up beside it, and how many backups it keeps (the oldest goes first). After a crash Justice offers the newest. Your own saves are never overwritten."
+msgstr ""
+
+#: crates/justice-ui/src/projects.rs
+msgid "Language"
+msgstr ""
+
+#: crates/justice-ui/src/places.rs
+msgid "Large"
+msgstr ""
+
+#: crates/justice-ui/src/places.rs
+msgid "Medium"
+msgstr ""
+
+#: crates/justice-ui/src/projects.rs
+msgid "Off"
+msgstr ""
+
+#: crates/justice-ui/src/projects.rs
+msgid "Preferences"
+msgstr ""
+
+#: crates/justice-ui/src/recovery.rs
+msgid "Sampler"
+msgstr ""
+
+#: crates/justice-ui/src/places.rs
+msgid "Small"
+msgstr ""
+
+#: crates/justice-ui/src/projects.rs
+msgid "System"
+msgstr ""
+
+#: crates/justice-ui/src/projects.rs
+msgid "The height of every entry in the browser, with its text, icons and waveforms."
+msgstr ""
+
+#: crates/justice-ui/src/projects.rs
+msgid "What a double-click (or Enter) on a sample in the browser does: an audio clip on a new track at the playhead, or a new track whose sampler plays it."
+msgstr ""
+
+#: crates/justice-ui/src/languages.rs
+msgid "What is not translated yet shows in English. To add or try a language, put its .po file in {folder} and open Preferences again."
+msgstr ""
+
+#: crates/justice-ui/src/recovery.rs
+msgid "audio clip at the playhead"
+msgstr ""
+
+#: crates/justice-ui/src/projects.rs
+msgid "backup"
+msgid_plural "backups"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/justice-ui/src/projects.rs
+msgid "minute"
+msgid_plural "minutes"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/justice-ui/src/recovery.rs
+msgid "new track's sampler"
+msgstr ""
+
+#: crates/justice-ui/src/projects.rs
+msgid "no backups"
+msgstr ""
+
+#: crates/justice-ui/src/projects.rs
+msgid "your computer's language"
+msgstr ""
+
+#: crates/justice-ui/src/projects.rs
+msgid "{size} px rows"
+msgstr ""

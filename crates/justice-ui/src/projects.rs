@@ -16,6 +16,7 @@ use crate::{
     theme::{self, Theme},
 };
 use gpui::{Context, Div, MouseButton, PathPromptOptions, Window, div, prelude::*, px};
+use justice_i18n::{plural, tr, tr_format};
 use justice_project::ProjectStore;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -571,6 +572,7 @@ impl Workspace {
     }
 
     pub(crate) fn open_preferences(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        (self.languages, self.language_problems) = crate::languages::available();
         self.palette = None;
         self.audio_sheet = None;
         self.preferences_open = true;
@@ -598,8 +600,8 @@ impl Workspace {
             choice(
                 t,
                 ("prefs-row-size", size as usize).into(),
-                size.label().to_owned(),
-                format!("{:.0} px rows", size.row()),
+                tr(size.label()).to_owned(),
+                tr_format!("{size} px rows", size = format!("{:.0}", size.row())),
                 selected,
                 true,
             )
@@ -619,8 +621,8 @@ impl Workspace {
                 choice(
                     t,
                     ("prefs-double-click", index).into(),
-                    choice_value.label().to_owned(),
-                    choice_value.detail().to_owned(),
+                    tr(choice_value.label()).to_owned(),
+                    tr(choice_value.detail()).to_owned(),
                     selected,
                     true,
                 )
@@ -637,9 +639,11 @@ impl Workspace {
             .map(|choice_minutes| {
                 let selected = choice_minutes == minutes;
                 let (value, detail) = match choice_minutes {
-                    0 => ("Off".to_owned(), "no backups".to_owned()),
-                    1 => ("1".to_owned(), "minute".to_owned()),
-                    n => (n.to_string(), "minutes".to_owned()),
+                    0 => (tr("Off").to_owned(), tr("no backups").to_owned()),
+                    n => (
+                        n.to_string(),
+                        plural("minute", "minutes", u64::from(n)).to_owned(),
+                    ),
                 };
                 choice(
                     t,
@@ -663,7 +667,7 @@ impl Workspace {
                 t,
                 ("prefs-autosave-keep", count).into(),
                 count.to_string(),
-                if count == 1 { "backup" } else { "backups" }.to_owned(),
+                plural("backup", "backups", count as u64).to_owned(),
                 selected,
                 true,
             )
@@ -675,6 +679,33 @@ impl Workspace {
             .into_any_element()
         });
 
+        let chosen = self.app_settings.language.clone();
+        let system = std::iter::once((None, tr("System").to_owned()));
+        let known = self.languages.iter();
+        let languages = system
+            .chain(known.map(|language| (Some(language.code.clone()), language.name.clone())))
+            .enumerate()
+            .map(|(index, (code, name))| {
+                let selected = code == chosen;
+                let detail = code
+                    .clone()
+                    .unwrap_or_else(|| tr("your computer's language").to_owned());
+                choice(
+                    t,
+                    ("prefs-language", index).into(),
+                    name,
+                    detail,
+                    selected,
+                    true,
+                )
+                .when(!selected, |chip| {
+                    chip.on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_language(code.clone(), cx);
+                    }))
+                })
+                .into_any_element()
+            });
+
         let body = div()
             .id("preferences-body")
             .flex()
@@ -683,32 +714,23 @@ impl Workspace {
             .min_h(px(0.0))
             .pb(px(14.0))
             .overflow_y_scroll()
-            .child(palette::group_heading(t, "Browser entries"))
+            .child(palette::group_heading(t, tr("Language")))
+            .child(choice_row().flex_wrap().children(languages))
+            .child(note(t, self.languages_note()))
+            .child(palette::group_heading(t, tr("Browser entries")))
             .child(choice_row().children(sizes))
-            .child(note(
-                t,
-                "The height of every entry in the browser, with its text, icons and waveforms."
-                    .to_owned(),
-            ))
-            .child(palette::group_heading(t, "Double-click on a sample"))
+            .child(note(t, tr("The height of every entry in the browser, with its text, icons and waveforms.").to_owned()))
+            .child(palette::group_heading(t, tr("Double-click on a sample")))
             .child(choice_row().children(double_clicks))
-            .child(note(
-                t,
-                "What a double-click (or Enter) on a sample in the browser does: an audio clip on \
-                 a new track at the playhead, or a new track whose sampler plays it."
-                    .to_owned(),
-            ))
+            .child(note(t, tr("What a double-click (or Enter) on a sample in the browser does: an audio clip on \
+                 a new track at the playhead, or a new track whose sampler plays it.").to_owned()))
             .children(save_preferences)
-            .child(palette::group_heading(t, "Auto-backup"))
+            .child(palette::group_heading(t, tr("Auto-backup")))
             .child(choice_row().children(intervals))
             .child(choice_row().mt(px(6.0)).children(keeps))
-            .child(note(
-                t,
-                "How often a saved project with changes is backed up beside it, and how many \
+            .child(note(t, tr("How often a saved project with changes is backed up beside it, and how many \
                  backups it keeps (the oldest goes first). After a crash Justice offers the \
-                 newest. Your own saves are never overwritten."
-                    .to_owned(),
-            ));
+                 newest. Your own saves are never overwritten.").to_owned()));
 
         let panel = div()
             .id("preferences")
@@ -749,7 +771,7 @@ impl Workspace {
                             .flex_1()
                             .text_size(px(15.0))
                             .text_color(t.text)
-                            .child("Preferences"),
+                            .child(tr("Preferences")),
                     )
                     .child(palette::keycap(t, "Esc"))
                     .child(palette::close_button(t, "preferences-close").on_click(

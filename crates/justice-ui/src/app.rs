@@ -1562,6 +1562,9 @@ pub struct Workspace {
     pub(crate) loop_picked_range: bool,
     pub(crate) levels: meters::Levels,
     pub(crate) toast: Option<SharedString>,
+    /// The languages Preferences offers, read when it opens, and the files that failed.
+    pub(crate) languages: Vec<crate::languages::Language>,
+    pub(crate) language_problems: Vec<String>,
     toast_generation: u64,
     /// Bounds of the timeline canvas from the last paint, used for hit-testing.
     pub(crate) timeline_bounds: BoundsCell,
@@ -1798,6 +1801,8 @@ impl Workspace {
             loop_picked_range: false,
             levels: meters::Levels::default(),
             toast: None,
+            languages: Vec::new(),
+            language_problems: Vec::new(),
             toast_generation: 0,
             timeline_bounds: BoundsCell::default(),
             pan_anchor: None,
@@ -3909,6 +3914,7 @@ pub fn run(
         .with_assets(crate::icons::Assets)
         .run(move |cx: &mut App| {
             theme::init(cx);
+            crate::languages::start();
             cx.bind_keys(key_bindings());
             cx.on_window_closed(|cx| {
                 if cx.windows().is_empty() {

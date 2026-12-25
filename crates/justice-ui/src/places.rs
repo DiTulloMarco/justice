@@ -50,9 +50,9 @@ impl RowSize {
 
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Small => "Small",
-            Self::Medium => "Medium",
-            Self::Large => "Large",
+            Self::Small => justice_i18n::msg("Small"),
+            Self::Medium => justice_i18n::msg("Medium"),
+            Self::Large => justice_i18n::msg("Large"),
         }
     }
 
