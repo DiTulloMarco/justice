@@ -1525,7 +1525,7 @@ fn sound_name(track: &Track, presets: &crate::user_presets::UserPresets) -> Shar
         (_, Some(Instrument::Piano(_))) => "Piano".into(),
         (_, Some(Instrument::Plugin(plugin))) => plugin.name.clone().into(),
         // Short: beside the volume, "No instrument" is cut. The device panel says it whole.
-        (_, None) => "Empty".into(),
+        (_, None) => "No sound".into(),
     }
 }
 

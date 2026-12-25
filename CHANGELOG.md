@@ -169,7 +169,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
-- A track header without an instrument says "Empty", which fits beside the volume, instead of a cut "No instrum…".
+- A track header without an instrument says "No sound", which fits beside the volume, instead of a cut "No instrum…".
 - A song with a Sampler that has no sample yet could not be saved ("instrument parameter sample = 60 is out of range"). A save that fails now says so for 20 seconds instead of 3.
 - Undo of a plug-in card turn works after a preset load in Vital's window. Its value came back from the plug-in rounded (1e-8 off) and was taken for a turn in the window, an empty undo step over the card's; a change smaller than a millionth of the parameter's range is now no turn. Separately, Vital tells a preset in two parts, so changes read within 2 s of a preset belong to it: a card turn between the parts, which the second part may overwrite, keeps no step.
 - A click or scroll beside an open dialog no longer reaches the song behind it.
