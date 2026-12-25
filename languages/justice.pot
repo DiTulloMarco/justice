@@ -1716,7 +1716,15 @@ msgid "Justice closed unexpectedly while an unsaved project was open. Its automa
 msgstr ""
 
 #: crates/justice-ui/src/recovery.rs
+msgid "Justice closed unexpectedly while another project, “{name}” (folder “{folder}”), was open. Its automatic backup from {when} has changes that were not saved."
+msgstr ""
+
+#: crates/justice-ui/src/recovery.rs
 msgid "Justice closed unexpectedly while another project, “{name}”, was open. Its automatic backup from {when} has changes that were not saved."
+msgstr ""
+
+#: crates/justice-ui/src/recovery.rs
+msgid "Justice closed unexpectedly. “{name}” (folder “{folder}”) has an automatic backup from {when} with changes that were not saved."
 msgstr ""
 
 #: crates/justice-ui/src/recovery.rs

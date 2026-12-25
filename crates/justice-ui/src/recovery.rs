@@ -224,6 +224,20 @@ pub(crate) struct Offer {
     pub written: SystemTime,
 }
 
+impl Offer {
+    /// The project's folder name, when it is not the song's own name: the banner then
+    /// names both, so the song can be told apart from others of the same name.
+    pub(crate) fn folder(&self) -> Option<String> {
+        let folder = self
+            .project
+            .as_ref()?
+            .parent()?
+            .file_name()?
+            .to_string_lossy();
+        (folder.trim() != self.name.trim()).then(|| folder.into_owned())
+    }
+}
+
 /// The first crashed session with changes newer than its last save: a project's, or an
 /// unsaved session's backup.
 pub(crate) fn find_offer(crashed: &[Crashed]) -> Option<Offer> {
@@ -491,20 +505,36 @@ impl Workspace {
     pub(crate) fn recovery_view(&self, t: &Theme, cx: &mut Context<'_, Self>) -> Option<Div> {
         let offer = self.recovery.as_ref()?;
         let when = ago(offer.written);
-        let text = SharedString::from(match &offer.project {
-            Some(_) if self.offer_is_here() => tr_format!(
+        let folder = offer.folder();
+        let text = SharedString::from(match (&offer.project, folder) {
+            (Some(_), Some(folder)) if self.offer_is_here() => tr_format!(
+                "Justice closed unexpectedly. “{name}” (folder “{folder}”) has an automatic \
+                 backup from {when} with changes that were not saved.",
+                name = offer.name,
+                folder = folder,
+                when = when
+            ),
+            (Some(_), None) if self.offer_is_here() => tr_format!(
                 "Justice closed unexpectedly. “{name}” has an automatic backup from {when} \
                  with changes that were not saved.",
                 name = offer.name,
                 when = when
             ),
-            Some(_) => tr_format!(
+            (Some(_), Some(folder)) => tr_format!(
+                "Justice closed unexpectedly while another project, “{name}” (folder \
+                 “{folder}”), was open. Its automatic backup from {when} has changes that were \
+                 not saved.",
+                name = offer.name,
+                folder = folder,
+                when = when
+            ),
+            (Some(_), None) => tr_format!(
                 "Justice closed unexpectedly while another project, “{name}”, was open. Its \
                  automatic backup from {when} has changes that were not saved.",
                 name = offer.name,
                 when = when
             ),
-            None => tr_format!(
+            (None, _) => tr_format!(
                 "Justice closed unexpectedly while an unsaved project was open. Its automatic \
                  backup is from {when}.",
                 when = when
@@ -586,6 +616,21 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_banner_names_the_folder_only_when_it_differs() {
+        let offer = |document: Option<&str>, name: &str| super::Offer {
+            project: document.map(std::path::PathBuf::from),
+            name: name.to_owned(),
+            backup: std::path::PathBuf::new(),
+            written: std::time::SystemTime::UNIX_EPOCH,
+        };
+        let same = offer(Some("/music/Night Drive/Night Drive.jstc"), "Night Drive");
+        assert_eq!(same.folder(), None);
+        let other = offer(Some("/music/Night Drive 2/Night Drive.jstc"), "Night Drive");
+        assert_eq!(other.folder().as_deref(), Some("Night Drive 2"));
+        assert_eq!(offer(None, "Untitled").folder(), None);
+    }
+
     use super::*;
 
     #[test]
