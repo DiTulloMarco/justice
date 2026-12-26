@@ -1675,7 +1675,6 @@ pub struct Workspace {
     pub(crate) handle: WorkspaceHandle,
     /// Created on the first render, from the workspace's own state.
     regions: Option<Regions>,
-    pub(crate) splash: crate::splash::Splash,
     /// What the bar at the foot says of the control under the pointer.
     pub(crate) help_text: SharedString,
     /// The piano roll's clip, view and note selection.
@@ -1759,7 +1758,6 @@ impl Workspace {
             let keystroke = event.keystroke.clone();
             editor
                 .update(cx, |this, cx| {
-                    this.splash.end();
                     if this.text_key(&keystroke, window, cx) {
                         cx.stop_propagation();
                     } else if this.roll.is_some() && keystroke.key == "enter" {
@@ -1923,7 +1921,6 @@ impl Workspace {
             focus: cx.focus_handle(),
             handle: WorkspaceHandle::new(cx.weak_entity()),
             regions: None,
-            splash: crate::splash::Splash::default(),
             help_text: SharedString::default(),
             piano: crate::piano_roll::PianoRoll::default(),
             sequencer: crate::step_grid::Sequencer::default(),
@@ -4187,7 +4184,6 @@ impl Render for Workspace {
                 .absolute()
                 .inset_0(),
             )
-            .children(self.splash_view(t, &self.handle, window))
     }
 }
 
@@ -4218,72 +4214,74 @@ pub fn run(
             })
             .detach();
 
-            let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
-            let window = cx
-                .open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(bounds)),
-                        app_id: Some("justice".to_owned()),
-                        ..Default::default()
-                    },
-                    |_, cx| {
-                        cx.new(|cx| {
-                            let mut workspace = Workspace::new(project, store, cx);
-                            if let Some(session) =
-                                unsaved.as_deref().and_then(justice_project::compress::stem)
-                            {
-                                workspace.autosave.session = session.to_owned();
-                                // The marker names the backup this session writes.
-                                crate::recovery::begin_session(
-                                    None,
-                                    Some(&workspace.unsaved_backup_path()),
-                                );
-                            }
-                            if safe && workspace.has_plugins() {
-                                workspace.notify_user(
-                                    tr("Safe mode: plug-ins are not loaded. \u{201c}Load \
+            crate::splash::start(cx, move |cx| {
+                let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
+                let window = cx
+                    .open_window(
+                        WindowOptions {
+                            window_bounds: Some(WindowBounds::Windowed(bounds)),
+                            app_id: Some("justice".to_owned()),
+                            ..Default::default()
+                        },
+                        |_, cx| {
+                            cx.new(|cx| {
+                                let mut workspace = Workspace::new(project, store, cx);
+                                if let Some(session) =
+                                    unsaved.as_deref().and_then(justice_project::compress::stem)
+                                {
+                                    workspace.autosave.session = session.to_owned();
+                                    // The marker names the backup this session writes.
+                                    crate::recovery::begin_session(
+                                        None,
+                                        Some(&workspace.unsaved_backup_path()),
+                                    );
+                                }
+                                if safe && workspace.has_plugins() {
+                                    workspace.notify_user(
+                                        tr("Safe mode: plug-ins are not loaded. \u{201c}Load \
                                      plug-ins\u{201d} on any of their devices starts them."),
-                                    cx,
-                                );
-                            }
-                            if let Some((path, error)) = broken {
-                                workspace.ask_to_repair(path, error);
-                            }
-                            if recovered {
-                                workspace.history.mark_unsaved();
-                                workspace.notify_user(
-                                    tr("Opened the automatic backup: save to keep it."),
-                                    cx,
-                                );
-                            }
-                            workspace
-                        })
-                    },
-                )
-                .expect("failed to open the Justice window");
+                                        cx,
+                                    );
+                                }
+                                if let Some((path, error)) = broken {
+                                    workspace.ask_to_repair(path, error);
+                                }
+                                if recovered {
+                                    workspace.history.mark_unsaved();
+                                    workspace.notify_user(
+                                        tr("Opened the automatic backup: save to keep it."),
+                                        cx,
+                                    );
+                                }
+                                workspace
+                            })
+                        },
+                    )
+                    .expect("failed to open the Justice window");
 
-            window
-                .update(cx, |workspace, window, cx| {
-                    window.focus(&workspace.focus_handle(cx));
-                    // Closing the window asks first about unsaved changes.
-                    let this = cx.entity();
-                    window.on_window_should_close(cx, move |_, cx| {
-                        this.update(cx, |this, cx| this.request_quit(cx))
+                window
+                    .update(cx, |workspace, window, cx| {
+                        window.focus(&workspace.focus_handle(cx));
+                        // Closing the window asks first about unsaved changes.
+                        let this = cx.entity();
+                        window.on_window_should_close(cx, move |_, cx| {
+                            this.update(cx, |this, cx| this.request_quit(cx))
+                        });
+                    })
+                    .ok();
+                // Ctrl+Q, wherever the focus is.
+                // Deferred: the window is still handling the key that sent the action.
+                cx.on_action(move |_: &Quit, cx| {
+                    cx.defer(move |cx| {
+                        window
+                            .update(cx, |workspace, _, cx| {
+                                workspace.request_quit(cx);
+                            })
+                            .ok();
                     });
-                })
-                .ok();
-            // Ctrl+Q, wherever the focus is.
-            // Deferred: the window is still handling the key that sent the action.
-            cx.on_action(move |_: &Quit, cx| {
-                cx.defer(move |cx| {
-                    window
-                        .update(cx, |workspace, _, cx| {
-                            workspace.request_quit(cx);
-                        })
-                        .ok();
                 });
+                cx.activate(true);
             });
-            cx.activate(true);
         });
 }
 

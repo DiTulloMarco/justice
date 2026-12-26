@@ -1,88 +1,71 @@
-//! Justice's logo, large over the window while it starts: the first moments, when a project's
-//! plug-ins and samples load. It takes nothing: clicks reach what is under it, and the first
-//! press or key ends it.
+//! Justice's logo while it starts: alone on the desktop, in a small window with nothing
+//! behind it, for a moment and as long as the song takes to load. Then Justice's own window
+//! opens in its place. Without frame, blur and shadow in Hyprland by the rules in
+//! `packaging/hyprland`; elsewhere as the desktop draws a window that has no frame.
 
-use crate::app::Workspace;
 use crate::icons;
-use crate::region::WorkspaceHandle;
-use crate::theme::Theme;
-use gpui::{Div, MouseButton, Rgba, Window, div, prelude::*, px, svg};
-use std::cell::Cell;
-use std::time::{Duration, Instant};
+use crate::theme::{self, Theme};
+use gpui::{
+    App, Bounds, Context, Div, Rgba, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowDecorations, WindowOptions, div, prelude::*, px, size, svg,
+};
+use std::time::Duration;
 
-/// How long the logo stands, and then takes to go.
+/// How long the logo stands before Justice's window is made.
 const SHOWN: Duration = Duration::from_millis(1000);
-const FADE: Duration = Duration::from_millis(250);
 /// The logo's size: its drawing is 521 by 256.
 const WIDTH: f32 = 420.0;
 const HEIGHT: f32 = WIDTH * 256.0 / 521.0;
 /// The red of the logo's diamond.
 const RED: u32 = 0xe5_1f2b;
 
-/// The logo at the start. Its time runs from the first frame drawn, not from the launch.
-#[derive(Debug, Default)]
-pub(crate) struct Splash {
-    since: Cell<Option<Instant>>,
-    over: Cell<bool>,
-}
+struct Logo;
 
-impl Splash {
-    pub(crate) fn end(&self) {
-        self.over.set(true);
-    }
-
-    /// How much of the logo shows at `now`; `None` once it is over.
-    fn opacity(&self, now: Instant) -> Option<f32> {
-        if self.over.get() {
-            return None;
-        }
-        let since = self.since.get().unwrap_or(now);
-        self.since.set(Some(since));
-        let fading = now
-            .saturating_duration_since(since)
-            .saturating_sub(SHOWN)
-            .as_secs_f32();
-        let left = 1.0 - fading / FADE.as_secs_f32();
-        if left <= 0.0 {
-            self.end();
-            return None;
-        }
-        Some(left)
+impl Render for Logo {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(two_colours(
+                (icons::LOGO, icons::LOGO_DIAMOND),
+                (WIDTH, HEIGHT),
+                (theme::active(cx).text, gpui::rgb(RED)),
+            ))
     }
 }
 
-impl Workspace {
-    pub(crate) fn splash_view(
-        &self,
-        t: &Theme,
-        ws: &WorkspaceHandle,
-        window: &Window,
-    ) -> Option<Div> {
-        let opacity = self.splash.opacity(Instant::now())?;
-        window.request_animation_frame();
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(t.canvas)
-                .opacity(opacity)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    ws.listener(|this, _, _, cx| {
-                        this.splash.end();
-                        cx.notify();
-                    }),
-                )
-                .child(two_colours(
-                    (icons::LOGO, icons::LOGO_DIAMOND),
-                    (WIDTH, HEIGHT),
-                    (t.text, gpui::rgb(RED)),
-                )),
-        )
-    }
+/// Shows the logo, then calls `open`, which opens Justice's window, and takes the logo away.
+pub(crate) fn start(cx: &mut App, open: impl FnOnce(&mut App) + 'static) {
+    let room = size(px(WIDTH), px(HEIGHT));
+    let logo = cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, room, cx))),
+            titlebar: None,
+            is_resizable: false,
+            window_min_size: Some(room),
+            window_background: WindowBackgroundAppearance::Transparent,
+            window_decorations: Some(WindowDecorations::Client),
+            app_id: Some("justice-splash".to_owned()),
+            ..Default::default()
+        },
+        |_, cx| cx.new(|_| Logo),
+    );
+    let Ok(logo) = logo else {
+        open(cx);
+        return;
+    };
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(SHOWN).await;
+        cx.update(|cx| {
+            // The logo stays up while the song loads in here.
+            open(cx);
+            logo.update(cx, |_, window, _| window.remove_window()).ok();
+        })
+        .ok();
+    })
+    .detach();
 }
 
 /// The logo's J, `size` pixels tall, its diamond red as in the whole logo: in the accent it
@@ -118,29 +101,4 @@ fn two_colours(
         .h(px(height))
         .child(part(letters, ink))
         .child(part(diamond, colour))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_logo_stands_then_fades_and_never_returns() {
-        let splash = Splash::default();
-        let start = Instant::now();
-        assert_eq!(splash.opacity(start), Some(1.0));
-        assert_eq!(splash.opacity(start + SHOWN), Some(1.0));
-        let half = splash.opacity(start + SHOWN + FADE / 2).unwrap();
-        assert!((half - 0.5).abs() < 0.01, "{half}");
-        assert_eq!(splash.opacity(start + SHOWN + FADE), None);
-        assert_eq!(splash.opacity(start), None);
-    }
-
-    #[test]
-    fn a_press_ends_it_at_once() {
-        let splash = Splash::default();
-        splash.opacity(Instant::now());
-        splash.end();
-        assert_eq!(splash.opacity(Instant::now()), None);
-    }
 }
