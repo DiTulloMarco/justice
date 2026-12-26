@@ -142,38 +142,52 @@ pub(crate) fn header_chips(index: usize, track: &Track, t: &Theme, ws: &Workspac
             cx.stop_propagation();
             this.set_track_armed(id, !armed, cx);
         }));
+    // One row: M, S, arm, and on an audio track the monitor.
+    let row = div().flex().gap(px(3.0)).child(mute_solo).child(arm);
     if track.kind == TrackKind::Instrument {
-        return div()
-            .flex()
-            .flex_col()
-            .gap(px(3.0))
-            .child(mute_solo)
-            .child(div().flex().child(arm));
+        return row;
     }
-    let (label, active, color) = match track.monitor {
-        Monitor::Off => ("I", false, t.accent),
-        Monitor::Auto => (
-            "A",
-            true,
-            if armed {
-                t.accent
-            } else {
-                widgets::mix_over(t.control, t.accent, 0.45)
-            },
-        ),
-        Monitor::On => ("I", true, t.accent),
-    };
-    div().flex().flex_col().gap(px(3.0)).child(mute_solo).child(
-        div().flex().gap(px(3.0)).child(arm).child(
-            widgets::chip(("monitor", index), t, label, active, color)
-                .help(monitor_text(track.monitor))
-                .cursor_pointer()
-                .on_click(ws.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.cycle_monitor(&monitored, cx);
-                })),
-        ),
+    row.child(
+        monitor_button(index, track.monitor, armed, t)
+            .help(monitor_text(track.monitor))
+            .cursor_pointer()
+            .on_click(ws.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.cycle_monitor(&monitored, cx);
+            })),
     )
+}
+
+/// The monitor's square button, a headphones icon: outlined while off, softly lit with a
+/// "a" between the ear cups on auto (fully lit while the track is armed), lit while on.
+fn monitor_button(index: usize, monitor: Monitor, armed: bool, t: &Theme) -> gpui::Stateful<Div> {
+    let soft = widgets::mix_over(t.control, t.accent, 0.4);
+    let (fill, ink, outline) = match monitor {
+        Monitor::Off => (gpui::Rgba { a: 0.0, ..t.panel }, t.text_muted, t.text_muted),
+        Monitor::Auto if armed => (t.accent, t.on_accent, t.accent),
+        Monitor::Auto => (soft, t.text, soft),
+        Monitor::On => (t.accent, t.on_accent, t.accent),
+    };
+    div()
+        .id(("monitor", index))
+        .relative()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(20.0))
+        .rounded(crate::theme::RADIUS)
+        .bg(fill)
+        .border_1()
+        .border_color(outline)
+        .child(crate::icons::icon(
+            if monitor == Monitor::Auto {
+                crate::icons::Icon::HeadphonesAuto
+            } else {
+                crate::icons::Icon::Headphones
+            },
+            14.0,
+            ink,
+        ))
 }
 
 #[cfg(test)]

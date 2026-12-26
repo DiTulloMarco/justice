@@ -68,7 +68,15 @@ pub enum Icon {
     Pointer,
     Scissors,
     Mute,
-    Automation,
+    Headphones,
+    /// Headphones with an "a" between the ear cups: the monitor on auto.
+    HeadphonesAuto,
+    /// The toolbar's tools: a filled arrow, a clip cut by a dashed line, a clip struck
+    /// through, a curve through two points.
+    Select,
+    Split,
+    ClipMute,
+    AutomationCurve,
 }
 
 impl Icon {
@@ -109,7 +117,12 @@ impl Icon {
             Self::Pointer => "icons/pointer.svg",
             Self::Scissors => "icons/scissors.svg",
             Self::Mute => "icons/mute.svg",
-            Self::Automation => "icons/automation.svg",
+            Self::Headphones => "icons/headphones.svg",
+            Self::HeadphonesAuto => "icons/headphones-auto.svg",
+            Self::Select => "icons/select.svg",
+            Self::Split => "icons/split.svg",
+            Self::ClipMute => "icons/clip-mute.svg",
+            Self::AutomationCurve => "icons/automation-curve.svg",
         }
     }
 }
@@ -129,6 +142,11 @@ pub const LOGO: &str = "icons/logo.svg";
 pub const LOGO_DIAMOND: &str = "icons/logo-diamond.svg";
 pub const MARK: &str = "icons/mark.svg";
 pub const MARK_DIAMOND: &str = "icons/mark-diamond.svg";
+
+/// Diagonal hatching, six times as wide as tall: laid in tiles over a muted clip.
+pub const HATCH: &str = "icons/hatch.svg";
+/// How many times its height a hatch tile is wide.
+pub const HATCH_ASPECT: f32 = 6.0;
 
 /// The playhead's head: a rounded pointer over the ruler, tinted with the record colour.
 pub const PLAYHEAD: &str = "icons/playhead.svg";
@@ -319,10 +337,6 @@ fn sideways_svg(path: &str) -> Option<String> {
 /// Every embedded asset, by path.
 const ASSETS: &[(&str, &[u8])] = &[
     (
-        "icons/automation.svg",
-        include_bytes!("../assets/icons/automation.svg"),
-    ),
-    (
         "icons/pointer.svg",
         include_bytes!("../assets/icons/pointer.svg"),
     ),
@@ -331,6 +345,34 @@ const ASSETS: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/scissors.svg"),
     ),
     ("icons/mute.svg", include_bytes!("../assets/icons/mute.svg")),
+    (
+        "icons/hatch.svg",
+        include_bytes!("../assets/icons/hatch.svg"),
+    ),
+    (
+        "icons/headphones.svg",
+        include_bytes!("../assets/icons/headphones.svg"),
+    ),
+    (
+        "icons/headphones-auto.svg",
+        include_bytes!("../assets/icons/headphones-auto.svg"),
+    ),
+    (
+        "icons/select.svg",
+        include_bytes!("../assets/icons/select.svg"),
+    ),
+    (
+        "icons/split.svg",
+        include_bytes!("../assets/icons/split.svg"),
+    ),
+    (
+        "icons/clip-mute.svg",
+        include_bytes!("../assets/icons/clip-mute.svg"),
+    ),
+    (
+        "icons/automation-curve.svg",
+        include_bytes!("../assets/icons/automation-curve.svg"),
+    ),
     ("icons/gear.svg", include_bytes!("../assets/icons/gear.svg")),
     (
         "icons/magnet.svg",
@@ -481,8 +523,13 @@ impl AssetSource for Assets {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 29] = [
-        Icon::Automation,
+    const ALL: [Icon; 34] = [
+        Icon::Headphones,
+        Icon::HeadphonesAuto,
+        Icon::Select,
+        Icon::Split,
+        Icon::ClipMute,
+        Icon::AutomationCurve,
         Icon::Pointer,
         Icon::Scissors,
         Icon::Mute,

@@ -3600,6 +3600,7 @@ impl Workspace {
                 .step_clip()
                 .map_or(0, |(track, _, _)| self.pressed_pitches_on(track)),
             bounds: self.sequencer.bounds.clone(),
+            scroll_x: self.sequencer.scroll_x,
         };
         let audio_clip = crate::audio_editor::AudioEditorProps {
             project: self.project_ref(self.revisions.arrangement),
@@ -3903,6 +3904,7 @@ impl Render for Workspace {
         }
 
         self.aim_sequencer(position);
+        self.follow_sequencer(position);
         crate::widgets::NO_TIPS.store(
             self.menu.is_some()
                 || self.effect_picker.is_some()

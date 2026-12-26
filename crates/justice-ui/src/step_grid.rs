@@ -68,6 +68,11 @@ const VELOCITY_STEP: i16 = 8;
 const WHEEL_COALESCE: Duration = Duration::from_millis(600);
 /// A scroll that began on the list of pads goes on scrolling it over a set step.
 const LIST_SCROLL: Duration = Duration::from_millis(300);
+/// The narrowest a step is drawn, to click surely: when the steps do not all fit, they
+/// scroll sideways with their ruler, velocity lane and playhead.
+const MIN_STEP: f32 = 14.0;
+/// A sideways scroll this recent keeps playback from paging the steps.
+const FOLLOW_PAUSE: Duration = Duration::from_millis(1_500);
 /// How much a pad that is not heard keeps of its colours.
 const SILENT: f32 = 0.35;
 
@@ -86,6 +91,10 @@ pub(crate) struct Sequencer {
     /// The visible part of the list of pads.
     pub list: BoundsCell,
     pub velocities: BoundsCell,
+    /// How far the steps are scrolled sideways, pixels; 0 while they all fit.
+    pub scroll_x: f32,
+    /// When the steps were last scrolled sideways by hand.
+    pub scrolled_x: Option<Instant>,
 }
 
 /// Props of the drum editor's region.
@@ -106,6 +115,8 @@ pub(crate) struct SequencerProps {
     pub bounds: BoundsCell,
     pub list: BoundsCell,
     pub velocities: BoundsCell,
+    /// How far the steps are scrolled sideways.
+    pub scroll_x: f32,
 }
 
 impl Props for SequencerProps {
@@ -207,10 +218,32 @@ fn step_count(length: u64, step: u64) -> usize {
     length.div_ceil(step).max(1) as usize
 }
 
-/// The step under `x` in a grid `width` wide, the nearest one off its ends.
-fn step_under(x: f32, width: f32, steps: usize) -> usize {
-    let at = (x / width.max(1.0) * steps as f32).floor().max(0.0) as usize;
+/// How wide each of `steps` steps is in a view `view` wide: shared out, but never less
+/// than [`MIN_STEP`].
+fn step_width(view: f32, steps: usize) -> f32 {
+    (view.max(1.0) / steps.max(1) as f32).max(MIN_STEP)
+}
+
+/// How far the steps can scroll in a view `view` wide: 0 while they all fit.
+fn scroll_room(view: f32, steps: usize) -> f32 {
+    (step_width(view, steps) * steps.max(1) as f32 - view).max(0.0)
+}
+
+/// The step under `x` in a view `width` wide scrolled by `scroll`, the nearest one off its
+/// ends.
+fn step_under(x: f32, width: f32, steps: usize, scroll: f32) -> usize {
+    let at = ((x + scroll) / step_width(width, steps)).floor().max(0.0) as usize;
     at.min(steps.saturating_sub(1))
+}
+
+/// Where the view goes while playing with the playhead `at` pixels into the steps: a page
+/// on when it leaves the view, unless the user has just scrolled.
+fn follow(scroll: f32, at: f32, view: f32, steps: usize, just_scrolled: bool) -> f32 {
+    let room = scroll_room(view, steps);
+    if just_scrolled || room <= 0.0 || (scroll..scroll + view).contains(&at) {
+        return scroll.clamp(0.0, room);
+    }
+    ((at / view.max(1.0)).floor() * view).clamp(0.0, room)
 }
 
 /// The velocity at `y` in a lane `height` high.
@@ -560,6 +593,18 @@ impl Editor<'_> {
             )
         });
         let cell = self.props.bounds.0.clone();
+        // Where a tick is over the steps, as they are scrolled; shared out before the
+        // steps have been laid out.
+        let steps = step_count(length, step);
+        let view = self.props.bounds.0.get().map(|b| f32::from(b.size.width));
+        let scroll = self.props.scroll_x;
+        let place = move |tick: u64| match view {
+            Some(view) => gpui::DefiniteLength::from(px(tick as f32 / step as f32
+                * step_width(view, steps)
+                - scroll)),
+            None => relative(tick as f32 / shown as f32),
+        };
+        let ws = self.ws;
         div()
             .flex()
             .flex_none()
@@ -577,10 +622,13 @@ impl Editor<'_> {
                             .absolute()
                             .inset_0(),
                     )
+                    .on_scroll_wheel(ws.listener(|this, event: &ScrollWheelEvent, _, cx| {
+                        this.scroll_steps_sideways(event, cx);
+                    }))
                     .children(marks.map(|(tick, label, bar)| {
                         div()
                             .absolute()
-                            .left(relative(tick as f32 / shown as f32))
+                            .left(place(tick))
                             .bottom(px(1.0))
                             .pl(px(2.0))
                             .text_size(crate::theme::FONT_SMALL)
@@ -648,13 +696,25 @@ impl Editor<'_> {
                         }
                     }))
                     .on_scroll_wheel(ws.listener(move |this, event: &ScrollWheelEvent, _, cx| {
+                        // Sideways (Shift+wheel, a trackpad) scrolls the steps; a plain wheel
+                        // over a set step sets its velocity.
+                        if this.scroll_steps_sideways(event, cx) {
+                            return;
+                        }
                         let delta = event.delta.pixel_delta(px(20.0)).y;
                         if delta != px(0.0) {
                             let notches = if delta > px(0.0) { 1 } else { -1 };
                             this.scroll_step(pad, event.position, notches, cx);
                         }
                     }))
-                    .child(steps_canvas(row, cells, self.color, t.border, heard)),
+                    .overflow_hidden()
+                    .child(steps_canvas(
+                        row,
+                        cells,
+                        self.color,
+                        t.border,
+                        (heard, self.props.scroll_x),
+                    )),
             )
     }
 
@@ -845,6 +905,7 @@ impl Editor<'_> {
         let cell = self.props.velocities.0.clone();
         let color = self.color;
         let ground = t.canvas;
+        let scroll = self.props.scroll_x;
         div()
             .flex()
             .flex_grow()
@@ -869,9 +930,13 @@ impl Editor<'_> {
                     .flex_1()
                     .min_w(px(0.0))
                     .h_full()
+                    .overflow_hidden()
                     .help(tr(
                         "Velocity: how hard each step of the chosen pad is hit [Drag] draw",
                     ))
+                    .on_scroll_wheel(ws.listener(|this, event: &ScrollWheelEvent, _, cx| {
+                        this.scroll_steps_sideways(event, cx);
+                    }))
                     .on_mouse_down(
                         MouseButton::Left,
                         ws.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -896,7 +961,7 @@ impl Editor<'_> {
                                 for (at, velocity) in row.iter().enumerate() {
                                     let Some(velocity) = velocity else { continue };
                                     let height = (f32::from(*velocity) / 127.0 * room).max(2.0);
-                                    let (left, width) = step_span(&b, at, row.len());
+                                    let (left, width) = step_span(&b, at, row.len(), scroll);
                                     let bar = width.clamp(2.0, 14.0);
                                     let top = f32::from(b.size.height) - VELOCITY_INSET - height;
                                     window.paint_quad(
@@ -1044,10 +1109,11 @@ impl Editor<'_> {
     }
 }
 
-/// Where step `at` of `steps` lies in `bounds`: its left, from theirs, and its width.
-fn step_span(bounds: &Bounds<Pixels>, at: usize, steps: usize) -> (f32, f32) {
-    let width = f32::from(bounds.size.width) / steps.max(1) as f32;
-    (at as f32 * width, width)
+/// Where step `at` of `steps` lies in `bounds` scrolled by `scroll`: its left, from theirs,
+/// and its width.
+fn step_span(bounds: &Bounds<Pixels>, at: usize, steps: usize, scroll: f32) -> (f32, f32) {
+    let width = step_width(f32::from(bounds.size.width), steps);
+    (at as f32 * width - scroll, width)
 }
 
 /// How large a step's dot is: its area grows with the velocity, up to what its cell holds.
@@ -1068,13 +1134,16 @@ fn steps_canvas(
     cells: Rc<Vec<Cell>>,
     color: Rgba,
     line: Rgba,
-    heard: bool,
+    (heard, scroll): (bool, f32),
 ) -> Canvas<()> {
     canvas(
         |_, _, _| {},
         move |bounds, (), window, _| {
             for (at, (velocity, cell)) in row.iter().zip(cells.iter()).enumerate() {
-                let (left, width) = step_span(&bounds, at, row.len());
+                let (left, width) = step_span(&bounds, at, row.len(), scroll);
+                if left + width < 0.0 || left > f32::from(bounds.size.width) {
+                    continue;
+                }
                 let height = f32::from(bounds.size.height);
                 let origin = bounds.origin + point(px(left), px(0.0));
                 let (radius, ink) = velocity
@@ -1112,6 +1181,7 @@ pub(crate) fn overlay(
 ) -> Canvas<()> {
     let (steps, list) = (sequencer.bounds.0.clone(), sequencer.list.0.clone());
     let step = sequencer.step.ticks();
+    let scroll = sequencer.scroll_x;
     let color = Rgba { a: 0.18, ..t.text };
     canvas(
         |_, _, _| {},
@@ -1125,7 +1195,14 @@ pub(crate) fn overlay(
                 return;
             }
             let at = (offset / step as f64) as usize;
-            let (left, width) = step_span(&steps, at, step_count(length, step));
+            let (left, width) = step_span(&steps, at, step_count(length, step), scroll);
+            // Scrolled out of sight, it is not drawn; at an edge, only its part in view.
+            let right = (left + width).min(f32::from(steps.size.width));
+            let left = left.max(0.0);
+            if right <= left {
+                return;
+            }
+            let width = right - left;
             window.paint_quad(fill(
                 Bounds::new(
                     point(steps.origin.x + px(left), list.origin.y),
@@ -1246,6 +1323,7 @@ impl Workspace {
             f32::from(at.x - bounds.origin.x),
             f32::from(bounds.size.width),
             step_count(clip.length_ticks, self.sequencer.step.ticks()),
+            self.sequencer.scroll_x,
         ))
     }
 
@@ -1448,6 +1526,63 @@ impl Workspace {
     }
 }
 
+impl Workspace {
+    /// A sideways scroll over the steps, their ruler or velocity lane (Shift+wheel, or a
+    /// trackpad's sideways move): the steps scroll, when they do not all fit. False for a
+    /// plain wheel, which is the steps' own.
+    pub(crate) fn scroll_steps_sideways(
+        &mut self,
+        event: &ScrollWheelEvent,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        let delta = event.delta.pixel_delta(px(20.0));
+        let by = if delta.x != px(0.0) {
+            -f32::from(delta.x)
+        } else if event.modifiers.shift {
+            -f32::from(delta.y)
+        } else {
+            return false;
+        };
+        let (Some((_, clip, _)), Some(bounds)) = (self.step_clip(), self.sequencer.bounds.0.get())
+        else {
+            return false;
+        };
+        let steps = step_count(clip.length_ticks, self.sequencer.step.ticks());
+        let room = scroll_room(f32::from(bounds.size.width), steps);
+        cx.stop_propagation();
+        self.sequencer.scroll_x = (self.sequencer.scroll_x + by).clamp(0.0, room);
+        self.sequencer.scrolled_x = Some(Instant::now());
+        cx.notify();
+        true
+    }
+
+    /// While playing, the steps follow the playhead a page at a time (and stay within
+    /// reach when the pattern or the view changes).
+    pub(crate) fn follow_sequencer(&mut self, position: f64) {
+        let (Some((_, clip, _)), Some(bounds)) = (self.step_clip(), self.sequencer.bounds.0.get())
+        else {
+            return;
+        };
+        let (start, length) = (clip.start_tick as f64, clip.length_ticks);
+        let step = self.sequencer.step.ticks();
+        let steps = step_count(length, step);
+        let view = f32::from(bounds.size.width);
+        let offset = position - start;
+        let playing = self.transport.is_playing() && (0.0..length as f64).contains(&offset);
+        let at = if playing {
+            (offset / step as f64) as f32 * step_width(view, steps)
+        } else {
+            self.sequencer.scroll_x
+        };
+        let just = self
+            .sequencer
+            .scrolled_x
+            .is_some_and(|last| last.elapsed() < FOLLOW_PAUSE);
+        self.sequencer.scroll_x =
+            follow(self.sequencer.scroll_x, at, view, steps, just || !playing);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1498,11 +1633,12 @@ mod tests {
 
     #[test]
     fn the_pointer_finds_its_step_and_stays_on_the_grid() {
-        assert_eq!(step_under(0.0, 160.0, 16), 0);
-        assert_eq!(step_under(9.9, 160.0, 16), 0);
-        assert_eq!(step_under(10.0, 160.0, 16), 1);
-        assert_eq!(step_under(-5.0, 160.0, 16), 0);
-        assert_eq!(step_under(400.0, 160.0, 16), 15);
+        // 16 steps of 20 px.
+        assert_eq!(step_under(0.0, 320.0, 16, 0.0), 0);
+        assert_eq!(step_under(19.9, 320.0, 16, 0.0), 0);
+        assert_eq!(step_under(20.0, 320.0, 16, 0.0), 1);
+        assert_eq!(step_under(-5.0, 320.0, 16, 0.0), 0);
+        assert_eq!(step_under(800.0, 320.0, 16, 0.0), 15);
     }
 
     #[test]
@@ -1541,5 +1677,40 @@ mod tests {
         assert_eq!(grid[0][4], Some(70));
         assert_eq!(grid[0][1], None);
         assert!(grid[1..].iter().all(|row| row.iter().all(Option::is_none)));
+    }
+
+    #[test]
+    fn narrow_steps_keep_their_least_width_and_scroll() {
+        // 4 bars of 1/32 (128 steps) in 1024 px: 8 px each, so 14 px and room to scroll.
+        assert_eq!(step_width(1_024.0, 128), MIN_STEP);
+        assert_eq!(scroll_room(1_024.0, 128), 128.0 * 14.0 - 1_024.0);
+        // Scrolled by 700 px, x 7 is 707 px in: step 50.
+        assert_eq!(step_under(7.0, 1_024.0, 128, 700.0), 50);
+        let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(1_024.0), px(24.0)));
+        assert_eq!(step_span(&bounds, 50, 128, 700.0), (0.0, 14.0));
+        // Steps that fit do not scroll and share the width out, as before.
+        assert_eq!(scroll_room(320.0, 16), 0.0);
+        assert_eq!(step_span(&bounds, 3, 16, 0.0), (192.0, 64.0));
+    }
+
+    #[test]
+    fn playback_pages_the_steps_unless_they_were_just_scrolled() {
+        // 256 steps of 14 px: 3584 px in a view of 1024.
+        let (view, steps) = (1_024.0, 256);
+        // In view: stays.
+        assert_eq!(follow(0.0, 500.0, view, steps, false), 0.0);
+        // Past the right edge: the next page.
+        assert_eq!(follow(0.0, 1_030.0, view, steps, false), 1_024.0);
+        // The last page stops where the steps end.
+        assert_eq!(
+            follow(0.0, 3_500.0, view, steps, false),
+            scroll_room(view, steps)
+        );
+        // Round the loop to the start.
+        assert_eq!(follow(768.0, 10.0, view, steps, false), 0.0);
+        // Just scrolled by hand: left where it is.
+        assert_eq!(follow(300.0, 1_700.0, view, steps, true), 300.0);
+        // Steps that fit never move.
+        assert_eq!(follow(0.0, 100.0, 320.0, 16, false), 0.0);
     }
 }

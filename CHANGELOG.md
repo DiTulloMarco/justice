@@ -167,6 +167,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Knobs are a thin ring with a short tick inside it, without the raised cap.
 - The Channel panel's title says what the track plays; "+ Add" sits on the effects heading, and an effect's move and remove buttons show on the row you point at.
 - With a knob's automation lane shown, turning the knob while the song plays records the movement, also when the lane is still empty.
+- Calmer clips in the arrangement: a faint body in the track's colour with a thin border and the name on it, instead of a solid title band; notes and waveforms are drawn in the full colour.
+- A MIDI clip's preview shows its notes as short bars placed by pitch over the clip's height, so its melody can be read.
+- A muted clip is grey, hatched, with a dashed outline and "· muted" after its name, instead of a faded wash.
+- The arrangement's grid is calmer: bar lines clear, beats faint, finer lines only when there is room for them, every other 4-bar phrase lightly shaded, and no grid under the last track. Snapping is unchanged.
+- Track headers: the name in semibold, M, S and arm in one row at the top right (an audio track's input monitor as a headphones button beside them), and volume and pan on one line.
+- The arrangement's tools (Select, Split, Mute, Automation) are one segmented control of 16 px icons that say what they do, beside Snap with its step and menu arrow.
+- The ruler's bar numbers are larger, every 4th one in the text colour so phrases stand out.
+- The drum editor keeps its steps at least 14 px wide: with 4 bars of 1/32 they scroll sideways (Shift+wheel or a trackpad), with their ruler and velocity lane, and follow the playhead a page at a time while playing.
 - The synth's wave is chosen from buttons with the waves' shapes; the square one follows the pulse width. A number typed over a control sets exactly that value.
 - The synth's envelopes and filter are graphs with dots to drag, in place of ten knobs. Their values are under them, to drag, type, automate or map to a controller.
 - Device cards are as tall as the dock: the sampler's waveform and the knobs use the room that was empty under them.

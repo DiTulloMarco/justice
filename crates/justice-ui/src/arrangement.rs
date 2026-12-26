@@ -351,14 +351,21 @@ impl ArrangementProps {
                             .flex()
                             .items_center()
                             .gap(px(4.0))
-                            .child(crate::tools::picker(
-                                t,
-                                ws,
-                                "arrangement",
-                                self.tool,
-                                Workspace::set_tool,
-                            ))
-                            .child(automation_button(t, ws, self.automation.is_some())),
+                            // Select, Split, Mute and Automation in one segmented control.
+                            .child(
+                                crate::tools::picker(
+                                    t,
+                                    ws,
+                                    "arrangement",
+                                    self.tool,
+                                    Workspace::set_tool,
+                                )
+                                .child(automation_button(
+                                    t,
+                                    ws,
+                                    self.automation.is_some(),
+                                )),
+                            ),
                     )
                     .child(grid_button(
                         t,
@@ -1569,16 +1576,20 @@ pub(crate) fn grid_button(
         .flex()
         .items_center()
         .gap(px(5.0))
-        .h(px(22.0))
-        .px(px(6.0))
+        .h(px(26.0))
+        .px(px(7.0))
         .rounded(theme::RADIUS_SMALL)
         .cursor_pointer()
+        // Beside the tools' control, in its style: the magnet, the step and the menu's arrow.
         .when(open, |button| button.bg(widgets::menu_open(t)))
-        .when(!open, |button| button.hover(move |style| style.bg(hover)))
+        .when(!open, |button| {
+            button.bg(t.canvas).hover(move |style| style.bg(hover))
+        })
         .text_size(crate::theme::FONT_TEXT)
         .text_color(label)
-        .child(crate::icons::icon(crate::icons::Icon::Magnet, 13.0, magnet))
+        .child(crate::icons::icon(crate::icons::Icon::Magnet, 16.0, magnet))
         .child(if snap { step } else { tr_format!("{step} · off", step = step) })
+        .child(crate::icons::icon(crate::icons::Icon::ChevronDown, 10.0, label))
         .hint(
             tr("Grid and snapping: the step clips and notes move by; Alt while dragging goes off it"),
             None,
@@ -1690,7 +1701,7 @@ fn track_name(
     div()
         .id(("track-name", index))
         .text_size(crate::theme::FONT_TEXT)
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(if dimmed { t.text_muted } else { t.text })
         .flex()
         .flex_1()
@@ -1867,10 +1878,23 @@ fn track_header(
                             Some(subtitle) => div().flex().child(subtitle),
                             None => line().child(sound),
                         })
-                        .child(line().gap(px(6.0)).child(volume).child(pan))
+                        // Volume and pan on one line: "-8.0 dB · 20L".
+                        .child(
+                            line()
+                                .gap(px(5.0))
+                                .child(volume)
+                                .child(div().flex_none().child("·"))
+                                .child(pan),
+                        )
                 }),
         )
-        .child(chips)
+        // M, S, arm (and the monitor) in one row at the top right.
+        .child(
+            div()
+                .flex_none()
+                .when(full, |chips| chips.h_full().pt(px(7.0)))
+                .child(chips),
+        )
         .child(div().flex_none().h_full().py(px(3.0)).child(meter))
 }
 
@@ -1969,20 +1993,48 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
             ));
         }
 
-        // Grid: bars strongest, beats, the grid step, then a faint finer layer between.
-        let marks = crate::grid::marks(
-            scene.grid,
+        // Grid, over the tracks only (none under the last): every other 4-bar phrase
+        // lightly shaded, then bar lines clear, beats faint, and the grid step and a finer
+        // layer only where they are not crowded (`grid::calm`; snapping still uses them).
+        let grid_height = if rows.tracks == 0 {
+            px(0.0)
+        } else {
+            let last = rows.tracks - 1;
+            px((rows.top(last) + rows.row_height(last))
+                .min(rows.tracks_view())
+                .max(0.0))
+        };
+        for (from, to) in crate::grid::shaded_phrases(&scene.map, (first_tick, last_tick)) {
+            let (x0, x1) = (
+                timeline.tick_to_x(from as f64).max(0.0),
+                timeline.tick_to_x(to as f64).min(width),
+            );
+            if x1 > x0 {
+                window.paint_quad(fill(
+                    Bounds::new(
+                        point(origin.x + px(x0), origin.y + ruler),
+                        size(px(x1 - x0), grid_height),
+                    ),
+                    phrase_shade(t),
+                ));
+            }
+        }
+        let marks = crate::grid::calm(
+            crate::grid::marks(
+                scene.grid,
+                &timeline,
+                &scene.map,
+                12.0,
+                (first_tick, last_tick),
+            ),
             &timeline,
-            &scene.map,
-            12.0,
-            (first_tick, last_tick),
         );
         for (tick, mark) in marks {
             let x = timeline.tick_to_x(tick as f64);
             window.paint_quad(fill(
                 Bounds::new(
                     point(origin.x + px(x.floor()), origin.y + ruler),
-                    size(px(1.0), height - ruler),
+                    size(px(1.0), grid_height),
                 ),
                 grid_color(t, mark),
             ));
@@ -2043,27 +2095,6 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                                 origin.x,
                                 scene.take_pick.as_ref(),
                             );
-                        }
-                        // A muted clip: faded under a wash of the canvas, its name struck through.
-                        if clip.muted() {
-                            let clip_bounds = Bounds::from_corners(
-                                point(origin.x + px(x0 + 1.0), top + px(4.0)),
-                                point(origin.x + px(x1 - 1.0), top + row - px(5.0)),
-                            );
-                            window.paint_quad(quad(
-                                clip_bounds,
-                                theme::RADIUS,
-                                Rgba {
-                                    a: 0.62,
-                                    ..t.canvas
-                                },
-                                px(1.0),
-                                Rgba {
-                                    a: 0.5,
-                                    ..t.text_muted
-                                },
-                                gpui::BorderStyle::default(),
-                            ));
                         }
                     }
                 }
@@ -2180,33 +2211,51 @@ fn paint_bar_number(
     (origin, lower_top, x): (Point<Pixels>, Pixels, f32),
     number: u64,
 ) {
+    // Every 4th bar (1, 5, 9…) in the text colour, the others muted.
+    let ink = if (number - 1).is_multiple_of(4) {
+        t.text
+    } else {
+        t.text_muted
+    };
     window.paint_quad(fill(
         Bounds::new(
             point(origin.x + px(x.floor()), lower_top - px(6.0)),
             size(px(1.0), px(6.0)),
         ),
-        t.text_muted,
+        ink,
     ));
     paint_text(
         window,
         cx,
         &format!("{number}"),
         mono,
-        crate::theme::FONT_SMALL,
-        t.text_muted,
+        crate::theme::FONT_TEXT,
+        ink,
         point(
             origin.x + px(x + 4.0),
-            origin.y + px(crate::ruler::MARKER_LANE + 2.0),
+            origin.y + px(crate::ruler::MARKER_LANE + 1.0),
         ),
         Align::Left,
     );
 }
 
+/// The light shade over every other 4-bar phrase.
+fn phrase_shade(t: &Theme) -> Rgba {
+    with_alpha(
+        t.text,
+        if t.mode == theme::Mode::Light {
+            0.035
+        } else {
+            0.025
+        },
+    )
+}
+
 /// The colour of a grid line: bars strongest, beats, the grid step, then the finer layer.
 fn grid_color(t: &Theme, mark: crate::grid::Mark) -> Rgba {
     match mark {
-        crate::grid::Mark::Bar => widgets::mix_over(t.border, t.text, 0.12),
-        crate::grid::Mark::Beat => with_alpha(t.border, 0.55),
+        crate::grid::Mark::Bar => widgets::mix_over(t.border, t.text, 0.22),
+        crate::grid::Mark::Beat => with_alpha(t.border, 0.45),
         crate::grid::Mark::Step => with_alpha(t.border, 0.3),
         crate::grid::Mark::Fine => with_alpha(t.border, 0.13),
     }
@@ -2228,20 +2277,20 @@ fn paint_clip(
     if bounds.size.width <= px(1.0) {
         return;
     }
-    let color = t.track_color(track);
-    // A selected clip's title is lit.
-    let title_color = if selected {
-        widgets::mix_over(color, t.text, 0.45)
+    // A muted clip is grey: hatched, a dashed outline, its name with "· muted".
+    let muted = clip.muted();
+    let color = if muted {
+        t.text_muted
     } else {
-        color
+        t.track_color(track)
     };
-    let ink = t.ink_on(title_color);
+    // The name's line at the top of the body; the content is under it.
     let title_height = px(15.0);
     let radius = theme::RADIUS;
 
-    // Body: the clip colour deepened towards the canvas, so notes and waveforms in light
-    // colour stand out. Audio goes deeper: its waveform is the whole content.
-    // Selected: a 2 px ring just outside the clip, in the text colour.
+    // A calm body: the track colour faint over the canvas (a little stronger while
+    // selected), a 1 px border in the colour, and the content (notes, waveform) in the full
+    // colour. Selected: a 2 px ring just outside the clip, in the text colour.
     if selected {
         window.paint_quad(quad(
             bounds.dilate(px(2.0)),
@@ -2252,40 +2301,48 @@ fn paint_clip(
             gpui::BorderStyle::default(),
         ));
     }
-    let depth = if matches!(clip, Clip::Audio(_)) {
-        0.24
+    let body_color = if muted {
+        t.canvas
     } else {
-        0.38
+        clip_body(t, color, selected)
     };
     window.paint_quad(quad(
         bounds,
         radius,
-        widgets::mix_over(t.canvas, color, depth),
+        body_color,
         px(1.0),
         color,
-        gpui::BorderStyle::default(),
-    ));
-    let title = Bounds::new(bounds.origin, size(bounds.size.width, title_height));
-    window.paint_quad(quad(
-        title,
-        gpui::Corners {
-            top_left: radius,
-            top_right: radius,
-            bottom_left: px(0.0),
-            bottom_right: px(0.0),
+        if muted {
+            gpui::BorderStyle::Dashed
+        } else {
+            gpui::BorderStyle::Solid
         },
-        title_color,
-        px(0.0),
-        gpui::transparent_black(),
-        gpui::BorderStyle::default(),
     ));
-
+    if muted {
+        paint_hatch(
+            window,
+            cx,
+            bounds.dilate(px(-1.0)),
+            with_alpha(t.text_muted, 0.35),
+        );
+    }
+    let ink = if muted {
+        t.text_muted
+    } else {
+        clip_name_ink(t, color, body_color)
+    };
+    let title = Bounds::new(bounds.origin, size(bounds.size.width, title_height));
     let name_mask = title;
     window.with_content_mask(Some(ContentMask { bounds: name_mask }), |window| {
+        let name = if muted {
+            tr_format!("{name} · muted", name = clip.name())
+        } else {
+            clip.name().to_owned()
+        };
         paint_text(
             window,
             cx,
-            clip.name(),
+            &name,
             font,
             crate::theme::FONT_TEXT,
             ink,
@@ -2339,19 +2396,19 @@ fn paint_clip(
     let (low, high) = played().fold((u8::MAX, u8::MIN), |(lo, hi), note| {
         (lo.min(note.pitch), hi.max(note.pitch))
     });
-    let span = f32::from(high - low) + 1.0;
-    let body_top = bounds.origin.y + title_height + px(4.0);
-    let body_height = f32::from(bounds.size.height - title_height) - 8.0;
-    let note_height = (body_height / span).clamp(2.0, 4.0);
+    // Short bars placed by pitch over the body's height, the highest at its top and the
+    // lowest at its foot, so a melody reads as one; a single pitch sits in the middle.
+    let body_top = bounds.origin.y + title_height + px(2.0);
+    let body_height = f32::from(bounds.size.height - title_height) - 5.0;
+    let note_height = NOTE_BAR;
     let x_scale = f32::from(bounds.size.width) / clip.length_ticks() as f32;
-    let note_color = widgets::mix_over(color, t.text, 0.35);
+    let note_color = color;
 
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
         window.paint_layer(bounds, |window| {
             let visible = window.content_mask().bounds;
             for note in played() {
-                let y =
-                    (f32::from(high - note.pitch) / span) * (body_height - note_height).max(0.0);
+                let y = preview_y(note.pitch, (low, high), body_height - note_height);
                 let x = note.start_tick as f32 * x_scale;
                 let w = (note.duration_ticks as f32 * x_scale - 1.0).max(1.0);
                 // Notes outside the visible part of a long clip cost a primitive each otherwise.
@@ -2375,6 +2432,77 @@ fn paint_clip(
     });
 }
 
+/// Diagonal hatching over `bounds`, in tiles of the hatch picture as tall as the bounds.
+fn paint_hatch(window: &mut Window, cx: &mut App, bounds: Bounds<Pixels>, color: Rgba) {
+    let height = f32::from(bounds.size.height);
+    if height <= 0.0 {
+        return;
+    }
+    let tile = height * crate::icons::HATCH_ASPECT;
+    let unit = gpui::TransformationMatrix::unit();
+    window.with_content_mask(Some(ContentMask { bounds }), |window| {
+        let visible = window.content_mask().bounds;
+        // From the first tile that touches the visible part: a long clip zoomed in has
+        // thousands outside it.
+        let left = f32::from(bounds.left());
+        let skipped = ((f32::from(visible.left()) - left) / tile).floor().max(0.0);
+        let mut x = left + skipped * tile;
+        let end = f32::from(bounds.right()).min(f32::from(visible.right()));
+        while x < end {
+            let piece = Bounds::new(
+                point(px(x), bounds.top()),
+                size(px(tile), bounds.size.height),
+            );
+            if piece.right() >= visible.left() && piece.left() <= visible.right() {
+                window
+                    .paint_svg(piece, crate::icons::HATCH.into(), unit, color.into(), cx)
+                    .ok();
+            }
+            x += tile;
+        }
+    });
+}
+
+/// How tall a note's bar is in a clip's preview.
+const NOTE_BAR: f32 = 2.0;
+
+/// Where a note's bar sits in a preview `room` pixels tall: by its pitch between the
+/// clip's lowest and highest, the highest at the top; the middle when all share one pitch.
+fn preview_y(pitch: u8, (low, high): (u8, u8), room: f32) -> f32 {
+    let room = room.max(0.0);
+    if high == low {
+        return room / 2.0;
+    }
+    f32::from(high - pitch) / f32::from(high - low) * room
+}
+
+/// A clip's body: its track colour at about a fifth over the canvas, a little more while
+/// selected.
+fn clip_body(t: &Theme, color: Rgba, selected: bool) -> Rgba {
+    widgets::mix_over(t.canvas, color, if selected { 0.30 } else { 0.20 })
+}
+
+/// A clip's name on its body: the track colour, lifted only until it reads (4.5:1), so it
+/// keeps its hue. On a dark canvas it lifts towards the text; on a light one it goes darker
+/// in the same hue (towards black, not to grey).
+fn clip_name_ink(t: &Theme, color: Rgba, body: Rgba) -> Rgba {
+    let toward = if t.mode == theme::Mode::Light {
+        Rgba {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 1.0,
+        }
+    } else {
+        t.text
+    };
+    let mut lift = 0.0;
+    while lift < 1.0 && !theme::reads_on(widgets::mix_over(color, toward, lift), body) {
+        lift += 0.02;
+    }
+    widgets::mix_over(color, toward, lift.min(1.0))
+}
+
 fn with_alpha(color: Rgba, alpha: f32) -> Rgba {
     Rgba {
         a: color.a * alpha,
@@ -2396,8 +2524,8 @@ fn automation_button(t: &Theme, ws: &WorkspaceHandle, on: bool) -> impl IntoElem
         .when(on, |button| button.bg(widgets::menu_open(t)))
         .when(!on, |button| button.hover(move |style| style.bg(hover)))
         .child(crate::icons::icon(
-            crate::icons::Icon::Automation,
-            14.0,
+            crate::icons::Icon::AutomationCurve,
+            16.0,
             if on { t.accent } else { t.text_muted },
         ))
         .hint(
@@ -2553,5 +2681,17 @@ fn paint_fades(
     for x in [fade_in, fade_out] {
         let y = f32::from(top) + crate::clips::FADE_HANDLE_Y;
         paint_fade_handle(window, t, origin_x + px(x), px(y), handle);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_preview_spreads_its_notes_by_pitch_over_its_height() {
+        assert_eq!(super::preview_y(72, (60, 72), 30.0), 0.0);
+        assert_eq!(super::preview_y(60, (60, 72), 30.0), 30.0);
+        assert_eq!(super::preview_y(66, (60, 72), 30.0), 15.0);
+        // One pitch: in the middle.
+        assert_eq!(super::preview_y(64, (64, 64), 30.0), 15.0);
     }
 }

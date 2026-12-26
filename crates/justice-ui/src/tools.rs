@@ -15,7 +15,7 @@ use crate::{
     widgets,
 };
 use gpui::{
-    Bounds, Canvas, ClickEvent, Context, CursorStyle, DispatchPhase, EntityId, Hitbox,
+    Bounds, Canvas, ClickEvent, Context, CursorStyle, DispatchPhase, Div, EntityId, Hitbox,
     HitboxBehavior, MouseMoveEvent, Pixels, Point, Rgba, TransformationMatrix, canvas, div, fill,
     point, prelude::*, px, size,
 };
@@ -47,6 +47,15 @@ impl Tool {
         }
     }
 
+    /// Its button in the toolbar (the pointer over the lanes keeps [`Tool::icon`]).
+    fn button_icon(self) -> Icon {
+        match self {
+            Self::Pointer => Icon::Select,
+            Self::Slice => Icon::Split,
+            Self::Mute => Icon::ClipMute,
+        }
+    }
+
     fn tip(self) -> &'static str {
         match self {
             Self::Pointer => tr("Pointer: select, move, draw"),
@@ -63,13 +72,15 @@ pub(crate) fn picker(
     place: &'static str,
     current: Tool,
     pick: fn(&mut Workspace, Tool, &mut Context<'_, Workspace>),
-) -> impl IntoElement {
+) -> Div {
     let hover = t.control;
+    // One segmented control, 26 px tall: 24 px buttons with 16 px icons.
     div()
         .flex()
         .items_center()
         .gap(px(1.0))
         .p(px(1.0))
+        .h(px(26.0))
         .rounded(theme::RADIUS_SMALL)
         .bg(t.canvas)
         .children(Tool::ALL.into_iter().map(|tool| {
@@ -80,12 +91,12 @@ pub(crate) fn picker(
                 .flex()
                 .items_center()
                 .justify_center()
-                .size(px(22.0))
+                .size(px(24.0))
                 .rounded(theme::RADIUS_SMALL)
                 .cursor_pointer()
                 .when(on, |button| button.bg(widgets::menu_open(t)))
                 .when(!on, |button| button.hover(move |style| style.bg(hover)))
-                .child(crate::icons::icon(tool.icon(), 14.0, ink))
+                .child(crate::icons::icon(tool.button_icon(), 16.0, ink))
                 .hint(tool.tip(), Some(crate::palette::Command::SetTool(tool)))
                 .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
                     pick(this, tool, cx);

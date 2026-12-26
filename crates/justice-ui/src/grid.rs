@@ -271,6 +271,47 @@ pub fn marks(
     marks
 }
 
+/// Closest the grid step's and the finer layer's lines are drawn in the arrangement: closer
+/// ones are left out of the drawing. Snapping does not change: it still uses the step.
+pub const CALM_PX: f32 = 14.0;
+
+/// `marks` as the arrangement draws them: the finer layer, then the grid step, left out
+/// while lines would be closer than [`CALM_PX`]; bars and beats always stay.
+#[must_use]
+pub fn calm(mut marks: Vec<(u64, Mark)>, view: &Timeline) -> Vec<(u64, Mark)> {
+    for weakest in [Mark::Fine, Mark::Step] {
+        let gap = marks
+            .windows(2)
+            .map(|pair| pair[1].0.saturating_sub(pair[0].0))
+            .filter(|gap| *gap > 0)
+            .min();
+        let crowded = gap.is_some_and(|gap| (gap as f32) * view.px_per_tick < CALM_PX);
+        if crowded && marks.iter().any(|(_, mark)| *mark == weakest) {
+            marks.retain(|(_, mark)| *mark != weakest);
+        }
+    }
+    marks
+}
+
+/// The 4-bar phrases from `from` to `to` that are shaded, every other one from bar 5: each
+/// as (its first tick, the tick after it).
+#[must_use]
+pub fn shaded_phrases(map: &justice_core::TempoMap, (from, to): (f64, f64)) -> Vec<(u64, u64)> {
+    let mut phrase = map.bar_beat(from.max(0.0) as u64).bar / 4;
+    let mut shaded = Vec::new();
+    loop {
+        let start = map.bar_start(phrase * 4);
+        if start as f64 > to {
+            break;
+        }
+        if phrase % 2 == 1 {
+            shaded.push((start, map.bar_start(phrase * 4 + 4)));
+        }
+        phrase += 1;
+    }
+    shaded
+}
+
 /// `tick` on the grid's step (without the bar line's pull), in the bars where it is.
 #[must_use]
 pub fn snap(
@@ -529,5 +570,38 @@ mod tests {
         // Zoomed far out there is no room for it.
         let far = super::lines(GridMode::Fixed(Division::Bar), &view(1.0), BEAT, BAR, 12.0);
         assert_eq!(far.fine, None);
+    }
+
+    #[test]
+    fn hiding_lines_changes_the_drawing_and_not_the_snapping() {
+        // 111 px a bar: a 1/16 is 7 px, so its lines are left out of the drawing...
+        let v = view(27.75);
+        let grid = GridMode::Fixed(Division::Sixteenth);
+        let drawn = calm(marks(grid, &v, &four_four(), 12.0, (0.0, 8_000.0)), &v);
+        assert!(
+            drawn
+                .iter()
+                .all(|(_, mark)| matches!(mark, Mark::Bar | Mark::Beat))
+        );
+        assert!(drawn.contains(&(960, Mark::Beat)) && drawn.contains(&(3_840, Mark::Bar)));
+        // ...and the pointer still lands on the 1/16, as before.
+        let px = BAR as f64 / 111.0;
+        assert_eq!(
+            snap_to_lines(14.0 * px, grid, &v, &four_four(), 12.0),
+            BEAT as f64 / 2.0
+        );
+        assert_eq!(snap(250.0, grid, &v, &four_four(), 12.0), 240.0);
+        // Close up, nothing is left out.
+        let near = view(200.0);
+        let all = marks(grid, &near, &four_four(), 12.0, (0.0, 4_000.0));
+        assert_eq!(calm(all.clone(), &near), all);
+    }
+
+    #[test]
+    fn every_other_phrase_of_four_bars_is_shaded() {
+        assert_eq!(
+            shaded_phrases(&four_four(), (0.0, 50_000.0)),
+            [(15_360, 30_720), (46_080, 61_440)]
+        );
     }
 }
