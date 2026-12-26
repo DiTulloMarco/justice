@@ -26,15 +26,28 @@ mimeapps="$config/mimeapps.list"
 if [[ -f "$mimeapps" ]]; then
   sed -i '/^application\/x-justice-project=/d' "$mimeapps"
 fi
-if [[ -f "$hypr/hyprland.lua" ]] && grep -qF 'require("hypr.justice")' "$hypr/hyprland.lua"; then
-  cp "$hypr/hyprland.lua" "$hypr/hyprland.lua.bak.$(date +%s)"
-  # The require line and the marker comment above it.
-  sed -i '/^-- Justice (added by its installer/d; /^require("hypr\.justice")$/d' "$hypr/hyprland.lua"
-fi
-if [[ -f "$hypr/hyprland.conf" ]] && grep -qF "source = $hypr/justice.conf" "$hypr/hyprland.conf"; then
-  cp "$hypr/hyprland.conf" "$hypr/hyprland.conf.bak.$(date +%s)"
-  sed --follow-symlinks -i '/^# Justice (added by its installer/d; \|^source = .*/justice\.conf$|d' "$hypr/hyprland.conf"
-fi
+# take_out <config> <its line>: without the installer's line, the comment above it and the
+# empty line above that; written through a link (dotfiles), not over it.
+take_out() {
+  local conf="$1" line="$2" rest
+  if [[ -f "$conf" ]] && grep -qxF "$line" "$conf"; then
+    cp -p "$conf" "$conf.bak.$(date +%s)"
+    rest="$(mktemp)"
+    LINE="$line" awk '
+      function flush() { if (held) print ""; held = 0 }
+      $0 == ENVIRON["LINE"] { next }
+      /^(--|#) Justice \(added by its installer/ { held = 0; next }
+      { flush() }
+      $0 == "" { held = 1; next }
+      { print }
+      END { flush() }
+    ' "$conf" > "$rest"
+    cat "$rest" > "$conf"
+    rm -f "$rest"
+  fi
+}
+take_out "$hypr/hyprland.lua" 'require("hypr.justice")'
+take_out "$hypr/hyprland.conf" "source = $hypr/justice.conf"
 rm -f "$hypr/justice.lua" "$hypr/justice.conf"
 if command -v hyprctl >/dev/null && [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
   hyprctl reload >/dev/null
