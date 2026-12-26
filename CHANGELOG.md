@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- A getting-started guide (docs/guide.md) for people new to music software: a first sound, a beat, a bass, recording, arranging, mixing, tempo changes, saving and exporting.
 - The piano roll offers New Clip for an instrument track without clips: an empty two-bar clip at the start marker's bar, opened at once.
 - Sidechain: a compressor can be turned down by another track, such as the kick under a bass. Choose the track under Sidechain on the Compressor card; a muted track works too, as a silent trigger. Playback and export sound the same, with plug-in latency lined up.
 - Tempo and time signature changes along the song: a tempo lane under the ruler (the Time menu or the palette) shows the tempo as a line with a handle at each change and the signatures on their bar lines. Double-click to add a change, drag to move it or set its tempo, type its value, Delete to remove it, each one undo step. The top bar shows and edits the tempo and signature at the playhead. The grid, the ruler, snapping, the metronome, recording, export and the plug-ins follow every change; audio clips that follow the tempo keep their beats across one. A song without changes is saved exactly as before.
