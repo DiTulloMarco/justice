@@ -695,12 +695,11 @@ impl Lanes {
 /// faint line where one hands over to the next. `time` is where the clip's file runs.
 pub(crate) fn paint_comp(
     window: &mut Window,
-    t: &Theme,
     body: Bounds<Pixels>,
     audio: &AudioClip,
     waveforms: &Waveforms,
     time: &justice_core::ClipTime,
-    color: Rgba,
+    colors: WaveColors,
 ) {
     let width = f32::from(body.size.width).max(1.0);
     let ticks_per_px = audio.length_ticks as f64 / f64::from(width);
@@ -724,14 +723,17 @@ pub(crate) fn paint_comp(
                 take_at.frame_at_start() as f64,
                 (ticks_per_px, audio.take_stretch(take_at)),
                 time,
-                WaveColors::on(t, color),
+                colors,
                 &|x| audio.level_at(f64::from(x) * ticks_per_px),
             );
         });
         if from > 0 {
             window.paint_quad(fill(
                 Bounds::new(point(px(x0), body.top()), size(px(1.0), body.size.height)),
-                Rgba { a: 0.5, ..color },
+                Rgba {
+                    a: 0.5,
+                    ..colors.core
+                },
             ));
         }
     }

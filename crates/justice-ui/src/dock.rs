@@ -26,6 +26,9 @@ use gpui::{
 use justice_core::{Coalesce, Edit, Instrument, Param, Project, SynthParam, Track, TrackId};
 use justice_i18n::{tr, tr_format, tr_plural};
 
+/// The space between two regions of the same shade that meet.
+const REGION_GAP: gpui::Pixels = px(5.0);
+
 impl Workspace {
     /// A panel's content, independent of where it is shown.
     ///
@@ -229,6 +232,11 @@ impl Workspace {
             .flex_none()
             .w(theme::BROWSER_WIDTH)
             .bg(t.panel)
+            // The arrangement's surface shows above and below: the top bar and the dock are
+            // the browser's own shade, and would read as one panel with it.
+            .border_t(REGION_GAP)
+            .border_b(REGION_GAP)
+            .border_color(t.canvas)
             .overflow_hidden()
             .child(
                 div()

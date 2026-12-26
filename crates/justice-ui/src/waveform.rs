@@ -171,6 +171,23 @@ impl WaveColors {
             core: tint(0.85, 0.95),
         }
     }
+
+    /// On a calm clip in the arrangement: the track's colour itself, as its notes are, the
+    /// loudness in full. A muted clip's is a faint grey, quieter than any clip that sounds.
+    pub(crate) fn on_clip(t: &Theme, color: Rgba, muted: bool) -> Self {
+        let of = |color: Rgba, a: f32| Rgba { a, ..color };
+        if muted {
+            Self {
+                fill: of(t.text_muted, 0.3),
+                core: of(t.text_muted, 0.45),
+            }
+        } else {
+            Self {
+                fill: of(color, 0.6),
+                core: of(color, 1.0),
+            }
+        }
+    }
 }
 
 /// Draws a waveform in `bounds`: its first column shows `first_frame` of the file, each

@@ -140,8 +140,8 @@ pub(crate) fn arm_chip(
         }))
 }
 
-/// A track header's buttons: mute and solo, and below them arm (●), and for an audio track
-/// monitoring (I: on, A: auto, dim I: off).
+/// A track header's buttons in one row: mute, solo, arm (●), and for an audio track its
+/// monitor.
 pub(crate) fn header_chips(index: usize, track: &Track, t: &Theme, ws: &WorkspaceHandle) -> Div {
     let mute_solo = crate::dock::mute_solo(index, track, t, ws);
     if track.kind == TrackKind::Bus {
