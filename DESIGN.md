@@ -377,7 +377,7 @@ A built-in instrument modelled on struck strings rather than recordings, so it c
 | Double-click a track header or mixer strip | Open that track's devices |
 | Double-click a MIDI clip | Open it in the piano roll |
 | Press and drag on an empty part of an instrument lane | Draw a new clip from the grid line at the press to the one past the pointer (at least one step, never over the next clip); one undo step; it opens in the piano roll (or sequencer) on release |
-| Double-click an empty lane | Create a one-bar clip at that bar and open it in the piano roll |
+| Double-click an empty lane | Create a two-bar clip at that bar (cut where the next clip begins) and open it in the piano roll; New Clip and New Pattern make the same length |
 | Click a clip, Shift-click | Select it, add it to the selection (or remove it, if not dragged) |
 | Drag below the tracks or on an empty part of an audio or return track (an instrument track's draws a clip); Shift+drag from empty space anywhere | A selection box (a faint fill, a 1 px outline): every clip it touches is selected; with Shift they join the clips selected before the box |
 | Drag a clip, its right end | Move the selection in time and across tracks / resize it, on the grid (Alt: free); Shift while moving duplicates |

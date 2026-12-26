@@ -2002,10 +2002,11 @@ impl Workspace {
     }
 }
 
-/// Where a track's first clip goes: two bars from the bar the start marker is in.
+/// Where a track's first clip goes: from the bar the start marker is in, as long as any new
+/// clip ([`crate::clips::new_clip_length`]; the track has no other to cut it).
 fn first_clip_span(map: &justice_core::TempoMap, marker: u64) -> (u64, u64) {
     let start = map.bar_floor(marker);
-    (start, map.bars_from(start, 2))
+    (start, crate::clips::new_clip_length(map, start, None))
 }
 
 /// The bars an editor counts a clip's ticks in, and where the clip starts in them. Its bars

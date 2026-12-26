@@ -71,7 +71,8 @@ Right-click a pad for more: fill or clear its row, rename it, or delete it.
 2. With that track selected, the **Piano roll** (**F7**) says "This track has no clip
    yet." Click **New Clip**: an empty two-bar clip is added at the start marker's bar and
    opened.
-   You can also double-click an empty spot in a track's row: that makes a one-bar clip.
+   You can also double-click an empty spot in a track's row: that makes a two-bar clip
+   there too.
 3. In the piano roll, click to draw a note; drag while drawing to set its length. Each row
    is a pitch: the keyboard on the left names them.
 4. Drag a note to move it, or its right end to make it longer or shorter. **Up** and

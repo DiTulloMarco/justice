@@ -3,7 +3,7 @@
 //! - click a clip: select it (Shift adds or removes); drag it: move the selection in time and
 //!   across tracks, snapped to the grid (Alt for free); hold Shift while dragging to duplicate
 //! - drag a clip's right end: resize the selection
-//! - double-click an empty lane: a one-bar clip, opened in the piano roll
+//! - double-click an empty lane: a two-bar clip ([`new_clip_length`]), opened in the piano roll
 //! - Ctrl+D duplicates the selection after itself, Delete removes it, Esc clears it
 //! - Ctrl+T adds an instrument track after the selected one; the palette deletes a track
 //!
@@ -283,6 +283,13 @@ fn still_selected(before: &[Arc<Track>], after: &[Arc<Track>], selected: usize) 
         .rev()
         .find_map(|old| after.iter().position(|track| track.id == old.id))
         .or((!after.is_empty()).then_some(0))
+}
+
+/// How long a new clip is, wherever it is made (a double-click in a lane, New Clip, New
+/// Pattern): two bars from `start`, cut where the next clip on its track begins.
+pub(crate) fn new_clip_length(map: &justice_core::TempoMap, start: u64, next: Option<u64>) -> u64 {
+    let two = map.bars_from(start, 2);
+    next.map_or(two, |next| next.saturating_sub(start).min(two))
 }
 
 /// `tracks` with a new instrument track, without clips, after the last track that is not a
@@ -881,7 +888,8 @@ impl Workspace {
         self.clips.copying = false;
     }
 
-    /// A one-bar MIDI clip on a lane at the bar under `tick`, opened in the piano roll.
+    /// A new MIDI clip on a lane at the bar under `tick` ([`new_clip_length`]), opened in the
+    /// piano roll.
     pub(crate) fn create_clip(&mut self, lane: usize, tick: f64, cx: &mut Context<'_, Self>) {
         let Some(track) = self.project.tracks.get(lane).cloned() else {
             return;
@@ -903,8 +911,7 @@ impl Workspace {
             .map(Clip::start_tick)
             .filter(|&clip_start| clip_start > start)
             .min();
-        let bar = self.transport.map().bar_length_at(start).max(1);
-        let length = next.map_or(bar, |next| (next - start).min(bar));
+        let length = new_clip_length(self.transport.map(), start, next);
         if length == 0 {
             return;
         }
@@ -1668,6 +1675,17 @@ fn copy_name(name: &str, taken: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_new_clip_is_two_bars_cut_at_the_next_one() {
+        let four_four = justice_core::TempoMap::from_changes(&[], &[]);
+        assert_eq!(super::new_clip_length(&four_four, 3_840, None), 7_680);
+        assert_eq!(
+            super::new_clip_length(&four_four, 3_840, Some(7_680)),
+            3_840
+        );
+        assert_eq!(super::new_clip_length(&four_four, 3_840, Some(3_840)), 0);
+    }
 
     #[test]
     fn a_new_drum_track_comes_without_a_clip() {

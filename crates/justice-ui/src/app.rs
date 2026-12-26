@@ -595,7 +595,7 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     shortcut(
         "Arrangement",
         "Double-click empty lane",
-        "Create a one-bar clip and edit it",
+        "Create a two-bar clip and edit it",
         None,
     ),
     shortcut(

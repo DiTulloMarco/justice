@@ -165,6 +165,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- A new clip is two bars wherever it is made (a double-click in a lane, New Clip, New Pattern), shorter only where the next clip begins.
 - Loop Recording shows: a small mark on the loop button while each pass of the loop records a take, and a right-click on the loop button turns it on or off ("A take each pass").
 - No lines between the arrangement, the browser, the dock and the help bar: each region is one surface step from the next, and device cards lose their border. Every theme, built in or from a file, keeps those steps visible.
 - The browser is quieter: plug-ins are plain names (no "built-in" tag on each), the + shows on the row you point at, headings are a name and a count, the filter is one segmented control, folders lose their icons for thin nesting lines, and samples show their length and a small grey waveform instead of a bright block.
