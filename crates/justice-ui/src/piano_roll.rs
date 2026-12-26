@@ -46,7 +46,7 @@ use std::{collections::BTreeSet, rc::Rc, sync::Arc};
 const DRAW_NOTE: &str = msg("Draw Note");
 
 /// Width of the keyboard column.
-pub(crate) const KEYS_WIDTH: f32 = 44.0;
+pub(crate) const KEYS_WIDTH: f32 = 56.0;
 /// Height of the bar ruler.
 pub(crate) const RULER_HEIGHT: f32 = 20.0;
 /// Height of the velocity lane.
@@ -261,6 +261,28 @@ impl Geometry {
         (f32::from(MAX_PITCH) - row).clamp(0.0, f32::from(MAX_PITCH)) as u8
     }
 
+    /// The key of the piano-shaped keyboard under `(x, y)`: a black key where one is drawn
+    /// (the left part of its row), else the white key whose wider shape holds the point.
+    pub fn key_at(&self, x: f32, y: f32) -> u8 {
+        let row_pitch = self.pitch_at(y);
+        if is_black_key(row_pitch) && x < KEYS_WIDTH * BLACK_KEY_SHARE {
+            return row_pitch;
+        }
+        let octave = row_pitch / 12 * 12;
+        // Up from the bottom of the octave's C row, in sevenths of the octave.
+        let bottom = self.y_of(octave) + self.row;
+        let seventh = 12.0 * self.row / 7.0;
+        let index = ((bottom - y) / seventh).floor().clamp(0.0, 6.0) as usize;
+        (octave + WHITE_KEYS[index]).min(MAX_PITCH)
+    }
+
+    /// Where white key `index` (0 is C) of the octave from `octave` is: its top and height.
+    fn white_key(&self, octave: u8, index: usize) -> (f32, f32) {
+        let seventh = 12.0 * self.row / 7.0;
+        let bottom = self.y_of(octave) + self.row;
+        (bottom - (index + 1) as f32 * seventh, seventh)
+    }
+
     /// Largest vertical scroll: pitch 0 at the bottom of the grid.
     pub fn max_scroll_y(&self) -> f32 {
         (f32::from(MAX_PITCH + 1) * self.row - self.grid_height()).max(0.0)
@@ -278,6 +300,11 @@ impl Geometry {
         f32::from(velocity) / 127.0 * (VELOCITY_HEIGHT - VELOCITY_PAD)
     }
 }
+
+/// The white keys of an octave, as steps above its C.
+const WHITE_KEYS: [u8; 7] = [0, 2, 4, 5, 7, 9, 11];
+/// How much of the keyboard's width a black key takes.
+const BLACK_KEY_SHARE: f32 = 0.6;
 
 fn is_black_key(pitch: u8) -> bool {
     matches!(pitch % 12, 1 | 3 | 6 | 8 | 10)
@@ -758,83 +785,20 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
             }
         });
 
-        // Keyboard: white and black keys, with C labelled (C4 is middle C, MIDI 60).
+        // Keyboard: shaped as a piano's, in the theme's greys, with C named (C4 is middle C,
+        // MIDI 60): seven white keys to an octave, the black keys over them on their rows.
         let keys = rect(o, 0.0, RULER_HEIGHT, KEYS_WIDTH, g.grid_height());
         window.with_content_mask(Some(ContentMask { bounds: keys }), |window| {
-            let ivory = widgets::neutral(widgets::mix_over(t.panel, t.text, 0.82));
-            window.paint_quad(fill(keys, ivory));
-            for pitch in first_pitch..=last_pitch {
-                let y = g.y_of(pitch);
-                if is_black_key(pitch) {
-                    window.paint_quad(quad(
-                        rect(o, 0.0, y + 1.0, KEYS_WIDTH * 0.6, g.row - 2.0),
-                        gpui::Corners {
-                            top_left: px(0.0),
-                            bottom_left: px(0.0),
-                            top_right: px(3.0),
-                            bottom_right: px(3.0),
-                        },
-                        widgets::neutral(t.canvas),
-                        px(0.0),
-                        gpui::transparent_black(),
-                        gpui::BorderStyle::default(),
-                    ));
-                } else if matches!(pitch % 12, 4 | 11) {
-                    // E–F and B–C: the only places white keys meet without a black key.
-                    window.paint_quad(fill(
-                        rect(o, 0.0, y - 0.5, KEYS_WIDTH, 1.0),
-                        widgets::mix_over(ivory, t.canvas, 0.35),
-                    ));
-                }
-                if let Some(scale) = scene.scale
-                    && scale.contains(pitch)
-                {
-                    // The scale's keys get a mark at the keyboard's edge; the root's is longer.
-                    let (width, color) = if scale.is_root(pitch) {
-                        (7.0, t.accent)
-                    } else {
-                        (3.0, t.accent)
-                    };
-                    window.paint_quad(fill(
-                        rect(
-                            o,
-                            KEYS_WIDTH - width - 1.0,
-                            y + 2.0,
-                            width,
-                            (g.row - 4.0).max(1.0),
-                        ),
-                        color,
-                    ));
-                }
-                if scene.pressed & (1 << pitch) != 0 {
-                    // A pressed key lights up in the track colour.
-                    let width = if is_black_key(pitch) {
-                        KEYS_WIDTH * 0.62
-                    } else {
-                        KEYS_WIDTH - 1.0
-                    };
-                    window.paint_quad(fill(
-                        rect(o, 0.0, y, width, g.row - 1.0),
-                        widgets::mix_over(scene.color, t.text, 0.25),
-                    ));
-                }
-                if pitch % 12 == 0 {
-                    paint_text(
-                        window,
-                        cx,
-                        &format!("C{}", i32::from(pitch / 12) - 1),
-                        &mono,
-                        crate::theme::FONT_SMALL,
-                        t.canvas,
-                        point(o.x + px(KEYS_WIDTH - 20.0), o.y + px(y)),
-                        Align::Left,
-                    );
-                }
-            }
-            window.paint_quad(fill(
-                rect(o, KEYS_WIDTH - 1.0, RULER_HEIGHT, 1.0, g.grid_height()),
-                t.border,
-            ));
+            paint_keyboard(
+                window,
+                cx,
+                t,
+                &mono,
+                scene,
+                &g,
+                o,
+                (first_pitch, last_pitch),
+            );
         });
 
         // Ruler: bar numbers, counted from the clip's start.
@@ -1391,11 +1355,11 @@ impl Workspace {
                 self.locate(clip_start as f64 + tick, cx);
             }
             Area::Keys => {
-                self.audition(Some(g.pitch_at(y)));
+                self.audition(Some(g.key_at(x, y)));
                 self.drag = Some(Drag::Notes {
                     mode: NoteDrag::Audition,
                     anchor_tick: 0.0,
-                    anchor_pitch: g.pitch_at(y),
+                    anchor_pitch: g.key_at(x, y),
                     grab_start: 0,
                     grab_end: 0,
                     label: "",
@@ -1792,7 +1756,10 @@ impl Workspace {
         }
         if mode == NoteDrag::Audition {
             if let Some((bounds, g)) = self.piano_geometry() {
-                self.audition(Some(g.pitch_at(f32::from(position.y - bounds.origin.y))));
+                self.audition(Some(g.key_at(
+                    f32::from(position.x - bounds.origin.x),
+                    f32::from(position.y - bounds.origin.y),
+                )));
             }
             return;
         }
@@ -2031,6 +1998,122 @@ pub(crate) fn clip_meter(
     }
 }
 
+/// The keyboard's greys: white keys, black keys, the line between two white keys, and C's
+/// name. Neutral, so a tinted theme does not tint the keys.
+fn key_colors(t: &Theme) -> (Rgba, Rgba, Rgba, Rgba) {
+    let light = t.mode == crate::theme::Mode::Light;
+    let white = widgets::neutral(widgets::mix_over(
+        t.panel,
+        t.text,
+        if light { 0.10 } else { 0.08 },
+    ));
+    let black = widgets::neutral(if light {
+        widgets::mix_over(t.panel, t.text, 0.45)
+    } else {
+        widgets::mix_over(
+            t.canvas,
+            Rgba {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 1.0,
+            },
+            0.35,
+        )
+    });
+    let edge = widgets::mix_over(white, t.canvas, if light { 0.25 } else { 0.55 });
+    (white, black, edge, t.text)
+}
+
+/// Paints the keyboard for the pitches in view: white keys a seventh of an octave tall,
+/// black keys over them, a pressed key in the track colour, scale marks, and C's names.
+#[allow(clippy::too_many_arguments)]
+fn paint_keyboard(
+    window: &mut Window,
+    cx: &mut App,
+    t: &Theme,
+    font: &Font,
+    scene: &Scene,
+    g: &Geometry,
+    o: Point<Pixels>,
+    (first_pitch, last_pitch): (u8, u8),
+) {
+    let (white, black, edge, label) = key_colors(t);
+    let pressed = |pitch: u8| scene.pressed & (1 << pitch) != 0;
+    let lit = widgets::mix_over(scene.color, t.text, 0.25);
+    for octave in (first_pitch / 12 * 12..=last_pitch).step_by(12) {
+        for (index, step) in WHITE_KEYS.iter().enumerate() {
+            let pitch = octave + step;
+            if pitch > MAX_PITCH {
+                break;
+            }
+            let (top, height) = g.white_key(octave, index);
+            window.paint_quad(fill(
+                rect(o, 0.0, top, KEYS_WIDTH, height),
+                if pressed(pitch) { lit } else { white },
+            ));
+            // The line under each white key.
+            window.paint_quad(fill(
+                rect(o, 0.0, top + height - 1.0, KEYS_WIDTH, 1.0),
+                edge,
+            ));
+            if pitch % 12 == 0 {
+                paint_text(
+                    window,
+                    cx,
+                    &format!("C{}", i32::from(pitch / 12) - 1),
+                    &Font {
+                        weight: gpui::FontWeight::SEMIBOLD,
+                        ..font.clone()
+                    },
+                    crate::theme::FONT_SMALL,
+                    label,
+                    point(o.x + px(KEYS_WIDTH - 22.0), o.y + px(top + height - 14.0)),
+                    Align::Left,
+                );
+            }
+        }
+    }
+    for pitch in first_pitch..=last_pitch {
+        let y = g.y_of(pitch);
+        if is_black_key(pitch) {
+            window.paint_quad(quad(
+                rect(o, 0.0, y + 1.0, KEYS_WIDTH * BLACK_KEY_SHARE, g.row - 2.0),
+                gpui::Corners {
+                    top_left: px(0.0),
+                    bottom_left: px(0.0),
+                    top_right: px(3.0),
+                    bottom_right: px(3.0),
+                },
+                if pressed(pitch) { lit } else { black },
+                px(0.0),
+                gpui::transparent_black(),
+                gpui::BorderStyle::default(),
+            ));
+        }
+        if let Some(scale) = scene.scale
+            && scale.contains(pitch)
+        {
+            // The scale's keys get a mark at the keyboard's edge; the root's is longer.
+            let width = if scale.is_root(pitch) { 7.0 } else { 3.0 };
+            window.paint_quad(fill(
+                rect(
+                    o,
+                    KEYS_WIDTH - width - 1.0,
+                    y + 2.0,
+                    width,
+                    (g.row - 4.0).max(1.0),
+                ),
+                t.accent,
+            ));
+        }
+    }
+    window.paint_quad(fill(
+        rect(o, KEYS_WIDTH - 1.0, RULER_HEIGHT, 1.0, g.grid_height()),
+        t.border,
+    ));
+}
+
 /// How strong a grid line is over the rows: translucent, so it reads the same over light
 /// and dark ones.
 fn grid_alpha(mark: crate::grid::Mark) -> f32 {
@@ -2177,6 +2260,23 @@ mod tests {
         }
         assert_eq!(g.pitch_at(-10_000.0), MAX_PITCH, "clamped at the top");
         assert_eq!(g.pitch_at(10_000.0), 0, "clamped at the bottom");
+    }
+
+    #[test]
+    fn the_keyboard_plays_the_key_drawn_under_the_pointer() {
+        let g = geometry();
+        let middle = |pitch: u8| g.y_of(pitch) + g.row / 2.0;
+        // On a black key's row, its left part is the black key; further right, a white one.
+        assert_eq!(g.key_at(5.0, middle(61)), 61);
+        let right = g.key_at(KEYS_WIDTH - 2.0, middle(61));
+        assert!(right == 60 || right == 62, "{right}");
+        // White keys are a seventh of an octave each, C at the bottom, B at the top.
+        let (top, height) = g.white_key(60, 0);
+        assert_eq!(g.key_at(KEYS_WIDTH - 2.0, top + height / 2.0), 60);
+        let (top, height) = g.white_key(60, 6);
+        assert_eq!(g.key_at(KEYS_WIDTH - 2.0, top + height / 2.0), 71);
+        // On a white key's own row it is that key, wherever the pointer is.
+        assert_eq!(g.key_at(5.0, middle(64)), 64);
     }
 
     #[test]
