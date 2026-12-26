@@ -262,6 +262,29 @@ impl Theme {
         }
     }
 
+    /// A knob's ring on `surface`: a grey that shows the knob's whole travel, at least 3:1
+    /// there.
+    #[must_use]
+    pub fn knob_track(&self, surface: Rgba) -> Rgba {
+        grey(with_alpha(self.text, 1.0), surface, 0.22, FAINT)
+    }
+
+    /// A knob's cap and the shadow under it on `surface`: raised, lighter than the surface
+    /// in a dark theme and near white in a light one.
+    #[must_use]
+    pub fn knob_cap(&self, surface: Rgba) -> (Rgba, Rgba) {
+        match self.mode {
+            Mode::Dark => (
+                mix(surface, with_alpha(self.text, 1.0), 0.12),
+                mix(surface, rgb(0x000000), 0.45),
+            ),
+            Mode::Light => (
+                mix(surface, rgb(0xffffff), 0.75),
+                mix(surface, rgb(0x000000), 0.18),
+            ),
+        }
+    }
+
     /// `text_muted` for a tinted surface (a selected track's wash): as strong as it must be
     /// to keep 4.5:1 there, as `text_muted` does on the plain surfaces.
     #[must_use]
@@ -844,6 +867,9 @@ blue = "#7daea3"
             (theme.text_muted, theme.control, READABLE),
             (theme.text_muted, theme.panel, READABLE),
             (theme.text_disabled, theme.panel, FAINT),
+            // Knob rings show a knob's travel.
+            (theme.knob_track(theme.elevated), theme.elevated, FAINT),
+            (theme.knob_track(theme.control), theme.control, FAINT),
         ] {
             let got = on(ink, surface);
             assert!(got >= reach - 0.01 || ink.a >= 0.999, "{name}: {got}");
