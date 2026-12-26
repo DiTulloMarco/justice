@@ -2252,14 +2252,7 @@ pub(crate) fn strip_fader(
         .min_h(px(FADER_SHORTEST))
         .items_center()
         .gap(px(4.0))
-        .child(
-            div()
-                .relative()
-                .flex_1()
-                .min_h(px(0.0))
-                .child(controls::fader(t, ws, project, param))
-                .child(meter),
-        )
+        // The level in dB over the fader, where the eye starts; it drags and types too.
         .child(
             div()
                 .text_size(crate::theme::FONT_SMALL)
@@ -2268,6 +2261,14 @@ pub(crate) fn strip_fader(
                 .child(controls::value_text(ws, project, param, |v| {
                     format::decibels(v as f32)
                 })),
+        )
+        .child(
+            div()
+                .relative()
+                .flex_1()
+                .min_h(px(0.0))
+                .child(controls::fader(t, ws, project, param))
+                .child(meter),
         )
 }
 

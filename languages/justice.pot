@@ -1,6 +1,10 @@
 msgid ""
 msgstr "Content-Type: text/plain; charset=UTF-8\nLanguage: \nX-Language-Name: \nPlural-Forms: nplurals=2; plural=(n != 1);\n"
 
+#: crates/justice-ui/src/browser.rs
+msgid "+ Link folder"
+msgstr ""
+
 #: crates/justice-ui/src/dock.rs
 msgid "+{more} more"
 msgstr ""
@@ -99,6 +103,7 @@ msgstr ""
 msgid "Adaptive"
 msgstr ""
 
+#: crates/justice-ui/src/channel.rs
 #: crates/justice-ui/src/plugin_manager.rs
 msgid "Add"
 msgstr ""
@@ -205,12 +210,12 @@ msgstr ""
 msgid "Add an instrument track"
 msgstr ""
 
-#: crates/justice-ui/src/channel.rs
-msgid "Add effect"
-msgstr ""
-
 #: crates/justice-ui/src/dock.rs
 msgid "Add effect: at the end of this track's chain"
+msgstr ""
+
+#: crates/justice-ui/src/channel.rs
+msgid "Add effect: pick one for the end of this track's chain"
 msgstr ""
 
 #: crates/justice-ui/src/plugin_manager.rs
@@ -250,11 +255,11 @@ msgid "All of this EQ's bands are in use."
 msgstr ""
 
 #: crates/justice-ui/src/browser.rs
-msgid "All plug-ins: every installed plug-in, to search, star and add. The browser lists only the starred and recent ones"
+msgid "All plug-ins ›"
 msgstr ""
 
 #: crates/justice-ui/src/browser.rs
-msgid "All plug-ins…"
+msgid "All plug-ins: every installed plug-in ({count}), to search, star and add. The browser lists only the starred and recent ones"
 msgstr ""
 
 #: crates/justice-ui/src/piano_roll.rs
@@ -692,10 +697,6 @@ msgstr ""
 
 #: crates/justice-ui/src/channel.rs
 msgid "Click to add an EQ"
-msgstr ""
-
-#: crates/justice-ui/src/browser.rs
-msgid "Click to hear, double-click to add, or drag into the song."
 msgstr ""
 
 #: crates/justice-ui/src/sends.rs
@@ -2024,7 +2025,7 @@ msgid "Link a folder of kits…"
 msgstr ""
 
 #: crates/justice-ui/src/browser.rs
-msgid "Link a folder…"
+msgid "Link folder: show a folder of yours here"
 msgstr ""
 
 #: crates/justice-ui/src/places.rs
@@ -3567,7 +3568,7 @@ msgid "Sample rate"
 msgstr ""
 
 #: crates/justice-ui/src/browser.rs
-msgid "Sample: click to hear it, again from the start; double-click puts it on the drum editor's chosen pad while that is open, else in the arrangement or a new sampler, as Preferences say; drag it onto the timeline for an audio clip, the track list for a sampler or a drum pad. Files and folders can be dropped here; arrow keys move through the list once clicked, Enter adds"
+msgid "Sample: an audio file to hear and use [Click] hear it, again from the start [Double-click] add it as Preferences say: the drum editor's chosen pad, the arrangement or a new sampler [Drag] onto the timeline, the track list or a drum pad [Enter] add the chosen one"
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
@@ -5904,12 +5905,6 @@ msgstr[1] ""
 #: crates/justice-ui/src/recovery.rs
 msgid "{n} hour ago"
 msgid_plural "{n} hours ago"
-msgstr[0] ""
-msgstr[1] ""
-
-#: crates/justice-ui/src/browser.rs
-msgid "{n} installed"
-msgid_plural "{n} installed"
 msgstr[0] ""
 msgstr[1] ""
 

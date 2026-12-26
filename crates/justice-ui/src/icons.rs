@@ -63,10 +63,7 @@ pub enum Icon {
     Power,
     Gear,
     Magnet,
-    Folder,
-    FolderOpen,
     Wave,
-    Sparkles,
     Keyboard,
     Pointer,
     Scissors,
@@ -107,10 +104,7 @@ impl Icon {
             Self::Power => "icons/power.svg",
             Self::Gear => "icons/gear.svg",
             Self::Magnet => "icons/magnet.svg",
-            Self::Folder => "icons/folder.svg",
-            Self::FolderOpen => "icons/folder-open.svg",
             Self::Wave => "icons/wave.svg",
-            Self::Sparkles => "icons/sparkles.svg",
             Self::Keyboard => "icons/keyboard.svg",
             Self::Pointer => "icons/pointer.svg",
             Self::Scissors => "icons/scissors.svg",
@@ -144,6 +138,8 @@ pub const PLAYHEAD_SIZE: (f32, f32) = (11.0, 13.0);
 
 /// The groove of a knob: a 270° ring, tinted and drawn under the value arc.
 pub const KNOB_TRACK: &str = "icons/knob-track.svg";
+/// A fader's handle: a triangle pointing at the level line.
+pub const FADER_HANDLE: &str = "icons/fader-handle.svg";
 
 /// Positions a knob's value arc snaps to: 2.25° apart, under half a pixel at knob size.
 pub const KNOB_ARC_STEPS: u32 = 120;
@@ -274,7 +270,8 @@ fn knob_pointer_svg(path: &str) -> Option<String> {
     }
     let radians = (135.0 + 270.0 * f64::from(step) / f64::from(KNOB_ARC_STEPS)).to_radians();
     let at = |radius: f64| (10.0 + radius * radians.cos(), 10.0 + radius * radians.sin());
-    let ((x0, y0), (x1, y1)) = (at(3.0), at(7.6));
+    // A tick on the inside of the ring, its centre left empty.
+    let ((x0, y0), (x1, y1)) = (at(4.5), at(9.5));
     Some(format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 20\">\
          <path d=\"M{x0:.3} {y0:.3}L{x1:.3} {y1:.3}\" fill=\"none\" stroke=\"#000\" \
@@ -339,24 +336,16 @@ const ASSETS: &[(&str, &[u8])] = &[
         "icons/magnet.svg",
         include_bytes!("../assets/icons/magnet.svg"),
     ),
-    (
-        "icons/folder.svg",
-        include_bytes!("../assets/icons/folder.svg"),
-    ),
-    (
-        "icons/folder-open.svg",
-        include_bytes!("../assets/icons/folder-open.svg"),
-    ),
     ("icons/wave.svg", include_bytes!("../assets/icons/wave.svg")),
-    (
-        "icons/sparkles.svg",
-        include_bytes!("../assets/icons/sparkles.svg"),
-    ),
     (
         "icons/keyboard.svg",
         include_bytes!("../assets/icons/keyboard.svg"),
     ),
     (KNOB_TRACK, include_bytes!("../assets/icons/knob-track.svg")),
+    (
+        FADER_HANDLE,
+        include_bytes!("../assets/icons/fader-handle.svg"),
+    ),
     (PLAYHEAD, include_bytes!("../assets/icons/playhead.svg")),
     (LOGO, include_bytes!("../assets/icons/logo.svg")),
     (
@@ -492,17 +481,14 @@ impl AssetSource for Assets {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 32] = [
+    const ALL: [Icon; 29] = [
         Icon::Automation,
         Icon::Pointer,
         Icon::Scissors,
         Icon::Mute,
         Icon::Gear,
         Icon::Magnet,
-        Icon::Folder,
-        Icon::FolderOpen,
         Icon::Wave,
-        Icon::Sparkles,
         Icon::Keyboard,
         Icon::ChevronDown,
         Icon::ChevronRight,
@@ -577,7 +563,7 @@ mod tests {
         }
         // Straight up at the middle.
         let up = knob_pointer_svg(&knob_pointer(0.5)).unwrap();
-        assert!(up.contains("M10.000 7.000L10.000 2.400"), "{up}");
+        assert!(up.contains("M10.000 5.500L10.000 0.500"), "{up}");
     }
 
     #[test]

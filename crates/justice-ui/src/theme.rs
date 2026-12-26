@@ -269,22 +269,6 @@ impl Theme {
         grey(with_alpha(self.text, 1.0), surface, 0.22, FAINT)
     }
 
-    /// A knob's cap and the shadow under it on `surface`: raised, lighter than the surface
-    /// in a dark theme and near white in a light one.
-    #[must_use]
-    pub fn knob_cap(&self, surface: Rgba) -> (Rgba, Rgba) {
-        match self.mode {
-            Mode::Dark => (
-                mix(surface, with_alpha(self.text, 1.0), 0.12),
-                mix(surface, rgb(0x000000), 0.45),
-            ),
-            Mode::Light => (
-                mix(surface, rgb(0xffffff), 0.75),
-                mix(surface, rgb(0x000000), 0.18),
-            ),
-        }
-    }
-
     /// `text_muted` for a tinted surface (a selected track's wash): as strong as it must be
     /// to keep 4.5:1 there, as `text_muted` does on the plain surfaces.
     #[must_use]

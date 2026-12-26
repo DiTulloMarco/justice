@@ -1,4 +1,4 @@
-The gear, magnet, folder, folder-open, wave (audio waveform), sparkles, wrench, pointer
+The gear, magnet, wave (audio waveform), wrench, pointer
 (mouse-pointer-2), scissors, mute (volume-x) and automation (activity) icons in this
 folder are from Lucide (https://lucide.dev), some redrawn to Justice's grid, under this licence:
 

@@ -15,14 +15,14 @@ use crate::{
     places::{BrowserSettings, Entry, Place, RowSize},
     region::{Props, WorkspaceHandle},
     samples::SampleFile,
-    theme::{self, Hue, Theme},
+    theme::{self, Theme},
     widgets::mix_over,
 };
 use gpui::{
     AnyElement, App, ClickEvent, Div, ExternalPaths, FontWeight, MouseButton, SharedString,
     Stateful, Window, canvas, div, prelude::*, px,
 };
-use justice_i18n::{msg, tr, tr_format, tr_plural};
+use justice_i18n::{msg, tr, tr_format};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -119,16 +119,6 @@ impl BrowserFilter {
             Self::Instruments => msg("Instruments"),
             Self::Effects => msg("Effects"),
             Self::Samples => msg("Samples"),
-        }
-    }
-
-    /// The colour of the chip when chosen; All has none.
-    fn hue(self) -> Option<Hue> {
-        match self {
-            Self::All => None,
-            Self::Instruments => Some(Hue::Instrument),
-            Self::Effects => Some(Hue::Effect),
-            Self::Samples => Some(Hue::Sample),
         }
     }
 
@@ -393,20 +383,6 @@ impl Section {
             Self::Effects => "effects",
         }
     }
-
-    fn hue(self) -> Hue {
-        match self {
-            Self::Instruments => Hue::Instrument,
-            Self::Effects => Hue::Effect,
-        }
-    }
-
-    fn icon(self) -> Icon {
-        match self {
-            Self::Instruments => Icon::Piano,
-            Self::Effects => Icon::Sparkles,
-        }
-    }
 }
 
 /// What a plug-in row does when clicked or dragged.
@@ -536,7 +512,8 @@ impl BrowserProps {
             })
             .map(|plugin| Row {
                 name: plugin.name.into(),
-                detail: msg("built-in").into(),
+                // Most are built in: only the installed ones say whose they are.
+                detail: SharedString::default(),
                 section,
                 starred: false,
                 builtin: true,
@@ -659,13 +636,20 @@ impl BrowserProps {
         }
         let key = section.key();
         let open = searching || !self.settings.closed_sections.contains(key);
+        // On the first plug-in heading shown.
+        let first = if self.filter.shows_instruments() {
+            Section::Instruments
+        } else {
+            Section::Effects
+        };
+        let all = (section == first && !searching && !self.hosted.is_empty())
+            .then(|| all_plugins_button(t, ws, self.hosted.len()).into_any_element());
         out.push(category(
             t,
-            section.icon(),
-            section.hue(),
             tr(section.title()),
             Some(rows.len()),
             (!searching).then_some((ws, key, open)),
+            all,
         ));
         if !open {
             return;
@@ -686,7 +670,9 @@ impl BrowserProps {
         let base = item(t, self.settings.row_size, shown(&row.name))
             .pl(px(8.0))
             .when(focused, |row| cursor_style(t, row))
-            .child(format_tag(t, shown(&row.detail).into()))
+            .when(!row.detail.is_empty(), |item| {
+                item.child(format_tag(t, shown(&row.detail).into()))
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 ws.listener(move |this, _, _, _| {
@@ -703,7 +689,7 @@ impl BrowserProps {
                 }
                 cx.notify();
             }))
-            .child(add_button(t, ws, id, row.action.clone()));
+            .child(add_button(t, ws, id, row.action.clone(), focused));
         match row.action {
             Action::Builtin(kind) => base
                 .on_drag(Dragged::Plugin(kind), move |dragged, _, _, cx| {
@@ -738,15 +724,10 @@ impl BrowserProps {
             if found.is_empty() {
                 return;
             }
-            out.push(category(
-                t,
-                Icon::Wave,
-                Hue::Sample,
-                tr("Samples"),
-                Some(found.len()),
-                None,
-            ));
+            out.push(category(t, tr("Samples"), Some(found.len()), None, None));
+            let twins = twins(found.iter().map(|sample| sample.path.as_path()));
             for sample in found {
+                let shown = twins.contains(file_stem(&sample.path));
                 let folder = sample
                     .path
                     .parent()
@@ -754,7 +735,7 @@ impl BrowserProps {
                     .unwrap_or_default();
                 out.entry(
                     sample_id(&sample.path),
-                    self.sample_row(t, ws, sample, folder, 0),
+                    self.sample_row(t, ws, sample, folder, 0, shown),
                 );
             }
             return;
@@ -762,11 +743,10 @@ impl BrowserProps {
         let open = !self.settings.closed_sections.contains("samples");
         out.push(category(
             t,
-            Icon::Wave,
-            Hue::Sample,
             tr("Samples"),
             None,
             Some((ws, "samples", open)),
+            Some(link_button(t, ws).into_any_element()),
         ));
         if !open {
             return;
@@ -798,12 +778,6 @@ impl BrowserProps {
                 self.folder_children(t, ws, &place.path, 1, out);
             }
         }
-        out.push(link_row(t, ws));
-        // One line: the whole of it is the help bar's over a sample (SAMPLE_HELP).
-        out.push(note(
-            t,
-            tr("Click to hear, double-click to add, or drag into the song."),
-        ));
     }
 
     fn folder_children(
@@ -824,6 +798,10 @@ impl BrowserProps {
                     .pt(px(2.0)),
             );
         }
+        let twins = twins(entries.iter().filter_map(|entry| match entry {
+            Entry::Sample(sample) => Some(sample.path.as_path()),
+            Entry::Folder { .. } => None,
+        }));
         for entry in entries.iter() {
             match entry {
                 Entry::Folder { name, path } => {
@@ -851,7 +829,14 @@ impl BrowserProps {
                 Entry::Sample(sample) => {
                     out.entry(
                         sample_id(&sample.path),
-                        self.sample_row(t, ws, sample, sample.kind.clone(), depth),
+                        self.sample_row(
+                            t,
+                            ws,
+                            sample,
+                            sample.kind.clone(),
+                            depth,
+                            twins.contains(file_stem(&sample.path)),
+                        ),
                     );
                 }
             }
@@ -865,25 +850,31 @@ impl BrowserProps {
         sample: &SampleFile,
         detail: String,
         depth: usize,
+        extension_shown: bool,
     ) -> Stateful<Div> {
         let theme = t.clone();
         let playing = self.previewing.as_deref() == Some(sample.path.as_path());
         let selected = self.selected_sample.as_deref() == Some(sample.path.as_path());
         let clicked = sample.clone();
         let hover = t.control;
-        let wave_colors = crate::waveform::WaveColors::on(
-            t,
-            if playing {
-                t.accent
-            } else {
-                mix_over(t.panel, t.hue(Hue::Sample), 0.85)
-            },
-        );
-        let extension = sample
-            .path
-            .extension()
+        // Quiet, so the names lead; the accent while it plays or is picked.
+        let wave_colors = if playing || selected {
+            crate::waveform::WaveColors::on(t, t.accent)
+        } else {
+            let grey = mix_over(t.panel, t.text, 0.5);
+            crate::waveform::WaveColors {
+                fill: grey,
+                core: grey,
+            }
+        };
+        // Only where two files differ by it alone.
+        let extension = extension_shown
+            .then(|| sample.path.extension())
+            .flatten()
             .map(|e| format!(".{}", e.to_string_lossy()))
             .unwrap_or_default();
+        let found = self.thumbnails.get(&sample.path);
+        let length = found.map(|found| length_text(found.seconds));
         let size = self.settings.row_size;
         let searched = depth == 0 && !detail.is_empty() && detail != sample.kind;
         // One line at every size: while searching, the folder follows the name, quieter.
@@ -912,7 +903,7 @@ impl BrowserProps {
                 )
             });
         let (thumb_w, thumb_h) = size.thumbnail();
-        let thumbnail = self.thumbnails.get(&sample.path).cloned();
+        let thumbnail = found.map(|found| found.peaks.clone());
         div()
             .id(SharedString::from(format!(
                 "sample:{}",
@@ -925,8 +916,8 @@ impl BrowserProps {
             .flex_none()
             .h(px(size.row()))
             .mx(px(4.0))
-            // Under its folder's name: past the folder's indent and chevron.
-            .pl(px(4.0 + INDENT * depth as f32 + 15.0))
+            // Under its folder's name: past the folder's guides and chevron.
+            .pl(px(4.0))
             .pr(px(6.0))
             .rounded(theme::RADIUS_SMALL)
             .cursor_pointer()
@@ -937,15 +928,8 @@ impl BrowserProps {
                     .border_color(t.accent)
             })
             .when(!selected, |row| row.hover(move |style| style.bg(hover)))
-            .child(crate::icons::icon(
-                Icon::Wave,
-                size.icon() - 2.0,
-                if playing {
-                    t.accent
-                } else {
-                    t.hue_ink(Hue::Sample)
-                },
-            ))
+            .child(guides(t, depth))
+            .child(div().flex_none().w(px(9.0)))
             .child(name)
             .child(
                 div().flex_none().w(px(thumb_w)).h(px(thumb_h)).child(
@@ -965,6 +949,16 @@ impl BrowserProps {
                     .size_full(),
                 ),
             )
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(34.0))
+                    .text_right()
+                    .font_family(theme::mono_font())
+                    .text_size(crate::theme::FONT_SMALL)
+                    .text_color(t.text_muted)
+                    .children(length),
+            )
             .on_drag(Dragged::Sample(sample.clone()), {
                 // Dragging a sample away ends its preview.
                 let stop = ws.listener(|this, _: &(), _, cx| {
@@ -981,7 +975,16 @@ impl BrowserProps {
                 let cursor = sample_id(&sample.path);
                 ws.listener(move |this, _, _, _| this.browser_cursor = Some(cursor.clone()))
             })
-            .help(tr(SAMPLE_HELP))
+            // The whole file name leads the help bar's text, as the row may leave it out.
+            .help({
+                let (_, what) = crate::help::split(tr(SAMPLE_HELP));
+                let file = sample
+                    .path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy();
+                format!("{file}: {what}")
+            })
             .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
                 this.click_sample(&clicked, event.click_count(), cx);
             }))
@@ -990,15 +993,61 @@ impl BrowserProps {
 
 /// The help bar over a sample: what the Samples list's one line under it only begins.
 const SAMPLE_HELP: &str = msg(
-    "Sample: click to hear it, again from the start; double-click puts it \
-     on the drum editor's chosen pad while that is open, else in the arrangement or a new \
-     sampler, as Preferences say; drag it onto the timeline for an \
-     audio clip, the track list for a sampler or a drum pad. Files and folders can be dropped \
-     here; arrow keys move through the list once clicked, Enter adds",
+    "Sample: an audio file to hear and use [Click] hear it, again from the start \
+     [Double-click] add it as Preferences say: the drum editor's chosen pad, the arrangement \
+     or a new sampler [Drag] onto the timeline, the track list or a drum pad [Enter] add the \
+     chosen one",
 );
+
+/// A file's name without its extension.
+fn file_stem(path: &Path) -> &std::ffi::OsStr {
+    path.file_stem().unwrap_or_default()
+}
+
+/// The names (without extension) that more than one of `paths` share.
+fn twins<'a>(
+    paths: impl Iterator<Item = &'a Path>,
+) -> std::collections::HashSet<&'a std::ffi::OsStr> {
+    let mut seen = std::collections::HashSet::new();
+    let mut twins = std::collections::HashSet::new();
+    for path in paths {
+        let stem = file_stem(path);
+        if !seen.insert(stem) {
+            twins.insert(stem);
+        }
+    }
+    twins
+}
+
+/// A sample's length: "0.6 s" under a minute, "1:05" from one.
+fn length_text(seconds: f32) -> String {
+    if seconds < 59.95 {
+        format!("{seconds:.1} s")
+    } else {
+        let whole = seconds.round() as u32;
+        format!("{}:{:02}", whole / 60, whole % 60)
+    }
+}
 
 /// Indent per folder level.
 const INDENT: f32 = 12.0;
+/// A row's nesting: a thin line per folder level it sits in, where that folder's chevron is.
+fn guides(t: &Theme, depth: usize) -> Div {
+    let line = mix_over(t.panel, t.text, 0.18);
+    div()
+        .flex_none()
+        .flex()
+        .h_full()
+        .children((0..depth).map(move |_| {
+            div()
+                .flex_none()
+                .w(px(INDENT))
+                .h_full()
+                .pl(px(4.5))
+                .child(div().w(px(1.0)).h_full().bg(line))
+        }))
+}
+
 /// The deepest a folder tree opens.
 const MAX_TREE_DEPTH: usize = 12;
 
@@ -1013,10 +1062,6 @@ impl Props for BrowserProps {
             index: HashMap::new(),
         };
         let shows_plugins = self.filter.shows_instruments() || self.filter.shows_effects();
-        // Above the sections: in reach in a low window, and for both kinds.
-        if shows_plugins && !searching && !self.hosted.is_empty() {
-            rows.push(all_plugins_row(t, ws, self.hosted.len()).into_any_element());
-        }
         if self.filter.shows_instruments() {
             self.section(t, ws, Section::Instruments, searching, &matches, &mut rows);
         }
@@ -1140,14 +1185,16 @@ impl Props for BrowserProps {
                 &self.field_bounds,
             ))
             .child(
+                // One segmented control, on one line.
                 div()
                     .flex()
-                    .flex_wrap()
-                    .gap(px(2.0))
-                    .px(px(6.0))
-                    .pb(px(8.0))
+                    .mx(px(8.0))
+                    .mb(px(8.0))
+                    .p(px(2.0))
+                    .rounded(theme::RADIUS)
+                    .bg(t.control)
                     .children(BrowserFilter::ALL.into_iter().map(|filter| {
-                        chip(t, tr(filter.label()), filter == self.filter, filter.hue())
+                        chip(t, tr(filter.label()), filter == self.filter)
                             .id(filter.label())
                             .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.browser_filter = filter;
@@ -1194,35 +1241,36 @@ pub(crate) fn star_button(
         }))
 }
 
-/// "All plug-ins…": opens the panel listing every installed plug-in.
-fn all_plugins_row(t: &Theme, ws: &WorkspaceHandle, count: usize) -> Stateful<Div> {
-    let hover = t.control;
-    div()
-        .id("all-plugins")
-        .flex()
-        .items_center()
-        .gap(px(6.0))
-        .h(px(24.0))
-        .mx(px(4.0))
-        .mt(px(4.0))
-        .px(px(6.0))
-        .rounded(theme::RADIUS_SMALL)
-        .text_size(crate::theme::FONT_TEXT)
-        .text_color(t.accent)
-        .cursor_pointer()
-        .hover(move |style| style.bg(hover))
-        .child(crate::icons::icon(Icon::Search, 12.0, t.accent))
-        .child(div().flex_1().child(tr("All plug-ins…")))
-        .child(pill(t, tr_plural!("{n} installed", "{n} installed", count)))
-        .help(tr(
-            "All plug-ins: every installed plug-in, to search, star and add. The browser lists \
-             only the starred and recent ones",
+/// "All plug-ins ›" on the first plug-in heading: opens the panel listing every installed
+/// plug-in.
+fn all_plugins_button(t: &Theme, ws: &WorkspaceHandle, count: usize) -> Stateful<Div> {
+    heading_button(t, "all-plugins", tr("All plug-ins ›"))
+        .help(tr_format!(
+            "All plug-ins: every installed plug-in ({count}), to search, star and add. The \
+             browser lists only the starred and recent ones",
+            count = count
         ))
         .on_click(ws.listener(|this, _: &ClickEvent, window, cx| {
             this.open_plugin_picker(window, cx);
         }))
 }
 
+/// A quiet text button at a heading's right, in the accent.
+fn heading_button(t: &Theme, id: &'static str, label: &'static str) -> Stateful<Div> {
+    let hover = t.control;
+    div()
+        .id(id)
+        .flex_none()
+        .px(px(4.0))
+        .rounded(theme::RADIUS_SMALL)
+        .text_size(crate::theme::FONT_SMALL)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(t.accent)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(label)
+}
 /// The entry the arrow keys are on: the accent wash and bar of a selected sample.
 fn cursor_style<E: Styled>(t: &Theme, row: E) -> E {
     row.bg(mix_over(t.panel, t.accent, 0.16))
@@ -1230,28 +1278,17 @@ fn cursor_style<E: Styled>(t: &Theme, row: E) -> E {
         .border_color(t.accent)
 }
 
-/// A small rounded count or tag, quiet: numbers and formats carry no colour.
-fn pill(t: &Theme, text: impl Into<SharedString>) -> Div {
-    let (bg, ink) = (t.elevated, t.text_muted);
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .h(px(16.0))
-        .px(px(6.0))
-        .rounded(px(8.0))
-        .bg(bg)
-        .text_size(crate::theme::FONT_SMALL)
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(ink)
-        .child(text.into())
-}
-
-/// A plug-in's format (or "built-in"), as a quiet tag.
+/// An installed plug-in's maker or format, as quiet text.
 fn format_tag(t: &Theme, text: SharedString) -> Div {
-    pill(t, text).ml(px(6.0)).rounded(px(4.0)).px(px(5.0))
+    div()
+        .flex_none()
+        .max_w(px(90.0))
+        .ml(px(6.0))
+        .truncate()
+        .text_size(crate::theme::FONT_SMALL)
+        .text_color(t.text_muted)
+        .child(text)
 }
-
 /// A folder in the samples tree; a linked folder at the top also offers to unlink it.
 #[allow(clippy::too_many_arguments)]
 fn folder_row(
@@ -1286,14 +1323,15 @@ fn folder_row(
         .flex_none()
         .h(px(size.row()))
         .mx(px(4.0))
-        .pl(px(4.0 + INDENT * depth as f32))
+        .pl(px(4.0))
         .pr(px(4.0))
         .rounded(theme::RADIUS_SMALL)
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
         .text_size(px(size.text()))
-        .text_color(if open { t.text } else { t.text_muted })
-        .when(depth == 0, |row| row.font_weight(FontWeight::SEMIBOLD))
+        .text_color(t.text)
+        .font_weight(FontWeight::MEDIUM)
+        .child(guides(t, depth))
         .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
             this.toggle_folder(&toggle, cx);
         }))
@@ -1304,12 +1342,7 @@ fn folder_row(
                 Icon::ChevronRight
             },
             10.0,
-            t.text_disabled,
-        ))
-        .child(crate::icons::icon(
-            if open { Icon::FolderOpen } else { Icon::Folder },
-            size.icon(),
-            t.hue_ink(Hue::Folder),
+            t.text_muted,
         ))
         .child(
             div()
@@ -1340,29 +1373,15 @@ fn folder_row(
         })
 }
 
-/// "Link a folder…": picks folders to show in the browser.
-fn link_row(t: &Theme, ws: &WorkspaceHandle) -> Stateful<Div> {
-    let hover = t.control;
-    div()
-        .id("link-folder")
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(px(6.0))
-        .h(px(24.0))
-        .mx(px(4.0))
-        .mt(px(2.0))
-        .px(px(6.0))
-        .rounded(theme::RADIUS_SMALL)
-        .cursor_pointer()
-        .hover(move |style| style.bg(hover))
-        .text_size(crate::theme::FONT_TEXT)
-        .text_color(t.accent)
-        .child(crate::icons::icon(Icon::Plus, 12.0, t.accent))
-        .child(tr("Link a folder…"))
-        .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.prompt_link_folder(cx)))
+/// "+ Link folder" on the Samples heading: picks folders to show in the browser.
+fn link_button(t: &Theme, ws: &WorkspaceHandle) -> Stateful<Div> {
+    heading_button(t, "link-folder", tr("+ Link folder"))
+        .help(tr("Link folder: show a folder of yours here"))
+        .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            this.prompt_link_folder(cx);
+        }))
 }
-
 /// The search field: a click starts typing; while typing it shows a caret.
 fn search_field(
     t: &Theme,
@@ -1384,9 +1403,9 @@ fn search_field(
         .h(px(26.0))
         .px(px(8.0))
         .rounded(theme::RADIUS)
-        .bg(t.canvas)
+        .bg(t.control)
         .border_1()
-        .border_color(if focused { t.accent } else { t.border })
+        .border_color(if focused { t.accent } else { t.control })
         .cursor(gpui::CursorStyle::IBeam)
         .text_size(crate::theme::FONT_TEXT)
         .child(crate::icons::icon(
@@ -1424,40 +1443,40 @@ fn search_field(
         .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.edit_search(cx)))
 }
 
-/// A filter chip, lit in its kind's colour when chosen (All in plain grey).
-fn chip(t: &Theme, label: &'static str, active: bool, hue: Option<Hue>) -> Div {
-    let (active_bg, active_ink) = match hue {
-        Some(hue) => (mix_over(t.panel, t.hue(hue), 0.3), t.hue_ink(hue)),
-        None => (t.control, t.text),
-    };
-    let hover = t.control;
+/// One segment of the filter control: the chosen one raised, the others quiet.
+fn chip(t: &Theme, label: &'static str, active: bool) -> Div {
+    let raised = mix_over(t.control, t.text, 0.12);
     div()
-        // Four of them in the browser's width.
-        .px(px(4.0))
-        .h(px(22.0))
+        .flex_auto()
         .flex()
         .items_center()
-        .rounded(px(11.0))
-        .text_size(crate::theme::FONT_TEXT)
+        .justify_center()
+        .h(px(20.0))
+        .px(px(2.0))
+        .rounded(theme::RADIUS_SMALL)
+        .whitespace_nowrap()
+        .overflow_hidden()
+        .text_size(crate::theme::FONT_SMALL)
         .cursor_pointer()
         .when(active, |chip| {
-            chip.bg(active_bg)
-                .text_color(active_ink)
+            chip.bg(raised)
+                .text_color(t.text)
                 .font_weight(FontWeight::MEDIUM)
         })
         .when(!active, |chip| {
             chip.text_color(t.text_muted)
-                .hover(move |style| style.bg(hover))
+                .hover(move |style| style.bg(raised))
         })
         .child(label)
 }
-
-/// The "+" at a plug-in row's right, always shown: what a double-click does (`plugin_use`).
+/// The "+" at a plug-in row's right: what a double-click does (`plugin_use`). Shown on the
+/// row under the pointer or the keyboard's cursor; its room is kept, so names stay put.
 fn add_button(
     t: &Theme,
     ws: &WorkspaceHandle,
     id: SharedString,
     action: Action,
+    focused: bool,
 ) -> impl IntoElement {
     let hover = t.border;
     let effect = action.is_effect();
@@ -1470,12 +1489,14 @@ fn add_button(
         .size(px(18.0))
         .ml(px(6.0))
         .rounded(theme::RADIUS_SMALL)
+        .bg(t.control)
+        .when(!focused, |button| {
+            button
+                .invisible()
+                .group_hover("browser-item", |style| style.visible())
+        })
         .hover(move |style| style.bg(hover))
-        .child(crate::icons::icon(
-            crate::icons::Icon::Plus,
-            12.0,
-            t.text_muted,
-        ))
+        .child(crate::icons::icon(crate::icons::Icon::Plus, 12.0, t.text))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .help(if effect {
             tr("Add: on the selected track's devices")
@@ -1489,18 +1510,15 @@ fn add_button(
             this.use_browser_plugin(&action, cx);
         }))
 }
-
-/// A section's title: its icon in the section's colour, the name, how many it holds, and a
-/// rule to the edge.
-/// A section's heading. With `fold` (the workspace, the section's key and whether it is
-/// open) a click folds the section to it or opens it again.
+/// A section's heading: a quiet label and how many it holds, and a button at its right.
+/// With `fold` (the workspace, the section's key and whether it is open) a click folds
+/// the section to it or opens it again.
 fn category(
     t: &Theme,
-    icon: Icon,
-    hue: Hue,
     label: &'static str,
     count: Option<usize>,
     fold: Option<(&WorkspaceHandle, &'static str, bool)>,
+    action: Option<AnyElement>,
 ) -> Stateful<Div> {
     let hover = t.control;
     let chevron = fold.map(|(_, _, open)| {
@@ -1511,7 +1529,7 @@ fn category(
                 Icon::ChevronRight
             },
             10.0,
-            if open { t.text_muted } else { t.text_disabled },
+            t.text_muted,
         )
     });
     div()
@@ -1528,27 +1546,24 @@ fn category(
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(7.0))
-        .h(px(30.0))
+        .gap(px(6.0))
+        .h(px(26.0))
         .mt(px(8.0))
         .pl(px(6.0))
-        .pr(px(6.0))
-        .text_size(crate::theme::FONT_TEXT)
-        .font_weight(FontWeight::BOLD)
-        .text_color(t.text)
+        .pr(px(4.0))
+        .text_size(crate::theme::FONT_SMALL)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(t.text_muted)
         .children(chevron)
-        .child(crate::icons::icon(icon, 13.0, t.hue_ink(hue)))
         .child(label)
         .children(count.map(|count| {
             div()
-                .text_size(crate::theme::FONT_SMALL)
                 .font_weight(FontWeight::NORMAL)
-                .text_color(t.text_muted)
                 .child(count.to_string())
         }))
-        .child(div().flex_1().h(px(1.0)).ml(px(4.0)).bg(t.border))
+        .child(div().flex_1())
+        .children(action)
 }
-
 fn note(t: &Theme, text: impl Into<SharedString>) -> Div {
     div()
         .flex_none()
@@ -1589,6 +1604,25 @@ mod tests {
         // An effect: on the selected track, or said so.
         assert_eq!(plugin_use(true, Some(2)), PluginUse::On(2));
         assert_eq!(plugin_use(true, None), PluginUse::Nowhere);
+    }
+
+    #[test]
+    fn lengths_read_short_and_long() {
+        assert_eq!(length_text(0.62), "0.6 s");
+        assert_eq!(length_text(8.0), "8.0 s");
+        assert_eq!(length_text(65.2), "1:05");
+    }
+
+    #[test]
+    fn only_names_shared_by_two_files_show_their_extension() {
+        let paths = [
+            Path::new("a/Kick.wav"),
+            Path::new("a/Kick.flac"),
+            Path::new("a/Snare.wav"),
+        ];
+        let found = twins(paths.into_iter());
+        assert!(found.contains(std::ffi::OsStr::new("Kick")));
+        assert!(!found.contains(std::ffi::OsStr::new("Snare")));
     }
 
     #[test]

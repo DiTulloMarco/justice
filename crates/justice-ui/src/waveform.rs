@@ -135,9 +135,15 @@ impl Waveforms {
     }
 }
 
-/// Every sample's [`thumbnail`], by path.
-pub(crate) type Thumbnails =
-    Arc<std::collections::HashMap<std::path::PathBuf, Arc<Vec<(f32, f32)>>>>;
+/// A sample's [`thumbnail`] and its length in seconds, found together.
+#[derive(Clone, PartialEq)]
+pub(crate) struct SampleThumbnail {
+    pub peaks: Arc<Vec<(f32, f32)>>,
+    pub seconds: f32,
+}
+
+/// Every sample's [`SampleThumbnail`], by path.
+pub(crate) type Thumbnails = Arc<std::collections::HashMap<std::path::PathBuf, SampleThumbnail>>;
 
 /// The colours of a waveform: the peaks' fill and the brighter core of its loudness (RMS).
 #[derive(Clone, Copy)]

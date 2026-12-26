@@ -65,7 +65,6 @@ pub fn knob(
     let (label_color, value_color) = (t.text_muted, t.text);
     // Knobs sit on device cards.
     let groove = t.knob_track(t.elevated);
-    let (cap_color, shadow) = t.knob_cap(t.elevated);
     let (fill, pointer, tick) = (t.accent, t.text, t.text_muted);
 
     canvas(
@@ -111,16 +110,8 @@ pub fn knob(
                     tick,
                 ));
             }
-            // Cap: a raised disc on a shadow, with a line pointer.
-            paint_cap(
-                window,
-                cx,
-                ring.center(),
-                KNOB_CAP,
-                (cap_color, shadow),
-                &needle,
-                pointer,
-            );
+            // The pointer: a tick on the inside of the ring, the centre empty.
+            paint_pointer(window, cx, ring.center(), KNOB_POINTER, &needle, pointer);
 
             paint_text(
                 window,
@@ -140,23 +131,20 @@ pub fn knob(
     .into_any_element()
 }
 
-/// Radius of a knob's cap.
-const KNOB_CAP: f32 = 10.0;
-/// Radius of a small (pan, send) knob's cap.
-const SMALL_CAP: f32 = 6.5;
+/// Radius of the box a knob's pointer is drawn in: its tick reaches 95% of it.
+const KNOB_POINTER: f32 = 11.0;
+/// The same for a small (pan, send) knob.
+const SMALL_POINTER: f32 = 7.5;
 
-/// A knob's cap: a shadow a little below, the disc, and the pointer line on it.
-fn paint_cap(
+/// A knob's pointer: a tick from the ring's inside towards the centre (`icons::knob_pointer`).
+fn paint_pointer(
     window: &mut Window,
     cx: &mut App,
     center: gpui::Point<Pixels>,
     radius: f32,
-    (cap, shadow): (Rgba, Rgba),
     needle: &SharedString,
     pointer: Rgba,
 ) {
-    window.paint_quad(disc(point(center.x, center.y + px(0.8)), radius, shadow));
-    window.paint_quad(disc(center, radius, cap));
     let bounds = Bounds::new(
         point(center.x - px(radius), center.y - px(radius)),
         size(px(radius * 2.0), px(radius * 2.0)),
@@ -183,7 +171,6 @@ pub fn pan_knob(t: &Theme, pan: f32) -> AnyElement {
     let arc = icons::knob_arc(normalized, true);
     let needle = icons::knob_pointer(normalized);
     let groove = knob_ground(t);
-    let cap_colors = t.knob_cap(t.control);
     // Left takes the accent, right the meters' amber: both read on every theme.
     let fill = if pan < 0.0 { t.accent } else { t.meter_warn };
     let pointer = if pan.abs() < 0.005 {
@@ -201,15 +188,7 @@ pub fn pan_knob(t: &Theme, pan: f32) -> AnyElement {
             if let Some(arc) = arc.clone() {
                 window.paint_svg(bounds, arc, unit, fill.into(), cx).ok();
             }
-            paint_cap(
-                window,
-                cx,
-                bounds.center(),
-                SMALL_CAP,
-                cap_colors,
-                &needle,
-                pointer,
-            );
+            paint_pointer(window, cx, bounds.center(), SMALL_POINTER, &needle, pointer);
         },
     )
     .flex_none()
@@ -230,7 +209,6 @@ pub fn send_knob(t: &Theme, normalized: f32, pre_fader: bool) -> AnyElement {
     let arc = on.then(|| icons::knob_arc(normalized, false)).flatten();
     let needle = icons::knob_pointer(normalized);
     let groove = knob_ground(t);
-    let cap_colors = t.knob_cap(t.control);
     let fill = if pre_fader { t.meter_warn } else { t.accent };
     let pointer = if on { t.text } else { t.text_disabled };
     canvas(
@@ -243,15 +221,7 @@ pub fn send_knob(t: &Theme, normalized: f32, pre_fader: bool) -> AnyElement {
             if let Some(arc) = arc.clone() {
                 window.paint_svg(bounds, arc, unit, fill.into(), cx).ok();
             }
-            paint_cap(
-                window,
-                cx,
-                bounds.center(),
-                SMALL_CAP,
-                cap_colors,
-                &needle,
-                pointer,
-            );
+            paint_pointer(window, cx, bounds.center(), SMALL_POINTER, &needle, pointer);
         },
     )
     .flex_none()
@@ -495,108 +465,119 @@ pub fn paint_text(
     let _ = line.paint(point(x, anchor.y), font_size * 1.25, window, cx);
 }
 
-/// Width of a fader with its dB marks and its meter: as much on either side of the cap, so
-/// the cap is in the middle.
-const FADER_WIDTH: f32 = 2.0 * FADER_CAP_X + FADER_CAP_WIDTH;
-/// Where the cap starts, right of the marks, and its width.
-const FADER_CAP_X: f32 = 16.0;
-const FADER_CAP_WIDTH: f32 = 22.0;
-/// The gains marked beside a fader, and those of a short one.
-const FADER_MARKS: [f32; 6] = [6.0, 0.0, -12.0, -24.0, -36.0, -48.0];
-const FEWER_MARKS: [f32; 3] = [0.0, -24.0, -48.0];
+/// Width of a fader: its dB scale on the left, then the track that holds the meters, then
+/// room for the level's handle on the right.
+const FADER_WIDTH: f32 = FADER_TRACK_X + FADER_TRACK_WIDTH + FADER_HANDLE_WIDTH + 2.0;
+/// Where the track starts, right of the scale, and its width: both meter wells and their
+/// margins.
+const FADER_TRACK_X: f32 = 22.0;
+const FADER_TRACK_WIDTH: f32 = 2.0 * METER_WELL_WIDTH + (METER_WELL_STEP - METER_WELL_WIDTH) + 6.0;
+/// The level's handle at the track's right edge.
+const FADER_HANDLE_WIDTH: f32 = 6.0;
+/// The gains ticked beside a fader, every 6 dB. A number goes with a tick where it has
+/// room; these come first, so 0 and the round steps keep theirs on a short fader.
+const FADER_TICKS: [f32; 10] = [
+    6.0, 0.0, -6.0, -12.0, -18.0, -24.0, -30.0, -36.0, -42.0, -48.0,
+];
+const NUMBER_ORDER: [f32; 10] = [
+    0.0, -12.0, -24.0, -48.0, 6.0, -6.0, -18.0, -36.0, -30.0, -42.0,
+];
+/// The least height between two numbers' centres.
+const NUMBER_ROOM: f32 = 12.0;
 
-/// Left edge of a fader's two meter wells, their width and the distance between them. The
-/// wells are painted empty here; `meters::overlay` fills them.
-pub const METER_WELLS_X: f32 = 44.0;
-pub const METER_WELL_WIDTH: f32 = 4.0;
-pub const METER_WELL_STEP: f32 = 6.0;
+/// Left edge of a fader's two meter wells, inside its track, their width and the distance
+/// between them. The wells are painted empty here; `meters::overlay` fills them.
+pub const METER_WELLS_X: f32 = FADER_TRACK_X + 3.0;
+pub const METER_WELL_WIDTH: f32 = 5.0;
+pub const METER_WELL_STEP: f32 = 7.0;
 
-/// Height of a fader's cap; the cap travels the well minus this.
-pub const FADER_CAP_HEIGHT: f32 = 22.0;
+/// Height of a fader's handle; the handle travels the track minus this.
+pub const FADER_CAP_HEIGHT: f32 = 12.0;
 
 /// Shortest a fader gets when its strip is squeezed.
 pub const FADER_MIN_HEIGHT: f32 = 48.0;
 
-/// A vertical fader showing a gain position, with two meter wells beside it, as one element.
-/// It fills the height its parent gives it; `on_layout` receives that height each frame.
+/// A vertical fader: one track holding the two meters, the level as a line across it with a
+/// handle on the right, and the dB scale on the left, as one element. It fills the height
+/// its parent gives it; `on_layout` receives that height each frame.
 pub fn fader(t: &Theme, volume_db: f32, on_layout: impl Fn(f32) + 'static) -> AnyElement {
     let normalized = fader_position(volume_db);
     let cap_height = FADER_CAP_HEIGHT;
-    let groove = t.canvas;
-    let level = mix_over(t.canvas, t.accent, 0.7);
+    let track = t.canvas;
+    let well_color = mix_over(t.canvas, t.text, 0.06);
     let mark = t.text_muted;
-    let cap = mix_over(t.control, t.text, 0.12);
-    let cap_border = mix_over(t.control, t.text, 0.22);
-    let grip = t.text;
+    let line = t.text;
     let font = gpui::font(theme::mono_font());
 
     canvas(
         move |bounds, _, _| on_layout(f32::from(bounds.size.height)),
         move |bounds, (), window, cx| {
             let well = f32::from(bounds.size.height);
-            let cap_y = (1.0 - normalized) * (well - cap_height);
-            let unity_y = (1.0 - fader_position(0.0)) * (well - cap_height) + cap_height / 2.0;
+            let half = cap_height / 2.0;
+            let travel = well - cap_height;
             let at = |x: f32, y: f32, w: f32, h: f32| {
                 Bounds::new(
                     point(bounds.origin.x + px(x), bounds.origin.y + px(y)),
                     size(px(w), px(h)),
                 )
             };
-            let half = cap_height / 2.0;
-            // 0 dB: ticks either side of the groove, under it, so it reads as a scale mark
-            // whether the cap is above or below it.
-            let x = FADER_CAP_X;
-            window.paint_quad(rect(at(x + 4.0, unity_y, 14.0, 1.0), 0.5, mark));
-            // The scale, for the fader and the meter alike. A very short one has no room.
-            let travel = well - cap_height;
-            let marks: &[f32] = match travel {
-                ..60.0 => &[],
-                60.0..110.0 => &FEWER_MARKS,
-                _ => &FADER_MARKS,
-            };
-            for db in marks {
-                let y = (1.0 - fader_position(*db)) * travel + cap_height / 2.0;
-                paint_text(
-                    window,
-                    cx,
-                    &fader_mark(*db),
-                    &font,
-                    crate::theme::FONT_SMALL,
-                    mark,
-                    point(bounds.origin.x + px(7.0), bounds.origin.y + px(y - 5.0)),
-                    Align::Center,
-                );
+            // The scale, for the level and the meters alike: a tick every 6 dB, and numbers
+            // where they fit. A very short fader has no room for it.
+            let y_of = |db: f32| (1.0 - fader_position(db)) * travel + half;
+            if travel >= 60.0 {
+                for db in FADER_TICKS {
+                    window.paint_quad(rect(at(FADER_TRACK_X - 6.0, y_of(db), 4.0, 1.0), 0.5, mark));
+                }
+                let mut shown: Vec<f32> = Vec::new();
+                for db in NUMBER_ORDER {
+                    let y = y_of(db);
+                    if shown.iter().any(|other| (other - y).abs() < NUMBER_ROOM) {
+                        continue;
+                    }
+                    shown.push(y);
+                    paint_text(
+                        window,
+                        cx,
+                        &fader_mark(db),
+                        &font,
+                        crate::theme::FONT_SMALL,
+                        mark,
+                        point(bounds.origin.x + px(8.0), bounds.origin.y + px(y - 6.0)),
+                        Align::Center,
+                    );
+                }
             }
-            // Groove, filled from the bottom up to the cap.
-            window.paint_quad(rect(at(x + 9.0, half, 4.0, well - cap_height), 2.0, groove));
+            // The track, with the two meter wells inside, as long as the handle's travel:
+            // one scale reads both.
             window.paint_quad(rect(
-                at(
-                    x + 9.0,
-                    cap_y + half,
-                    4.0,
-                    (well - half - (cap_y + half)).max(0.0),
-                ),
-                2.0,
-                level,
+                at(FADER_TRACK_X, half - 3.0, FADER_TRACK_WIDTH, travel + 6.0),
+                4.0,
+                track,
             ));
-            // Cap with a grip line.
-            window.paint_quad(gpui::quad(
-                at(x, cap_y, FADER_CAP_WIDTH, cap_height),
-                px(4.0),
-                cap,
-                px(1.0),
-                cap_border,
-                gpui::BorderStyle::default(),
-            ));
-            window.paint_quad(rect(at(x + 5.0, cap_y + half - 1.0, 12.0, 2.0), 1.0, grip));
-            // Meter wells, as long as the cap's travel: one scale reads both.
             for x in [METER_WELLS_X, METER_WELLS_X + METER_WELL_STEP] {
-                window.paint_quad(rect(
-                    at(x, half, METER_WELL_WIDTH, well - cap_height),
-                    2.0,
-                    groove,
-                ));
+                window.paint_quad(rect(at(x, half, METER_WELL_WIDTH, travel), 1.0, well_color));
             }
+            // The level: a line across the track and a handle on its right.
+            let y = (1.0 - normalized) * travel + half;
+            window.paint_quad(rect(
+                at(FADER_TRACK_X - 2.0, y - 1.0, FADER_TRACK_WIDTH + 4.0, 2.0),
+                1.0,
+                line,
+            ));
+            window
+                .paint_svg(
+                    at(
+                        FADER_TRACK_X + FADER_TRACK_WIDTH + 1.0,
+                        y - half,
+                        FADER_HANDLE_WIDTH,
+                        cap_height,
+                    ),
+                    icons::FADER_HANDLE.into(),
+                    TransformationMatrix::unit(),
+                    line.into(),
+                    cx,
+                )
+                .ok();
         },
     )
     .flex_none()

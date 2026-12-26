@@ -35,6 +35,8 @@ const FLOOR_DB: f32 = -60.0;
 const WARN_DB: f32 = -12.0;
 /// How fast a meter falls after a peak, in dB per second.
 const FALL_DB_PER_SECOND: f32 = 24.0;
+/// How long a peak's line stays before it falls with the meter, in seconds.
+const HOLD_SECONDS: f32 = 2.5;
 
 /// Where each meter was laid out, and the clip of its strip (a strip scrolled under the master
 /// strip is partly hidden).
@@ -141,14 +143,52 @@ pub(crate) fn loudness_slot(slots: &MeterSlots) -> impl IntoElement {
         )
 }
 
-/// Levels on screen: peaks from the engine, falling at a fixed rate.
+/// Levels on screen: peaks from the engine, falling at a fixed rate, and each meter's
+/// highest recent peak, held a moment as a line before it falls too.
 #[derive(Default)]
 pub(crate) struct Levels {
-    tracks: Vec<[f32; 2]>,
-    master: [f32; 2],
+    tracks: Vec<[Meter; 2]>,
+    master: [Meter; 2],
     updated: Option<Instant>,
     /// The master's loudness, as the engine last measured it.
     loudness: Option<justice_engine::MasterLoudness>,
+}
+
+/// One meter: its level, and its held peak with how long it has been held, in seconds.
+#[derive(Clone, Copy, Default)]
+struct Meter {
+    level: f32,
+    held: f32,
+    held_for: f32,
+}
+
+impl Meter {
+    /// Follows a new peak (`None` when the engine sent none) over `elapsed` seconds, in
+    /// which a level falls by `fall`.
+    fn follow(&mut self, peak: Option<f32>, elapsed: f32, fall: f32) {
+        let fallen = self.level * fall;
+        self.level = peak.map_or(fallen, |peak| peak.max(fallen));
+        if self.level < db_to_gain(FLOOR_DB) {
+            self.level = 0.0;
+        }
+        if self.level >= self.held {
+            self.held = self.level;
+            self.held_for = 0.0;
+        } else {
+            self.held_for += elapsed;
+            if self.held_for > HOLD_SECONDS {
+                // Falls as the meter does, and catches the meter's next peak on its way.
+                self.held = (self.held * fall).max(self.level);
+            }
+        }
+        if self.held < db_to_gain(FLOOR_DB) {
+            self.held = 0.0;
+        }
+    }
+
+    fn is_on(&self) -> bool {
+        self.level > 0.0 || self.held > 0.0
+    }
 }
 
 impl Levels {
@@ -161,18 +201,10 @@ impl Levels {
             .map_or(0.0, |at| now.duration_since(at).as_secs_f32());
         self.updated = Some(now);
         let fall = db_to_gain(-FALL_DB_PER_SECOND * elapsed);
-        self.tracks.resize(tracks, [0.0; 2]);
-        let ballistic = |shown: &mut [f32; 2], peak: [f32; 2]| {
+        self.tracks.resize(tracks, [Meter::default(); 2]);
+        let ballistic = |shown: &mut [Meter; 2], peak: [f32; 2]| {
             for (shown, peak) in shown.iter_mut().zip(peak) {
-                let fallen = *shown * fall;
-                *shown = if peak.is_finite() {
-                    peak.max(fallen)
-                } else {
-                    fallen
-                };
-                if *shown < db_to_gain(FLOOR_DB) {
-                    *shown = 0.0;
-                }
+                shown.follow(peak.is_finite().then_some(peak), elapsed, fall);
             }
         };
         let (meters, master) = match engine {
@@ -191,11 +223,11 @@ impl Levels {
     }
 
     fn is_active(&self) -> bool {
-        let on = |levels: &[f32; 2]| levels.iter().any(|level| *level > 0.0);
+        let on = |meters: &[Meter; 2]| meters.iter().any(Meter::is_on);
         on(&self.master) || self.tracks.iter().any(on)
     }
 
-    fn snapshot(&self) -> Vec<(usize, [f32; 2])> {
+    fn snapshot(&self) -> Vec<(usize, [Meter; 2])> {
         self.tracks
             .iter()
             .copied()
@@ -242,8 +274,13 @@ pub(crate) fn overlay(t: &Theme, slots: &MeterSlots, levels: &Levels) -> Canvas<
                             size(px(width), bounds.size.height),
                         )
                     };
-                    paint_meter(window, well(0.0), *left, &colors);
-                    paint_meter(window, well(1.0), *right, &colors);
+                    paint_meter(window, well(0.0), left.level, &colors);
+                    paint_meter(window, well(1.0), right.level, &colors);
+                    // Header meters are too slim for a held peak; the mixer's show it.
+                    if f32::from(bounds.size.width) > 2.0 * HEADER_WELL + WELL_GAP {
+                        paint_held(window, well(0.0), left.held, colors.clip);
+                        paint_held(window, well(1.0), right.held, colors.clip);
+                    }
                     // The master's RMS (400 ms), as a line across both wells: the body
                     // of the sound under its peaks.
                     if *key == MASTER
@@ -395,6 +432,24 @@ fn paint_meter(window: &mut Window, bounds: Bounds<Pixels>, level: f32, colors: 
     }
 }
 
+/// A meter's held peak: a short line across its well, while there is one.
+fn paint_held(window: &mut Window, bounds: Bounds<Pixels>, held: f32, color: Rgba) {
+    if held <= 0.0 {
+        return;
+    }
+    let y = position(gain_to_db(held)) * f32::from(bounds.size.height);
+    window.paint_quad(fill(
+        Bounds::new(
+            point(
+                bounds.origin.x,
+                bounds.origin.y + bounds.size.height - px(y) - px(1.0),
+            ),
+            size(bounds.size.width, px(2.0)),
+        ),
+        color,
+    ));
+}
+
 /// Where the RMS line goes, as a height fraction; none when it is silent or off the scale.
 fn rms_line(rms_db: f32) -> Option<f32> {
     (rms_db.is_finite() && rms_db > FLOOR_DB).then(|| position(rms_db))
@@ -467,18 +522,44 @@ mod tests {
 
     #[test]
     fn levels_fall_after_a_peak_and_reach_zero() {
+        let meter = |level| Meter {
+            level,
+            held: level,
+            held_for: 0.0,
+        };
         let mut levels = Levels {
-            tracks: vec![[1.0, 0.25]],
-            master: [0.5; 2],
+            tracks: vec![[meter(1.0), meter(0.25)]],
+            master: [meter(0.5); 2],
             updated: Some(Instant::now() - std::time::Duration::from_millis(500)),
             loudness: None,
         };
         assert!(levels.update(None, 1));
         // Half a second at 24 dB/s: 12 dB down.
-        assert!((gain_to_db(levels.tracks[0][0]) + 12.0).abs() < 0.5);
+        assert!((gain_to_db(levels.tracks[0][0].level) + 12.0).abs() < 0.5);
         levels.updated = Some(Instant::now() - std::time::Duration::from_secs(5));
         assert!(!levels.update(None, 1));
-        assert_eq!(levels.tracks[0], [0.0; 2]);
-        assert_eq!(levels.master, [0.0; 2]);
+        assert!(levels.tracks[0].iter().all(|meter| !meter.is_on()));
+        assert!(levels.master.iter().all(|meter| !meter.is_on()));
+    }
+
+    #[test]
+    fn a_held_peak_stays_then_falls_to_the_next_peak() {
+        let fall = |seconds: f32| db_to_gain(-FALL_DB_PER_SECOND * seconds);
+        let mut meter = Meter::default();
+        meter.follow(Some(1.0), 0.0, 1.0);
+        // The level falls at once, the held peak stays for HOLD_SECONDS.
+        for _ in 0..20 {
+            meter.follow(None, 0.1, fall(0.1));
+        }
+        assert!(meter.level < 0.1);
+        assert!((meter.held - 1.0).abs() < 1e-6);
+        // Then it falls as the meter does, and a new, lower peak stops it.
+        for _ in 0..10 {
+            meter.follow(None, 0.1, fall(0.1));
+        }
+        assert!(meter.held < 1.0);
+        meter.follow(Some(0.5), 0.1, fall(0.1));
+        meter.follow(None, 0.1, fall(0.1));
+        assert!((meter.held - 0.5).abs() < 1e-6);
     }
 }

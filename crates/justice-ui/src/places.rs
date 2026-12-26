@@ -63,15 +63,6 @@ impl RowSize {
         }
     }
 
-    /// Folder and sample icons.
-    pub(crate) fn icon(self) -> f32 {
-        match self {
-            Self::Small => 12.0,
-            Self::Medium => 14.0,
-            Self::Large => 16.0,
-        }
-    }
-
     /// A sample's waveform thumbnail.
     pub(crate) fn thumbnail(self) -> (f32, f32) {
         match self {
@@ -221,6 +212,9 @@ pub(crate) enum Entry {
 const MAX_ENTRIES: usize = 2000;
 /// Thumbnails are made at a low rate: they only need the shape.
 const THUMBNAIL_RATE: u32 = 11_025;
+
+/// How often finished thumbnails are added to the browser's map.
+const THUMBNAIL_BATCH: std::time::Duration = std::time::Duration::from_millis(100);
 /// Columns of a thumbnail.
 pub(crate) const THUMBNAIL_COLUMNS: usize = 48;
 /// Files larger than this get no thumbnail: decoding them only for it costs seconds.
@@ -670,9 +664,14 @@ impl Workspace {
         }
         self.thumbnails_asked.extend(wanted.iter().cloned());
         cx.spawn(async move |this, cx| {
-            for path in wanted {
+            // Finished files go into the map in batches, so a folder of thousands is not
+            // thousands of copies of the map and redraws; the first one shows at once.
+            let mut pending = Vec::new();
+            let mut last: Option<std::time::Instant> = None;
+            let count = wanted.len();
+            for (i, path) in wanted.into_iter().enumerate() {
                 let read = path.clone();
-                let thumbnail = cx
+                let found = cx
                     .background_executor()
                     .spawn(async move {
                         let small = std::fs::metadata(&read)
@@ -680,17 +679,31 @@ impl Workspace {
                         small
                             .then(|| justice_engine::load_sample(&read, THUMBNAIL_RATE).ok())
                             .flatten()
-                            .map(|buffer| crate::waveform::thumbnail(&buffer, THUMBNAIL_COLUMNS))
+                            .map(|buffer| crate::waveform::SampleThumbnail {
+                                peaks: Arc::new(crate::waveform::thumbnail(
+                                    &buffer,
+                                    THUMBNAIL_COLUMNS,
+                                )),
+                                // Read at THUMBNAIL_RATE: its length in seconds comes free.
+                                seconds: buffer.len() as f32 / THUMBNAIL_RATE as f32,
+                            })
                     })
                     .await;
+                if let Some(found) = found {
+                    pending.push((path, found));
+                }
+                let due = last.is_none_or(|at| at.elapsed() >= THUMBNAIL_BATCH);
+                if pending.is_empty() || !(due || i + 1 == count) {
+                    continue;
+                }
+                last = Some(std::time::Instant::now());
+                let batch = std::mem::take(&mut pending);
                 let alive = this
                     .update(cx, |this, cx| {
-                        if let Some(thumbnail) = thumbnail {
-                            let mut map = this.thumbnails.as_ref().clone();
-                            map.insert(path, Arc::new(thumbnail));
-                            this.thumbnails = Arc::new(map);
-                            cx.notify();
-                        }
+                        let mut map = this.thumbnails.as_ref().clone();
+                        map.extend(batch);
+                        this.thumbnails = Arc::new(map);
+                        cx.notify();
                     })
                     .is_ok();
                 if !alive {

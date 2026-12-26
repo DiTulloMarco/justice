@@ -36,6 +36,8 @@ pub(crate) enum LeftTab {
 pub(crate) struct ChannelProps {
     pub project: ProjectRef,
     pub selected: Option<usize>,
+    /// What the selected track plays, for its title: the preset or the instrument.
+    pub sound: SharedString,
     /// The effect showing its knobs.
     pub open: Option<EffectId>,
     pub plugins: Arc<HashMap<DeviceKey, crate::hosted::PluginView>>,
@@ -71,7 +73,7 @@ impl Props for ChannelProps {
             .on_scroll_wheel(ws.listener(|this, _, _, _| this.note_panel_scroll()))
             .p(px(8.0))
             .gap(px(8.0))
-            .child(track_title(t, track))
+            .child(track_title(t, track, &self.sound))
             .child(self.eq(t, ws, index, track))
             .child(
                 div()
@@ -79,14 +81,18 @@ impl Props for ChannelProps {
                     .flex_col()
                     .flex_none()
                     .gap(px(3.0))
-                    .child(heading(t, tr("EFFECTS")))
+                    .child(heading(t, tr("EFFECTS")).child(add_effect(
+                        t,
+                        ws,
+                        self.adding,
+                        self.button.clone(),
+                    )))
                     .children(
                         track
                             .effects
                             .iter()
                             .map(|effect| self.effect(t, ws, track, effect)),
-                    )
-                    .child(add_effect(t, ws, self.adding, self.button.clone())),
+                    ),
             )
             // The fader takes the room left down to the panel's foot.
             .child(self.mix(t, ws, index, track))
@@ -190,6 +196,8 @@ impl ChannelProps {
         let button = |what: &str, icon, ink: Rgba, tip: &'static str| {
             div()
                 .id(key(what))
+                .invisible()
+                .group_hover("channel-effect", |style| style.visible())
                 .flex()
                 .flex_none()
                 .items_center()
@@ -208,6 +216,7 @@ impl ChannelProps {
         let (name, theme) = (crate::names::effect_name(&effect.kind), t.clone());
         let row = div()
             .id(key("effect"))
+            .group("channel-effect")
             .on_drag(crate::drag::DraggedEffect(track, id), move |_, _, _, cx| {
                 crate::drag::track_ghost(&name, &theme, cx)
             })
@@ -234,6 +243,7 @@ impl ChannelProps {
                     if on { t.accent } else { t.text_disabled },
                     if on { tr("Turn off") } else { tr("Turn on") },
                 )
+                .visible()
                 .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     this.set_param(enabled, if on { 0.0 } else { 1.0 }, Coalesce::No, cx);
@@ -343,7 +353,7 @@ impl ChannelProps {
     }
 }
 
-fn track_title(t: &Theme, track: &Track) -> Div {
+fn track_title(t: &Theme, track: &Track, sound: &SharedString) -> Div {
     div()
         .flex()
         .flex_none()
@@ -366,10 +376,26 @@ fn track_title(t: &Theme, track: &Track) -> Div {
                 .text_color(t.text)
                 .child(SharedString::from(track.name.clone())),
         )
+        // What it plays, on the right, quieter.
+        .child(
+            div()
+                .ml_auto()
+                .flex_none()
+                .max_w(px(120.0))
+                .truncate()
+                .text_size(crate::theme::FONT_SMALL)
+                .text_color(t.text_muted)
+                .child(sound.clone()),
+        )
 }
 
+/// A section's name, with room on its right for the section's action.
 fn heading(t: &Theme, text: &'static str) -> Div {
     div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .h(px(20.0))
         .text_size(crate::theme::FONT_SMALL)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(t.text_muted)
@@ -385,17 +411,19 @@ fn add_effect(t: &Theme, ws: &WorkspaceHandle, open: bool, bounds: BoundsCell) -
         .child(crate::effect_picker::report_bounds(bounds))
         .flex()
         .items_center()
-        .gap(px(6.0))
-        .h(px(24.0))
-        .px(px(7.0))
+        .gap(px(4.0))
+        .h(px(20.0))
+        .px(px(6.0))
         .rounded(theme::RADIUS_SMALL)
-        .text_size(crate::theme::FONT_TEXT)
+        .text_size(crate::theme::FONT_SMALL)
+        .font_weight(FontWeight::NORMAL)
         .text_color(ink)
         .cursor_pointer()
         .when(open, |row| row.bg(widgets::menu_open(t)))
         .hover(move |style| style.bg(hover))
-        .child(icons::icon(Icon::Plus, 12.0, ink))
-        .child(tr("Add effect"))
+        .child(icons::icon(Icon::Plus, 10.0, ink))
+        .child(tr("Add"))
+        .help(tr("Add effect: pick one for the end of this track's chain"))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(ws.listener(|this, event: &ClickEvent, window, cx| {
             let from = crate::effect_picker::AddButton::Channel;
@@ -424,6 +452,11 @@ impl Workspace {
         ChannelProps {
             project: self.channel_project(),
             selected: self.selected_track,
+            sound: self
+                .selected_track
+                .and_then(|index| self.project.tracks.get(index))
+                .map(|track| crate::arrangement::sound_name(track, &self.user_presets))
+                .unwrap_or_default(),
             open: self.channel_open,
             plugins: self.hosted.views.clone(),
             adding: self.adding_from(crate::effect_picker::AddButton::Channel),

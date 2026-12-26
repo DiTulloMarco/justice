@@ -1689,7 +1689,10 @@ pub(crate) fn rename_field(
 }
 
 /// What a track plays, for its header: the preset or the instrument.
-fn sound_name(track: &Track, presets: &crate::user_presets::UserPresets) -> SharedString {
+pub(crate) fn sound_name(
+    track: &Track,
+    presets: &crate::user_presets::UserPresets,
+) -> SharedString {
     use justice_core::Instrument;
     match (track.kind, &track.instrument) {
         (TrackKind::Audio, _) => tr("Audio").into(),

@@ -161,6 +161,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- The browser is quieter: plug-ins are plain names (no "built-in" tag on each), the + shows on the row you point at, headings are a name and a count, the filter is one segmented control, folders lose their icons for thin nesting lines, and samples show their length and a small grey waveform instead of a bright block.
+- The mixer's faders are one track holding the meters, the level a line with a small handle, the scale ticked every 6 dB beside it and the level in dB above. A red line holds each meter's peak for a few seconds before it falls. The Channel panel uses the same fader.
+- Knobs are a thin ring with a short tick inside it, without the raised cap.
+- The Channel panel's title says what the track plays; "+ Add" sits on the effects heading, and an effect's move and remove buttons show on the row you point at.
 - With a knob's automation lane shown, turning the knob while the song plays records the movement, also when the lane is still empty.
 - The synth's wave is chosen from buttons with the waves' shapes; the square one follows the pulse width. A number typed over a control sets exactly that value.
 - The synth's envelopes and filter are graphs with dots to drag, in place of ten knobs. Their values are under them, to drag, type, automate or map to a controller.
