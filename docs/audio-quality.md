@@ -194,3 +194,8 @@ fails without the fix.
 - A one-hour playback of the 24-track demo had no dropouts.
 - Live output is late by the limiter's look-ahead (1.6 ms) plus the slowest plug-in's
   latency; the playhead does not yet account for it.
+- Known limit: an effect that waits behind a late plug-in (or a sidechained compressor
+  whose sound waits for its source) starts its settings' 5 ms glide in the silence before
+  its sound, so its first few milliseconds can differ from the same song without the
+  plug-in. Later on they match to within 1e-5 (tested); changing it would change how
+  existing songs render.
