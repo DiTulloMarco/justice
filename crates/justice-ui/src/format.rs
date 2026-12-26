@@ -3,18 +3,16 @@
 //! Every readout that changes during playback is rendered in the monospace font, so these
 //! helpers only need to produce stable, predictable strings.
 
-use justice_core::{TICKS_PER_QUARTER, TimeSignature};
+use justice_core::{TICKS_PER_QUARTER, TempoMap};
 use justice_i18n::{tr_format, tr_plural};
 
-/// Musical position as `BAR.BEAT.SIXTEENTH`, all one-based.
+/// Musical position as `BAR.BEAT.SIXTEENTH`, all one-based, in the song's bars.
 #[must_use]
-pub fn bar_beat_sixteenth(ticks: u64, signature: TimeSignature) -> String {
-    let ticks_per_beat = (TICKS_PER_QUARTER * 4 / u64::from(signature.denominator())).max(1);
-    let ticks_per_bar = signature.ticks_per_bar().max(1);
-    let bar = ticks / ticks_per_bar + 1;
-    let beat = (ticks % ticks_per_bar) / ticks_per_beat + 1;
-    let sixteenth = (ticks % ticks_per_beat) * 4 / ticks_per_beat + 1;
-    format!("{bar}.{beat}.{sixteenth}")
+pub fn bar_beat_sixteenth(ticks: u64, map: &TempoMap) -> String {
+    let at = map.bar_beat(ticks);
+    let ticks_per_beat = map.beat_length_at(ticks).max(1);
+    let sixteenth = at.tick * 4 / ticks_per_beat + 1;
+    format!("{}.{}.{sixteenth}", at.bar + 1, at.beat + 1)
 }
 
 /// Wall-clock time as `M:SS.cc`, hundredths last.
@@ -109,25 +107,43 @@ pub fn grid_step(ticks: u64, ticks_per_bar: u64) -> String {
 mod tests {
     use super::*;
 
-    fn four_four() -> TimeSignature {
-        TimeSignature::new(4, 4).expect("signature")
+    use justice_core::TimeSignature;
+
+    fn four_four() -> TempoMap {
+        TempoMap::from_changes(&[], &[])
     }
 
     #[test]
     fn positions_are_one_based() {
-        assert_eq!(bar_beat_sixteenth(0, four_four()), "1.1.1");
-        assert_eq!(bar_beat_sixteenth(240, four_four()), "1.1.2");
-        assert_eq!(bar_beat_sixteenth(960, four_four()), "1.2.1");
-        assert_eq!(bar_beat_sixteenth(3_840, four_four()), "2.1.1");
-        assert_eq!(bar_beat_sixteenth(3_839, four_four()), "1.4.4");
+        assert_eq!(bar_beat_sixteenth(0, &four_four()), "1.1.1");
+        assert_eq!(bar_beat_sixteenth(240, &four_four()), "1.1.2");
+        assert_eq!(bar_beat_sixteenth(960, &four_four()), "1.2.1");
+        assert_eq!(bar_beat_sixteenth(3_840, &four_four()), "2.1.1");
+        assert_eq!(bar_beat_sixteenth(3_839, &four_four()), "1.4.4");
     }
 
     #[test]
     fn positions_follow_compound_meters() {
         let six_eight = TimeSignature::new(6, 8).expect("signature");
+        let six_eight = &TempoMap::from_changes(&[], &[(0, six_eight)]);
         // A 6/8 beat is an eighth note (480 ticks); a bar is 2_880 ticks.
         assert_eq!(bar_beat_sixteenth(480, six_eight), "1.2.1");
         assert_eq!(bar_beat_sixteenth(2_880, six_eight), "2.1.1");
+    }
+
+    #[test]
+    fn positions_count_through_a_signature_change() {
+        // Two bars of 4/4, then 3/4: bar 3 starts at 7680 and is three beats long.
+        let map = TempoMap::from_changes(
+            &[],
+            &[
+                (0, TimeSignature::new(4, 4).expect("signature")),
+                (2, TimeSignature::new(3, 4).expect("signature")),
+            ],
+        );
+        assert_eq!(bar_beat_sixteenth(7_680, &map), "3.1.1");
+        assert_eq!(bar_beat_sixteenth(7_680 + 2_880, &map), "4.1.1");
+        assert_eq!(bar_beat_sixteenth(7_680 + 2_879, &map), "3.3.4");
     }
 
     #[test]

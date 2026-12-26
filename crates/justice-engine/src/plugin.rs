@@ -65,6 +65,19 @@ pub struct Transport {
     /// The loop, in frames.
     pub loop_start: i64,
     pub loop_end: i64,
+    /// 1 while the song has one tempo and signature: quarter notes and bars are counted from
+    /// the frame. 0 with changes: from the fields below, which the tempo map set.
+    pub steady: u32,
+    /// The bar at `anchor_frame`, from 0.
+    pub bar_index: i64,
+    /// Quarter notes at `anchor_frame` (a block's first frame), from the tempo map.
+    pub anchor_beats: f64,
+    pub anchor_frame: i64,
+    /// Where the bar at the anchor starts, in quarter notes.
+    pub bar_start_beats: f64,
+    /// The loop's ends in quarter notes, from the tempo map.
+    pub loop_start_beats: f64,
+    pub loop_end_beats: f64,
 }
 
 impl Default for Transport {
@@ -79,6 +92,13 @@ impl Default for Transport {
             looping: 0,
             loop_start: 0,
             loop_end: 0,
+            steady: 1,
+            bar_index: 0,
+            anchor_beats: 0.0,
+            anchor_frame: 0,
+            bar_start_beats: 0.0,
+            loop_start_beats: 0.0,
+            loop_end_beats: 0.0,
         }
     }
 }
@@ -115,7 +135,17 @@ impl Transport {
     /// Quarter notes at `frame`.
     #[must_use]
     pub fn beats_at(&self, frame: i64) -> f64 {
-        self.seconds_at(frame) * self.tempo / 60.0
+        if self.steady != 0 {
+            return self.seconds_at(frame) * self.tempo / 60.0;
+        }
+        // From the block's start on, at the block's tempo; the loop's ends as the map has them.
+        if self.looping != 0 && frame == self.loop_start {
+            return self.loop_start_beats;
+        }
+        if self.looping != 0 && frame == self.loop_end {
+            return self.loop_end_beats;
+        }
+        self.anchor_beats + self.seconds_at(frame - self.anchor_frame) * self.tempo / 60.0
     }
 
     /// The position in seconds.
@@ -139,13 +169,40 @@ impl Transport {
     /// The bar the position is in, from 0.
     #[must_use]
     pub fn bar(&self) -> i64 {
+        if self.steady == 0 {
+            return self.bar_index;
+        }
         (self.beats() / self.bar_beats()).floor() as i64
     }
 
     /// Where the current bar starts, in quarter notes.
     #[must_use]
     pub fn bar_start(&self) -> f64 {
+        if self.steady == 0 {
+            return self.bar_start_beats;
+        }
         self.bar() as f64 * self.bar_beats()
+    }
+
+    /// The loop's ends in quarter notes, through the tempo map; nothing with one tempo.
+    #[must_use]
+    pub fn with_loop_beats(
+        self,
+        map: &justice_core::TempoMap,
+        rate: justice_core::SampleRate,
+    ) -> Self {
+        if self.steady != 0 {
+            return self;
+        }
+        let beats = |frame: i64| {
+            map.frame_to_tick_exact(frame.max(0) as f64, rate)
+                / justice_core::TICKS_PER_QUARTER as f64
+        };
+        Self {
+            loop_start_beats: beats(self.loop_start),
+            loop_end_beats: beats(self.loop_end),
+            ..self
+        }
     }
 
     /// The same transport `frames` later.
@@ -153,6 +210,30 @@ impl Transport {
     pub fn later(self, frames: i64) -> Self {
         Self {
             frame: self.frame + frames,
+            ..self
+        }
+    }
+
+    /// With the tempo and signature the song has at `tick`: once per block, so a change
+    /// inside a block reaches a plug-in at the next one.
+    #[must_use]
+    pub fn in_time(self, map: &justice_core::TempoMap, tick: u64) -> Self {
+        let signature = map.signature_at(tick);
+        let quarter = justice_core::TICKS_PER_QUARTER as f64;
+        let steady = map.is_plain();
+        let at = map.bar_beat(tick);
+        let rate = justice_core::SampleRate::new(self.sample_rate.round() as u32).ok();
+        Self {
+            tempo: map.tempo_at(tick as f64).bpm(),
+            numerator: u32::from(signature.numerator()).max(1),
+            denominator: u32::from(signature.denominator()).max(1),
+            steady: u32::from(steady || rate.is_none()),
+            bar_index: at.bar as i64,
+            anchor_beats: rate.map_or(0.0, |rate| {
+                map.frame_to_tick_exact(self.frame.max(0) as f64, rate) / quarter
+            }),
+            anchor_frame: self.frame,
+            bar_start_beats: map.bar_start(at.bar) as f64 / quarter,
             ..self
         }
     }

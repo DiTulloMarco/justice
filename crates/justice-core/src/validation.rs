@@ -150,6 +150,9 @@ pub enum ValidationError {
     /// A clip has zero length.
     #[error("clip {0} has zero length")]
     ZeroLengthClip(ClipId),
+    /// The tempo or signature changes are out of order, repeat a place, or are at the start.
+    #[error("the tempo or time-signature changes are out of order or at the song's start")]
+    UntidySongTime,
     /// A MIDI clip's swing is outside 0..=0.75.
     #[error("clip {clip}: swing {amount} is outside 0..=0.75")]
     SwingOutOfRange {
@@ -239,6 +242,9 @@ impl Project {
 pub fn validate_project(project: &Project) -> Result<(), ValidationError> {
     validate_project_name(&project.name)?;
     validate_master(project)?;
+    if !crate::SongTime::of(project).is_tidy() {
+        return Err(ValidationError::UntidySongTime);
+    }
     if let Err((lane, reason)) = check_lanes(&project.master_automation, None) {
         return Err(ValidationError::InvalidMasterAutomation { lane, reason });
     }

@@ -231,8 +231,39 @@ pub(crate) struct AudioEditorProps {
 }
 
 /// Frames of the file per tick at the project's tempo.
-fn frames_per_tick(project: &Project) -> f64 {
-    project.sample_rate.as_f64() * 60.0 / (project.tempo.bpm() * TICKS_PER_QUARTER as f64)
+/// Where an audio clip's file runs in its ticks, at its stretch: through the song's tempo
+/// map, a piece at a time when it keeps its speed across a tempo change.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FileTime {
+    time: justice_core::ClipTime,
+    stretch: f64,
+}
+
+impl FileTime {
+    fn of(project: &Project, audio: &AudioClip) -> Self {
+        Self {
+            time: audio.clip_time(&justice_core::Timing::of(project)),
+            stretch: audio.stretch,
+        }
+    }
+
+    /// One file frame a tick: the takes' lanes, which span the clip's time.
+    fn ticks_as_frames() -> Self {
+        Self {
+            time: justice_core::ClipTime::steady(1.0),
+            stretch: 1.0,
+        }
+    }
+
+    /// File frames from the clip's start to `ticks` into it.
+    pub(crate) fn frames(&self, ticks: f64) -> f64 {
+        self.time.frame_at(ticks) / self.stretch
+    }
+
+    /// Ticks into the clip at `frames` of its file from its start.
+    pub(crate) fn ticks(&self, frames: f64) -> f64 {
+        self.time.tick_at(frames * self.stretch)
+    }
 }
 
 /// Frames of its file an audio clip without takes plays in a millisecond.
@@ -336,7 +367,7 @@ impl Props for AudioEditorProps {
         let track = &self.project.tracks[index];
         let color = t.track_color(track);
         let peaks = self.waveforms.0.get(&audio.source).cloned().flatten();
-        let fpt = frames_per_tick(&self.project) / audio.stretch;
+        let fpt = FileTime::of(&self.project, &audio);
         if !audio.takes.is_empty() {
             return div()
                 .flex()
@@ -360,7 +391,7 @@ impl Props for AudioEditorProps {
                             &audio,
                             &self.waveforms,
                             color,
-                            fpt,
+                            &fpt,
                             &self.bounds,
                         )),
                 )
@@ -369,7 +400,7 @@ impl Props for AudioEditorProps {
         div()
             .flex()
             .size_full()
-            .child(controls(t, ws, &audio, peaks.as_deref(), fpt))
+            .child(controls(t, ws, &audio, peaks.as_deref(), &fpt))
             .child(
                 div()
                     .flex_1()
@@ -390,7 +421,7 @@ impl Props for AudioEditorProps {
                         &audio,
                         peaks,
                         color,
-                        fpt,
+                        &fpt,
                         frames_per_ms(&self.project, &audio),
                         &self.bounds,
                     )),
@@ -405,7 +436,7 @@ fn controls(
     ws: &WorkspaceHandle,
     audio: &AudioClip,
     peaks: Option<&Peaks>,
-    fpt: f64,
+    fpt: &FileTime,
 ) -> impl IntoElement {
     let file = std::path::Path::new(&audio.source).file_name().map_or_else(
         || audio.source.clone(),
@@ -414,7 +445,7 @@ fn controls(
     let seconds = |frames: f64, rate: f64| frames / rate.max(1.0);
     let info = peaks.map(|peaks| {
         let rate = f64::from(peaks.rate);
-        let length = audio.length_ticks as f64 * fpt;
+        let length = fpt.frames(audio.length_ticks as f64);
         tr_format!(
             "Plays {length} s from {from} s, of {whole} s",
             length = format!("{:.2}", seconds(length, rate)),
@@ -501,13 +532,14 @@ fn wave_canvas(
     audio: &AudioClip,
     peaks: Option<Arc<Peaks>>,
     color: Rgba,
-    fpt: f64,
+    fpt: &FileTime,
     per_ms: f64,
     bounds: &BoundsCell,
 ) -> Canvas<()> {
     let cell = bounds.0.clone();
     let audio = audio.clone();
     let t = t.clone();
+    let fpt = fpt.clone();
     canvas(
         move |bounds, _, _| cell.set(Some(bounds)),
         move |bounds, (), window, _| {
@@ -531,12 +563,12 @@ fn wave_canvas(
                 WaveColors::on(&t, color),
                 &|x| {
                     let frame = f64::from(x) * frames_per_px - audio.offset_frames as f64;
-                    audio.level_at((frame / fpt).max(0.0))
+                    audio.level_at(fpt.ticks(frame).max(0.0))
                 },
             );
             // The part the clip plays, lit; the rest shaded.
             let start = audio.offset_frames as f64;
-            let end = (start + audio.length_ticks as f64 * fpt).min(g.frames);
+            let end = (start + fpt.frames(audio.length_ticks as f64)).min(g.frames);
             let (x0, x1) = (g.x_of(start), g.x_of(end));
             let shade = Rgba { a: 0.6, ..t.canvas };
             let span = |from: f32, to: f32| {
@@ -595,7 +627,7 @@ fn wave_canvas(
             let to = x1.ceil() as i32;
             for column in from..to {
                 let frame = g.frame_at(column as f32 + 0.5) - start;
-                let y = g.level_y(audio.level_db_at((frame / fpt).max(0.0)));
+                let y = g.level_y(audio.level_db_at(fpt.ticks(frame).max(0.0)));
                 let (low, high) = last.map_or((y, y), |p| (p.min(y), p.max(y)));
                 window.paint_quad(fill(
                     Bounds::new(
@@ -607,7 +639,7 @@ fn wave_canvas(
                 last = Some(y);
             }
             for point_at in &audio.gain_points {
-                let x = g.x_of(start + point_at.tick as f64 * fpt);
+                let x = g.x_of(start + fpt.frames(point_at.tick as f64));
                 let y = g.level_y(point_at.db + audio.gain_db);
                 window.paint_quad(quad(
                     Bounds::new(point(px(x - 4.0), px(y - 4.0)), size(px(8.0), px(8.0))),
@@ -660,14 +692,14 @@ impl Lanes {
 }
 
 /// A comped clip's waveform in the arrangement: each segment drawn from its own take, a
-/// faint line where one hands over to the next. `frames_per_tick` is the project's.
+/// faint line where one hands over to the next. `time` is where the clip's file runs.
 pub(crate) fn paint_comp(
     window: &mut Window,
     t: &Theme,
     body: Bounds<Pixels>,
     audio: &AudioClip,
     waveforms: &Waveforms,
-    frames_per_tick: f64,
+    time: &justice_core::ClipTime,
     color: Rgba,
 ) {
     let width = f32::from(body.size.width).max(1.0);
@@ -683,20 +715,17 @@ pub(crate) fn paint_comp(
         let x0 = left + (from as f64 / ticks_per_px) as f32;
         let x1 = left + (to as f64 / ticks_per_px) as f32;
         let segment = Bounds::from_corners(point(px(x0), body.top()), point(px(x1), body.bottom()));
-        let frames_per_px = ticks_per_px * frames_per_tick / audio.take_stretch(take_at);
         // Where the take's audio begins: a later take is silent before.
-        let at = take_at.frame_at_start() as f64;
-        let skip = ((-at).max(0.0) / frames_per_px) as f32;
-        let wave = Bounds::from_corners(point(px(left + skip), body.top()), body.bottom_right());
         window.with_content_mask(Some(gpui::ContentMask { bounds: segment }), |window| {
-            crate::waveform::paint_with_gain(
+            crate::waveform::paint_timed(
                 window,
-                wave,
+                body,
                 &peaks,
-                at.max(0.0),
-                frames_per_px,
+                take_at.frame_at_start() as f64,
+                (ticks_per_px, audio.take_stretch(take_at)),
+                time,
                 WaveColors::on(t, color),
-                &|x| audio.level_at(f64::from(x + skip) * ticks_per_px),
+                &|x| audio.level_at(f64::from(x) * ticks_per_px),
             );
         });
         if from > 0 {
@@ -866,9 +895,10 @@ fn comp_lanes(
     audio: &AudioClip,
     waveforms: &Waveforms,
     color: Rgba,
-    fpt: f64,
+    fpt: &FileTime,
     bounds: &BoundsCell,
 ) -> impl IntoElement {
+    let time = fpt.time.clone();
     let cell = bounds.0.clone();
     let peaks: Vec<Option<Arc<Peaks>>> = audio
         .takes
@@ -927,28 +957,22 @@ fn comp_lanes(
                             point(px(lanes.left + lanes.width), px(top + LANE - 1.0)),
                         );
                         window.paint_quad(fill(lane, widgets::mix_over(t.canvas, color, 0.10)));
-                        // Where the take's audio begins (a later take is silent before).
-                        let at = take.frame_at_start() as f64;
-                        // `fpt` is at the clip's stretch; the take has its own on top.
-                        let frames_per_px = lanes.ticks * fpt * audio.stretch
-                            / audio.take_stretch(take)
-                            / f64::from(lanes.width);
+                        // Where the take's audio begins (a later take is silent before), at
+                        // the take's own stretch on top of the clip's.
                         if let Some(peaks) = &peaks[index] {
-                            let skip = (-at).max(0.0) / frames_per_px;
-                            let wave = Bounds::from_corners(
-                                point(px(lanes.left + skip as f32), px(top + 1.0)),
-                                point(px(lanes.left + lanes.width), px(top + LANE - 1.0)),
+                            crate::waveform::paint_timed(
+                                window,
+                                lane,
+                                peaks,
+                                take.frame_at_start() as f64,
+                                (
+                                    lanes.ticks / f64::from(lanes.width),
+                                    audio.take_stretch(take),
+                                ),
+                                &time,
+                                WaveColors::on(&t, color),
+                                &|_| 1.0,
                             );
-                            if wave.size.width > px(0.0) {
-                                crate::waveform::paint(
-                                    window,
-                                    wave,
-                                    peaks,
-                                    at.max(0.0),
-                                    frames_per_px,
-                                    WaveColors::on(&t, color),
-                                );
-                            }
                         }
                         // Lit where it plays, shaded elsewhere.
                         let shade = Rgba {
@@ -1006,7 +1030,7 @@ pub(crate) fn overlay(
     tick: f64,
     clip: Option<(u64, u64, u64)>,
     frames: Option<usize>,
-    fpt: f64,
+    fpt: FileTime,
     bounds: &BoundsCell,
 ) -> Canvas<()> {
     let cell = bounds.0.clone();
@@ -1023,7 +1047,7 @@ pub(crate) fn overlay(
                 return;
             }
             let g = Geometry::new(bounds, frames);
-            let x = g.x_of(offset as f64 + (tick - start as f64) * fpt);
+            let x = g.x_of(offset as f64 + fpt.frames(tick - start as f64));
             // Within the editor: the takes' lanes scroll past its edges.
             let top = g.strip.max(f32::from(area.top()));
             let bottom = g.bottom.min(f32::from(area.bottom()));
@@ -1059,8 +1083,9 @@ impl Workspace {
 
     /// The playhead overlay's inputs: the clip's start, length and offset, the file's
     /// frames, frames per tick.
-    pub(crate) fn audio_editor_playhead(&self) -> (Option<(u64, u64, u64)>, Option<usize>, f64) {
-        let fpt = frames_per_tick(&self.project);
+    pub(crate) fn audio_editor_playhead(
+        &self,
+    ) -> (Option<(u64, u64, u64)>, Option<usize>, FileTime) {
         // The takes' lanes span the clip's time: a tick a "frame", across the clip.
         if let Some((audio, _)) = self
             .audio_editor
@@ -1072,16 +1097,16 @@ impl Workspace {
             return (
                 Some((audio.start_tick, length, 0)),
                 Some(length as usize),
-                1.0,
+                FileTime::ticks_as_frames(),
             );
         }
         match self.audio_editor_clip() {
             Some((audio, peaks)) => (
                 Some((audio.start_tick, audio.length_ticks, audio.offset_frames)),
                 Some(peaks.frames),
-                fpt / audio.stretch,
+                FileTime::of(&self.project, &audio),
             ),
-            None => (None, None, fpt),
+            None => (None, None, FileTime::ticks_as_frames()),
         }
     }
 
@@ -1103,10 +1128,10 @@ impl Workspace {
             return;
         };
         let g = Geometry::new(bounds, peaks.frames);
-        let fpt = frames_per_tick(&self.project) / audio.stretch;
+        let fpt = FileTime::of(&self.project, &audio);
         let (x, y) = (f32::from(event.position.x), f32::from(event.position.y));
         let start = audio.offset_frames as f64;
-        let end = (start + audio.length_ticks as f64 * fpt).min(g.frames);
+        let end = (start + fpt.frames(audio.length_ticks as f64)).min(g.frames);
         let (x0, x1) = (g.x_of(start), g.x_of(end));
         let begin = |this: &mut Self, what: AudioDrag| {
             this.drag = Some(Drag::Audio {
@@ -1118,7 +1143,7 @@ impl Workspace {
         let to_start = (x - x0).abs();
         let to_end = (x - x1).abs();
         let on_point = audio.gain_points.iter().position(|p| {
-            let px_ = g.x_of(start + p.tick as f64 * fpt);
+            let px_ = g.x_of(start + fpt.frames(p.tick as f64));
             let py = g.level_y(p.db + audio.gain_db);
             (px_ - x).abs() <= GRAB && (py - y).abs() <= GRAB
         });
@@ -1149,7 +1174,9 @@ impl Workspace {
         if !(x0..=x1).contains(&x) || y < g.top || y > g.bottom {
             return;
         }
-        let into = ((g.frame_at(x) - start) / fpt).clamp(0.0, audio.length_ticks as f64);
+        let into = fpt
+            .ticks(g.frame_at(x) - start)
+            .clamp(0.0, audio.length_ticks as f64);
         let index = match on_point {
             Some(index) if event.click_count >= 2 => {
                 self.edit_audio_clip(
@@ -1221,7 +1248,7 @@ impl Workspace {
         let Some((audio, peaks)) = self.audio_editor_clip() else {
             return;
         };
-        let fpt = frames_per_tick(&self.project) / audio.stretch;
+        let fpt = FileTime::of(&self.project, &audio);
         let x = f32::from(event.position.x);
         let y = f32::from(event.position.y);
         let coalesce = if committed {
@@ -1244,14 +1271,15 @@ impl Workspace {
                 };
                 let g = Geometry::new(bounds, peaks.frames);
                 let start = audio.offset_frames as f64;
-                let end = (start + audio.length_ticks as f64 * fpt).min(g.frames);
+                let end = (start + fpt.frames(audio.length_ticks as f64)).min(g.frames);
                 let frame = g.frame_at(x);
                 match what {
                     AudioDrag::Start => {
                         let new_start = frame.clamp(0.0, (end - shortest).max(0.0)).round();
-                        let moved_ticks = (new_start - start) / fpt;
+                        let moved_ticks = fpt.ticks(new_start - start);
+                        let length = fpt.ticks(end - start) - moved_ticks;
                         self.edit_audio_clip(audio.id, msg("Clip Start"), coalesce, cx, |a| {
-                            a.length_ticks = ((end - new_start) / fpt).round().max(1.0) as u64;
+                            a.length_ticks = length.round().max(1.0) as u64;
                             // Its takes and comp move with it.
                             a.shift_start_by(
                                 moved_ticks.round() as i64,
@@ -1267,7 +1295,7 @@ impl Workspace {
                     AudioDrag::End => {
                         let new_end = frame.clamp(start + shortest, g.frames);
                         self.edit_audio_clip(audio.id, msg("Clip End"), coalesce, cx, |a| {
-                            a.length_ticks = ((new_end - start) / fpt).round().max(1.0) as u64;
+                            a.length_ticks = fpt.ticks(new_end - start).round().max(1.0) as u64;
                         })
                     }
                     AudioDrag::Fade { fade_in } => {
@@ -1305,10 +1333,10 @@ impl Workspace {
                             .get(index + 1)
                             .map_or(audio.length_ticks, |next| next.tick.saturating_sub(1))
                             .max(low);
-                        let tick = ((frame - start) / fpt)
-                            .round()
-                            .clamp(low as f64, high as f64)
-                            as u64;
+                        let tick =
+                            fpt.ticks(frame - start)
+                                .round()
+                                .clamp(low as f64, high as f64) as u64;
                         let db = (g.level_at(y) - audio.gain_db)
                             .clamp(GAIN_POINT_FLOOR_DB, GAIN_POINT_CEILING_DB);
                         let db = (db * 10.0).round() / 10.0;
@@ -1399,7 +1427,7 @@ impl Workspace {
                     && let Some(audio) = this.transport.audio_mut()
                 {
                     audio.engine.share_processed(key, made);
-                    let position = this.transport.position(this.ticks_per_second());
+                    let position = this.transport.position();
                     this.transport.project_changed(&this.project, position);
                     this.collect_wanted_processing();
                 }

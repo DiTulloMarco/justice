@@ -77,18 +77,31 @@ pub(crate) fn clip_start_at(
 pub(crate) fn fade_handles(
     clip: &justice_core::AudioClip,
     timeline: &crate::timeline::Timeline,
-    ticks_per_ms: f64,
+    map: &justice_core::TempoMap,
 ) -> (f32, f32) {
     let x0 = timeline.tick_to_x(clip.start_tick as f64);
     let x1 = timeline.tick_to_x((clip.start_tick + clip.length_ticks) as f64);
-    let fade_in =
-        timeline.tick_to_x(clip.start_tick as f64 + f64::from(clip.fade_in_ms) * ticks_per_ms);
-    let fade_out = timeline.tick_to_x(
-        (clip.start_tick + clip.length_ticks) as f64 - f64::from(clip.fade_out_ms) * ticks_per_ms,
-    );
+    let (fade_in, fade_out) = fade_ends(clip, map);
+    let (fade_in, fade_out) = (timeline.tick_to_x(fade_in), timeline.tick_to_x(fade_out));
     (
         fade_in.clamp(x0 + FADE_INSET, x1),
         fade_out.clamp(x0, x1 - FADE_INSET),
+    )
+}
+
+/// Where an audio clip's fades end, in ticks: its fades are in milliseconds, so through the
+/// tempo at its edges.
+pub(crate) fn fade_ends(
+    clip: &justice_core::AudioClip,
+    map: &justice_core::TempoMap,
+) -> (f64, f64) {
+    let (start, end) = (
+        clip.start_tick as f64,
+        (clip.start_tick + clip.length_ticks) as f64,
+    );
+    (
+        map.advance(start, f64::from(clip.fade_in_ms) / 1_000.0),
+        map.advance(end, -f64::from(clip.fade_out_ms) / 1_000.0),
     )
 }
 
@@ -105,7 +118,7 @@ pub(crate) fn fade_handle_at(
     x: f32,
     y: f32,
     timeline: &crate::timeline::Timeline,
-    ticks_per_ms: f64,
+    map: &justice_core::TempoMap,
 ) -> Option<(ClipId, bool)> {
     if (y - FADE_HANDLE_Y).abs() > 7.0 {
         return None;
@@ -114,7 +127,7 @@ pub(crate) fn fade_handle_at(
         let justice_core::Clip::Audio(audio) = clip else {
             return None;
         };
-        let (fade_in, fade_out) = fade_handles(audio, timeline, ticks_per_ms);
+        let (fade_in, fade_out) = fade_handles(audio, timeline, map);
         if (x - fade_in).abs() <= 5.0 {
             Some((audio.id, true))
         } else if (x - fade_out).abs() <= 5.0 {
@@ -360,7 +373,7 @@ impl Workspace {
     /// The lane under a y in timeline pixels (below the ruler), clamped to the tracks.
     pub(crate) fn lane_at(&self, y: Pixels) -> usize {
         let rows = self.rows();
-        let y = f32::from(y - crate::theme::RULER_HEIGHT).max(0.0);
+        let y = (f32::from(y) - rows.top).max(0.0);
         // Between the last track and the returns, or under them all: the nearest above.
         let lane = rows.at(y).unwrap_or(if y >= rows.foot_top() {
             rows.count()
@@ -373,7 +386,7 @@ impl Workspace {
     /// The track whose lane is under a window y, or `None` on the ruler or below the tracks.
     pub(crate) fn lane_under(&self, y: Pixels) -> Option<usize> {
         let bounds = self.timeline_bounds.0.get()?;
-        let y = f32::from(y - bounds.origin.y - crate::theme::RULER_HEIGHT);
+        let y = f32::from(y - bounds.origin.y) - self.lanes_top();
         self.rows()
             .at(y)
             .filter(|lane| *lane < self.project.tracks.len())
@@ -384,38 +397,39 @@ impl Workspace {
         if free == self.snap {
             return tick.max(0.0);
         }
-        let step = self.grid_step() as f64;
-        ((tick / step).round() * step).max(0.0)
+        crate::grid::snap(
+            tick,
+            self.arrangement_grid,
+            &self.timeline,
+            self.transport.map(),
+            12.0,
+        )
+        .max(0.0)
     }
 
+    /// The arrangement's grid step, in the bars where the view begins: a length, such as the
+    /// shortest a clip is drawn or trimmed to.
     pub(crate) fn grid_step(&self) -> u64 {
+        let map = self.transport.map();
+        let at = self.timeline.scroll_tick.max(0.0) as u64;
         crate::grid::snap_step(
             self.arrangement_grid,
             &self.timeline,
-            self.ticks_per_beat(),
-            self.ticks_per_bar(),
+            map.beat_length_at(at).max(1),
+            map.bar_length_at(at).max(1),
             12.0,
         )
     }
 
     /// Frames of a file per tick at the project's rate and tempo.
-    pub(crate) fn frames_per_tick(&self) -> f64 {
-        justice_core::ticks_to_frames(
-            justice_core::TICKS_PER_QUARTER * 1_000,
-            self.project.sample_rate,
-            self.project.tempo,
-        ) as f64
-            / (justice_core::TICKS_PER_QUARTER * 1_000) as f64
+    pub(crate) fn clip_time(&self, audio: &justice_core::AudioClip) -> justice_core::ClipTime {
+        audio.clip_time(&justice_core::Timing::of(&self.project))
     }
 
     /// Splits the selected clips at the playhead; with none selected, the selected track's
     /// clips there.
     pub(crate) fn split_clips_at_playhead(&mut self, cx: &mut Context<'_, Self>) {
-        let at = self
-            .transport
-            .position(self.ticks_per_second())
-            .max(0.0)
-            .round() as u64;
+        let at = self.transport.position().max(0.0).round() as u64;
         let mut selection = (*self.clips.selection).clone();
         if selection.is_empty()
             && let Some(track) = self.selected_track.and_then(|i| self.project.tracks.get(i))
@@ -445,7 +459,7 @@ impl Workspace {
                 next += 1;
                 id
             },
-            self.frames_per_tick(),
+            &justice_core::Timing::of(&self.project),
         );
         if made.is_empty() {
             return false;
@@ -521,7 +535,7 @@ impl Workspace {
             x,
             y_in_lane,
             &self.timeline,
-            self.ticks_per_ms(),
+            &self.tempo_map(),
         ) {
             self.clips.selection = Arc::new(BTreeSet::from([clip]));
             self.drag = Some(Drag::ClipFade {
@@ -634,7 +648,13 @@ impl Workspace {
                     self.notify_user(tr("Return tracks don't play clips."), cx);
                 }
                 (
-                    arrange::move_clips(&base, &self.clips.selection, ticks, lanes),
+                    arrange::move_clips(
+                        &base,
+                        &self.clips.selection,
+                        ticks,
+                        lanes,
+                        &justice_core::Timing::of(&self.project),
+                    ),
                     label,
                 )
             }
@@ -657,7 +677,7 @@ impl Workspace {
                         &self.clips.selection,
                         ticks,
                         min,
-                        self.frames_per_tick(),
+                        &justice_core::Timing::of(&self.project),
                     ),
                     msg("Trim Clips"),
                 )
@@ -803,7 +823,7 @@ impl Workspace {
         };
         let x = f32::from(event.position.x - bounds.origin.x);
         // Not under the returns, where tracks are out of sight.
-        let y = f32::from(event.position.y - bounds.origin.y - crate::theme::RULER_HEIGHT)
+        let y = (f32::from(event.position.y - bounds.origin.y) - self.lanes_top())
             .min(self.rows().tracks_view());
         let to = (self.timeline.x_to_tick(x).max(0.0), y + self.track_scroll);
         let (t0, t1) = (from.0.min(to.0), from.0.max(to.0));
@@ -857,8 +877,7 @@ impl Workspace {
         if track.kind != TrackKind::Instrument {
             return;
         }
-        let bar = self.ticks_per_bar().max(1);
-        let mut start = (tick.max(0.0) as u64 / bar) * bar;
+        let mut start = self.transport.map().bar_floor(tick.max(0.0) as u64);
         // Not over the clip before it, nor past the one after.
         for clip in &track.clips {
             if (clip.start_tick()..clip.end_tick()).contains(&start) {
@@ -871,6 +890,7 @@ impl Workspace {
             .map(Clip::start_tick)
             .filter(|&clip_start| clip_start > start)
             .min();
+        let bar = self.transport.map().bar_length_at(start).max(1);
         let length = next.map_or(bar, |next| (next - start).min(bar));
         if length == 0 {
             return;
@@ -921,7 +941,6 @@ impl Workspace {
         winners: &BTreeSet<ClipId>,
     ) -> Vec<Arc<Track>> {
         let mut next = self.project.next_id;
-        let frames_per_tick = self.frames_per_tick();
         let after = arrange::clear_under(
             tracks,
             winners,
@@ -929,7 +948,7 @@ impl Workspace {
                 next += 1;
                 next - 1
             },
-            frames_per_tick,
+            &justice_core::Timing::of(&self.project),
         );
         Arc::make_mut(&mut self.project).next_id = next;
         after
@@ -941,11 +960,15 @@ impl Workspace {
             return;
         }
         let mut next = self.project.next_id;
-        let (after, copies) =
-            arrange::duplicate_after(&self.project.tracks, &self.clips.selection, || {
+        let (after, copies) = arrange::duplicate_after(
+            &self.project.tracks,
+            &self.clips.selection,
+            || {
                 next += 1;
                 next - 1
-            });
+            },
+            &justice_core::Timing::of(&self.project),
+        );
         Arc::make_mut(&mut self.project).next_id = next;
         let after = self.clear_under(&after, &copies);
         if self.set_tracks(after, msg("Duplicate Clips"), Coalesce::No, cx) {
@@ -1518,11 +1541,6 @@ pub(crate) fn unique_track_name_in(tracks: &[Arc<Track>], name: &str) -> String 
 }
 
 impl Workspace {
-    /// Ticks in a millisecond, at the project's tempo.
-    pub(crate) fn ticks_per_ms(&self) -> f64 {
-        self.project.tempo.bpm() * justice_core::TICKS_PER_QUARTER as f64 / 60_000.0
-    }
-
     /// Follows a fade handle: the fade reaches from the clip's edge to the pointer, never
     /// into the other fade.
     pub(crate) fn drag_clip_fade(
@@ -1538,7 +1556,9 @@ impl Workspace {
         };
         let x = f32::from(event.position.x - bounds.origin.x);
         let tick = self.timeline.x_to_tick(x).max(0.0);
-        let per_ms = self.ticks_per_ms().max(f64::MIN_POSITIVE);
+        let map = self.tempo_map();
+        let ms =
+            |from: f64, to: f64| (map.tick_to_seconds(to) - map.tick_to_seconds(from)) * 1_000.0;
         let coalesce = if committed {
             Coalesce::WithPrevious
         } else {
@@ -1550,13 +1570,17 @@ impl Workspace {
             msg("Fade Out")
         };
         let changed = self.edit_audio_clip(clip, label, coalesce, cx, |audio| {
-            let length_ms = audio.length_ticks as f64 / per_ms;
+            let (start, end) = (
+                audio.start_tick as f64,
+                (audio.start_tick + audio.length_ticks) as f64,
+            );
+            let length_ms = ms(start, end);
             if fade_in {
-                let ms = (tick - audio.start_tick as f64) / per_ms;
+                let ms = ms(start, tick);
                 audio.fade_in_ms =
                     ms.clamp(0.0, (length_ms - f64::from(audio.fade_out_ms)).max(0.0)) as f32;
             } else {
-                let ms = ((audio.start_tick + audio.length_ticks) as f64 - tick) / per_ms;
+                let ms = ms(tick, end);
                 audio.fade_out_ms =
                     ms.clamp(0.0, (length_ms - f64::from(audio.fade_in_ms)).max(0.0)) as f32;
             }
@@ -1586,8 +1610,8 @@ impl Workspace {
         };
         let path = self.resolve_sample(&audio.source);
         let rate = self.project.sample_rate.get();
-        let frames =
-            (audio.length_ticks as f64 * self.frames_per_tick() / audio.source_stretch()) as usize;
+        let frames = (self.clip_time(&audio).frame_at(audio.length_ticks as f64)
+            / audio.source_stretch()) as usize;
         let task = cx.background_executor().spawn(async move {
             let buffer = justice_engine::load_sample(&path, rate).ok()?;
             let from = audio.offset_frames as usize;

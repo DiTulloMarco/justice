@@ -36,7 +36,7 @@ fn built_in(id: &str, name: &str) -> bool {
 impl Workspace {
     /// Arms or disarms a track: saved, not undoable.
     pub(crate) fn set_track_armed(&mut self, id: TrackId, armed: bool, cx: &mut Context<'_, Self>) {
-        let position = self.transport.position(self.ticks_per_second());
+        let position = self.transport.position();
         let Some(track) = std::sync::Arc::make_mut(&mut self.project).track_mut(id) else {
             return;
         };

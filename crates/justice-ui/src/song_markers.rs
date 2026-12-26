@@ -310,7 +310,7 @@ impl Workspace {
     /// Where the song is now: the playhead while playing, else the start marker.
     fn now_tick(&self) -> f64 {
         if self.transport.is_playing() {
-            self.transport.position(self.ticks_per_second())
+            self.transport.position()
         } else {
             self.transport.marker_tick
         }
@@ -383,7 +383,7 @@ impl Workspace {
         } else {
             // While playing, a press just after a marker goes on to the one before it.
             let grace = if self.transport.is_playing() {
-                self.ticks_per_beat() as f64
+                self.transport.map().beat_length_at(now.max(0.0) as u64) as f64
             } else {
                 0.0
             };

@@ -250,7 +250,7 @@ impl Workspace {
         // The engine got the project before its plugins ran: give it the project again, so
         // its plugin tracks play through them (they were silent until the first edit).
         if self.sync_plugins() {
-            let position = self.transport.position(self.ticks_per_second());
+            let position = self.transport.position();
             self.transport.project_changed(&self.project, position);
         }
         cx.spawn(async move |this, cx| {
@@ -399,7 +399,7 @@ impl Workspace {
                             this.hosted.host.set_catalog(found.clone());
                             this.hosted.listed = Arc::new(this.hosted.settings.listed(&found));
                             this.hosted.catalog = Arc::new(found);
-                            let position = this.transport.position(this.ticks_per_second());
+                            let position = this.transport.position();
                             if this.sync_plugins() {
                                 this.transport.project_changed(&this.project, position);
                             }
@@ -433,7 +433,7 @@ impl Workspace {
         }
         if restarted || tick.slots_changed {
             self.transport.set_plugins(self.hosted.host.slots());
-            let position = self.transport.position(self.ticks_per_second());
+            let position = self.transport.position();
             self.transport.project_changed(&self.project, position);
             self.hosted.invalidate();
         }
@@ -536,7 +536,7 @@ impl Workspace {
     pub(crate) fn load_plugins(&mut self, cx: &mut Context<'_, Self>) {
         self.hosted.host.set_safe(false);
         if self.sync_plugins() {
-            let position = self.transport.position(self.ticks_per_second());
+            let position = self.transport.position();
             self.transport.project_changed(&self.project, position);
         }
         let errors = self.hosted.host.take_errors();
@@ -550,7 +550,7 @@ impl Workspace {
     pub(crate) fn reload_plugin(&mut self, key: DeviceKey, cx: &mut Context<'_, Self>) {
         self.hosted.host.reload(key);
         if self.sync_plugins() {
-            let position = self.transport.position(self.ticks_per_second());
+            let position = self.transport.position();
             self.transport.project_changed(&self.project, position);
         }
         let errors = self.hosted.host.take_errors();

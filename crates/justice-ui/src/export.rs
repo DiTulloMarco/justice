@@ -48,15 +48,18 @@ fn ending_at(project: &Project, end: u64) -> Project {
     let mut song = project.clone();
     let clips = song.tracks.iter().flat_map(|track| track.clips.iter());
     let all = clips.map(justice_core::Clip::id).collect();
-    let frames_per_tick = song.sample_rate.as_f64() * 60.0
-        / (song.tempo.bpm() * justice_core::TICKS_PER_QUARTER as f64);
     let mut next = song.next_id;
     let alloc = || {
         next += 1;
         next - 1
     };
-    let (mut tracks, _) =
-        justice_core::arrange::split_clips(&song.tracks, &all, end, alloc, frames_per_tick);
+    let (mut tracks, _) = justice_core::arrange::split_clips(
+        &song.tracks,
+        &all,
+        end,
+        alloc,
+        &justice_core::Timing::of(&song),
+    );
     for track in &mut tracks {
         if track.clips.iter().any(|clip| clip.start_tick() >= end) {
             Arc::make_mut(track)
@@ -199,10 +202,10 @@ fn render(job: &Job, project: &Project) -> Result<(RenderedAudio, Vec<String>), 
         Some(job.catalog.clone()),
     );
     let mut warnings = plugins.take_errors();
-    let frames_per_tick = project.sample_rate.as_f64() * 60.0
-        / (project.tempo.bpm() * justice_core::TICKS_PER_QUARTER as f64);
+    let map = project.tempo_map();
     // Render up to the range's end plus the tail, then keep the range.
-    let song_frames = (project.duration_ticks() as f64 * frames_per_tick) as u64;
+    let song_frames =
+        map.tick_to_frame_exact(project.duration_ticks() as f64, project.sample_rate) as u64;
     let tail_seconds = (job.range.1 + job.tail_frames).saturating_sub(song_frames) as f64
         / project.sample_rate.as_f64();
     let audio = justice_engine::render_with_plugins(
@@ -498,8 +501,8 @@ impl Workspace {
             .host
             .store_states(Arc::make_mut(&mut self.project));
         let project = (*self.project).clone();
-        let frames_per_tick = project.sample_rate.as_f64() * 60.0
-            / (project.tempo.bpm() * justice_core::TICKS_PER_QUARTER as f64);
+        let map = project.tempo_map();
+        let frame = |tick: f64| map.tick_to_frame_exact(tick, project.sample_rate) as u64;
         let ticks = if settings.loop_only {
             self.transport.loop_range
         } else {
@@ -510,14 +513,11 @@ impl Workspace {
             self.notify_user(tr("Nothing to export: the song is empty"), cx);
             return;
         }
-        let range = (
-            (ticks.0 * frames_per_tick) as u64,
-            (ticks.1 * frames_per_tick) as u64,
-        );
+        let range = (frame(ticks.0), frame(ticks.1));
         let tail_seconds = settings.tail.map_or(SILENCE_CAP_SECONDS, f64::from);
         let tail_frames = (tail_seconds * project.sample_rate.as_f64()) as u64;
         // Running out of memory can freeze the whole computer: say so before starting.
-        let song_frames = (project.duration_ticks() as f64 * frames_per_tick) as u64;
+        let song_frames = frame(project.duration_ticks() as f64);
         let frames = song_frames.max(range.1 + tail_frames);
         if !anyway {
             self.export_to.short =

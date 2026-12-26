@@ -896,7 +896,9 @@ impl Scope {
             piano: false,
         };
         match edit {
-            Edit::SetTempo { .. } | Edit::SetTimeSignature { .. } => Self::ALL,
+            Edit::SetTempo { .. } | Edit::SetTimeSignature { .. } | Edit::SetTempoMap { .. } => {
+                Self::ALL
+            }
             // Drawn over the arrangement, and on the ruler.
             Edit::SetPunch { .. } | Edit::SetMarkers { .. } => only(true, false, false),
             // Headers show mute, solo, volume and pan; strips show everything but the synth.
@@ -1046,6 +1048,19 @@ pub enum Drag {
     /// A press in the ruler's bar strip: a drag past a few pixels selects a range from
     /// `anchor`; let go before that, it selects the bar at `press_x`.
     Bars { anchor: f64, press_x: f32 },
+    /// A tempo change's handle or a signature's flag in the tempo lane
+    /// (`crate::tempo_lane`); where it started is in `Workspace::tempo_drag_base`.
+    TempoLane {
+        pick: crate::tempo_lane::TempoPick,
+        /// Pointer at the press, in the timeline.
+        press: (f32, f32),
+        /// The tempo at the press, BPM.
+        start: f64,
+        /// Up and down sets the tempo; sideways moves. Picked once the pointer has moved.
+        vertical: Option<bool>,
+        /// It has changed the song: later steps join the first undo step.
+        moved: bool,
+    },
     /// A song marker's flag along the ruler (`crate::song_markers`).
     Marker {
         id: justice_core::MarkerId,
@@ -1224,6 +1239,8 @@ pub struct Transport {
     song: Option<(f64, f64)>,
     /// Recording straight on: playback does not wrap, neither in the loop nor at the end.
     straight: bool,
+    /// The song's tempo map, kept with the project: the playhead runs through it.
+    map: Arc<justice_core::TempoMap>,
     /// The project folder: sample paths relative to it are read from there.
     sample_folder: Option<std::path::PathBuf>,
     /// The running plugins, for the engine (and the next one, after a device change).
@@ -1244,6 +1261,7 @@ impl Transport {
             metronome: false,
             song: None,
             straight: false,
+            map: Arc::new(justice_core::TempoMap::from_changes(&[], &[])),
             sample_folder: None,
             plugins: justice_engine::PluginSlots::new(),
         }
@@ -1281,8 +1299,11 @@ impl Transport {
 
     /// Follows the song's length as clips come and go.
     fn set_song(&mut self, project: &Project) {
-        let bar = project.ticks_per_bar().max(1);
-        let end = project.duration_ticks().div_ceil(bar) * bar;
+        let map = project.tempo_map();
+        if *self.map != map {
+            self.map = Arc::new(map);
+        }
+        let end = self.map.bar_ceil(project.duration_ticks());
         let song = (end > 0).then_some((0.0, end as f64));
         if song != self.song {
             self.song = song;
@@ -1312,6 +1333,12 @@ impl Transport {
         }
     }
 
+    /// The song's tempo map, as of the last project change.
+    #[must_use]
+    pub(crate) fn map(&self) -> &Arc<justice_core::TempoMap> {
+        &self.map
+    }
+
     /// Whether the playhead is moving.
     #[must_use]
     pub fn is_playing(&self) -> bool {
@@ -1320,7 +1347,7 @@ impl Transport {
 
     /// Current playhead position in ticks.
     #[must_use]
-    pub fn position(&self, ticks_per_second: f64) -> f64 {
+    pub fn position(&self) -> f64 {
         if !self.playing {
             return self.marker_tick;
         }
@@ -1328,7 +1355,8 @@ impl Transport {
             return match self.started {
                 Some(started) => self.wrap(
                     self.origin_tick,
-                    self.origin_tick + started.elapsed().as_secs_f64() * ticks_per_second,
+                    self.map
+                        .advance(self.origin_tick, started.elapsed().as_secs_f64()),
                 ),
                 None => self.origin_tick,
             };
@@ -1340,9 +1368,10 @@ impl Transport {
             return reported;
         }
         let (tick, at) = self.anchor.get();
-        let predicted = self.wrap(tick, tick + at.elapsed().as_secs_f64() * ticks_per_second);
+        let predicted = self.wrap(tick, self.map.advance(tick, at.elapsed().as_secs_f64()));
         // Two device buffers of slack: more means the clocks disagree, so trust the engine.
-        let buffer = f64::from(audio.stream.config.buffer_frames) / engine.frames_per_tick();
+        let buffer = f64::from(audio.stream.config.buffer_frames)
+            / self.map.frames_per_tick_at(reported, engine.sample_rate());
         if (predicted - reported).abs() > 2.0 * buffer {
             self.anchor.set((reported, Instant::now()));
             return reported;
@@ -1360,8 +1389,8 @@ impl Transport {
         }
     }
 
-    fn stop(&mut self, ticks_per_second: f64) {
-        self.stopped_tick = self.position(ticks_per_second);
+    fn stop(&mut self) {
+        self.stopped_tick = self.position();
         self.playing = false;
         self.started = None;
         if let Some(audio) = &mut self.audio {
@@ -1421,8 +1450,8 @@ impl Transport {
     }
 
     /// Stops the engine and closes its device; returns the playhead position.
-    fn close_audio(&mut self, ticks_per_second: f64) -> f64 {
-        let position = self.position(ticks_per_second);
+    fn close_audio(&mut self) -> f64 {
+        let position = self.position();
         self.audio = None;
         position
     }
@@ -1541,6 +1570,18 @@ pub struct Workspace {
     /// The tempo before the last tempo change (BPM), for Loops Follow the Tempo: clips
     /// that kept their speed through it are found as loops at it.
     pub(crate) tempo_before: Option<f64>,
+    /// The tempo lane is shown under the ruler (`crate::tempo_lane`).
+    pub(crate) tempo_lane: bool,
+    /// Its selected handle or flag; [`Workspace::tempo_pick`] says whether it shows.
+    pub(crate) tempo_pick: Option<crate::tempo_lane::TempoPick>,
+    /// A value typed into it.
+    pub(crate) tempo_typing: Option<crate::tempo_lane::TempoTyping>,
+    /// The song's time and tracks where a drag in the lane began.
+    pub(crate) tempo_drag_base:
+        Option<(Arc<justice_core::SongTime>, Vec<Arc<justice_core::Track>>)>,
+    /// Where the playhead was when a top-bar gesture on tempo or signature began: the
+    /// gesture edits the segment there, even when playback crosses a change.
+    pub(crate) field_tick: Cell<Option<u64>>,
     /// The save panel, while open.
     pub(crate) save_panel: Option<crate::save_panel::SavePanel>,
     /// The Roll panel, while open.
@@ -1780,7 +1821,7 @@ impl Workspace {
                 this.request_thumbnails(cx);
             }
             if this.regions.is_some() {
-                let position = this.transport.position(this.ticks_per_second());
+                let position = this.transport.position();
                 this.sync_regions(position, cx);
             }
         })
@@ -1794,6 +1835,9 @@ impl Workspace {
         // Returns are shown after the other tracks: older projects may have them between.
         let mut project = project;
         justice_core::arrange::returns_last(&mut project.tracks);
+        // A song with changes shows them (a saved view can say otherwise).
+        let has_changes =
+            !project.tempo_changes.is_empty() || !project.signature_changes.is_empty();
         let mut workspace = Self {
             project: Arc::new(project),
             revisions: Revisions::default(),
@@ -1819,6 +1863,11 @@ impl Workspace {
             backups: None,
             undo_history_open: false,
             tempo_before: None,
+            tempo_lane: has_changes,
+            tempo_pick: None,
+            tempo_typing: None,
+            tempo_drag_base: None,
+            field_tick: Cell::new(None),
             autosave: crate::recovery::Autosave::default(),
             recovery: None,
             timeline: Timeline::new(32.0, TICKS_PER_QUARTER),
@@ -2039,7 +2088,7 @@ impl Workspace {
     /// Returns the name of the device now playing.
     pub(crate) fn restart_audio(&mut self) -> Result<String, justice_audio::AudioError> {
         self.keep_take_timing();
-        let position = self.transport.close_audio(self.ticks_per_second());
+        let position = self.transport.close_audio();
         match LiveAudio::start(&self.audio_settings, self.project.sample_rate) {
             Ok(audio) => {
                 let name = audio.stream.device.name.clone();
@@ -2061,8 +2110,9 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn ticks_per_second(&self) -> f64 {
-        self.project.tempo.bpm() / 60.0 * TICKS_PER_QUARTER as f64
+    /// The song's tempo map (kept by the transport with each change of the project).
+    pub(crate) fn tempo_map(&self) -> Arc<justice_core::TempoMap> {
+        Arc::clone(self.transport.map())
     }
 
     pub(crate) fn ticks_per_beat(&self) -> u64 {
@@ -2075,8 +2125,9 @@ impl Workspace {
 
     /// Length shown when fitting: the arrangement plus one bar, at least four bars.
     pub(crate) fn content_ticks(&self) -> u64 {
-        let bar = self.ticks_per_bar().max(1);
-        (self.project.duration_ticks() + bar).max(bar * 4)
+        let map = self.transport.map();
+        let end = self.project.duration_ticks();
+        (end + map.bar_length_at(end).max(1)).max(map.bar_start(4))
     }
 
     /// Height of the bottom dock: the shown tab's own, or the default; a filled editor's
@@ -2281,7 +2332,7 @@ impl Workspace {
 
     /// Applies an edit to the project and records it for undo.
     pub(crate) fn commit(&mut self, edit: Edit, coalesce: Coalesce, cx: &mut Context<'_, Self>) {
-        let position = self.transport.position(self.ticks_per_second());
+        let position = self.transport.position();
         let scope = Scope::of(&edit);
         let result = self
             .history
@@ -2319,7 +2370,9 @@ impl Workspace {
     }
 
     fn undo(&mut self, cx: &mut Context<'_, Self>) {
-        let position = self.transport.position(self.ticks_per_second());
+        // The tempo lane's pick is a place in its lists, which undo can change.
+        self.tempo_pick = None;
+        let position = self.transport.position();
         let scope = self.history.next_undo().map_or(Scope::ALL, Scope::of);
         let edit = self.history.next_undo().cloned();
         let tracks = self.project.tracks.clone();
@@ -2337,7 +2390,8 @@ impl Workspace {
     }
 
     fn redo(&mut self, cx: &mut Context<'_, Self>) {
-        let position = self.transport.position(self.ticks_per_second());
+        self.tempo_pick = None;
+        let position = self.transport.position();
         let scope = self.history.next_redo().map_or(Scope::ALL, Scope::of);
         let edit = self.history.next_redo().cloned();
         let tracks = self.project.tracks.clone();
@@ -2443,7 +2497,7 @@ impl Workspace {
                     this.store = Some(Arc::new(store));
                     // Samples were copied in under new names: their waveforms and the
                     // engine's buffers are looked up by those names.
-                    let position = this.transport.position(this.ticks_per_second());
+                    let position = this.transport.position();
                     this.after_project_change(position, Scope::ALL);
                     this.remember_project();
                     this.history.mark_saved();
@@ -2489,7 +2543,7 @@ impl Workspace {
                         // Not an edit: the saved file already says the same.
                         Arc::make_mut(&mut this.project)
                             .rename_samples(|source| renamed.get(source).cloned());
-                        let position = this.transport.position(this.ticks_per_second());
+                        let position = this.transport.position();
                         this.after_project_change(position, Scope::ALL);
                     }
                     this.save_view();
@@ -2506,9 +2560,8 @@ impl Workspace {
     }
 
     pub(crate) fn toggle_playback(&mut self) {
-        let tps = self.ticks_per_second();
         if self.transport.is_playing() {
-            self.transport.stop(tps);
+            self.transport.stop();
             // The playhead goes back to the start marker: if following playback scrolled
             // that off screen, bring it back, a bar in from the left edge when possible.
             let marker = self.transport.marker_tick;
@@ -2516,7 +2569,7 @@ impl Workspace {
                 let visible = f64::from(width / self.timeline.px_per_tick);
                 let scroll = self.timeline.scroll_tick;
                 if marker < scroll || marker > scroll + visible {
-                    let bar = self.project.ticks_per_bar() as f64;
+                    let bar = self.transport.map().bar_length_at(marker.max(0.0) as u64) as f64;
                     self.timeline.scroll_tick = (marker - bar).max(0.0);
                 }
             }
@@ -2630,6 +2683,9 @@ impl Workspace {
                 Pane::Panel(PanelId::PianoRoll) if self.has_selected_notes() => {
                     self.delete_selected_notes(cx);
                 }
+                Pane::Arrangement if self.tempo_pick().is_some() => {
+                    self.delete_tempo_pick(cx);
+                }
                 Pane::Arrangement if self.time_has_keys() => self.delete_time(cx),
                 Pane::Arrangement | Pane::Panel(PanelId::Mixer) => {
                     if self.clips.selection.is_empty() {
@@ -2712,6 +2768,7 @@ impl Workspace {
             Command::SelectAllNotes => self.select_all_notes(cx),
             Command::SelectAllClips => self.select_all_clips(cx),
             Command::ToggleComputerKeys => self.toggle_computer_keys(cx),
+            Command::ToggleTempoLane => self.toggle_tempo_lane(cx),
             Command::ToggleTimeFormat => {
                 self.time_format = match self.time_format {
                     TimeFormat::Bars => TimeFormat::Clock,
@@ -3104,6 +3161,16 @@ impl Workspace {
             entry("View", tr("Zoom to Fit").into(), Command::ZoomToFit, true),
             entry(
                 "View",
+                if self.tempo_lane {
+                    tr("Hide Tempo Lane").into()
+                } else {
+                    tr("Show Tempo Lane").into()
+                },
+                Command::ToggleTempoLane,
+                true,
+            ),
+            entry(
+                "View",
                 match self.time_format {
                     TimeFormat::Bars => tr("Show Time as Minutes and Seconds").into(),
                     TimeFormat::Clock => tr("Show Time as Bars and Beats").into(),
@@ -3161,6 +3228,7 @@ impl Workspace {
         match drag {
             Drag::Cursor | Drag::Select { .. } => self.drag_timeline(event, cx),
             Drag::Marker { .. } => self.drag_marker(event, cx),
+            Drag::TempoLane { .. } => self.drag_tempo_lane(event, cx),
             Drag::Bars { .. } => self.drag_bars(event, cx),
             Drag::Notes { .. } => self.drag_piano(event, cx),
             Drag::Clips { .. } => self.drag_clips(event, cx),
@@ -3318,15 +3386,25 @@ impl Workspace {
         ClockProps::at(
             position,
             self.time_format,
-            self.project.time_signature,
-            self.ticks_per_second(),
+            self.transport.map(),
             self.transport.is_playing(),
         )
     }
 
     fn top_bar_props(&self, clock: Entity<Region<ClockProps>>) -> TopBarProps {
-        let signature = self.project.time_signature;
-        let shown = self.clock_props(self.transport.position(self.ticks_per_second()));
+        // The tempo and signature at the playhead (or where a gesture on them began).
+        let (time, tempo_segment, meter) = self.field_segments();
+        let signature = time.signature_of(meter);
+        let tempo = time.tempo_of(tempo_segment);
+        let has_changes = !time.tempo_changes.is_empty() || !time.signature_changes.is_empty();
+        let segments_from = has_changes.then(|| {
+            let map = time.map();
+            let tempo_bar =
+                tempo_segment.map_or(0, |index| map.bar_beat(time.tempo_changes[index].tick).bar);
+            let meter_bar = meter.map_or(0, |index| time.signature_changes[index].bar);
+            (tempo_bar + 1, meter_bar + 1)
+        });
+        let shown = self.clock_props(self.transport.position());
         TopBarProps {
             clock_text: (shown.time.chars().count(), shown.caption),
             // The example song goes by the J alone.
@@ -3354,10 +3432,11 @@ impl Workspace {
             metronome: self.transport.metronome,
             record_armed: self.record_armed,
             punch: self.project.punch.is_some(),
-            tempo: format!("{:.2}", self.project.tempo.bpm()).into(),
+            tempo: format!("{:.2}", tempo.bpm()).into(),
             tapping: self.tap.is_open(),
             numerator: signature.numerator(),
             denominator: signature.denominator(),
+            segments_from,
             scale: self.project.scale,
             scale_menu: self.menu.map(|menu| menu.kind).filter(|kind| {
                 matches!(
@@ -3413,6 +3492,7 @@ impl Workspace {
                 _ => None,
             }),
             marker_flags: self.marker_flags.clone(),
+            tempo_lane: self.lane_props(),
             field_bounds: self.text_bounds.clone(),
             bounds: self.timeline_bounds.clone(),
             waveforms: self.waveforms.clone(),
@@ -3795,7 +3875,7 @@ impl Render for Workspace {
             }
         }
 
-        let position = self.transport.position(self.ticks_per_second());
+        let position = self.transport.position();
         if self.transport.is_playing() {
             if let Some(width) = self.timeline_width() {
                 self.timeline.follow(position, width);
@@ -4107,6 +4187,7 @@ impl Render for Workspace {
                                 _ => None,
                             },
                             self.marker_plus,
+                            self.lanes_top(),
                             &self.timeline_bounds,
                             self.edge_cursor.clone(),
                         )
@@ -4157,7 +4238,7 @@ impl Render for Workspace {
                 self.tool,
                 cx.entity_id(),
                 &self.timeline_bounds,
-                (theme::RULER_HEIGHT, px(0.0), px(0.0)),
+                (px(self.lanes_top()), px(0.0), px(0.0)),
                 self.arrangement_cut(),
                 t,
             ))

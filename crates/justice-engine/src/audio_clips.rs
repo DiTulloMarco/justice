@@ -5,7 +5,7 @@
 //! frame, so seeking, looping and any buffer size give the same samples.
 
 use crate::sample::{SampleBuffer, SampleCache};
-use justice_core::{Clip, Project, Track, TrackKind, ticks_to_frames};
+use justice_core::{Clip, Project, Track, TrackKind};
 use justice_dsp::math::db_to_linear;
 use std::sync::Arc;
 
@@ -22,6 +22,9 @@ pub struct AudioRegion {
     /// The clip's volume line, and ticks a frame to read it: empty when flat.
     pub points: Arc<[justice_core::GainPoint]>,
     pub ticks_per_frame: f64,
+    /// Where the tempo changes inside the clip: (frame into the clip, its tick there, ticks a
+    /// frame from there), so the volume line is read on its true beats. Empty without one.
+    pub bends: Arc<[(u64, f64, f64)]>,
     /// Fade lengths in frames.
     pub fade_in: u64,
     pub fade_out: u64,
@@ -47,6 +50,54 @@ pub const COMP_CROSSFADE_SECONDS: f64 = 0.005;
 /// plays its file from the very start keeps its attack.
 pub const EDGE_FADE_SECONDS: f64 = 0.002;
 
+/// Pieces of a clip that follows the tempo, cut where the tempo changes (`changes`: frames
+/// into the clip and the tempo from there; `first` is the tempo at the clip's start). Each
+/// part plays at `stretch × first / tempo`, from the file frame the part before reached.
+fn split_at_tempos<'a>(
+    pieces: &[(u64, u64, &'a str, f64, f64)],
+    changes: &[(u64, f64)],
+    first: f64,
+) -> Vec<(u64, u64, &'a str, f64, f64)> {
+    let mut out = Vec::with_capacity(pieces.len() + changes.len());
+    for &(from, to, source, at_start, stretch) in pieces {
+        // File frames (unstretched) played from the clip's start to `from`, at each tempo.
+        let tempo_at = |frame: u64| {
+            changes
+                .iter()
+                .rev()
+                .find(|(at, _)| *at <= frame)
+                .map_or(first, |(_, tempo)| *tempo)
+        };
+        let mut file = 0.0;
+        let mut at = 0;
+        for &(change, _) in changes.iter().filter(|(change, _)| *change <= from) {
+            file += (change - at) as f64 / (stretch * first / tempo_at(at));
+            at = change;
+        }
+        file += (from - at) as f64 / (stretch * first / tempo_at(at));
+        let mut part_from = from;
+        let cuts = changes
+            .iter()
+            .map(|(change, _)| *change)
+            .filter(|change| *change > from && *change < to)
+            .chain(std::iter::once(to));
+        for part_to in cuts {
+            let part_stretch = stretch * first / tempo_at(part_from);
+            // The file frame at the clip's start, as if this stretch held from there.
+            out.push((
+                part_from,
+                part_to,
+                source,
+                at_start + file - part_from as f64 / part_stretch,
+                part_stretch,
+            ));
+            file += (part_to - part_from) as f64 / part_stretch;
+            part_from = part_to;
+        }
+    }
+    out
+}
+
 /// How long audio clips fade when playback stops, loops or jumps in the middle of them.
 pub const STOP_FADE_SECONDS: f64 = 0.003;
 
@@ -57,7 +108,8 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
         return Vec::new();
     }
     let rate = project.sample_rate;
-    let frames = |ticks| ticks_to_frames(ticks, rate, project.tempo);
+    let map = project.tempo_map();
+    let frames = |ticks| map.tick_to_frame(ticks, rate);
     let ms = |ms: f32| (f64::from(ms.max(0.0)) / 1_000.0 * rate.as_f64()) as u64;
     let edge = (EDGE_FADE_SECONDS * rate.as_f64()).round() as u64;
     let crossfade = (COMP_CROSSFADE_SECONDS * rate.as_f64()).round() as u64;
@@ -81,16 +133,39 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
             frames(tick).saturating_sub(start).min(length)
         });
         let ticks_per_frame = clip.length_ticks as f64 / length.max(1) as f64;
+        let bends: Arc<[(u64, f64, f64)]> = if map.is_steady() {
+            Arc::from([])
+        } else {
+            let end_tick = clip.start_tick + clip.length_ticks;
+            let edges: Vec<u64> = std::iter::once(clip.start_tick)
+                .chain(
+                    map.tempo_change_ticks()
+                        .filter(|tick| *tick > clip.start_tick && *tick < end_tick),
+                )
+                .collect();
+            if edges.len() == 1 {
+                Arc::from([])
+            } else {
+                edges
+                    .iter()
+                    .map(|&tick| {
+                        let at = frames(tick) - start;
+                        let per = 1.0 / map.frames_per_tick_at(tick as f64, rate);
+                        (at, (tick - clip.start_tick) as f64, per)
+                    })
+                    .collect()
+            }
+        };
         // What plays: one stretch of one file per segment of the comp; the whole clip from
         // its own file without takes. Each: (from, to) frames into the clip, the source,
         // the file frame at the clip's start (negative: it begins later) and the stretch.
-        let mut pieces: Vec<(u64, u64, &str, i64, f64)> = Vec::new();
+        let mut pieces: Vec<(u64, u64, &str, f64, f64)> = Vec::new();
         if clip.takes.is_empty() {
             pieces.push((
                 0,
                 length,
                 &clip.source,
-                clip.offset_frames as i64,
+                clip.offset_frames as f64,
                 clip.stretch,
             ));
         } else {
@@ -112,10 +187,26 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
                         from,
                         to,
                         &take.source,
-                        take.frame_at_start(),
+                        take.frame_at_start() as f64,
                         clip.take_stretch(take),
                     ));
                 }
+            }
+        }
+        // A clip that follows the tempo plays at its stretch where it starts; past a tempo
+        // change inside it, each stretch at that tempo's share, the file going on from where
+        // it was.
+        if clip.follow_tempo && !map.is_steady() {
+            let changes: Vec<(u64, f64)> = map
+                .tempo_change_ticks()
+                .filter(|tick| {
+                    *tick > clip.start_tick && *tick < clip.start_tick + clip.length_ticks
+                })
+                .map(|tick| (frames(tick) - start, map.tempo_at(tick as f64).bpm()))
+                .collect();
+            if !changes.is_empty() {
+                let first = map.tempo_at(clip.start_tick as f64).bpm();
+                pieces = split_at_tempos(&pieces, &changes, first);
             }
         }
         // Half of each inner boundary's crossfade, no more than half of either side.
@@ -134,7 +225,7 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
             };
             let (lead, tail) = (half(index), half(index + 1));
             // In the stretched file: where the take's audio is at the clip's start.
-            let at_start = (at_start as f64 * stretch).round() as i64;
+            let at_start = (at_start * stretch).round() as i64;
             let delay = (-at_start).max(0) as u64;
             let mut region_from = from - lead;
             let mut crossfade_in = 2 * lead;
@@ -175,6 +266,7 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
                 gain: db_to_linear(clip.gain_db),
                 points: clip.gain_points.clone().into(),
                 ticks_per_frame,
+                bends: bends.clone(),
                 fade_in,
                 fade_out,
                 buffer,
@@ -350,10 +442,12 @@ pub fn render_add_where(
             };
             let mut gain = region.gain;
             if !region.points.is_empty() {
-                gain *= justice_core::points_level(
-                    &region.points,
-                    (into_clip + region.clip_from) as f64 * region.ticks_per_frame,
-                );
+                let at = into_clip + region.clip_from;
+                let tick = match region.bends.iter().rev().find(|(from, ..)| *from <= at) {
+                    Some(&(from, tick, per)) => tick + (at - from) as f64 * per,
+                    None => at as f64 * region.ticks_per_frame,
+                };
+                gain *= justice_core::points_level(&region.points, tick);
             }
             if into_clip < region.fade_in {
                 gain *= into_clip as f32 / region.fade_in as f32;
@@ -415,6 +509,137 @@ mod tests {
         (regions, left)
     }
 
+    /// One second of file under a clip two beats long, in a song that halves its tempo
+    /// after the first beat (tick 960, frame 24 000).
+    fn across_a_change(follow: bool) -> Vec<AudioRegion> {
+        let mut project = Project::new(
+            "Change",
+            SampleRate::new(48_000).expect("rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        project.tempo_changes = vec![justice_core::TempoChange {
+            tick: 960,
+            tempo: Tempo::new(60.0).expect("tempo"),
+        }];
+        let mut clip = AudioClip::new(ClipId::new(2), "Loop", 0, 1_920, "a.wav");
+        clip.follow_tempo = follow;
+        let mut track = Track::new(TrackId::new(1), "Loop", TrackKind::Audio);
+        track.clips.push(Clip::Audio(clip));
+        project.tracks.push(Arc::new(track));
+        let mut samples = SampleCache::new(48_000);
+        let ramp: Vec<f32> = (0..48_000).map(|i| i as f32 / 48_000.0).collect();
+        samples.insert("a.wav", Arc::new(SampleBuffer::stereo(ramp.clone(), ramp)));
+        regions(&project.tracks[0], &project, &mut samples)
+    }
+
+    #[test]
+    fn a_clip_that_follows_the_tempo_plays_each_side_of_a_change_at_its_stretch() {
+        let regions = across_a_change(true);
+        assert_eq!(regions.len(), 2);
+        // Before the change the file as it is; after it, drawn out twice as long, going on
+        // from the frame the first part reached.
+        // The two cross in 5 ms centred on the change.
+        assert_eq!((regions[0].start, regions[0].end), (0, 24_120));
+        assert_eq!(regions[0].buffer.len(), 48_000);
+        assert_eq!((regions[1].start, regions[1].end), (23_880, 72_000));
+        assert!(
+            regions[1].buffer.len() > 90_000,
+            "{}",
+            regions[1].buffer.len()
+        );
+        // At the change, frame 24 000 of the file, stretched twice: 48 000.
+        assert_eq!(regions[1].offset + (24_000 - regions[1].start), 48_000);
+    }
+
+    #[test]
+    fn a_following_clip_cut_after_a_change_sounds_as_it_did_uncut() {
+        let render = |cut: bool| {
+            let mut project = Project::new(
+                "Cut",
+                SampleRate::new(48_000).expect("rate"),
+                Tempo::new(120.0).expect("tempo"),
+            );
+            project.tempo_changes = vec![justice_core::TempoChange {
+                tick: 960,
+                tempo: Tempo::new(60.0).expect("tempo"),
+            }];
+            let clip = AudioClip::new(ClipId::new(2), "Loop", 0, 1_920, "a.wav");
+            let mut track = Track::new(TrackId::new(1), "Loop", TrackKind::Audio);
+            track.clips.push(Clip::Audio(clip));
+            project.tracks.push(Arc::new(track));
+            if cut {
+                let ids = std::collections::BTreeSet::from([ClipId::new(2)]);
+                let time = justice_core::Timing::of(&project);
+                let (tracks, _) =
+                    justice_core::arrange::split_clips(&project.tracks, &ids, 1_440, || 9, &time);
+                project.tracks = tracks;
+            }
+            let mut samples = SampleCache::new(48_000);
+            let ramp: Vec<f32> = (0..48_000).map(|i| i as f32 / 48_000.0).collect();
+            samples.insert("a.wav", Arc::new(SampleBuffer::stereo(ramp.clone(), ramp)));
+            let regions = regions(&project.tracks[0], &project, &mut samples);
+            let (mut left, mut right) = (vec![0.0; 72_000], vec![0.0; 72_000]);
+            render_add(&regions, 0, &mut left, &mut right);
+            left
+        };
+        let (whole, cut) = (render(false), render(true));
+        // The cut at tick 1440 is frame 48 000; apart from its short fades, the same.
+        for (frame, (a, b)) in whole.iter().zip(&cut).enumerate() {
+            if frame.abs_diff(48_000) > 200 {
+                assert!((a - b).abs() < 1e-3, "frame {frame}: {a} {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_volume_line_is_read_on_its_beats_across_a_change() {
+        let mut project = Project::new(
+            "Line",
+            SampleRate::new(48_000).expect("rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        project.tempo_changes = vec![justice_core::TempoChange {
+            tick: 960,
+            tempo: Tempo::new(60.0).expect("tempo"),
+        }];
+        let mut clip = AudioClip::new(ClipId::new(2), "Line", 0, 1_920, "a.wav");
+        clip.follow_tempo = false;
+        // Full until tick 1440, then silent: frame 48 000 (24 000 + 480 ticks at 50 frames).
+        clip.gain_points = vec![
+            justice_core::GainPoint { tick: 0, db: 0.0 },
+            justice_core::GainPoint {
+                tick: 1_440,
+                db: 0.0,
+            },
+            justice_core::GainPoint {
+                tick: 1_441,
+                db: justice_core::GAIN_POINT_FLOOR_DB,
+            },
+        ];
+        let mut track = Track::new(TrackId::new(1), "Line", TrackKind::Audio);
+        track.clips.push(Clip::Audio(clip));
+        project.tracks.push(Arc::new(track));
+        let mut samples = SampleCache::new(48_000);
+        samples.insert(
+            "a.wav",
+            Arc::new(SampleBuffer::stereo(vec![1.0; 96_000], vec![1.0; 96_000])),
+        );
+        let regions = regions(&project.tracks[0], &project, &mut samples);
+        let (mut left, mut right) = (vec![0.0; 72_000], vec![0.0; 72_000]);
+        render_add(&regions, 0, &mut left, &mut right);
+        assert!(left[47_900] > 0.9, "{}", left[47_900]);
+        assert!(left[48_200] < 0.01, "{}", left[48_200]);
+    }
+
+    #[test]
+    fn a_clip_that_keeps_its_speed_plays_on_through_a_change() {
+        let regions = across_a_change(false);
+        assert_eq!(regions.len(), 1);
+        assert_eq!((regions[0].start, regions[0].end), (0, 72_000));
+        assert_eq!(regions[0].buffer.len(), 48_000);
+        assert_eq!(regions[0].offset, 0);
+    }
+
     #[test]
     fn a_take_recorded_over_a_stretched_clip_plays_as_recorded() {
         let (regions, _) = comped(|clip| {
@@ -450,8 +675,13 @@ mod tests {
             "a.wav",
         )));
         let ids = std::collections::BTreeSet::from([ClipId::new(2)]);
-        let (cut, _) =
-            justice_core::arrange::split_clips(&[Arc::new(track)], &ids, 480, || 9, 25.0);
+        let (cut, _) = justice_core::arrange::split_clips(
+            &[Arc::new(track)],
+            &ids,
+            480,
+            || 9,
+            &justice_core::Timing::steady(25.0),
+        );
         project.tracks = cut;
         let mut samples = SampleCache::new(48_000);
         let ones = vec![1.0; 48_000];
@@ -475,8 +705,13 @@ mod tests {
         let mut track = Track::new(TrackId::new(1), "Voice", TrackKind::Audio);
         track.clips.push(Clip::Audio(clip));
         let ids = std::collections::BTreeSet::from([ClipId::new(2)]);
-        let (mut cut, _) =
-            justice_core::arrange::split_clips(&[Arc::new(track)], &ids, 480, || 9, 25.0);
+        let (mut cut, _) = justice_core::arrange::split_clips(
+            &[Arc::new(track)],
+            &ids,
+            480,
+            || 9,
+            &justice_core::Timing::steady(25.0),
+        );
         let Clip::Audio(second) = &mut Arc::make_mut(&mut cut[0]).clips[1] else {
             panic!("audio");
         };
@@ -573,6 +808,7 @@ mod tests {
                 },
             ]),
             ticks_per_frame: 1.0,
+            bends: Arc::from([]),
             fade_in: 0,
             fade_out: 0,
             buffer: Arc::new(SampleBuffer::stereo(vec![1.0; 300], vec![1.0; 300])),
@@ -602,6 +838,7 @@ mod tests {
             gain: 1.0,
             points: Arc::new([]),
             ticks_per_frame: 1.0,
+            bends: Arc::from([]),
             fade_in: 0,
             fade_out: 0,
             draw_out: 1.0,

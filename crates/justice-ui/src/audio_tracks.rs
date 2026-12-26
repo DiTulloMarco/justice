@@ -24,16 +24,13 @@ impl Workspace {
     /// the tempo now or the one before the last change, follow it, stretched onto its
     /// bars, as one undo step. Never done to old clips without the command.
     pub(crate) fn loops_follow_tempo(&mut self, cx: &mut Context<'_, Self>) {
-        let now = self.project.tempo.bpm();
-        let tempos: Vec<f64> = std::iter::once(now).chain(self.tempo_before).collect();
-        let bar_beats =
-            self.project.ticks_per_bar() as f64 / justice_core::TICKS_PER_QUARTER as f64;
-        let loops = crate::loops::unfollowing_loops(&self.project.tracks, now, &tempos, bar_beats);
+        let map = self.tempo_map();
+        let loops = crate::loops::unfollowing_loops(&self.project.tracks, &map, self.tempo_before);
         if loops.is_empty() {
             self.notify_user(tr("No audio clip that keeps its speed is a whole loop"), cx);
             return;
         }
-        let after = crate::loops::follow(&self.project.tracks, &loops, now);
+        let after = crate::loops::follow(&self.project.tracks, &loops, &map);
         self.set_tracks(after, msg("Loops Follow the Tempo"), Coalesce::No, cx);
     }
 
@@ -158,7 +155,7 @@ impl Workspace {
             self.add_sampler_tracks(std::slice::from_ref(sample), None, cx);
             return;
         }
-        let position = self.transport.position(self.ticks_per_second()).max(0.0);
+        let position = self.transport.position().max(0.0);
         let start = self.snap_tick(position, false) as u64;
         self.place_samples(std::slice::from_ref(sample), None, start, cx);
     }
@@ -243,9 +240,10 @@ impl Workspace {
                 audio.engine.share_sample(source, Arc::clone(buffer), rate);
             }
             // A loop follows the tempo; one made at another tempo is stretched to this one.
-            let bpm = self.project.tempo.bpm();
+            let map = self.tempo_map();
+            let bpm = map.tempo_at(start as f64).bpm();
             let bar_beats =
-                self.project.ticks_per_bar() as f64 / justice_core::TICKS_PER_QUARTER as f64;
+                map.bar_length_at(start) as f64 / justice_core::TICKS_PER_QUARTER as f64;
             let (follow_tempo, stretch) =
                 match crate::loops::detect(&sample.name, peaks.seconds(), bpm, bar_beats) {
                     crate::loops::Loop::No => (false, 1.0),
@@ -272,9 +270,15 @@ impl Workspace {
                         }
                     }
                 };
-            let length = (peaks.seconds() * stretch * self.ticks_per_second())
-                .ceil()
-                .max(1.0) as u64;
+            // One that follows the tempo plays its file at the tempo where it starts; one
+            // that keeps its speed lasts its seconds through any change.
+            let seconds = peaks.seconds() * stretch;
+            let ticks = if follow_tempo {
+                seconds * bpm / 60.0 * justice_core::TICKS_PER_QUARTER as f64
+            } else {
+                map.advance(start as f64, seconds) - start as f64
+            };
+            let length = ticks.ceil().max(1.0) as u64;
             waveforms.insert(source.to_string(), Some(Arc::clone(peaks)));
             let clip_id = ClipId::new(self.alloc_id());
             let clip = Clip::Audio(AudioClip {

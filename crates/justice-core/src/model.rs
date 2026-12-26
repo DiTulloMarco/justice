@@ -5,7 +5,7 @@
 
 use crate::ids::{ClipId, DeviceId, EffectId, NoteId, TrackId};
 use crate::swing::Swing;
-use crate::time::{SampleRate, TICKS_PER_QUARTER, Tempo, TimeSignature, ticks_to_frames};
+use crate::time::{SampleRate, TICKS_PER_QUARTER, Tempo, TimeSignature};
 use justice_i18n::msg;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -1517,9 +1517,18 @@ impl AudioClip {
 
     /// Moves where the clip starts in its audio by `ticks` (positive: later), as trimming
     /// its start or cutting it does: every take keeps its audio on the same moments and the
-    /// comp keeps its times. `frames_per_tick` is the project's.
-    pub fn shift_start(&mut self, ticks: i64, frames_per_tick: f64) {
-        let frames = (ticks as f64 * frames_per_tick / self.stretch).round() as i64;
+    /// comp keeps its times. `from` is where the clip started. A clip that follows the
+    /// tempo plays its file at the tempo where it starts, so the file moves by that tempo's
+    /// frames; one that keeps its speed moves by the frames between the two ticks.
+    pub fn shift_start(&mut self, ticks: i64, from: u64, time: &crate::Timing) {
+        let to = from as i64 + ticks;
+        // Before the song's start there are no ticks to measure: the start's tempo.
+        let file = if self.follow_tempo || to < 0 {
+            ticks as f64 * time.frames_per_tick_at(from)
+        } else {
+            time.frames_between(from, to as u64)
+        };
+        let frames = (file / self.stretch).round() as i64;
         self.shift_start_by(ticks, frames);
     }
 
@@ -1643,6 +1652,78 @@ impl AudioClip {
         self.stretch = stretch;
         self.scale_ticks(factor);
         factor
+    }
+
+    /// The clip moved from `from` under the song's time `old` to its start now under `new`
+    /// (a move, a paste, a section edit): one that follows the tempo is stretched for the
+    /// tempo where it now starts; one that keeps its speed is given the ticks its seconds take
+    /// there. Nothing changes where both tempos are the same: with one tempo, nothing at all.
+    pub fn retime(&mut self, from: u64, old: &crate::Timing, new: &crate::Timing) {
+        if let (Some(old), Some(new)) = (old.map(), new.map()) {
+            self.retime_in(from, old, new);
+        }
+    }
+
+    /// [`AudioClip::retime`] between two tempo maps.
+    pub fn retime_in(&mut self, from: u64, old: &crate::TempoMap, new: &crate::TempoMap) {
+        if old.is_steady() && new.is_steady() && old.tempo_at(0.0) == new.tempo_at(0.0) {
+            return;
+        }
+        if self.follow_tempo {
+            self.restretch_between(
+                old.tempo_at(from as f64),
+                new.tempo_at(self.start_tick as f64),
+            );
+        } else {
+            let start = self.start_tick as f64;
+            let seconds = old.tick_to_seconds(from as f64 + self.length_ticks as f64)
+                - old.tick_to_seconds(from as f64);
+            let end = new.seconds_to_tick(new.tick_to_seconds(start) + seconds);
+            self.scale_ticks((end - start) / self.length_ticks.max(1) as f64);
+        }
+    }
+
+    /// A piece of a clip cut out where it was (split, trimmed, cleared under another), now
+    /// starting at its start tick, `from` where the clip started: one that follows the tempo
+    /// is stretched for the tempo there. Keep-speed pieces stay as they are.
+    pub fn restretch(&mut self, from: u64, time: &crate::Timing) {
+        if !self.follow_tempo {
+            return;
+        }
+        let Some(map) = time.map().filter(|map| !map.is_steady()) else {
+            return;
+        };
+        self.restretch_between(
+            map.tempo_at(from as f64),
+            map.tempo_at(self.start_tick as f64),
+        );
+    }
+
+    /// Stretch for going from tempo `was` to `now`, within the range, as a tempo edit does.
+    fn restretch_between(&mut self, was: Tempo, now: Tempo) {
+        if was == now {
+            return;
+        }
+        let faster = now.bpm() / was.bpm();
+        let (shortest, longest) = self.stretch_range();
+        let wanted = self.stretch / faster;
+        let mut stretch = wanted.max(shortest).min(longest);
+        if (stretch - 1.0).abs() < 1e-9 {
+            stretch = 1.0;
+        }
+        self.stretch = stretch;
+        self.scale_ticks(stretch / wanted);
+    }
+
+    /// Where its file runs under the song's time (`ClipTime`), before its stretch.
+    #[must_use]
+    pub fn clip_time(&self, time: &crate::Timing) -> crate::ClipTime {
+        crate::ClipTime::of(
+            self.start_tick,
+            self.start_tick + self.length_ticks,
+            self.follow_tempo,
+            time,
+        )
     }
 
     /// Scales the clip's length and the places of its volume points and comp.
@@ -2060,11 +2141,18 @@ pub struct Project {
     pub name: String,
     /// Project sample rate.
     pub sample_rate: SampleRate,
-    /// Global tempo.
+    /// The tempo from the song's start: the first segment of its tempo map.
     pub tempo: Tempo,
-    /// Global time signature.
+    /// The time signature from the song's start: the first of its signatures.
     #[serde(default)]
     pub time_signature: TimeSignature,
+    /// Later tempo changes, by tick (after 0, in order); left out when there are none, so
+    /// a song with one tempo is written as it always was.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tempo_changes: Vec<crate::TempoChange>,
+    /// Later time-signature changes, by bar (after bar 0, in order); left out when none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signature_changes: Vec<crate::SignatureChange>,
     /// Master bus.
     #[serde(default)]
     pub master: Master,
@@ -2121,6 +2209,8 @@ impl Project {
             sample_rate,
             tempo,
             time_signature: TimeSignature::default(),
+            tempo_changes: Vec::new(),
+            signature_changes: Vec::new(),
             master: Master::default(),
             next_id: 1,
             tracks: Vec::new(),
@@ -2178,8 +2268,16 @@ impl Project {
     /// Returns the total length of the arrangement in seconds.
     #[must_use]
     pub fn duration_seconds(&self) -> f64 {
-        let frames = ticks_to_frames(self.duration_ticks(), self.sample_rate, self.tempo);
+        let frames = self
+            .tempo_map()
+            .tick_to_frame(self.duration_ticks(), self.sample_rate);
         frames as f64 / self.sample_rate.as_f64()
+    }
+
+    /// The song's tempo map ([`crate::TempoMap`]): where each tick falls, its tempo and bars.
+    #[must_use]
+    pub fn tempo_map(&self) -> crate::TempoMap {
+        crate::TempoMap::of(self)
     }
 
     /// Returns the number of clips in the project.
@@ -2378,7 +2476,7 @@ mod tests {
             .push(AudioTake::at("Take 3", "samples/c.wav", -30));
         clip.comp_range(1_000, 2_000, 2);
         // One frame a tick: trim 40 ticks off the start.
-        clip.shift_start(40, 1.0);
+        clip.shift_start(40, clip.start_tick, &crate::Timing::steady(1.0));
         assert_eq!(clip.takes[0].offset_frames, 140);
         assert_eq!(clip.takes[1].offset_frames, 90);
         assert_eq!(
@@ -2388,10 +2486,10 @@ mod tests {
         );
         assert_eq!(segments(&clip), [(0, 1), (960, 2), (1_960, 1)]);
         // Into take 3's stretch: it starts the comp.
-        clip.shift_start(1_000, 1.0);
+        clip.shift_start(1_000, clip.start_tick, &crate::Timing::steady(1.0));
         assert_eq!(segments(&clip), [(0, 2), (960, 1)]);
         // Back out past the start: the takes regain their frames, delay included.
-        clip.shift_start(-1_100, 1.0);
+        clip.shift_start(-1_100, clip.start_tick, &crate::Timing::steady(1.0));
         assert_eq!(clip.takes[2].frame_at_start(), -90);
         assert!(clip.takes_in_step());
     }

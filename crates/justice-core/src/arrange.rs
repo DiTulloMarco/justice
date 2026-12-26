@@ -124,6 +124,7 @@ pub fn move_clips(
     selected: &BTreeSet<ClipId>,
     ticks: i64,
     lanes: i32,
+    time: &crate::Timing,
 ) -> Vec<Arc<Track>> {
     let moving: Vec<(usize, &Clip)> = base
         .iter()
@@ -151,8 +152,13 @@ pub fn move_clips(
     let mut tracks = remove_clips(base, selected);
     for (lane, clip) in moving {
         let mut clip = clip.clone();
-        let start = (clip.start_tick() as i64 + ticks) as u64;
+        let from = clip.start_tick();
+        let start = (from as i64 + ticks) as u64;
         set_start(&mut clip, start);
+        // Under another tempo there: stretched, or given the ticks its seconds take.
+        if let Clip::Audio(audio) = &mut clip {
+            audio.retime(from, time, time);
+        }
         let track = Arc::make_mut(&mut tracks[(lane as i64 + lanes) as usize]);
         track.clips.push(clip);
     }
@@ -202,7 +208,7 @@ pub fn trim_starts(
     selected: &BTreeSet<ClipId>,
     ticks: i64,
     min_length: u64,
-    frames_per_tick: f64,
+    time: &crate::Timing,
 ) -> Vec<Arc<Track>> {
     let mut tracks = base.to_vec();
     for track in &mut tracks {
@@ -218,7 +224,9 @@ pub fn trim_starts(
             let earliest = match clip {
                 Clip::Audio(audio) => {
                     let before = (audio.offset_frames as f64 * audio.source_stretch()
-                        / frames_per_tick.max(f64::MIN_POSITIVE))
+                        / time
+                            .frames_per_tick_at(audio.start_tick)
+                            .max(f64::MIN_POSITIVE))
                     .floor() as i64;
                     (start - before).max(0)
                 }
@@ -257,7 +265,7 @@ pub fn trim_starts(
                 Clip::Audio(audio) => {
                     let length = (end - new_start) as u64;
                     audio.length_ticks = length;
-                    audio.shift_start(moved, frames_per_tick);
+                    audio.shift_start(moved, start as u64, time);
                     audio.gain_points = if moved > 0 {
                         audio.points_between(moved as u64, length)
                     } else {
@@ -272,6 +280,7 @@ pub fn trim_starts(
                     };
                     audio.start_tick = new_start as u64;
                     audio.length_ticks = length;
+                    audio.restretch(start as u64, time);
                 }
             }
         }
@@ -370,6 +379,57 @@ pub fn follow_tempo(base: &[Arc<Track>], from: crate::Tempo, to: crate::Tempo) -
     tracks
 }
 
+/// The tracks after the song's time goes from the map `from` to `to`, as
+/// [`follow_tempo`] with one tempo: an audio clip that follows the tempo is stretched for
+/// the tempo where it starts (where the tempo changes inside it, the engine plays each
+/// stretch at its own); any other keeps its speed, so its length in ticks is the same
+/// seconds under the new map. Clips keep where they start.
+#[must_use]
+pub fn follow_time(
+    base: &[Arc<Track>],
+    from: &crate::TempoMap,
+    to: &crate::TempoMap,
+) -> Vec<Arc<Track>> {
+    if from == to {
+        return base.to_vec();
+    }
+    if from.is_steady() && to.is_steady() {
+        return follow_tempo(base, from.tempo_at(0.0), to.tempo_at(0.0));
+    }
+    let mut tracks = base.to_vec();
+    for track in &mut tracks {
+        if !track
+            .clips
+            .iter()
+            .any(|clip| matches!(clip, Clip::Audio(_)))
+        {
+            continue;
+        }
+        for clip in &mut Arc::make_mut(track).clips {
+            if let Clip::Audio(audio) = clip {
+                audio.retime_in(audio.start_tick, from, to);
+            }
+        }
+    }
+    tracks
+}
+
+/// [`follow_time`] for a change of the song's first tempo, from `from` to `to`, with its
+/// later changes as they are: what setting the tempo does to the audio clips.
+#[must_use]
+pub fn follow_first_tempo(
+    base: &[Arc<Track>],
+    project: &crate::Project,
+    from: crate::Tempo,
+    to: crate::Tempo,
+) -> Vec<Arc<Track>> {
+    let mut before = crate::SongTime::of(project);
+    before.tempo = from;
+    let mut after = before.clone();
+    after.tempo = to;
+    follow_time(base, &before.map(), &after.map())
+}
+
 /// Copies of clips, in place over their originals: the copies are what a duplicating drag
 /// then moves. Returns the tracks and each original with its copy's id.
 #[must_use]
@@ -407,6 +467,7 @@ pub fn duplicate_after(
     base: &[Arc<Track>],
     selected: &BTreeSet<ClipId>,
     alloc: impl FnMut() -> u64,
+    time: &crate::Timing,
 ) -> (Vec<Arc<Track>>, BTreeSet<ClipId>) {
     let chosen = || {
         base.iter()
@@ -422,7 +483,7 @@ pub fn duplicate_after(
     let (tracks, pairs) = copy_in_place(base, selected, alloc);
     let copies: BTreeSet<ClipId> = pairs.iter().map(|(_, copy)| *copy).collect();
     (
-        move_clips(&tracks, &copies, (end - start) as i64, 0),
+        move_clips(&tracks, &copies, (end - start) as i64, 0, time),
         copies,
     )
 }
@@ -458,7 +519,7 @@ pub fn split_clips(
     selected: &BTreeSet<ClipId>,
     at: u64,
     mut alloc: impl FnMut() -> u64,
-    frames_per_tick: f64,
+    time: &crate::Timing,
 ) -> (Vec<Arc<Track>>, Vec<ClipId>) {
     let mut tracks = base.to_vec();
     let mut made = Vec::new();
@@ -508,7 +569,8 @@ pub fn split_clips(
                     let mut second = audio.clone();
                     second.start_tick = at;
                     second.length_ticks = rest;
-                    second.shift_start(into as i64, frames_per_tick);
+                    second.shift_start(into as i64, audio.start_tick, time);
+                    second.restretch(audio.start_tick, time);
                     second.gain_points = audio.points_between(into, rest);
                     second.fade_in_ms = 0.0;
                     let second = copy_clip(&Clip::Audio(second), &mut alloc);
@@ -542,7 +604,7 @@ pub fn record_over(
     plays: usize,
     take_at: impl Fn(u64) -> Vec<crate::AudioTake>,
     mut alloc: impl FnMut() -> u64,
-    frames_per_tick: f64,
+    time: &crate::Timing,
 ) -> (Vec<Arc<Track>>, BTreeSet<ClipId>) {
     // Only ever shorter than what was recorded: past its end there may be another pass.
     let edges = || {
@@ -567,8 +629,8 @@ pub fn record_over(
             .map(Clip::id)
             .collect()
     };
-    let (tracks, _) = split_clips(base, &under(base), from, &mut alloc, frames_per_tick);
-    let (mut tracks, _) = split_clips(&tracks, &under(&tracks), to, &mut alloc, frames_per_tick);
+    let (tracks, _) = split_clips(base, &under(base), from, &mut alloc, time);
+    let (mut tracks, _) = split_clips(&tracks, &under(&tracks), to, &mut alloc, time);
     let mut placed = under(&tracks);
     let track = Arc::make_mut(&mut tracks[index]);
     let whole = |clip: &Clip| {
@@ -625,13 +687,13 @@ pub fn record_over(
 /// split around them (the part after them is a new clip, with ids from `alloc`).
 #[must_use]
 ///
-/// `frames_per_tick` (the project's sample rate and tempo) places the file inside an audio
-/// clip's later pieces: each starts as far into the file as it starts into the clip.
+/// `time` (the project's sample rate and tempo map) places the file inside an audio clip's
+/// later pieces: each starts as far into the file as it starts into the clip.
 pub fn clear_under(
     base: &[Arc<Track>],
     winners: &BTreeSet<ClipId>,
     mut alloc: impl FnMut() -> u64,
-    frames_per_tick: f64,
+    time: &crate::Timing,
 ) -> Vec<Arc<Track>> {
     let mut tracks = base.to_vec();
     for track in &mut tracks {
@@ -694,7 +756,8 @@ pub fn clear_under(
                         let mut piece = audio.clone();
                         piece.start_tick = from;
                         piece.length_ticks = to - from;
-                        piece.shift_start(into as i64, frames_per_tick);
+                        piece.shift_start(into as i64, audio.start_tick, time);
+                        piece.restretch(audio.start_tick, time);
                         // The volume line goes with the part of the clip it was over.
                         piece.gain_points = audio.points_between(into, to - from);
                         if into > 0 {
@@ -973,7 +1036,7 @@ mod tests {
         // A clip moved onto the return stays on its lane (and still moves in time).
         let selected = BTreeSet::from([ClipId::new(9)]);
         assert!(!lanes_take_clips(&tracks, &selected, 1));
-        let moved = move_clips(&tracks, &selected, 960, 1);
+        let moved = move_clips(&tracks, &selected, 960, 1, &crate::Timing::steady(1.0));
         assert!(moved[1].clips.is_empty());
         assert_eq!(moved[0].clips[0].start_tick(), 960);
         let after = remove_track(&tracks, bus);
@@ -1022,13 +1085,13 @@ mod tests {
     #[test]
     fn a_dropped_clip_clears_the_space_under_it() {
         // Lane a: c10 0..960, c20 960..1920. Move c20 back by half a clip: c10 is cut short.
-        let moved = move_clips(&tracks(), &ids(&[20]), -480, 0);
-        let after = clear_under(&moved, &ids(&[20]), || 99, 1.0);
+        let moved = move_clips(&tracks(), &ids(&[20]), -480, 0, &crate::Timing::steady(1.0));
+        let after = clear_under(&moved, &ids(&[20]), || 99, &crate::Timing::steady(1.0));
         assert_eq!(spans(&after[0]), [(10, 0, 480), (20, 480, 1440)]);
         // Covering c10 entirely removes it.
-        let over = move_clips(&tracks(), &ids(&[20]), -960, 0);
+        let over = move_clips(&tracks(), &ids(&[20]), -960, 0, &crate::Timing::steady(1.0));
         assert_eq!(
-            spans(&clear_under(&over, &ids(&[20]), || 99, 1.0)[0]),
+            spans(&clear_under(&over, &ids(&[20]), || 99, &crate::Timing::steady(1.0))[0]),
             [(20, 0, 960)]
         );
         // Untouched lanes are shared, not copied.
@@ -1070,7 +1133,7 @@ mod tests {
                 next += 1;
                 next
             },
-            25.0,
+            &crate::Timing::steady(25.0),
         );
         let pieces: Vec<_> = after[0]
             .clips
@@ -1117,7 +1180,7 @@ mod tests {
                 next += 1;
                 next
             },
-            1.0,
+            &crate::Timing::steady(1.0),
         );
         let pieces = spans(&after[0]);
         assert_eq!(pieces[0], (10, 0, 480));
@@ -1153,19 +1216,28 @@ mod tests {
     #[test]
     fn a_block_moves_in_time_and_across_lanes_without_leaving_the_arrangement() {
         let base = tracks();
-        let moved = move_clips(&base, &ids(&[10]), 480, 1);
+        let moved = move_clips(&base, &ids(&[10]), 480, 1, &crate::Timing::steady(1.0));
         assert_eq!(starts(&moved), [vec![(20, 960)], vec![(30, 0), (10, 480)]]);
         // Before zero and past the last lane: the block stops at the edge.
-        let clamped = move_clips(&base, &ids(&[20]), -5_000, 3);
+        let clamped = move_clips(&base, &ids(&[20]), -5_000, 3, &crate::Timing::steady(1.0));
         assert_eq!(starts(&clamped), [vec![(10, 0)], vec![(20, 0), (30, 0)]]);
-        let stuck = move_clips(&base, &ids(&[20, 30]), -5_000, 3);
+        let stuck = move_clips(
+            &base,
+            &ids(&[20, 30]),
+            -5_000,
+            3,
+            &crate::Timing::steady(1.0),
+        );
         assert_eq!(
             starts(&stuck),
             starts(&base),
             "a block on both lanes cannot go down"
         );
         assert!(
-            Arc::ptr_eq(&base[0], &move_clips(&base, &ids(&[30]), 10, 0)[0]),
+            Arc::ptr_eq(
+                &base[0],
+                &move_clips(&base, &ids(&[30]), 10, 0, &crate::Timing::steady(1.0))[0]
+            ),
             "untouched tracks are shared"
         );
     }
@@ -1174,10 +1246,15 @@ mod tests {
     fn duplicating_after_places_the_copies_where_the_block_ends_with_new_ids() {
         let base = tracks();
         let mut next = 100;
-        let (after, copies) = duplicate_after(&base, &ids(&[10, 20]), || {
-            next += 1;
-            next
-        });
+        let (after, copies) = duplicate_after(
+            &base,
+            &ids(&[10, 20]),
+            || {
+                next += 1;
+                next
+            },
+            &crate::Timing::steady(1.0),
+        );
         assert_eq!(copies.len(), 2);
         let lane: Vec<u64> = after[0].clips.iter().map(Clip::start_tick).collect();
         assert_eq!(lane, [0, 960, 1_920, 2_880]);
@@ -1285,7 +1362,7 @@ mod tests {
         audio.offset_frames = 6_000;
         Arc::make_mut(&mut tracks[0]).clips.push(Clip::Audio(audio));
         let selected = BTreeSet::from([ClipId::new(50)]);
-        let after = trim_starts(&tracks, &selected, 240, 1, 10.0);
+        let after = trim_starts(&tracks, &selected, 240, 1, &crate::Timing::steady(10.0));
         let Clip::Audio(audio) = after[0]
             .clips
             .iter()
@@ -1297,7 +1374,7 @@ mod tests {
         assert_eq!((audio.start_tick, audio.length_ticks), (1_240, 720));
         assert_eq!(audio.offset_frames, 8_400);
         // Earlier than the file's start: it stops there (6000 frames = 600 ticks back).
-        let after = trim_starts(&tracks, &selected, -5_000, 1, 10.0);
+        let after = trim_starts(&tracks, &selected, -5_000, 1, &crate::Timing::steady(10.0));
         let audio = after[0]
             .clips
             .iter()
@@ -1315,7 +1392,13 @@ mod tests {
             _ => panic!("midi clip"),
         };
         let selected = BTreeSet::from([ClipId::new(10)]);
-        let trimmed = midi(&trim_starts(&tracks, &selected, 100, 1, 10.0));
+        let trimmed = midi(&trim_starts(
+            &tracks,
+            &selected,
+            100,
+            1,
+            &crate::Timing::steady(10.0),
+        ));
         assert_eq!((trimmed.start_tick, trimmed.length_ticks), (100, 860));
         let notes: Vec<(u64, u64)> = trimmed
             .notes
@@ -1324,9 +1407,15 @@ mod tests {
             .collect();
         assert_eq!(notes, [(0, 140)]);
         assert!(
-            midi(&trim_starts(&tracks, &selected, 300, 1, 10.0))
-                .notes
-                .is_empty()
+            midi(&trim_starts(
+                &tracks,
+                &selected,
+                300,
+                1,
+                &crate::Timing::steady(10.0)
+            ))
+            .notes
+            .is_empty()
         );
     }
 
@@ -1341,7 +1430,7 @@ mod tests {
                 next += 1;
                 next
             },
-            25.0,
+            &crate::Timing::steady(25.0),
         );
         assert_eq!(made.len(), 1);
         let clips = &after[0].clips;
@@ -1379,7 +1468,7 @@ mod tests {
                 next += 1;
                 next
             },
-            25.0,
+            &crate::Timing::steady(25.0),
         );
         let (Clip::Midi(first), Clip::Midi(second)) = (&after[0].clips[0], &after[0].clips[1])
         else {
@@ -1411,7 +1500,7 @@ mod tests {
                 next += 1;
                 next
             },
-            25.0,
+            &crate::Timing::steady(25.0),
         );
         let clips: Vec<_> = after[0]
             .clips
@@ -1473,7 +1562,7 @@ mod tests {
                 next += 1;
                 next
             },
-            25.0,
+            &crate::Timing::steady(25.0),
         );
         let clips: Vec<_> = after[0]
             .clips
@@ -1521,7 +1610,7 @@ mod tests {
                     next += 1;
                     next
                 },
-                25.0,
+                &crate::Timing::steady(25.0),
             );
             let clips = after[0].clips.iter().map(|clip| match clip {
                 Clip::Audio(a) => {
@@ -1579,7 +1668,7 @@ mod tests {
         // A cut moves each take by its own frames: 480 ticks are 24000 at 60 bpm.
         let mut cut = clip(&slow);
         let before = cut.takes.clone();
-        cut.shift_start(480, 50.0);
+        cut.shift_start(480, cut.start_tick, &crate::Timing::steady(50.0));
         assert_eq!(cut.takes[0].offset_frames, before[0].offset_frames + 12_000);
         assert_eq!(cut.takes[1].offset_frames, before[1].offset_frames + 24_000);
     }

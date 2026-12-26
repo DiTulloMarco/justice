@@ -40,11 +40,13 @@ pub(crate) fn strip_at(y: f32) -> Option<Strip> {
     }
 }
 
-/// The bar holding `tick`, as a range.
-pub(crate) fn bar_around(tick: f64, ticks_per_bar: u64) -> (f64, f64) {
-    let bar = ticks_per_bar.max(1) as f64;
-    let start = (tick.max(0.0) / bar).floor() * bar;
-    (start, start + bar)
+/// The bar holding `tick`, as a range, in the song's bars.
+pub(crate) fn bar_around(tick: f64, map: &justice_core::TempoMap) -> (f64, f64) {
+    let start = map.bar_floor(tick.max(0.0) as u64);
+    (
+        start as f64,
+        (start + map.bar_length_at(start).max(1)) as f64,
+    )
 }
 
 /// Whether `x` is on the "×" of a range drawn from `x0` to `x1` (the bar strip's y checked
@@ -185,7 +187,7 @@ impl Workspace {
 
     /// The button let go in the bar strip without a drag: the bar there is selected.
     pub(crate) fn click_bars(&mut self, press_x: f32, cx: &mut Context<'_, Self>) {
-        let bar = bar_around(self.timeline.x_to_tick(press_x), self.ticks_per_bar());
+        let bar = bar_around(self.timeline.x_to_tick(press_x), self.transport.map());
         self.clips.selection = std::sync::Arc::default();
         self.set_selection(Some(bar));
         cx.notify();
@@ -241,10 +243,16 @@ mod tests {
 
     #[test]
     fn a_click_selects_its_bar() {
-        assert_eq!(bar_around(0.0, 3_840), (0.0, 3_840.0));
-        assert_eq!(bar_around(3_839.9, 3_840), (0.0, 3_840.0));
-        assert_eq!(bar_around(3_840.0, 3_840), (3_840.0, 7_680.0));
-        assert_eq!(bar_around(-5.0, 3_840), (0.0, 3_840.0));
+        let four_four = justice_core::TempoMap::from_changes(&[], &[]);
+        assert_eq!(bar_around(0.0, &four_four), (0.0, 3_840.0));
+        // After 3/4 from bar 2, the third bar is three beats long.
+        let signature = |n| justice_core::TimeSignature::new(n, 4).expect("signature");
+        let changed =
+            justice_core::TempoMap::from_changes(&[], &[(0, signature(4)), (2, signature(3))]);
+        assert_eq!(bar_around(8_000.0, &changed), (7_680.0, 10_560.0));
+        assert_eq!(bar_around(3_839.9, &four_four), (0.0, 3_840.0));
+        assert_eq!(bar_around(3_840.0, &four_four), (3_840.0, 7_680.0));
+        assert_eq!(bar_around(-5.0, &four_four), (0.0, 3_840.0));
     }
 
     #[test]

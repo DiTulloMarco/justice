@@ -154,16 +154,26 @@ struct SharedTransport {
     tempo: AtomicU64,
     /// `numerator << 32 | denominator`.
     signature: AtomicU64,
-    /// Bit 0 playing, bit 1 looping, bit 2 changed since the last block.
+    /// Bit 0 playing, bit 1 looping, bit 2 changed since the last block, bit 3 a song
+    /// with tempo or signature changes.
     state: AtomicU32,
     loop_start: AtomicI64,
     loop_end: AtomicI64,
+    /// With changes: the bar, the anchor and the beats the tempo map gave (as bits).
+    bar_index: AtomicI64,
+    anchor_frame: AtomicI64,
+    anchor_beats: AtomicU64,
+    bar_start_beats: AtomicU64,
+    loop_start_beats: AtomicU64,
+    loop_end_beats: AtomicU64,
 }
 
 impl SharedTransport {
     fn store(&self, transport: &Transport) {
         let was = self.state.load(Ordering::Relaxed);
-        let mut state = transport.playing.min(1) | transport.looping.min(1) << 1;
+        let mut state = transport.playing.min(1)
+            | transport.looping.min(1) << 1
+            | u32::from(transport.steady == 0) << 3;
         if (was ^ state) & 1 != 0 {
             state |= 4;
         }
@@ -179,6 +189,17 @@ impl SharedTransport {
         self.loop_start
             .store(transport.loop_start, Ordering::Relaxed);
         self.loop_end.store(transport.loop_end, Ordering::Relaxed);
+        self.bar_index.store(transport.bar_index, Ordering::Relaxed);
+        self.anchor_frame
+            .store(transport.anchor_frame, Ordering::Relaxed);
+        for (to, value) in [
+            (&self.anchor_beats, transport.anchor_beats),
+            (&self.bar_start_beats, transport.bar_start_beats),
+            (&self.loop_start_beats, transport.loop_start_beats),
+            (&self.loop_end_beats, transport.loop_end_beats),
+        ] {
+            to.store(value.to_bits(), Ordering::Relaxed);
+        }
         self.state.store(state, Ordering::Relaxed);
     }
 
@@ -203,6 +224,13 @@ impl SharedTransport {
                 looping: state >> 1 & 1,
                 loop_start: self.loop_start.load(Ordering::Relaxed),
                 loop_end: self.loop_end.load(Ordering::Relaxed),
+                steady: u32::from(state & 8 == 0),
+                bar_index: self.bar_index.load(Ordering::Relaxed),
+                anchor_frame: self.anchor_frame.load(Ordering::Relaxed),
+                anchor_beats: f64::from_bits(self.anchor_beats.load(Ordering::Relaxed)),
+                bar_start_beats: f64::from_bits(self.bar_start_beats.load(Ordering::Relaxed)),
+                loop_start_beats: f64::from_bits(self.loop_start_beats.load(Ordering::Relaxed)),
+                loop_end_beats: f64::from_bits(self.loop_end_beats.load(Ordering::Relaxed)),
             },
             state & 4 != 0,
         )

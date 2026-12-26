@@ -68,9 +68,18 @@ pub fn rescue(path: &Path) -> Result<Rescued, ProjectError> {
         Some(Value::Array(markers)) => markers,
         _ => Vec::new(),
     };
+    // Tempo and signature changes one by one too: a bad one costs itself.
+    let mut take_list = |key: &str| match project_value.get_mut(key).map(Value::take) {
+        Some(Value::Array(items)) => items,
+        _ => Vec::new(),
+    };
+    let tempo_values = take_list("tempo_changes");
+    let signature_values = take_list("signature_changes");
     if let Some(object) = project_value.as_object_mut() {
         object.insert("tracks".to_owned(), Value::Array(Vec::new()));
         object.remove("markers");
+        object.remove("tempo_changes");
+        object.remove("signature_changes");
     }
     let mut project: Project = match serde_json::from_value(project_value.clone()) {
         Ok(project) => project,
@@ -116,6 +125,26 @@ pub fn rescue(path: &Path) -> Result<Rescued, ProjectError> {
         });
     }
     project.markers = markers;
+    let (tempo_total, signature_total) = (tempo_values.len(), signature_values.len());
+    let mut time = justice_core::SongTime::of(&project);
+    time.tempo_changes = tempo_values
+        .into_iter()
+        .filter_map(|value| serde_json::from_value(value).ok())
+        .collect();
+    time.signature_changes = signature_values
+        .into_iter()
+        .filter_map(|value| serde_json::from_value(value).ok())
+        .collect();
+    time.tidy();
+    let dropped =
+        tempo_total + signature_total - time.tempo_changes.len() - time.signature_changes.len();
+    if dropped > 0 {
+        left_out.push(match dropped {
+            1 => "1 tempo or signature change".to_owned(),
+            n => format!("{n} tempo or signature changes"),
+        });
+    }
+    time.put(&mut project);
     project.next_id = project.next_id.max(highest_id(&project) + 1);
     Ok(Rescued {
         root,
@@ -573,6 +602,40 @@ mod tests {
         assert!(ProjectStore::open(&repaired).is_ok());
         // The original is untouched (still broken).
         assert!(ProjectStore::open(&root).is_err());
+    }
+
+    #[test]
+    fn a_song_with_tempo_changes_saves_and_opens_and_a_bad_change_costs_itself() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().join("Song");
+        let mut song = project();
+        song.tempo_changes = vec![justice_core::TempoChange {
+            tick: 7_680,
+            tempo: Tempo::new(90.0).unwrap(),
+        }];
+        ProjectStore::save_as(&root, &song).expect("save");
+        let (store, opened) = ProjectStore::open(&root).expect("open");
+        assert_eq!(opened.tempo_changes, song.tempo_changes);
+        let json = std::fs::read_to_string(store.document_path()).expect("read");
+        let mut value: Value = serde_json::from_str(&json).expect("json");
+        value["project"]["tempo_changes"] = serde_json::json!([
+            {"tick": 3840, "tempo": 140.0},
+            {"tick": 7680, "tempo": 90.0},
+            {"tick": 0, "tempo": 60.0},
+            {"tick": "later", "tempo": 100.0}
+        ]);
+        std::fs::write(store.document_path(), value.to_string()).expect("write");
+        assert!(ProjectStore::open(&root).is_err());
+        let rescued = rescue(&root).expect("rescue");
+        let ticks: Vec<u64> = rescued
+            .project
+            .tempo_changes
+            .iter()
+            .map(|c| c.tick)
+            .collect();
+        assert_eq!(ticks, [3_840, 7_680]);
+        assert_eq!(rescued.left_out, ["2 tempo or signature changes"]);
+        assert!(rescued.project.validate().is_ok());
     }
 
     /// The first object under `value` holding `key`.

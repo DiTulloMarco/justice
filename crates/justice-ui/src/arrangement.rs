@@ -20,8 +20,8 @@ use crate::{
 use gpui::{
     AnyElement, App, Bounds, Canvas, ClickEvent, ContentMask, Context, Div, ExternalPaths, Font,
     FontWeight, Hitbox, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Rgba, ScrollWheelEvent, SharedString, Window, canvas, div, fill, point, prelude::*, px,
-    quad, size,
+    Pixels, Point, Rgba, ScrollWheelEvent, SharedString, Window, canvas, div, fill, point,
+    prelude::*, px, quad, size,
 };
 use justice_core::{Clip, ClipId, Project, TICKS_PER_QUARTER, Track, TrackKind, arrange};
 use justice_i18n::{tr, tr_format};
@@ -68,6 +68,8 @@ pub(crate) struct ArrangementProps {
     /// Where the headers' level meters are.
     pub meters: crate::meters::MeterSlots,
     pub tool: crate::tools::Tool,
+    /// The tempo lane, while it is shown.
+    pub tempo_lane: Option<crate::tempo_lane::LaneProps>,
     /// The automation view: each track's shown parameter.
     pub automation: Option<Arc<Vec<justice_core::Param>>>,
     /// Hosted plug-ins' parameter names, for their lanes.
@@ -265,9 +267,20 @@ impl ArrangementProps {
             automation: self.automation.is_some(),
             scroll: self.track_scroll,
             height: self.bounds.0.get().map_or(0.0, |bounds| {
-                f32::from(bounds.size.height - theme::RULER_HEIGHT)
+                f32::from(bounds.size.height) - self.lanes_top()
             }),
+            top: self.lanes_top(),
         }
+    }
+
+    /// Where the lanes begin: under the ruler, and the tempo lane when it is shown.
+    fn lanes_top(&self) -> f32 {
+        f32::from(theme::RULER_HEIGHT)
+            + if self.tempo_lane.is_some() {
+                crate::tempo_lane::HEIGHT
+            } else {
+                0.0
+            }
     }
 
     /// Headers for the tracks in `visible` and the returns only: a project with hundreds of tracks builds the
@@ -286,7 +299,10 @@ impl ArrangementProps {
             rows.top(visible.start)
         };
         let project = &self.project;
-        let (beat, bar) = (project.ticks_per_beat(), project.ticks_per_bar());
+        // The grid's step where the view begins.
+        let at = self.timeline.scroll_tick.max(0.0) as u64;
+        let map = project.tempo_map();
+        let (beat, bar) = (map.beat_length_at(at), map.bar_length_at(at));
         let add_track = visible.end >= rows.tracks;
         // The foot: the returns, the master's lane (automation view), and the button that
         // adds a return. It stays put, or follows the tracks when it is too tall for that.
@@ -355,6 +371,9 @@ impl ArrangementProps {
                         self.open_menu == Some(MenuKind::ArrangementGrid),
                     )),
             )
+            .when(self.tempo_lane.is_some(), |column| {
+                column.child(crate::tempo_lane::header(t))
+            })
             .child(
                 div()
                     .id("track-headers")
@@ -579,8 +598,8 @@ impl ArrangementProps {
             selected: self.selected,
             selected_clips: self.selected_clips.clone(),
             grid: self.grid,
-            ticks_per_beat: self.project.ticks_per_beat(),
-            ticks_per_bar: self.project.ticks_per_bar(),
+            map: self.project.project.tempo_map(),
+            tempo_lane: self.tempo_lane.clone(),
             theme: t.clone(),
             waveforms: self.waveforms.clone(),
             automation: self.automation.clone(),
@@ -615,6 +634,9 @@ impl ArrangementProps {
                  space to draw or select (Shift: always select); Ctrl+scroll zooms")
             })
             .child(crate::ruler::strips())
+            .when(self.tempo_lane.is_some(), |timeline| {
+                timeline.child(crate::tempo_lane::strips())
+            })
             .on_scroll_wheel(ws.listener(Workspace::on_timeline_scroll))
             .on_drop(ws.listener(|this, dragged: &Dragged, window, cx| {
                 let pointer = window.mouse_position();
@@ -704,8 +726,9 @@ struct Scene {
     selected: Option<usize>,
     selected_clips: Arc<BTreeSet<ClipId>>,
     grid: GridMode,
-    ticks_per_beat: u64,
-    ticks_per_bar: u64,
+    /// The song's bars and beats.
+    map: justice_core::TempoMap,
+    tempo_lane: Option<crate::tempo_lane::LaneProps>,
     theme: Theme,
     waveforms: crate::waveform::Waveforms,
     automation: Option<Arc<Vec<justice_core::Param>>>,
@@ -718,7 +741,7 @@ struct Scene {
 fn strip_hitboxes(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window) -> Vec<Hitbox> {
     let row = f32::from(theme::TRACK_ROW_HEIGHT);
     let rows = scene.rows.clone().in_lanes(bounds);
-    let top = bounds.origin.y + theme::RULER_HEIGHT;
+    let top = bounds.origin.y + px(rows.top);
     let lanes = Bounds::new(
         point(bounds.origin.x, top),
         size(bounds.size.width, px(rows.tracks_view())),
@@ -754,7 +777,7 @@ fn strip_hitboxes(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window) ->
 
 /// A thin hitbox over the right end of each visible clip: the pointer shows it can be resized.
 fn clip_edge_hitboxes(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window) -> Vec<Hitbox> {
-    let ruler = theme::RULER_HEIGHT;
+    let ruler = px(scene.rows.top);
     let row = theme::TRACK_ROW_HEIGHT;
     let rows = scene.rows.clone().in_lanes(bounds);
     let top = bounds.origin.y + ruler;
@@ -831,6 +854,8 @@ pub(crate) fn overlay(
     clip_box: Option<ClipBox>,
     // Where a click in the markers' lane would add one.
     marker_plus: Option<f32>,
+    // Where the lanes begin under the timeline's top.
+    lanes_top: f32,
     bounds: &BoundsCell,
     edge_cursor: crate::edge_cursor::EdgeCursor,
 ) -> Canvas<Vec<Hitbox>> {
@@ -878,7 +903,16 @@ pub(crate) fn overlay(
                 let x0 = timeline.tick_to_x(start).clamp(0.0, width);
                 let x1 = timeline.tick_to_x(end).clamp(0.0, width);
                 if x1 > x0 {
-                    paint_range(window, bounds, x0, x1, range, accent, active, looping);
+                    paint_range(
+                        window,
+                        (bounds, lanes_top),
+                        x0,
+                        x1,
+                        range,
+                        accent,
+                        active,
+                        looping,
+                    );
                     if active {
                         paint_clear(window, cx, bounds, x0, x1, box_ink);
                     }
@@ -886,7 +920,7 @@ pub(crate) fn overlay(
             }
             if let Some((from, to, scroll)) = clip_box {
                 let height = f32::from(bounds.size.height);
-                let ruler = f32::from(theme::RULER_HEIGHT);
+                let ruler = lanes_top;
                 let x = |tick: f64| timeline.tick_to_x(tick).clamp(0.0, width);
                 let y = |at: f32| (at - scroll + ruler).clamp(ruler, height);
                 let (x0, x1) = (x(from.0.min(to.0)), x(from.0.max(to.0)));
@@ -984,7 +1018,7 @@ const EDGE_GRAB: f32 = 5.0;
 #[allow(clippy::too_many_arguments)]
 fn paint_range(
     window: &mut Window,
-    bounds: Bounds<Pixels>,
+    (bounds, top): (Bounds<Pixels>, f32),
     x0: f32,
     x1: f32,
     color: Rgba,
@@ -995,8 +1029,8 @@ fn paint_range(
     let alpha = |a: f32| Rgba { a, ..color };
     let left = bounds.origin.x + px(x0);
     let width = px(x1 - x0);
-    let lanes_top = bounds.origin.y + theme::RULER_HEIGHT;
-    let lanes_height = (bounds.size.height - theme::RULER_HEIGHT).max(px(0.0));
+    let lanes_top = bounds.origin.y + px(top);
+    let lanes_height = (bounds.size.height - px(top)).max(px(0.0));
     if looping {
         let brace_top =
             bounds.origin.y + px(crate::ruler::MARKER_LANE + crate::ruler::BAR_STRIP + 2.0);
@@ -1048,8 +1082,7 @@ impl Workspace {
             tick,
             self.arrangement_grid,
             &self.timeline,
-            self.ticks_per_beat(),
-            self.ticks_per_bar(),
+            self.transport.map(),
             12.0,
         )
     }
@@ -1065,7 +1098,7 @@ impl Workspace {
         };
         let delta = event.delta.pixel_delta(window.line_height());
         let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
-        let on_ruler = event.position.y - bounds.origin.y < theme::RULER_HEIGHT;
+        let on_ruler = event.position.y - bounds.origin.y < px(self.lanes_top());
         if event.modifiers.control || on_ruler {
             // Scroll over the ruler, or Ctrl+Scroll anywhere: zoom in time at the pointer.
             self.auto_fit = false;
@@ -1130,7 +1163,7 @@ impl Workspace {
     /// Height of the lane area: the timeline below the ruler.
     fn lanes_height(&self) -> f32 {
         self.timeline_bounds.0.get().map_or(0.0, |bounds| {
-            f32::from(bounds.size.height - theme::RULER_HEIGHT)
+            f32::from(bounds.size.height) - self.lanes_top()
         })
     }
 
@@ -1153,7 +1186,19 @@ impl Workspace {
             automation: self.automation.view,
             scroll: self.track_scroll,
             height: self.lanes_height(),
+            top: self.lanes_top(),
         }
+    }
+
+    /// Where the arrangement's lanes begin under its top: the ruler, and the tempo lane when
+    /// it is shown.
+    pub(crate) fn lanes_top(&self) -> f32 {
+        f32::from(theme::RULER_HEIGHT)
+            + if self.tempo_lane {
+                crate::tempo_lane::HEIGHT
+            } else {
+                0.0
+            }
     }
 
     /// Scrolls so that a track's row is fully visible.
@@ -1174,7 +1219,7 @@ impl Workspace {
         };
         let x = f32::from(event.position.x - bounds.origin.x);
         let y = event.position.y - bounds.origin.y;
-        if y < theme::RULER_HEIGHT {
+        if y < px(self.lanes_top()) {
             let menu = self.ruler_menu(x, f32::from(y));
             self.open_menu_at(menu, event.position, window, cx);
             return;
@@ -1207,7 +1252,7 @@ impl Workspace {
             .take_under(
                 lane,
                 x,
-                f32::from(event.position.y - bounds.origin.y - theme::RULER_HEIGHT),
+                f32::from(event.position.y - bounds.origin.y) - self.lanes_top(),
             )
             .map(|(_, take)| take);
         self.clips.menu_tick = self.snap_tick(self.timeline.x_to_tick(x).max(0.0), false) as u64;
@@ -1232,8 +1277,16 @@ impl Workspace {
         {
             return;
         }
-        let lane = (y >= theme::RULER_HEIGHT)
-            .then(|| self.rows().at(f32::from(y - theme::RULER_HEIGHT)))
+        let lanes_top = self.lanes_top();
+        // The tempo lane, between the ruler and the tracks.
+        if y >= theme::RULER_HEIGHT && f32::from(y) < lanes_top {
+            let in_lane = f32::from(y - theme::RULER_HEIGHT);
+            self.press_tempo_lane(x, in_lane, event.click_count, free, cx);
+            return;
+        }
+        let y_in_lanes = f32::from(y) - lanes_top;
+        let lane = (y_in_lanes >= 0.0)
+            .then(|| self.rows().at(y_in_lanes))
             .flatten();
         // The master's lane, after the last track in the automation view.
         if self.automation.view
@@ -1318,7 +1371,7 @@ impl Workspace {
         // A take's strip: that take plays there.
         if let Some(lane) = lane
             && !event.modifiers.shift
-            && self.press_take(lane, x, f32::from(y - theme::RULER_HEIGHT), free, cx)
+            && self.press_take(lane, x, y_in_lanes, free, cx)
         {
             return;
         }
@@ -1344,7 +1397,7 @@ impl Workspace {
             }
             let at = (
                 self.timeline.x_to_tick(x).max(0.0),
-                f32::from(y - theme::RULER_HEIGHT) + self.track_scroll,
+                y_in_lanes + self.track_scroll,
             );
             self.drag = Some(Drag::ClipBox { from: at, to: at });
             self.clips.box_base = Arc::clone(&self.clips.selection);
@@ -1362,7 +1415,7 @@ impl Workspace {
             && !self.press_clip(
                 lane,
                 x,
-                f32::from(y - theme::RULER_HEIGHT) - self.rows().top(lane),
+                y_in_lanes - self.rows().top(lane),
                 event.modifiers.shift,
                 event.modifiers.control,
                 cx,
@@ -1374,10 +1427,21 @@ impl Workspace {
                 self.clips.selection = Arc::default();
                 if self.project.tracks[lane].kind == justice_core::TrackKind::Instrument {
                     let tick = self.timeline.x_to_tick(x).max(0.0);
-                    let step = if free { 1 } else { self.grid_step().max(1) };
+                    // On the grid line before the press, in the bars there.
+                    let start = if free {
+                        tick
+                    } else {
+                        crate::grid::floor(
+                            tick,
+                            self.arrangement_grid,
+                            &self.timeline,
+                            self.transport.map(),
+                            12.0,
+                        )
+                    };
                     self.drag = Some(Drag::DrawClip {
                         lane,
-                        start: (tick as u64 / step) * step,
+                        start: start as u64,
                         press_x: x,
                         clip: None,
                     });
@@ -1815,7 +1879,8 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
     let origin = bounds.origin;
     let width = f32::from(bounds.size.width);
     let height = bounds.size.height;
-    let ruler = theme::RULER_HEIGHT;
+    // Where the lanes begin: under the ruler, and under the tempo lane when it is shown.
+    let ruler = px(scene.rows.top);
     let row = theme::TRACK_ROW_HEIGHT;
     let timeline = scene.timeline;
     let (first_tick, last_tick) = timeline.visible_range(width);
@@ -1905,41 +1970,27 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
         }
 
         // Grid: bars strongest, beats, the grid step, then a faint finer layer between.
-        let lines = crate::grid::lines(
+        let marks = crate::grid::marks(
             scene.grid,
             &timeline,
-            scene.ticks_per_beat,
-            scene.ticks_per_bar,
+            &scene.map,
             12.0,
+            (first_tick, last_tick),
         );
-        let step = lines.fine.unwrap_or(lines.step);
-        let mut tick = (first_tick as u64 / step) * step;
-        while (tick as f64) <= last_tick {
+        for (tick, mark) in marks {
             let x = timeline.tick_to_x(tick as f64);
-            let color = if tick.is_multiple_of(scene.ticks_per_bar) {
-                widgets::mix_over(t.border, t.text, 0.12)
-            } else if tick.is_multiple_of(scene.ticks_per_beat) {
-                with_alpha(t.border, 0.55)
-            } else if tick.is_multiple_of(lines.step) {
-                with_alpha(t.border, 0.3)
-            } else {
-                with_alpha(t.border, 0.13)
-            };
             window.paint_quad(fill(
                 Bounds::new(
                     point(origin.x + px(x.floor()), origin.y + ruler),
                     size(px(1.0), height - ruler),
                 ),
-                color,
+                grid_color(t, mark),
             ));
-            tick += step;
         }
 
-        // Clips. Frames of the project's rate per tick: where audio clips are in their files.
-        let frames_per_tick = scene.project.sample_rate.as_f64() * 60.0
-            / (scene.project.tempo.bpm() * justice_core::TICKS_PER_QUARTER as f64);
-        let ticks_per_ms =
-            scene.project.tempo.bpm() * justice_core::TICKS_PER_QUARTER as f64 / 60_000.0;
+        // Clips. The song's time: where audio clips are in their files, and how long fades are.
+        let timing = justice_core::Timing::of(&scene.project);
+        let map = scene.project.tempo_map();
         window.with_content_mask(
             Some(ContentMask {
                 bounds: tracks_area,
@@ -1970,19 +2021,10 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                             ),
                             scene.selected_clips.contains(&clip.id()),
                             &scene.waveforms,
-                            frames_per_tick,
+                            &timing,
                         );
                         if let Clip::Audio(audio) = clip {
-                            paint_fades(
-                                window,
-                                t,
-                                audio,
-                                track,
-                                &timeline,
-                                origin.x,
-                                top,
-                                ticks_per_ms,
-                            );
+                            paint_fades(window, t, audio, track, &timeline, origin.x, top, &map);
                         }
                         if let Clip::Audio(audio) = clip
                             && has_strips
@@ -1997,7 +2039,7 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                                 (origin.x + px(x0 + 1.0), origin.x + px(x1 - 1.0)),
                                 top + row,
                                 &scene.waveforms,
-                                frames_per_tick,
+                                &audio.clip_time(&timing),
                                 origin.x,
                                 scene.take_pick.as_ref(),
                             );
@@ -2057,7 +2099,7 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
 
         // Ruler.
         // Three strips: the markers' lane, the bar numbers, and the start marker's strip.
-        let ruler_bounds = Bounds::new(origin, size(bounds.size.width, ruler));
+        let ruler_bounds = Bounds::new(origin, size(bounds.size.width, theme::RULER_HEIGHT));
         window.paint_quad(fill(ruler_bounds, t.panel));
         let lower_top = origin.y + px(crate::ruler::MARKER_LANE + crate::ruler::BAR_STRIP);
         window.paint_quad(fill(
@@ -2075,44 +2117,99 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
         }
         window.paint_quad(fill(
             Bounds::new(
-                point(origin.x, origin.y + ruler - px(1.0)),
+                point(origin.x, origin.y + theme::RULER_HEIGHT - px(1.0)),
                 size(bounds.size.width, px(1.0)),
             ),
             t.border,
         ));
-        let bar_px = scene.ticks_per_bar as f32 * timeline.px_per_tick;
+        let map = &scene.map;
+        let first = first_tick.max(0.0) as u64;
+        // The shortest bar in view sets how far apart the numbers are.
+        let shortest = crate::grid::spans(map, first_tick, last_tick)
+            .iter()
+            .map(|span| span.bar)
+            .min()
+            .unwrap_or_else(|| map.bar_length_at(first));
         let label_every = (1..)
             .map(|n: u64| n.next_power_of_two())
-            .find(|n| *n as f32 * bar_px >= 36.0)
+            .find(|n| *n as f32 * shortest as f32 * timeline.px_per_tick >= 36.0)
             .unwrap_or(1);
-        let mut bar = first_tick as u64 / scene.ticks_per_bar;
+        let mut bar = map.bar_beat(first).bar;
         bar -= bar % label_every;
-        while (bar * scene.ticks_per_bar) as f64 <= last_tick {
-            let x = timeline.tick_to_x((bar * scene.ticks_per_bar) as f64);
-            window.paint_quad(fill(
-                Bounds::new(
-                    point(origin.x + px(x.floor()), lower_top - px(6.0)),
-                    size(px(1.0), px(6.0)),
-                ),
-                t.text_muted,
-            ));
-            let number = format!("{}", bar + 1);
-            paint_text(
-                window,
-                cx,
-                &number,
-                &mono,
-                crate::theme::FONT_SMALL,
-                t.text_muted,
-                point(
-                    origin.x + px(x + 4.0),
-                    origin.y + px(crate::ruler::MARKER_LANE + 2.0),
-                ),
-                Align::Left,
-            );
+        while map.bar_start(bar) as f64 <= last_tick {
+            let x = timeline.tick_to_x(map.bar_start(bar) as f64);
+            paint_bar_number(window, cx, t, &mono, (origin, lower_top, x), bar + 1);
             bar += label_every;
         }
+        match &scene.tempo_lane {
+            Some(lane) => crate::tempo_lane::paint(
+                window,
+                cx,
+                t,
+                &mono,
+                lane,
+                &timeline,
+                Bounds::new(
+                    point(origin.x, origin.y + theme::RULER_HEIGHT),
+                    size(bounds.size.width, px(crate::tempo_lane::HEIGHT)),
+                ),
+            ),
+            None if !scene.project.tempo_changes.is_empty()
+                || !scene.project.signature_changes.is_empty() =>
+            {
+                crate::tempo_lane::paint_hidden_marks(
+                    window,
+                    t,
+                    &justice_core::SongTime::of(&scene.project),
+                    &timeline,
+                    (origin, f32::from(theme::RULER_HEIGHT)),
+                    width,
+                );
+            }
+            None => {}
+        }
     });
+}
+
+/// A bar number on the ruler at `x`, with its tick down to the lower strip at `lower_top`.
+fn paint_bar_number(
+    window: &mut Window,
+    cx: &mut App,
+    t: &Theme,
+    mono: &Font,
+    (origin, lower_top, x): (Point<Pixels>, Pixels, f32),
+    number: u64,
+) {
+    window.paint_quad(fill(
+        Bounds::new(
+            point(origin.x + px(x.floor()), lower_top - px(6.0)),
+            size(px(1.0), px(6.0)),
+        ),
+        t.text_muted,
+    ));
+    paint_text(
+        window,
+        cx,
+        &format!("{number}"),
+        mono,
+        crate::theme::FONT_SMALL,
+        t.text_muted,
+        point(
+            origin.x + px(x + 4.0),
+            origin.y + px(crate::ruler::MARKER_LANE + 2.0),
+        ),
+        Align::Left,
+    );
+}
+
+/// The colour of a grid line: bars strongest, beats, the grid step, then the finer layer.
+fn grid_color(t: &Theme, mark: crate::grid::Mark) -> Rgba {
+    match mark {
+        crate::grid::Mark::Bar => widgets::mix_over(t.border, t.text, 0.12),
+        crate::grid::Mark::Beat => with_alpha(t.border, 0.55),
+        crate::grid::Mark::Step => with_alpha(t.border, 0.3),
+        crate::grid::Mark::Fine => with_alpha(t.border, 0.13),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2126,7 +2223,7 @@ fn paint_clip(
     bounds: Bounds<Pixels>,
     selected: bool,
     waveforms: &crate::waveform::Waveforms,
-    frames_per_tick: f64,
+    timing: &justice_core::Timing,
 ) {
     if bounds.size.width <= px(1.0) {
         return;
@@ -2203,16 +2300,9 @@ fn paint_clip(
             point(bounds.right(), bounds.bottom() - px(2.0)),
         );
         let ticks_per_px = audio.length_ticks as f64 / f64::from(bounds.size.width).max(1.0);
+        let time = audio.clip_time(timing);
         if !audio.takes.is_empty() {
-            crate::audio_editor::paint_comp(
-                window,
-                t,
-                body,
-                audio,
-                waveforms,
-                frames_per_tick,
-                color,
-            );
+            crate::audio_editor::paint_comp(window, t, body, audio, waveforms, &time, color);
             return;
         }
         let Some(peaks) = waveforms.get(&audio.source) else {
@@ -2221,12 +2311,13 @@ fn paint_clip(
         window.with_content_mask(Some(ContentMask { bounds: body }), |window| {
             // The waveform shrinks and grows with the clip's gain and volume line (both set
             // in the audio clip editor).
-            crate::waveform::paint_with_gain(
+            crate::waveform::paint_timed(
                 window,
                 body,
                 peaks,
                 audio.offset_frames as f64,
-                ticks_per_px * frames_per_tick / audio.stretch,
+                (ticks_per_px, audio.stretch),
+                &time,
                 crate::waveform::WaveColors::on(t, color),
                 &|x| audio.level_at(f64::from(x) * ticks_per_px),
             );
@@ -2434,7 +2525,7 @@ fn paint_fades(
     timeline: &Timeline,
     origin_x: Pixels,
     top: Pixels,
-    ticks_per_ms: f64,
+    map: &justice_core::TempoMap,
 ) {
     let x0 = timeline.tick_to_x(audio.start_tick as f64);
     let x1 = timeline.tick_to_x((audio.start_tick + audio.length_ticks) as f64);
@@ -2447,10 +2538,9 @@ fn paint_fades(
         a: 0.55,
         ..t.canvas
     };
-    let (fade_in, fade_out) = crate::clips::fade_handles(audio, timeline, ticks_per_ms);
-    let in_end = x0 + (f64::from(audio.fade_in_ms) * ticks_per_ms) as f32 * timeline.px_per_tick;
-    let out_start =
-        x1 - (f64::from(audio.fade_out_ms) * ticks_per_ms) as f32 * timeline.px_per_tick;
+    let (fade_in, fade_out) = crate::clips::fade_handles(audio, timeline, map);
+    let (in_end, out_start) = crate::clips::fade_ends(audio, map);
+    let (in_end, out_start) = (timeline.tick_to_x(in_end), timeline.tick_to_x(out_start));
     shade_fades(
         window,
         shade,

@@ -73,19 +73,20 @@ fn heard(playhead: f64, lag: f64, start: f64, ran: f64, looped: Option<(f64, f64
 }
 
 /// What a played note is as recorded: nothing outside the punch range, no longer than the
-/// loop, and on the loop's first beat when it was meant for it.
+/// loop, and on the loop's first beat when it was meant for it. `length` is the ticks it was
+/// held for and `early` the ticks of [`EARLY`] before the loop's end.
 fn recorded(
     note: &Played,
-    held: f64,
-    ticks_per_second: f64,
+    length: f64,
+    early: f64,
     looped: Option<(f64, f64)>,
     punch: Option<(u64, u64)>,
 ) -> Option<Recorded> {
     let mut start = note.start;
-    let mut length = held * ticks_per_second;
+    let mut length = length;
     if let Some((from, to)) = looped {
         let left = to - start;
-        if left <= EARLY * ticks_per_second && length > left {
+        if left <= early && length > left {
             length -= left;
             start = from;
         }
@@ -112,12 +113,11 @@ fn recorded(
 fn with_notes(
     track: &Track,
     notes: &[Recorded],
-    bar: u64,
+    map: &justice_core::TempoMap,
     span: Option<(u64, u64)>,
     mut alloc: impl FnMut() -> u64,
 ) -> Track {
     let mut track = track.clone();
-    let bar = bar.max(1);
     let mut notes = notes.to_vec();
     notes.sort_by_key(|note| (note.start, note.pitch));
     for note in notes {
@@ -144,8 +144,8 @@ fn with_notes(
                     .min()
                     .unwrap_or(u64::MAX);
                 let bars = (
-                    note.start / bar * bar,
-                    (note.start + note.length).div_ceil(bar) * bar,
+                    map.bar_floor(note.start),
+                    map.bar_ceil(note.start + note.length),
                 );
                 let (from, to) = span
                     .filter(|(from, to)| (*from..*to).contains(&note.start))
@@ -193,7 +193,7 @@ fn with_notes(
             && midi.id.get() == u64::MAX
             && span.is_none()
         {
-            let needs = (note.start + note.length).div_ceil(bar) * bar;
+            let needs = map.bar_ceil(note.start + note.length);
             midi.length_ticks = end.max(needs.min(next)) - from;
         }
         if let Clip::Midi(midi) = &mut track.clips[index] {
@@ -270,7 +270,7 @@ impl Workspace {
         if self.note_take.is_none() {
             return;
         }
-        let tps = self.ticks_per_second();
+        let map = Arc::clone(self.transport.map());
         let playing = self.transport.is_playing();
         // Exactly, at the moment of the press: the playhead on screen may be off by most of a
         // buffer, for a whole take.
@@ -278,7 +278,7 @@ impl Workspace {
             .transport
             .audio()
             .and_then(|audio| audio.engine.playhead_at(at))
-            .unwrap_or_else(|| self.transport.position(tps) - at.elapsed().as_secs_f64() * tps);
+            .unwrap_or_else(|| map.advance(self.transport.position(), -at.elapsed().as_secs_f64()));
         // The playhead is what the engine renders; it is heard after the plug-ins' and the
         // limiter's delay and the device's buffers.
         let output = self.transport.audio().map_or(0.0, |audio| {
@@ -303,8 +303,11 @@ impl Workspace {
         if velocity == 0 || !playing || !take.tracks.contains(&id) {
             return;
         }
-        let lag = output * tps;
-        let ran = at.saturating_duration_since(take.begun).as_secs_f64() * tps;
+        let lag = playhead - map.advance(playhead, -output);
+        let ran = map.advance(
+            take.start,
+            at.saturating_duration_since(take.begun).as_secs_f64(),
+        ) - take.start;
         take.notes.push(Played {
             track: id,
             pitch,
@@ -323,7 +326,7 @@ impl Workspace {
         };
         self.transport.play_straight(false);
         let now = Instant::now();
-        let (tps, bar) = (self.ticks_per_second(), self.ticks_per_bar());
+        let map = Arc::clone(self.transport.map());
         let whole = |(from, to): (f64, f64)| (from.round() as u64, to.round() as u64);
         let span = take.looped.map(whole);
         let mut tracks = self.project.tracks.clone();
@@ -341,7 +344,11 @@ impl Workspace {
                     let held = note
                         .held
                         .unwrap_or_else(|| now.saturating_duration_since(note.at).as_secs_f64());
-                    recorded(note, held, tps, take.looped, take.punch)
+                    let length = map.advance(note.start, held) - note.start;
+                    let early = take
+                        .looped
+                        .map_or(0.0, |(_, to)| to - map.advance(to, -EARLY));
+                    recorded(note, length, early, take.looped, take.punch)
                 })
                 .collect();
             let Some(index) = tracks.iter().position(|track| track.id == *id) else {
@@ -350,7 +357,7 @@ impl Workspace {
             if notes.is_empty() {
                 continue;
             }
-            let with = with_notes(&tracks[index], &notes, bar, span, || self.alloc_id());
+            let with = with_notes(&tracks[index], &notes, &map, span, || self.alloc_id());
             let placed = total(&with) - total(&tracks[index]);
             count += placed;
             lost += notes.len() - placed;
@@ -469,6 +476,39 @@ mod tests {
         track
     }
 
+    fn four_four() -> justice_core::TempoMap {
+        justice_core::TempoMap::from_changes(&[], &[])
+    }
+
+    #[test]
+    fn a_take_in_a_bar_of_another_signature_gets_that_bar() {
+        // 4/4, then 3/4 from bar 2 (tick 7680): a note in bar 3 gets 7680..10560.
+        let map = justice_core::TempoMap::from_changes(
+            &[],
+            &[
+                (
+                    0,
+                    justice_core::TimeSignature::new(4, 4).expect("signature"),
+                ),
+                (
+                    2,
+                    justice_core::TimeSignature::new(3, 4).expect("signature"),
+                ),
+            ],
+        );
+        let notes = [Recorded {
+            pitch: 60,
+            velocity: 100,
+            start: 8_000,
+            length: 200,
+        }];
+        let track = with_notes(&empty_track(), &notes, &map, None, || 1_500);
+        assert_eq!(
+            (track.clips[0].start_tick(), track.clips[0].end_tick()),
+            (7_680, 10_560)
+        );
+    }
+
     #[test]
     fn a_key_lands_where_it_was_heard() {
         // Straight on: the lag back from the playhead, never before the take's start.
@@ -485,16 +525,16 @@ mod tests {
     fn loops_and_punches_shape_what_is_kept() {
         let looped = Some((0.0, 1_920.0));
         // 20 ms early and held over: the first beat. Let go before it: where it was.
-        let early = recorded(&played(1_900.0), 0.5, 1_000.0, looped, None).expect("note");
+        let early = recorded(&played(1_900.0), 500.0, 60.0, looped, None).expect("note");
         assert_eq!((early.start, early.length), (0, 480));
-        let short = recorded(&played(1_900.0), 0.015, 1_000.0, looped, None).expect("note");
+        let short = recorded(&played(1_900.0), 15.0, 60.0, looped, None).expect("note");
         assert_eq!((short.start, short.length), (1_900, 15));
         // Held for rounds: one round.
-        let long = recorded(&played(0.0), 9.0, 1_000.0, looped, None).expect("note");
+        let long = recorded(&played(0.0), 9_000.0, 60.0, looped, None).expect("note");
         assert_eq!(long.length, 1_920);
         let punch = Some((100, 300));
-        assert!(recorded(&played(50.0), 0.1, 1_000.0, None, punch).is_none());
-        let cut = recorded(&played(250.0), 0.5, 1_000.0, None, punch).expect("note");
+        assert!(recorded(&played(50.0), 100.0, 60.0, None, punch).is_none());
+        let cut = recorded(&played(250.0), 500.0, 60.0, None, punch).expect("note");
         assert_eq!(cut.length, 50);
     }
 
@@ -507,21 +547,21 @@ mod tests {
         };
         // An empty track: one clip over the bars played, the empty lead-in left out.
         let notes = [note(4_000, 200, 60), note(7_700, 200, 62)];
-        let track = with_notes(&empty_track(), &notes, 3_840, None, &mut alloc);
+        let track = with_notes(&empty_track(), &notes, &four_four(), None, &mut alloc);
         assert_eq!(spans(&track), [(3_840, 11_520, 2)]);
         // A long note after a short one in the same bar is not cut at the bar line.
         let held = [note(100, 100, 60), note(1_639, 3_867, 62)];
-        let whole = with_notes(&empty_track(), &held, 3_840, None, &mut alloc);
+        let whole = with_notes(&empty_track(), &held, &four_four(), None, &mut alloc);
         assert_eq!(spans(&whole), [(0, 7_680, 2)]);
         // Again over it, and past its end: the clip keeps its length.
         let more = [note(5_000, 100, 64), note(12_000, 100, 65)];
-        let track = with_notes(&track, &more, 3_840, None, &mut alloc);
+        let track = with_notes(&track, &more, &four_four(), None, &mut alloc);
         assert_eq!(spans(&track), [(3_840, 11_520, 3), (11_520, 15_360, 1)]);
         // Over a loop, the clip is the loop.
         let track = with_notes(
             &empty_track(),
             &[note(2_000, 100, 60)],
-            3_840,
+            &four_four(),
             Some((1_920, 9_600)),
             &mut alloc,
         );

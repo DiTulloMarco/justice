@@ -16,6 +16,8 @@ pub fn duplicate(
     alloc: &mut dyn FnMut() -> u64,
 ) -> Option<Edit> {
     let length = to.checked_sub(from).filter(|length| *length > 0)?;
+    let time = crate::SongTime::of(project).duplicate_time(from, to);
+    let times = Times::new(project, &time);
     let mut tracks = cut(project, &[from, to], alloc);
     for track in &mut tracks {
         if track.clips.iter().any(|clip| clip.end_tick() > from) {
@@ -26,11 +28,11 @@ pub fn duplicate(
                 .filter(|clip| (from..to).contains(&clip.start_tick()))
                 .map(|clip| {
                     let mut copy = arrange::copy_clip(clip, &mut *alloc);
-                    set_start(&mut copy, clip.start_tick() + length);
+                    times.move_to(&mut copy, clip.start_tick() + length);
                     copy
                 })
                 .collect();
-            shift(track, to, length);
+            shift(track, to, length, &times);
             track.clips.extend(copies);
             sort(track);
         }
@@ -39,7 +41,10 @@ pub fn duplicate(
         project,
         justice_i18n::msg("Duplicate Time"),
         (from, to),
-        crate::markers::duplicate_time(&project.markers, from, to, alloc),
+        (
+            crate::markers::duplicate_time(&project.markers, from, to, alloc),
+            time,
+        ),
         tracks,
         |lane| {
             duplicate_points(lane, from, to);
@@ -56,6 +61,8 @@ pub fn delete(
     alloc: &mut dyn FnMut() -> u64,
 ) -> Option<Edit> {
     let length = to.checked_sub(from).filter(|length| *length > 0)?;
+    let time = crate::SongTime::of(project).delete_time(from, to);
+    let times = Times::new(project, &time);
     let mut tracks = cut(project, &[from, to], alloc);
     for track in &mut tracks {
         if track.clips.iter().any(|clip| clip.end_tick() > from) {
@@ -66,7 +73,7 @@ pub fn delete(
             for clip in &mut track.clips {
                 let start = clip.start_tick();
                 if start >= to {
-                    set_start(clip, start - length);
+                    times.move_to(clip, start - length);
                 }
             }
             sort(track);
@@ -76,7 +83,10 @@ pub fn delete(
         project,
         justice_i18n::msg("Delete Time"),
         (from, to),
-        crate::markers::delete_time(&project.markers, from, to),
+        (
+            crate::markers::delete_time(&project.markers, from, to),
+            time,
+        ),
         tracks,
         |lane| {
             delete_points(lane, from, to);
@@ -102,17 +112,22 @@ pub fn insert(
     if length == 0 {
         return None;
     }
+    let time = crate::SongTime::of(project).insert_time(at, length);
+    let times = Times::new(project, &time);
     let mut tracks = cut(project, &[at], alloc);
     for track in &mut tracks {
         if track.clips.iter().any(|clip| clip.start_tick() >= at) {
-            shift(Arc::make_mut(track), at, length);
+            shift(Arc::make_mut(track), at, length, &times);
         }
     }
     edit(
         project,
         justice_i18n::msg("Insert Time"),
         (at, at + length),
-        crate::markers::insert_time(&project.markers, at, length),
+        (
+            crate::markers::insert_time(&project.markers, at, length),
+            time,
+        ),
         tracks,
         |lane| {
             insert_points(lane, at, length);
@@ -123,15 +138,14 @@ pub fn insert(
 
 /// The tracks with every clip cut where `places` fall inside it.
 fn cut(project: &Project, places: &[u64], alloc: &mut dyn FnMut() -> u64) -> Vec<Arc<Track>> {
-    let frames_per_tick = project.sample_rate.as_f64() * 60.0
-        / (project.tempo.bpm() * crate::TICKS_PER_QUARTER as f64);
+    let time = crate::Timing::of(project);
     let mut tracks = project.tracks.clone();
     for at in places {
         let all: BTreeSet<ClipId> = tracks
             .iter()
             .flat_map(|track| track.clips.iter().map(Clip::id))
             .collect();
-        tracks = arrange::split_clips(&tracks, &all, *at, &mut *alloc, frames_per_tick).0;
+        tracks = arrange::split_clips(&tracks, &all, *at, &mut *alloc, &time).0;
     }
     tracks
 }
@@ -140,7 +154,7 @@ fn edit(
     project: &Project,
     label: &'static str,
     range: (u64, u64),
-    markers: Vec<crate::Marker>,
+    (markers, time): (Vec<crate::Marker>, crate::SongTime),
     mut tracks: Vec<Arc<Track>>,
     points: impl Fn(&mut AutomationLane),
     moved: impl Fn(u64) -> u64,
@@ -169,8 +183,34 @@ fn edit(
         range,
         markers_before: Arc::new(project.markers.clone()),
         markers_after: Arc::new(markers),
+        time_before: Arc::new(crate::SongTime::of(project)),
+        time_after: Arc::new(time),
     };
     (!edit.is_noop()).then_some(edit)
+}
+
+/// The song's time before and after a section edit: a clip it moves lands under the new.
+struct Times {
+    old: crate::Timing,
+    new: crate::Timing,
+}
+
+impl Times {
+    fn new(project: &Project, time: &crate::SongTime) -> Self {
+        Self {
+            old: crate::Timing::of(project),
+            new: crate::Timing::of_time(time, project.sample_rate),
+        }
+    }
+
+    /// Moves a clip to `tick`; an audio clip is retimed for where it lands.
+    fn move_to(&self, clip: &mut Clip, tick: u64) {
+        let from = clip.start_tick();
+        set_start(clip, tick);
+        if let Clip::Audio(audio) = clip {
+            audio.retime(from, &self.old, &self.new);
+        }
+    }
 }
 
 fn set_start(clip: &mut Clip, tick: u64) {
@@ -181,11 +221,11 @@ fn set_start(clip: &mut Clip, tick: u64) {
 }
 
 /// Moves the clips from `at` on by `length` later.
-fn shift(track: &mut Track, at: u64, length: u64) {
+fn shift(track: &mut Track, at: u64, length: u64, times: &Times) {
     for clip in &mut track.clips {
         let start = clip.start_tick();
         if start >= at {
-            set_start(clip, start + length);
+            times.move_to(clip, start + length);
         }
     }
 }

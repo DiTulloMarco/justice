@@ -97,6 +97,8 @@ pub enum Command {
     ZoomToFit,
     /// Switch the time display between bars and clock.
     ToggleTimeFormat,
+    /// Show or hide the tempo lane under the ruler.
+    ToggleTempoLane,
     /// Open the command palette.
     OpenCommandPalette,
     /// Open the shortcuts guide.

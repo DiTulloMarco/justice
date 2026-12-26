@@ -46,18 +46,18 @@ fn parts(audio: &AudioClip) -> Vec<Part<'_>> {
 }
 
 /// Where hits fall in a clip, in ticks from its start, none nearer than `near` to its ends
-/// or to one another. `onsets` gives a file's hits, in frames; `None` when it has not been
-/// read yet.
+/// or to one another. `time` is where its file runs (`ClipTime`). `onsets` gives a file's
+/// hits, in frames; `None` when it has not been read yet.
 fn hits_in_clip(
     audio: &AudioClip,
-    frames_per_tick: f64,
+    time: &justice_core::ClipTime,
     near: u64,
     onsets: impl Fn(&str) -> Option<Vec<usize>>,
 ) -> Option<Vec<u64>> {
     let mut hits = Vec::new();
     for (from, to, source, at_start, stretch) in parts(audio) {
         for frame in onsets(source)? {
-            let tick = (frame as f64 - at_start as f64) * stretch / frames_per_tick;
+            let tick = time.tick_at((frame as f64 - at_start as f64) * stretch);
             let tick = tick.round();
             if tick >= from as f64 && tick < to as f64 {
                 hits.push(tick as u64);
@@ -114,11 +114,11 @@ fn slice_times(slices: &[f32], end: f32, ticks: f64) -> Vec<(u64, u64)> {
 }
 
 /// The sampler and the notes that play a clip's file cut at `onsets`, in the clip's own
-/// timing: (slice, start, length) in ticks from the clip's start. `frames` is the file's
-/// length. `None` when the clip plays nothing of the file.
+/// timing (`time`, where its file runs): (slice, start, length) in ticks from the clip's
+/// start. `frames` is the file's length. `None` when the clip plays nothing of the file.
 fn sliced_sampler(
     audio: &AudioClip,
-    frames_per_tick: f64,
+    time: &justice_core::ClipTime,
     onsets: &[usize],
     frames: usize,
     rate: f32,
@@ -126,10 +126,10 @@ fn sliced_sampler(
     let &[(_, length, source, at_start, stretch)] = parts(audio).as_slice() else {
         return None;
     };
-    let ticks = |frames: f64| frames * stretch / frames_per_tick;
+    let ticks = |frames: f64| time.tick_at(frames * stretch);
     let total = frames as f64;
     let first = at_start.max(0) as f64;
-    let last = (at_start as f64 + length as f64 * frames_per_tick / stretch).min(total);
+    let last = (at_start as f64 + time.frame_at(length as f64) / stretch).min(total);
     if total <= 0.0 || last <= first {
         return None;
     }
@@ -182,17 +182,17 @@ impl Workspace {
 
     /// Splits the selected audio clips at every hit in them, as one undo step.
     pub(crate) fn slice_clips_at_hits(&mut self, cx: &mut Context<'_, Self>) {
-        let frames_per_tick = self.frames_per_tick();
-        // Closer than 10 ms to a cut there is nothing to hear.
-        let near = (self.ticks_per_ms() * 10.0).ceil().max(1.0) as u64;
+        let map = self.tempo_map();
         let mut cuts = Vec::new();
         for id in self.clips.selection.iter() {
             let Some((_, audio)) = self.audio_clip(*id) else {
                 continue;
             };
-            let Some(hits) =
-                hits_in_clip(audio, frames_per_tick, near, |file| self.onsets_of(file))
-            else {
+            // Closer than 10 ms to a cut there is nothing to hear.
+            let start = audio.start_tick as f64;
+            let near = (map.advance(start, 0.01) - start).ceil().max(1.0) as u64;
+            let time = self.clip_time(audio);
+            let Some(hits) = hits_in_clip(audio, &time, near, |file| self.onsets_of(file)) else {
                 self.notify_user(
                     tr("The audio is still being read: try again in a moment."),
                     cx,
@@ -223,7 +223,7 @@ impl Workspace {
                         next += 1;
                         next - 1
                     },
-                    frames_per_tick,
+                    &justice_core::Timing::of(&self.project),
                 );
                 tracks = after;
                 piece = made.first().copied().unwrap_or(piece);
@@ -260,9 +260,13 @@ impl Workspace {
             );
             return;
         };
-        let Some((sampler, times)) =
-            sliced_sampler(&audio, self.frames_per_tick(), &onsets, frames, rate as f32)
-        else {
+        let Some((sampler, times)) = sliced_sampler(
+            &audio,
+            &self.clip_time(&audio),
+            &onsets,
+            frames,
+            rate as f32,
+        ) else {
             self.notify_user(
                 tr("Several takes play in this clip: slice at hits instead."),
                 cx,
@@ -345,22 +349,24 @@ impl Workspace {
         };
         // Tuned up, a slice plays faster and is over sooner.
         let speed = 2.0_f64.powf(f64::from(sampler.tune) / 12.0);
-        let ticks = seconds * self.ticks_per_second() / speed;
+        let map = self.tempo_map();
+        let position = self.transport.position().max(0.0) as u64;
+        // At the tempo and in the bars where the playhead is.
+        let ticks = (map.advance(position as f64, seconds / speed) - position as f64).max(0.0);
         let times = slice_times(&sampler.slices, sampler.end, ticks);
         let Some(end) = times.iter().map(|(start, length)| start + length).max() else {
             return;
         };
-        let bar = self.ticks_per_bar().max(1);
+        let bar = map.bar_length_at(position).max(1);
         let length = end.div_ceil(bar).max(1) * bar;
-        let position = self.transport.position(self.ticks_per_second()).max(0.0) as u64;
-        let mut start = position / bar * bar;
+        let mut start = map.bar_floor(position);
         let clips = &self.project.tracks[index].clips;
         if clips
             .iter()
             .any(|clip| clip.start_tick() < start + length && start < clip.end_tick())
         {
             let last = clips.iter().map(Clip::end_tick).max().unwrap_or(0);
-            start = last.div_ceil(bar) * bar;
+            start = map.bar_ceil(last);
         }
         let first = sampler.first_slice_key();
         let notes: Vec<Note> = times
@@ -621,6 +627,10 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
+    fn steady() -> justice_core::ClipTime {
+        justice_core::ClipTime::steady(100.0)
+    }
+
     use super::*;
 
     #[test]
@@ -643,13 +653,19 @@ mod tests {
         clip.offset_frames = 1_000;
         let onsets = |_: &str| Some(vec![0, 1_000, 3_000, 3_050, 6_000, 10_950, 20_000]);
         // Not before the clip, on its start, right by its end or past it; near ones once.
-        assert_eq!(hits_in_clip(&clip, 100.0, 2, onsets), Some(vec![20, 50]));
+        assert_eq!(
+            hits_in_clip(&clip, &steady(), 2, onsets),
+            Some(vec![20, 50])
+        );
         // Twice as long: the hits come twice as late.
         clip.stretch = 2.0;
         clip.length_ticks = 200;
-        assert_eq!(hits_in_clip(&clip, 100.0, 2, onsets), Some(vec![40, 100]));
+        assert_eq!(
+            hits_in_clip(&clip, &steady(), 2, onsets),
+            Some(vec![40, 100])
+        );
         // Not read yet is not the same as no hits.
-        assert_eq!(hits_in_clip(&clip, 100.0, 2, |_| None), None);
+        assert_eq!(hits_in_clip(&clip, &steady(), 2, |_| None), None);
     }
 
     #[test]
@@ -664,8 +680,11 @@ mod tests {
                 _ => vec![2_000, 8_000],
             })
         };
-        assert_eq!(hits_in_clip(&clip, 100.0, 2, onsets), Some(vec![20, 70]));
-        assert!(sliced_sampler(&clip, 100.0, &[], 10_000, 48_000.0).is_none());
+        assert_eq!(
+            hits_in_clip(&clip, &steady(), 2, onsets),
+            Some(vec![20, 70])
+        );
+        assert!(sliced_sampler(&clip, &steady(), &[], 10_000, 48_000.0).is_none());
     }
 
     #[test]
@@ -674,9 +693,14 @@ mod tests {
         let mut clip = AudioClip::new(ClipId::new(1), "Loop", 0, 960, "a.wav");
         clip.offset_frames = 48_000;
         clip.stretch = 2.0;
-        let (sampler, notes) =
-            sliced_sampler(&clip, 100.0, &[48_000, 72_000, 150_000], 192_000, 48_000.0)
-                .expect("one file");
+        let (sampler, notes) = sliced_sampler(
+            &clip,
+            &steady(),
+            &[48_000, 72_000, 150_000],
+            192_000,
+            48_000.0,
+        )
+        .expect("one file");
         assert_eq!((sampler.start, sampler.end), (0.25, 0.5));
         assert_eq!(sampler.slices, [0.25, 0.375]);
         assert!(sampler.slice);

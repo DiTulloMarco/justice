@@ -659,8 +659,9 @@ impl Workspace {
 
     /// The pattern as long as `bars`; steps past a shorter end are kept, not played.
     pub(crate) fn set_pattern_bars(&mut self, bars: u64, cx: &mut Context<'_, Self>) {
-        let length = patterns::pattern_length(bars, self.ticks_per_bar());
         if let Some((_, clip, _)) = self.step_clip() {
+            // Bars where the pattern starts, each as long as its own.
+            let length = self.transport.map().bars_from(clip.start_tick, bars.max(1));
             let notes = Arc::clone(&clip.notes);
             self.set_pattern(notes, length, msg("Set Pattern Length"), cx);
         }
@@ -773,7 +774,7 @@ impl Workspace {
 
     /// An empty two-bar pattern at the start of a drum track that has none.
     pub(crate) fn add_first_pattern(&mut self, index: usize, cx: &mut Context<'_, Self>) {
-        let length = patterns::pattern_length(2, self.ticks_per_bar());
+        let length = self.transport.map().bars_from(0, 2);
         let id = ClipId::new(Arc::make_mut(&mut self.project).alloc_id());
         let mut after = self.project.tracks.clone();
         let Some(slot) = after.get_mut(index) else {

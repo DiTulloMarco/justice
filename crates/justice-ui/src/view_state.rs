@@ -30,6 +30,9 @@ pub(crate) struct ViewState {
     piano_roll: Option<(TrackId, ClipId)>,
     sequencer: Option<(TrackId, ClipId)>,
     audio_clip: Option<(TrackId, ClipId)>,
+    /// The tempo lane is shown; `None` in a view saved before it existed (it then shows for
+    /// a song with changes).
+    tempo_lane: Option<bool>,
 }
 
 impl ViewState {
@@ -123,6 +126,7 @@ impl Workspace {
             piano_roll: target(self.piano.target),
             sequencer: target(self.sequencer.target),
             audio_clip: target(self.audio_editor.target),
+            tempo_lane: Some(self.tempo_lane),
         }
     }
 
@@ -172,6 +176,9 @@ impl Workspace {
         self.piano.center_pending = self.piano.target.is_some();
         self.sequencer.target = target(state.sequencer);
         self.audio_editor.target = target(state.audio_clip);
+        if let Some(shown) = state.tempo_lane {
+            self.tempo_lane = shown;
+        }
     }
 }
 

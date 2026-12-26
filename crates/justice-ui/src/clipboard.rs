@@ -148,10 +148,11 @@ impl Workspace {
         let Some(first) = copied.iter().map(|(_, clip)| clip.start_tick()).min() else {
             return;
         };
-        let at = self.snap_tick(self.transport.position(self.ticks_per_second()), false) as u64;
+        let at = self.snap_tick(self.transport.position(), false) as u64;
         let one_track = copied.iter().all(|(track, _)| *track == copied[0].0);
         let selected = self.selected_track.filter(|_| one_track);
         let mut tracks = self.project.tracks.clone();
+        let time = justice_core::Timing::of(&self.project);
         let (mut pasted, mut left_out, mut end) = (BTreeSet::new(), 0, at);
         for (from, clip) in &copied {
             let Some(lane) = lane_for(&tracks, *from, clip, selected) else {
@@ -162,7 +163,12 @@ impl Workspace {
             let start = clip.start_tick() - first + at;
             match &mut clip {
                 Clip::Midi(midi) => midi.start_tick = start,
-                Clip::Audio(audio) => audio.start_tick = start,
+                Clip::Audio(audio) => {
+                    // Under another tempo here: stretched, or the ticks its seconds take.
+                    let from = audio.start_tick;
+                    audio.start_tick = start;
+                    audio.retime(from, &time, &time);
+                }
             }
             pasted.insert(clip.id());
             end = end.max(clip.end_tick());
@@ -198,7 +204,7 @@ impl Workspace {
             return;
         };
         let step = self.piano_step().max(1);
-        let playhead = self.transport.position(self.ticks_per_second()).max(0.0) as u64;
+        let playhead = self.transport.position().max(0.0) as u64;
         // At the playhead when it is in this clip, else where the notes were in theirs.
         let inside = (start..start + length).contains(&playhead);
         let at = if inside {

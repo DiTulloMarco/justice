@@ -146,7 +146,8 @@ pub(crate) fn paint(
     (left, right): (Pixels, Pixels),
     top: Pixels,
     waveforms: &Waveforms,
-    frames_per_tick: f64,
+    // Where the clip's file runs (`ClipTime`).
+    time: &justice_core::ClipTime,
     // Where the lanes begin: names stay in view of a clip that starts before.
     lanes_left: Pixels,
     pick: Option<&TakePick>,
@@ -178,24 +179,19 @@ pub(crate) fn paint(
             ));
         }
         if let Some(peaks) = waveforms.get(&take.source) {
-            let frames_per_px = ticks_per_px * frames_per_tick / audio.take_stretch(take);
             // A take that begins later is silent before.
-            let at = take.frame_at_start() as f64;
-            let skip = ((-at).max(0.0) / frames_per_px) as f32;
-            let wave =
-                Bounds::from_corners(point(left + px(skip), strip.top()), strip.bottom_right());
-            if wave.size.width > px(0.0) {
-                window.with_content_mask(Some(ContentMask { bounds: strip }), |window| {
-                    crate::waveform::paint(
-                        window,
-                        wave,
-                        peaks,
-                        at.max(0.0),
-                        frames_per_px,
-                        WaveColors::on(t, color),
-                    );
-                });
-            }
+            window.with_content_mask(Some(ContentMask { bounds: strip }), |window| {
+                crate::waveform::paint_timed(
+                    window,
+                    strip,
+                    peaks,
+                    take.frame_at_start() as f64,
+                    (ticks_per_px, audio.take_stretch(take)),
+                    time,
+                    WaveColors::on(t, color),
+                    &|_| 1.0,
+                );
+            });
         }
         // Dimmed where it does not.
         let shade = Rgba { a: 0.5, ..t.canvas };

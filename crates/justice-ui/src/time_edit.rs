@@ -76,7 +76,7 @@ impl Workspace {
     /// Inserts an empty bar at the playhead's start marker.
     pub(crate) fn insert_bar(&mut self, cx: &mut Context<'_, Self>) {
         let at = self.transport.marker_tick.max(0.0).round() as u64;
-        let bar = self.ticks_per_bar();
+        let bar = self.transport.map().bar_length_at(at);
         self.edit_time(cx, |project, alloc| {
             sections::insert(project, at, bar, alloc)
         });

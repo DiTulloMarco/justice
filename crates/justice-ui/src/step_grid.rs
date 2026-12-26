@@ -424,23 +424,26 @@ impl Editor<'_> {
             .into_any_element()
     }
 
-    /// The ticks in a counted beat and in a bar.
+    /// The ticks in a counted beat and in a bar, in the signature where the pattern starts.
     fn beats(&self) -> (u64, u64) {
-        let project = self.project();
+        let map = self.project().tempo_map();
+        let at = self.clip.start_tick;
+        let signature = map.signature_at(at);
         let per_beat = counted_beat(
-            project.time_signature.numerator(),
-            project.time_signature.denominator(),
-            project.ticks_per_beat(),
+            signature.numerator(),
+            signature.denominator(),
+            map.beat_length_at(at),
         );
-        (per_beat.max(1), project.ticks_per_bar().max(1))
+        (per_beat.max(1), signature.ticks_per_bar().max(1))
     }
 
     /// The bar over the grid: kit, step size, length and swing.
     fn tools(&self) -> Div {
         let (t, ws, open) = (self.t, self.ws, self.props.open_menu);
-        let per_bar = self.beats().1;
+        let map = self.project().tempo_map();
+        let start = self.clip.start_tick;
         let bars = PATTERN_BARS.into_iter().map(|bars| {
-            let lit = self.clip.length_ticks == bars * per_bar;
+            let lit = self.clip.length_ticks == map.bars_from(start, bars);
             tool(t, ("pattern-bars", bars as usize), bars.to_string(), lit)
                 .help(tr(
                     "Length: how many bars the pattern has. Steps past a shorter end are kept, \

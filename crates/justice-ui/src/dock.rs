@@ -70,7 +70,7 @@ impl Workspace {
                 .into_any_element(),
             // Meters change every frame: painted over the cached mixer, not inside it.
             PanelId::Sequencer => {
-                let position = self.transport.position(self.ticks_per_second());
+                let position = self.transport.position();
                 let overlay = crate::step_grid::overlay(
                     t,
                     position,
@@ -89,7 +89,7 @@ impl Workspace {
                     .into_any_element()
             }
             PanelId::AudioClip => {
-                let position = self.transport.position(self.ticks_per_second());
+                let position = self.transport.position();
                 let (clip, frames, fpt) = self.audio_editor_playhead();
                 let overlay = crate::audio_editor::overlay(
                     t,
@@ -109,7 +109,7 @@ impl Workspace {
                     .into_any_element()
             }
             PanelId::PianoRoll => {
-                let position = self.transport.position(self.ticks_per_second());
+                let position = self.transport.position();
                 let clip_start = self.piano_clip().map(|(_, clip)| clip.start_tick);
                 let overlay = crate::piano_roll::overlay(
                     t,

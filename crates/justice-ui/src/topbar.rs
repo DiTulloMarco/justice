@@ -20,7 +20,7 @@ use gpui::{
     MouseMoveEvent, ScrollWheelEvent, SharedString, Stateful, StyleRefinement, Window, canvas, div,
     prelude::*, px,
 };
-use justice_core::{Coalesce, Edit, Tempo, TimeSignature, arrange};
+use justice_core::{Coalesce, Edit, Tempo, TempoMap, TimeSignature, arrange};
 use justice_i18n::{msg, tr, tr_format, tr_plural};
 use std::{
     sync::Arc,
@@ -211,6 +211,9 @@ pub(crate) struct TopBarProps {
     pub tapping: bool,
     pub numerator: u8,
     pub denominator: u8,
+    /// With tempo or signature changes: the bars (from 1) where the tempo and the signature
+    /// shown, those at the playhead, begin.
+    pub segments_from: Option<(u64, u64)>,
     /// The project's scale, highlighted in the piano roll.
     pub scale: Option<justice_core::scale::Scale>,
     /// Which part of the scale picker has its menu open.
@@ -671,6 +674,23 @@ impl TopBarProps {
             .when(fit.cpu, |right| right.child(cpu_meter(t, self.cpu)))
     }
 
+    /// A field's help in a song with one tempo and signature.
+    fn plain_field_help(&self, field: Field) -> &'static str {
+        match field {
+            Field::Tempo => tr(
+                "Tempo: beats per minute [Drag] adjust [Shift] 0.01 steps [Scroll] step \
+                 [Double-click] type",
+            ),
+            Field::Numerator => {
+                tr("Time signature: beats in a bar [Drag] adjust [Scroll] step [Double-click] type")
+            }
+            Field::Denominator => tr(
+                "Time signature: the note that is one beat [Drag] adjust [Scroll] step \
+                 [Double-click] type",
+            ),
+        }
+    }
+
     fn value_field(
         &self,
         t: &Theme,
@@ -703,19 +723,18 @@ impl TopBarProps {
             .border_1()
             .border_color(if active { t.accent } else { t.canvas })
             .hover(|style| style.bg(t.control))
-            .help(match field {
-                Field::Tempo => tr(
-                    "Tempo: beats per minute. Drag up or down (Shift: 0.01 steps), scroll, or \
-                     double-click to type it",
+            .help(match (field, self.segments_from) {
+                (Field::Tempo, Some((bar, _))) => tr_format!(
+                    "Tempo at the playhead, from bar {bar}: beats per minute [Drag] adjust \
+                     [Shift] 0.01 steps [Scroll] step [Double-click] type",
+                    bar = bar
                 ),
-                Field::Numerator => tr(
-                    "Time signature: beats in a bar. Drag up or down, scroll, or double-click to \
-                     type it",
+                (Field::Numerator | Field::Denominator, Some((_, bar))) => tr_format!(
+                    "Time signature at the playhead, from bar {bar} [Drag] adjust [Scroll] step \
+                     [Double-click] type",
+                    bar = bar
                 ),
-                Field::Denominator => tr(
-                    "Time signature: the note that is one beat. Drag up or down, scroll, or \
-                     double-click to type it",
-                ),
+                (field, None) => self.plain_field_help(field).to_owned(),
             })
             .cursor(CursorStyle::ResizeUpDown)
             .text_size(crate::theme::FONT_LARGE)
@@ -793,20 +812,14 @@ pub(crate) struct ClockProps {
 
 impl ClockProps {
     /// The display for a playhead position.
-    pub(crate) fn at(
-        position: f64,
-        format: TimeFormat,
-        signature: TimeSignature,
-        ticks_per_second: f64,
-        playing: bool,
-    ) -> Self {
+    pub(crate) fn at(position: f64, format: TimeFormat, map: &TempoMap, playing: bool) -> Self {
         let (time, caption) = match format {
             TimeFormat::Bars => (
-                format::bar_beat_sixteenth(position.max(0.0) as u64, signature),
+                format::bar_beat_sixteenth(position.max(0.0) as u64, map),
                 msg("bars"),
             ),
             TimeFormat::Clock => (
-                format::clock(position.max(0.0) / ticks_per_second),
+                format::clock(map.tick_to_seconds(position.max(0.0))),
                 msg("time"),
             ),
         };
@@ -932,9 +945,10 @@ impl Workspace {
 
     /// The field's value as a number; denominators are positions in [`DENOMINATORS`].
     pub(crate) fn field_value(&self, field: Field) -> f64 {
-        let signature = self.project.time_signature;
+        let (time, tempo, meter) = self.field_segments();
+        let signature = time.signature_of(meter);
         match field {
-            Field::Tempo => self.project.tempo.bpm(),
+            Field::Tempo => time.tempo_of(tempo).bpm(),
             Field::Numerator => f64::from(signature.numerator()),
             Field::Denominator => DENOMINATORS
                 .iter()
@@ -989,6 +1003,22 @@ impl Workspace {
         coalesce: Coalesce,
         cx: &mut Context<'_, Self>,
     ) -> bool {
+        let (time, tempo_segment, meter) = self.field_segments();
+        // A later segment: an edit of the song's time.
+        let later = match field {
+            Field::Tempo => tempo_segment.is_some(),
+            Field::Numerator | Field::Denominator => meter.is_some(),
+        };
+        if later {
+            return self.set_later_segment(
+                field,
+                value,
+                fine,
+                (time, tempo_segment, meter),
+                coalesce,
+                cx,
+            );
+        }
         let signature = self.project.time_signature;
         let edit = match field {
             Field::Tempo => {
@@ -1009,13 +1039,10 @@ impl Workspace {
                     let before = self.project.tempo.bpm();
                     self.tempo_before = Some(before);
                     let still = unstretched(&self.project.tracks);
-                    let bar_beats = self.project.ticks_per_bar() as f64
-                        / justice_core::TICKS_PER_QUARTER as f64;
                     let loops = crate::loops::unfollowing_loops(
                         &self.project.tracks,
-                        before,
-                        &[before],
-                        bar_beats,
+                        &self.tempo_map(),
+                        None,
                     )
                     .len();
                     if still > 0 {
@@ -1051,6 +1078,96 @@ impl Workspace {
     }
 }
 
+impl Workspace {
+    /// The tick whose tempo and signature the top bar shows and edits: the playhead's, or
+    /// where the gesture on them began, even when playback has crossed a change since.
+    pub(crate) fn field_segment_tick(&self) -> u64 {
+        let gesture = matches!(self.drag, Some(Drag::Value { .. }))
+            || self
+                .text_edit
+                .as_ref()
+                .is_some_and(|edit| matches!(edit.target, crate::text_input::TextTarget::Field(_)))
+            || self.tap.is_open();
+        let now = self.transport.position().max(0.0) as u64;
+        if !gesture {
+            self.field_tick.set(None);
+            return now;
+        }
+        match self.field_tick.get() {
+            Some(tick) => tick,
+            None => {
+                self.field_tick.set(Some(now));
+                now
+            }
+        }
+    }
+
+    /// The song's time, and the tempo and signature segments the top bar edits.
+    pub(crate) fn field_segments(&self) -> (justice_core::SongTime, Option<usize>, Option<usize>) {
+        let time = justice_core::SongTime::of(&self.project);
+        let tick = self.field_segment_tick();
+        let bar = time.map().bar_beat(tick).bar;
+        let (tempo, meter) = (time.tempo_segment_at(tick), time.signature_segment_at(bar));
+        (time, tempo, meter)
+    }
+
+    /// A top-bar value for a later tempo or signature segment: one step of the gesture, from
+    /// where it began.
+    fn set_later_segment(
+        &mut self,
+        field: Field,
+        value: f64,
+        fine: bool,
+        (time, tempo_segment, meter): (justice_core::SongTime, Option<usize>, Option<usize>),
+        coalesce: Coalesce,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        let (after, label) = match field {
+            Field::Tempo => {
+                let bpm = if fine {
+                    (value * 100.0).round() / 100.0
+                } else {
+                    value.round()
+                };
+                let Ok(tempo) = Tempo::new(bpm.clamp(Tempo::MIN, Tempo::MAX)) else {
+                    return false;
+                };
+                (
+                    time.with_tempo(tempo_segment, tempo),
+                    crate::tempo_lane::SET_TEMPO,
+                )
+            }
+            Field::Numerator | Field::Denominator => {
+                let signature = time.signature_of(meter);
+                let (numerator, denominator) = if field == Field::Numerator {
+                    (
+                        value.round().clamp(1.0, 32.0) as u8,
+                        signature.denominator(),
+                    )
+                } else {
+                    let index = value.round().clamp(0.0, (DENOMINATORS.len() - 1) as f64);
+                    (signature.numerator(), DENOMINATORS[index as usize])
+                };
+                let Ok(signature) = TimeSignature::new(numerator, denominator) else {
+                    return false;
+                };
+                (
+                    time.with_signature(meter, signature),
+                    crate::tempo_lane::SET_SIGNATURE,
+                )
+            }
+        };
+        // A gesture's steps follow from where it began, so nothing is rounded twice.
+        if coalesce == Coalesce::No || self.tempo_drag_base.is_none() {
+            self.tempo_drag_base = Some((Arc::new(time), self.project.tracks.clone()));
+        }
+        let Some((base, tracks)) = self.tempo_drag_base.clone() else {
+            return false;
+        };
+        self.commit_time(label, (&base, &tracks), after, coalesce, cx)
+    }
+}
+
 /// Where a tempo gesture began, and the tracks its last step made: while those are still
 /// the project's, its next step starts from the same place, so nothing is rounded twice.
 pub(crate) struct TempoGesture {
@@ -1076,7 +1193,7 @@ impl Workspace {
             || (before, tracks.clone()),
             |gesture| (gesture.from, gesture.base),
         );
-        let made = arrange::follow_tempo(&base, from, after);
+        let made = arrange::follow_first_tempo(&base, &self.project, from, after);
         let clips = (!same(&tracks, &made)).then(|| {
             Box::new(Edit::SetTracks {
                 label: msg("Set Tempo"),

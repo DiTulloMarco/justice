@@ -204,17 +204,18 @@ impl Workspace {
         &self,
     ) -> impl Fn(Point<Pixels>) -> Option<(f32, f32, f32)> + 'static {
         let (timeline, rows) = (self.timeline, self.rows());
-        let step = self.snap.then(|| self.grid_step());
+        let snap = self
+            .snap
+            .then(|| (self.arrangement_grid, Arc::clone(self.transport.map())));
         move |at| {
-            let ruler = f32::from(theme::RULER_HEIGHT);
+            let ruler = rows.top;
             // Returns hold no clips to cut.
             let lane = rows
                 .at(f32::from(at.y) - ruler)
                 .filter(|lane| *lane < rows.tracks)?;
             let tick = timeline.x_to_tick(f32::from(at.x)).max(0.0);
-            let tick = step.map_or(tick, |step| {
-                let step = step.max(1) as f64;
-                (tick / step).round() * step
+            let tick = snap.as_ref().map_or(tick, |(grid, map)| {
+                crate::grid::snap(tick, *grid, &timeline, map, 12.0).max(0.0)
             });
             Some((
                 timeline.tick_to_x(tick),
@@ -287,7 +288,7 @@ impl Workspace {
                 next += 1;
                 id
             },
-            self.frames_per_tick(),
+            &justice_core::Timing::of(&self.project),
         );
         Arc::make_mut(&mut self.project).next_id = next;
         let coalesce = if join {

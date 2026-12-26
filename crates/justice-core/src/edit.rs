@@ -141,6 +141,10 @@ pub enum Edit {
         markers_before: Arc<Vec<crate::Marker>>,
         /// The song markers after the edit.
         markers_after: Arc<Vec<crate::Marker>>,
+        /// The tempo and signature changes before the edit; they move with the time too.
+        time_before: Arc<crate::SongTime>,
+        /// The tempo and signature changes after the edit.
+        time_after: Arc<crate::SongTime>,
     },
     /// Replaces the MIDI controller bindings (MIDI Learn).
     SetMidiMap {
@@ -150,6 +154,19 @@ pub enum Edit {
         before: Vec<crate::MidiMapping>,
         /// Bindings after the edit.
         after: Vec<crate::MidiMapping>,
+    },
+    /// Replaces the song's tempo and signature changes, the first segment included: adding,
+    /// moving or removing a change.
+    SetTempoMap {
+        /// What the change was ("Add Tempo Change").
+        label: &'static str,
+        /// The song's time before the edit; shared, so a step costs two pointers.
+        before: Arc<crate::SongTime>,
+        /// The song's time after the edit.
+        after: Arc<crate::SongTime>,
+        /// What it does to the audio clips ([`crate::arrange::follow_tempo`]), as a
+        /// [`Edit::SetTracks`]; `None` when there are none.
+        clips: Option<Box<Edit>>,
     },
     /// Replaces the song markers ([`crate::markers`]). Both lists are shared, so a step
     /// costs two pointers.
@@ -320,9 +337,12 @@ impl Edit {
                 punch_after,
                 ref markers_before,
                 ref markers_after,
+                ref time_before,
+                ref time_after,
                 ..
             } => {
                 tracks.set(project, forward)?;
+                pick(forward, time_before, time_after).put(project);
                 project
                     .master_automation
                     .clone_from(pick(forward, master_before, master_after));
@@ -334,6 +354,17 @@ impl Edit {
                 ref after,
                 ..
             } => project.markers = pick(forward, before, after).to_vec(),
+            Self::SetTempoMap {
+                ref before,
+                ref after,
+                ref clips,
+                ..
+            } => {
+                if let Some(clips) = clips {
+                    clips.set(project, forward)?;
+                }
+                pick(forward, before, after).put(project);
+            }
             Self::SetMidiMap {
                 ref before,
                 ref after,
@@ -436,7 +467,8 @@ impl Edit {
             | Self::SetTracks { label, .. }
             | Self::SetMidiMap { label, .. }
             | Self::SetMasterAutomation { label, .. }
-            | Self::SetMarkers { label, .. } => label,
+            | Self::SetMarkers { label, .. }
+            | Self::SetTempoMap { label, .. } => label,
             Self::SetTime { tracks, .. } => tracks.label(),
             Self::SetScale { .. } => msg("Set Scale"),
         }
@@ -455,6 +487,30 @@ impl Edit {
                 },
             ) => {
                 *after = *next;
+                match (clips, next_clips) {
+                    (Some(clips), Some(next)) => {
+                        clips.absorb(next);
+                    }
+                    (clips @ None, Some(next)) => *clips = Some(next.clone()),
+                    (_, None) => {}
+                }
+                true
+            }
+            (
+                Self::SetTempoMap {
+                    label,
+                    after,
+                    clips,
+                    ..
+                },
+                Self::SetTempoMap {
+                    label: next_label,
+                    after: next,
+                    clips: next_clips,
+                    ..
+                },
+            ) if label == next_label => {
+                after.clone_from(next);
                 match (clips, next_clips) {
                     (Some(clips), Some(next)) => {
                         clips.absorb(next);
@@ -579,16 +635,28 @@ impl Edit {
                 punch_after,
                 markers_before,
                 markers_after,
+                time_before,
+                time_after,
                 ..
             } => {
                 tracks.is_noop()
                     && master_before == master_after
                     && punch_before == punch_after
                     && markers_before == markers_after
+                    && time_before == time_after
             }
             Self::SetMidiMap { before, after, .. } => before == after,
             Self::SetMasterAutomation { before, after, .. } => before == after,
             Self::SetMarkers { before, after, .. } => Arc::ptr_eq(before, after) || before == after,
+            Self::SetTempoMap {
+                before,
+                after,
+                clips,
+                ..
+            } => {
+                (Arc::ptr_eq(before, after) || before == after)
+                    && clips.as_ref().is_none_or(|clips| clips.is_noop())
+            }
             Self::SetScale { before, after } => before == after,
         }
     }

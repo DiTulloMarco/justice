@@ -294,7 +294,7 @@ impl Workspace {
     /// Adds a drum track with an empty two-bar pattern at the start, and opens it.
     fn add_drum_track(&mut self, instrument: Instrument, base: &str, cx: &mut Context<'_, Self>) {
         let name = self.free_track_name(base);
-        let length = 2 * self.ticks_per_bar();
+        let length = self.transport.map().bars_from(0, 2);
         if let Some((track, clip)) = self.insert_track_with_clip(name, instrument, length, cx) {
             self.open_sequencer(track, clip, cx);
         }

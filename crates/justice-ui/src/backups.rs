@@ -36,14 +36,14 @@ pub(crate) struct Summary {
 
 impl Summary {
     pub(crate) fn of(project: &Project) -> Self {
-        let per_bar = project.ticks_per_bar().max(1);
+        let map = project.tempo_map();
         Self {
             tracks: project
                 .tracks
                 .iter()
                 .map(|track| track.name.clone())
                 .collect(),
-            bars: project.duration_ticks().div_ceil(per_bar),
+            bars: map.bar_beat(map.bar_ceil(project.duration_ticks())).bar,
         }
     }
 }

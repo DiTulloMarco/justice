@@ -51,7 +51,7 @@ impl Workspace {
         self.hosted.listed = Arc::new(self.hosted.settings.listed(&catalog));
         self.hosted.host.set_settings(self.hosted.settings.clone());
         if self.sync_plugins() {
-            let position = self.transport.position(self.ticks_per_second());
+            let position = self.transport.position();
             self.transport.project_changed(&self.project, position);
         }
         self.hosted.invalidate();

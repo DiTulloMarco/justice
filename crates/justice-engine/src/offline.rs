@@ -2,7 +2,7 @@
 
 use crate::error::EngineError;
 use crate::render::{RenderedAudio, Renderer};
-use justice_core::{Project, seconds_to_frames, ticks_to_frames};
+use justice_core::{Project, seconds_to_frames};
 use std::path::Path;
 
 /// Renders a project offline, including `tail_seconds` of release after the last clip.
@@ -17,8 +17,9 @@ pub fn render_project_folder(
     folder: Option<&Path>,
     tail_seconds: f64,
 ) -> Result<RenderedAudio, EngineError> {
-    let duration_frames =
-        ticks_to_frames(project.duration_ticks(), project.sample_rate, project.tempo);
+    let duration_frames = project
+        .tempo_map()
+        .tick_to_frame(project.duration_ticks(), project.sample_rate);
     let tail_frames = seconds_to_frames(tail_seconds.max(0.0), project.sample_rate);
     let total = duration_frames.saturating_add(tail_frames);
     let mut renderer = Renderer::with_sample_folder(project, total, folder.map(Path::to_path_buf))?;
@@ -32,8 +33,9 @@ pub fn render_with_plugins(
     tail_seconds: f64,
     plugins: &crate::plugin::PluginSlots,
 ) -> Result<RenderedAudio, EngineError> {
-    let duration_frames =
-        ticks_to_frames(project.duration_ticks(), project.sample_rate, project.tempo);
+    let duration_frames = project
+        .tempo_map()
+        .tick_to_frame(project.duration_ticks(), project.sample_rate);
     let tail_frames = seconds_to_frames(tail_seconds.max(0.0), project.sample_rate);
     let total = duration_frames.saturating_add(tail_frames);
     let mut renderer =
@@ -114,7 +116,7 @@ mod tests {
         project.tracks.push(track.into());
         project.next_id = 4;
 
-        let first_note_frame = ticks_to_frames(3_840, sample_rate, tempo) as usize;
+        let first_note_frame = justice_core::ticks_to_frames(3_840, sample_rate, tempo) as usize;
         let audio =
             render_offline_frames(&project, first_note_frame as u64 + 24_000).expect("render");
 

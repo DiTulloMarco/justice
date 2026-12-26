@@ -73,8 +73,10 @@ Migration functions live in `justice-project/src/migrate.rs`. Each migration is 
 | --- | --- | --- |
 | `name` | string | Non-empty, no path separators |
 | `sample_rate` | integer | 8000–384000 Hz; default 48000 |
-| `tempo` | float | 20–999 BPM |
-| `time_signature` | object | numerator 1–32, denominator power of two |
+| `tempo` | float | 20–999 BPM: the tempo from the song's start |
+| `time_signature` | object | numerator 1–32, denominator power of two: the signature from the song's start |
+| `tempo_changes` | array | Optional, omitted when empty: later tempos, below |
+| `signature_changes` | array | Optional, omitted when empty: later signatures, below |
 | `master` | object | volume in dB, limiter flag |
 | `next_id` | integer | ID allocator; IDs are unique within the project (a note repeating another's id gets a new one on opening) |
 | `tracks` | array | Ordered; index is the track order |
@@ -90,6 +92,24 @@ A named place in the song ("Intro", "Verse", "Drop"). The list is sorted by `tic
 | `tick` | integer | Where it is, from the song's start (960 a quarter note) |
 | `name` | string | Non-empty |
 | `color` | integer | Optional: the place of its colour among the six track colours, from 0; without it, the interface's own |
+
+### Tempo and signature changes
+
+`tempo` and `time_signature` are the song's first segment; the changes after them are in two lists, sorted, each place after the one before and after the start. A song with one tempo and one signature has neither list, and its file is written exactly as before changes existed.
+
+```json
+"tempo": 120.0,
+"time_signature": { "numerator": 4, "denominator": 4 },
+"tempo_changes": [ { "tick": 7680, "tempo": 90.0 } ],
+"signature_changes": [ { "bar": 4, "signature": { "numerator": 7, "denominator": 8 } } ]
+```
+
+- A tempo change starts at a `tick` (960 a quarter note), after 0. The tempo holds until the next change: there are no ramps.
+- A signature change starts at a `bar`, counted from 0 in the bars before it, after bar 0: signature changes fall on bar lines.
+- Insert, Delete and Duplicate Time move the changes with the time. A delete keeps the last change inside the range, at the cut, since what follows was heard in it. A duplicate copies the range's changes, and after the copy the song goes on in the tempo and signature it had.
+- An audio clip that follows the tempo plays at its stretch at the tempo where it starts, and from a change inside it on, at that stretch times the start's tempo over the new one: its file keeps the beats. One that keeps its speed plays its file through the change as it is.
+- A damaged list is put in order on opening: a change that cannot be read, one at the start, and the earlier of two on one place are left out.
+- **An older Justice** rejects a file with changes as damaged, since it does not know the fields. Its repair opens the tracks, clips and markers, but sets the project's settings (tempo, signature, master) to their defaults. A file without changes opens in it as always.
 
 ### Track
 
@@ -142,6 +162,7 @@ A hosted plug-in's parameter is automated with a lane whose parameter is `{"plug
 - `pitch` is 0–127, `velocity` is 1–127.
 - 960 ticks per quarter note.
 - `swing` (left out when straight): `{ "amount": 0.5, "step": "eighth" }`. `amount` is 0–0.75, the share of a step the off-steps play late; `step` is `sixteenth` (the default, left out) or `eighth`. The notes stay on the grid: swing is applied at playback and in exports. The clip is cut into pairs of steps from its start; the middle of each pair moves later and what lies between is stretched or squeezed, so no note leaves its pair or the clip. A file with an amount out of range is mended to it on repair.
+- A loop edge off the clip's step grid: a hit inside the loop on the grid but swung past its end plays at the loop's end, once per pass; one swung in from just before its start plays in each pass.
 
 ### Instrument: drums
 

@@ -1,6 +1,6 @@
 //! Sample-accurate note events and the offline scheduler.
 
-use justice_core::{Clip, NoteId, Project, ticks_to_frames};
+use justice_core::{Clip, NoteId, Project};
 
 /// A scheduled event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +61,8 @@ fn kind_order(kind: EventKind) -> u8 {
 #[must_use]
 pub fn build_events(project: &Project, total_frames: u64) -> Vec<ScheduledEvent> {
     let mut events = Vec::with_capacity(project.note_count().saturating_mul(2));
+    let map = project.tempo_map();
+    let rate = project.sample_rate;
 
     for (track_index, track) in project.tracks.iter().enumerate() {
         for clip in &track.clips {
@@ -70,9 +72,10 @@ pub fn build_events(project: &Project, total_frames: u64) -> Vec<ScheduledEvent>
             if clip.muted {
                 continue;
             }
-            let clip_start = ticks_to_frames(clip.start_tick, project.sample_rate, project.tempo);
+            // Offsets from the clip's start, as they always rounded with one tempo.
+            let clip_start = map.tick_to_frame(clip.start_tick, rate);
             let frame_of = |tick: u64| {
-                clip_start.saturating_add(ticks_to_frames(tick, project.sample_rate, project.tempo))
+                clip_start.saturating_add(map.frames_after(clip.start_tick, tick, rate))
             };
             // Swing moves a note within its pair of steps, but never past the clip's end.
             let swing = clip.swing;
@@ -85,16 +88,12 @@ pub fn build_events(project: &Project, total_frames: u64) -> Vec<ScheduledEvent>
                     continue;
                 }
                 let duration = note.duration_ticks.min(clip.length_ticks - note.start_tick);
-                let start = clip_start.saturating_add(ticks_to_frames(
-                    note.start_tick,
-                    project.sample_rate,
-                    project.tempo,
-                ));
+                let start = frame_of(note.start_tick);
                 let grid = start;
-                let grid_end = start.saturating_add(ticks_to_frames(
+                let grid_end = start.saturating_add(map.frames_after(
+                    clip.start_tick + note.start_tick,
                     duration,
-                    project.sample_rate,
-                    project.tempo,
+                    rate,
                 ));
                 let (start, end) = if swing.is_straight() {
                     (start, grid_end)
@@ -299,7 +298,7 @@ mod tests {
         let events = build_events(&project, u64::MAX);
         let ons = note_ons(&events);
         assert_eq!(ons.len(), 16);
-        let end = ticks_to_frames(3_840 - 120, project.sample_rate, project.tempo);
+        let end = justice_core::ticks_to_frames(3_840 - 120, project.sample_rate, project.tempo);
         assert!(ons.iter().all(|(frame, _)| *frame < end));
         for on in events
             .iter()
@@ -313,5 +312,20 @@ mod tests {
                 .expect("its note-off");
             assert!(off.frame > on.frame && off.frame <= end);
         }
+    }
+
+    #[test]
+    fn a_note_after_a_tempo_change_lands_at_the_new_tempo() {
+        let mut project = swung_project(0.0, 7_680);
+        project.tempo_changes = vec![justice_core::TempoChange {
+            tick: 3_840,
+            tempo: Tempo::new(60.0).expect("tempo"),
+        }];
+        let ons = note_ons(&build_events(&project, u64::MAX));
+        // Sixteenths: 6 000 frames at 120, then 12 000 at 60, from 96 000.
+        assert_eq!(ons[15].0, 90_000);
+        assert_eq!(ons[16].0, 96_000);
+        assert_eq!(ons[17].0, 108_000);
+        assert_eq!(ons[20].0, 144_000);
     }
 }

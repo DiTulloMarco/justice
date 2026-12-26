@@ -4,6 +4,9 @@
 //! *Adaptive* follows the zoom, as before: the finest musical step whose lines stay a
 //! readable distance apart. A *fixed* division keeps the same step at any zoom; when its lines
 //! would crowd together they are drawn at a multiple of it, but snapping still uses it.
+//!
+//! Under signature changes each signature's stretch of the song ([`Span`]) has its own beat
+//! and bar: its lines count from its first bar line, and steps of several bars from bar 1.
 
 use crate::timeline::Timeline;
 use justice_core::TICKS_PER_QUARTER;
@@ -167,6 +170,163 @@ pub fn lines(
     Lines { step, fine }
 }
 
+/// One signature's stretch of the song, as the grid measures it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Span {
+    /// Its first bar line.
+    pub start: u64,
+    /// Where the next signature starts; `None` for the last.
+    pub end: Option<u64>,
+    /// Its first bar, counted from 0 at the song's start.
+    pub first_bar: u64,
+    pub beat: u64,
+    pub bar: u64,
+}
+
+impl Span {
+    /// Where lines a `step` apart fall in it: from its start, or, for steps of whole bars,
+    /// on the bars counted from the song's first (bar 1, 5, 9 for four bars).
+    fn anchor(&self, step: u64) -> f64 {
+        let bar = self.bar.max(1);
+        if step > bar && step.is_multiple_of(bar) {
+            let every = step / bar;
+            self.start as f64 - ((self.first_bar % every) * bar) as f64
+        } else {
+            self.start as f64
+        }
+    }
+}
+
+/// The spans from `from` to `to` (ticks), the first the one `from` is in.
+#[must_use]
+pub fn spans(map: &justice_core::TempoMap, from: f64, to: f64) -> Vec<Span> {
+    let all = map.meter_spans(from.max(0.0) as u64, to.max(0.0) as u64);
+    let next = map.meter_spans(to.max(0.0) as u64, u64::MAX);
+    all.iter()
+        .enumerate()
+        .map(|(index, &(start, first_bar, signature))| Span {
+            start,
+            end: all
+                .get(index + 1)
+                .map(|span| span.0)
+                .or_else(|| next.iter().map(|span| span.0).find(|tick| *tick > start)),
+            first_bar,
+            beat: map.beat_length_at(start).max(1),
+            bar: signature.ticks_per_bar().max(1),
+        })
+        .collect()
+}
+
+/// What a grid line marks, strongest first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    Bar,
+    Beat,
+    Step,
+    Fine,
+}
+
+/// The grid's lines from `from` to `to`, each with what it marks: in each signature's span
+/// its own [`lines`]. A signature change is a bar line at any zoom.
+#[must_use]
+pub fn marks(
+    mode: GridMode,
+    view: &Timeline,
+    map: &justice_core::TempoMap,
+    min_px: f32,
+    (from, to): (f64, f64),
+) -> Vec<(u64, Mark)> {
+    let mut marks = Vec::new();
+    for (index, span) in spans(map, from, to).into_iter().enumerate() {
+        let lines = lines(mode, view, span.beat, span.bar, min_px);
+        let drawn = lines.fine.unwrap_or(lines.step);
+        let (anchor, step_anchor) = (span.anchor(drawn), span.anchor(lines.step));
+        let end = span.end.map_or(to, |end| (end as f64).min(to));
+        if index > 0 {
+            marks.push((span.start, Mark::Bar));
+        }
+        let mut n = ((from.max(span.start as f64) - anchor) / drawn as f64).floor();
+        loop {
+            let tick = anchor + n * drawn as f64;
+            if tick > end || (span.end.is_some() && tick >= end) {
+                break;
+            }
+            n += 1.0;
+            if tick < span.start as f64 || (index > 0 && tick as u64 == span.start) {
+                continue;
+            }
+            let into = tick as u64 - span.start;
+            let mark = if into.is_multiple_of(span.bar) {
+                Mark::Bar
+            } else if into.is_multiple_of(span.beat) {
+                Mark::Beat
+            } else if ((tick - step_anchor) as u64).is_multiple_of(lines.step) {
+                Mark::Step
+            } else {
+                Mark::Fine
+            };
+            marks.push((tick as u64, mark));
+        }
+    }
+    marks
+}
+
+/// `tick` on the grid's step (without the bar line's pull), in the bars where it is.
+#[must_use]
+pub fn snap(
+    tick: f64,
+    mode: GridMode,
+    view: &Timeline,
+    map: &justice_core::TempoMap,
+    min_px: f32,
+) -> f64 {
+    snap_by(tick, map, |span| {
+        snap_step(mode, view, span.beat, span.bar, min_px)
+    })
+}
+
+/// The grid line at or before `tick`, in the bars where it is.
+#[must_use]
+pub fn floor(
+    tick: f64,
+    mode: GridMode,
+    view: &Timeline,
+    map: &justice_core::TempoMap,
+    min_px: f32,
+) -> f64 {
+    let Some(span) = spans(map, tick, tick).first().copied() else {
+        return tick;
+    };
+    let step = snap_step(mode, view, span.beat, span.bar, min_px);
+    let anchor = span.anchor(step);
+    (anchor + ((tick - anchor) / step as f64).floor() * step as f64).max(span.start as f64)
+}
+
+/// `tick` on lines `step` apart in the bars where it is, `step` chosen for its span.
+#[must_use]
+pub fn snap_by(tick: f64, map: &justice_core::TempoMap, step: impl Fn(&Span) -> u64) -> f64 {
+    let Some(span) = spans(map, tick, tick).first().copied() else {
+        return tick;
+    };
+    on_step(tick, &span, step(&span))
+}
+
+/// `tick` on the nearest of lines `step` apart in `span`, or on the next span's start.
+fn on_step(tick: f64, span: &Span, step: u64) -> f64 {
+    let anchor = span.anchor(step);
+    let step = step.max(1) as f64;
+    let mut snapped = anchor + ((tick - anchor) / step).round() * step;
+    for edge in std::iter::once(span.start).chain(span.end) {
+        let edge = edge as f64;
+        if (edge - tick).abs() < (snapped - tick).abs()
+            || (edge == span.start as f64 && snapped < edge)
+        {
+            snapped = edge;
+        }
+    }
+    snapped
+}
+
 /// How near a bar line the pointer lands on it, where the grid's lines are close together.
 const BAR_PULL_PX: f64 = 9.0;
 
@@ -178,20 +338,22 @@ pub fn snap_to_lines(
     tick: f64,
     mode: GridMode,
     view: &Timeline,
-    ticks_per_beat: u64,
-    ticks_per_bar: u64,
+    map: &justice_core::TempoMap,
     min_px: f32,
 ) -> f64 {
-    let step = lines(mode, view, ticks_per_beat, ticks_per_bar, min_px).step as f64;
-    let bar = ticks_per_bar.max(1) as f64;
-    let nearest_bar = (tick / bar).round() * bar;
+    let Some(span) = spans(map, tick, tick).first().copied() else {
+        return tick;
+    };
+    let step = lines(mode, view, span.beat, span.bar, min_px).step;
+    let bar = span.bar as f64;
+    let nearest_bar = on_step(tick, &span, span.bar);
     let px_per_tick = f64::from(view.px_per_tick);
     // Never so far that the beats between two bars cannot be picked.
     let pull = (BAR_PULL_PX / px_per_tick).min(bar / 5.0);
-    if step < bar && (tick - nearest_bar).abs() < pull {
+    if (step as f64) < bar && (tick - nearest_bar).abs() < pull {
         return nearest_bar;
     }
-    (tick / step).round() * step
+    on_step(tick, &span, step)
 }
 
 /// The grid's name in a view's header: the division, or the step adaptive mode is showing.
@@ -224,6 +386,81 @@ mod tests {
         assert_eq!(name(Division::Sixteenth), "1/16");
     }
 
+    fn four_four() -> justice_core::TempoMap {
+        justice_core::TempoMap::from_changes(&[], &[])
+    }
+
+    /// Two bars of 4/4, then 3/4 from bar 2 (tick 7680).
+    fn to_three_four() -> justice_core::TempoMap {
+        let signature = |n| justice_core::TimeSignature::new(n, 4).expect("signature");
+        justice_core::TempoMap::from_changes(&[], &[(0, signature(4)), (2, signature(3))])
+    }
+
+    #[test]
+    fn one_signature_marks_lines_as_before() {
+        // The lines and their marks as the views counted them from the step.
+        let v = view(96.0);
+        let lines = lines(GridMode::Adaptive, &v, BEAT, BAR, 12.0);
+        let step = lines.fine.unwrap_or(lines.step);
+        let marks = marks(GridMode::Adaptive, &v, &four_four(), 12.0, (100.0, 8_000.0));
+        let mut tick = (100 / step) * step;
+        let mut expected = Vec::new();
+        while tick as f64 <= 8_000.0 {
+            let mark = if tick.is_multiple_of(BAR) {
+                Mark::Bar
+            } else if tick.is_multiple_of(BEAT) {
+                Mark::Beat
+            } else if tick.is_multiple_of(lines.step) {
+                Mark::Step
+            } else {
+                Mark::Fine
+            };
+            expected.push((tick, mark));
+            tick += step;
+        }
+        assert_eq!(marks, expected);
+    }
+
+    #[test]
+    fn bars_after_a_signature_change_have_its_length() {
+        let bars: Vec<u64> = marks(
+            GridMode::Fixed(Division::Bar),
+            &view(40.0),
+            &to_three_four(),
+            12.0,
+            (0.0, 14_000.0),
+        )
+        .into_iter()
+        .filter(|(_, mark)| *mark == Mark::Bar)
+        .map(|(tick, _)| tick)
+        .collect();
+        assert_eq!(bars, [0, 3_840, 7_680, 10_560, 13_440]);
+        // Snapping counts its beats from the change: a beat of 3/4 after bar 3's start.
+        let map = to_three_four();
+        let quarter = GridMode::Fixed(Division::Quarter);
+        assert_eq!(
+            snap(10_560.0 + 1_000.0, quarter, &view(200.0), &map, 12.0),
+            11_520.0
+        );
+        // Bar lines pull from the change on: 3/4 bars.
+        let grid = GridMode::Fixed(Division::Sixteenth);
+        assert_eq!(
+            snap_to_lines(10_570.0, grid, &view(10.0), &map, 12.0),
+            10_560.0
+        );
+    }
+
+    #[test]
+    fn steps_of_several_bars_count_from_bar_one_across_a_change() {
+        // Four-bar lines at bars 1, 5, 9: after 3/4 from bar 3, bar 5 is at 7680 + 2 × 2880.
+        let map = to_three_four();
+        let span = spans(&map, 8_000.0, 8_000.0)[0];
+        assert_eq!(
+            on_step(13_300.0, &span, 4 * span.bar),
+            7_680.0 + 2.0 * 2_880.0
+        );
+    }
+
     fn view(px_per_quarter: f32) -> Timeline {
         Timeline::new(px_per_quarter, TICKS_PER_QUARTER)
     }
@@ -246,7 +483,7 @@ mod tests {
     fn a_range_snaps_to_the_lines_that_show() {
         let snap = |tick: f64, px_per_quarter: f32| {
             let grid = GridMode::Fixed(Division::Sixteenth);
-            snap_to_lines(tick, grid, &view(px_per_quarter), BEAT, BAR, 12.0)
+            snap_to_lines(tick, grid, &view(px_per_quarter), &four_four(), 12.0)
         };
         let (beat, bar) = (BEAT as f64, BAR as f64);
         // The whole song in view, 40 px a bar: 3 or 4 px beside bar 21 is bar 21.

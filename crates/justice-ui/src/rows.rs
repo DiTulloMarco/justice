@@ -30,6 +30,9 @@ pub(crate) struct Rows {
     pub scroll: f32,
     /// Height of the lanes in view; 0 before they are laid out.
     pub height: f32,
+    /// Where the lanes begin under the timeline's top: the ruler, and the tempo lane when it
+    /// is shown.
+    pub top: f32,
 }
 
 impl Rows {
@@ -50,7 +53,7 @@ impl Rows {
     /// These rows in a timeline laid out over `bounds`, ruler included.
     pub fn in_lanes(self, bounds: gpui::Bounds<gpui::Pixels>) -> Self {
         Self {
-            height: f32::from(bounds.size.height - theme::RULER_HEIGHT),
+            height: f32::from(bounds.size.height) - self.top,
             ..self
         }
     }
@@ -181,6 +184,7 @@ mod tests {
             automation: false,
             scroll: 0.0,
             height,
+            top: f32::from(theme::RULER_HEIGHT),
         }
     }
 

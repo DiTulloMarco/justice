@@ -66,6 +66,7 @@ mod step_grid;
 mod synth_graphs;
 mod take_lanes;
 mod tap;
+mod tempo_lane;
 mod text_input;
 pub mod theme;
 mod time_edit;

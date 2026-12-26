@@ -269,6 +269,68 @@ pub(crate) fn paint_with_gain(
     });
 }
 
+/// A clip's file in `bounds`, whose left edge is the clip's start: `first_frame` of the file
+/// is there, `ticks_per_px` the zoom, and `time` where the file runs (`ClipTime`, before
+/// `stretch`), a piece at a time when the clip keeps its speed across a tempo change. A file
+/// that begins after the clip (a negative first frame) is silent before. `gain` takes x from
+/// the clip's start.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_timed(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    peaks: &Peaks,
+    first_frame: f64,
+    (ticks_per_px, stretch): (f64, f64),
+    time: &justice_core::ClipTime,
+    colors: WaveColors,
+    gain: &dyn Fn(f32) -> f32,
+) {
+    let pieces = time.pieces();
+    let left = f32::from(bounds.left());
+    for (index, &(tick, frame, per)) in pieces.iter().enumerate() {
+        let x0 = left + (tick / ticks_per_px) as f32;
+        let x1 = pieces
+            .get(index + 1)
+            .map_or(f32::from(bounds.right()), |next| {
+                left + (next.0 / ticks_per_px) as f32
+            });
+        let at = first_frame + frame / stretch;
+        let frames_per_px = ticks_per_px * per / stretch;
+        let skip = ((-at).max(0.0) / frames_per_px) as f32;
+        let from = x0 + skip;
+        if from >= x1.min(f32::from(bounds.right())) {
+            continue;
+        }
+        let wave = Bounds::from_corners(point(px(from), bounds.top()), bounds.bottom_right());
+        let shifted = |x: f32| gain(x + from - left);
+        if pieces.len() == 1 {
+            paint_with_gain(
+                window,
+                wave,
+                peaks,
+                at.max(0.0),
+                frames_per_px,
+                colors,
+                &shifted,
+            );
+            continue;
+        }
+        let piece =
+            Bounds::from_corners(point(px(x0), bounds.top()), point(px(x1), bounds.bottom()));
+        window.with_content_mask(Some(gpui::ContentMask { bounds: piece }), |window| {
+            paint_with_gain(
+                window,
+                wave,
+                peaks,
+                at.max(0.0),
+                frames_per_px,
+                colors,
+                &shifted,
+            );
+        });
+    }
+}
+
 fn paint_columns(
     window: &mut Window,
     bounds: Bounds<Pixels>,

@@ -615,6 +615,11 @@ fn grey(text: Rgba, surface: Rgba, least: f32, reach: f32) -> Rgba {
     with_alpha(text, alpha.min(1.0))
 }
 
+/// Whether `text` reads on `surface` as body text must (WCAG AA, 4.5:1).
+pub(crate) fn reads_on(text: Rgba, surface: Rgba) -> bool {
+    contrast(text, surface) >= READABLE
+}
+
 /// Picks whichever of two candidate text colours reads better on `surface`.
 pub(crate) fn readable_on(surface: Rgba, first: Rgba, second: Rgba) -> Rgba {
     let second = with_alpha(second, 1.0);

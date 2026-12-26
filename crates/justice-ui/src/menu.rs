@@ -712,6 +712,10 @@ impl Workspace {
                         self.looping || selected,
                         Command::ToggleLoop,
                     ),
+                    MenuItem {
+                        checked: self.tempo_lane,
+                        ..item(tr("Tempo lane"), "", true, true, Command::ToggleTempoLane)
+                    },
                 ]
             }
             MenuKind::App => {

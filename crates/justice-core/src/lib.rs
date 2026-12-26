@@ -17,6 +17,7 @@ pub mod presets;
 pub mod scale;
 pub mod sections;
 pub mod swing;
+pub mod tempo_map;
 pub mod time;
 pub mod validation;
 
@@ -41,6 +42,7 @@ pub use param::{
     DrumParam, EffectParam, MissingParam, Param, PianoParam, SamplerParam, Scale, Spec, SynthParam,
 };
 pub use swing::{Swing, SwingStep};
+pub use tempo_map::{BarBeat, ClipTime, SignatureChange, SongTime, TempoChange, TempoMap, Timing};
 pub use time::{
     DEFAULT_SAMPLE_RATE, SampleRate, TICKS_PER_QUARTER, Tempo, TimeError, TimeSignature,
     frames_to_seconds, frames_to_ticks, seconds_to_frames, ticks_to_frames,

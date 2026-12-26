@@ -35,6 +35,8 @@ pub(crate) enum TextTarget {
     MarkerName(justice_core::MarkerId),
     /// A drum pad's name, by its place in the kit.
     PadName(TrackId, usize),
+    /// A value in the tempo lane (`Workspace::tempo_typing` says which).
+    TempoValue,
 }
 
 /// A field being edited.
@@ -191,10 +193,11 @@ impl Workspace {
     pub(crate) fn edit_field(&mut self, field: crate::app::Field, cx: &mut Context<'_, Self>) {
         self.finish_text(true, cx);
         self.drag = None;
-        let signature = self.project.time_signature;
+        let (time, tempo, meter) = self.field_segments();
+        let signature = time.signature_of(meter);
         let text = match field {
             crate::app::Field::Tempo => {
-                let bpm = self.project.tempo.bpm();
+                let bpm = time.tempo_of(tempo).bpm();
                 if bpm.fract() == 0.0 {
                     format!("{bpm:.0}")
                 } else {
@@ -267,6 +270,9 @@ impl Workspace {
                 if keep {
                     self.save_preset(id, &edit.text, cx);
                 }
+            }
+            TextTarget::TempoValue => {
+                self.finish_tempo_value(keep.then_some(edit.text.as_str()), cx);
             }
             TextTarget::MarkerName(id) => {
                 if keep {

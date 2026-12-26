@@ -150,7 +150,9 @@ struct Timed {
     timing: Option<Timing>,
     /// Frames lost on the way to the file.
     dropped: u64,
-    frames_per_tick: f64,
+    /// The song's tempo map and the engine's rate: where its frames are in the song.
+    map: Arc<justice_core::TempoMap>,
+    rate: justice_core::SampleRate,
 }
 
 /// The shortest share of the span a loop pass must cover to become a take: a pass cut
@@ -396,9 +398,12 @@ impl Workspace {
             .project
             .punch
             .filter(|_| !looped && !self.transport.is_playing())
-            .map(|(from, _)| (from as f64 - self.ticks_per_bar() as f64).max(0.0));
+            .map(|(from, _)| {
+                let bar = self.transport.map().bar_length_at(from.saturating_sub(1));
+                (from as f64 - bar as f64).max(0.0)
+            });
         if !players.is_empty() {
-            let position = self.transport.position(self.ticks_per_second());
+            let position = self.transport.position();
             self.begin_note_take(players, lead_in.unwrap_or(position), cx);
         }
         self.record_armed = true;
@@ -605,7 +610,8 @@ impl Workspace {
         Some(Timed {
             timing,
             dropped: telemetry.record_dropped(),
-            frames_per_tick: audio.engine.frames_per_tick(),
+            map: Arc::clone(self.transport.map()),
+            rate: audio.engine.sample_rate(),
         })
     }
 
@@ -659,7 +665,10 @@ impl Workspace {
         let (rate, dropped) = (timing.rate, timed.dropped);
         // A take that began past the loop's end never wrapped: it recorded straight on.
         if let Some((_, end)) = take.looped
-            && timing.record_start / timed.frames_per_tick >= end
+            && timed
+                .map
+                .frame_to_tick_exact(timing.record_start, timed.rate)
+                >= end
         {
             take.looped = None;
         }
@@ -723,7 +732,8 @@ impl Workspace {
                 .engine
                 .share_sample(&take.source, Arc::clone(&buffer), rate);
         }
-        let tps = self.ticks_per_second();
+        let map = self.tempo_map();
+        let secs = |tick: f64| map.tick_to_seconds(tick);
         let duration = peaks.seconds();
         let land = landing.start_seconds;
         // The span the clip covers, seconds: the loop, else what was recorded from the
@@ -731,11 +741,11 @@ impl Workspace {
         let recorded = take
             .looped
             .map_or((land.max(0.0), land + duration), |(from, to)| {
-                (from / tps, to / tps)
+                (secs(from), secs(to))
             });
         let punch = take
             .punch
-            .map(|(from, to)| (from as f64 / tps, to as f64 / tps));
+            .map(|(from, to)| (secs(from as f64), secs(to as f64)));
         let span = match punch {
             Some(punch) => overlap(recorded, punch),
             None => overlap(recorded, (0.0, f64::MAX)),
@@ -751,8 +761,8 @@ impl Workspace {
             );
             return;
         };
-        let period = take.looped.map(|(from, to)| (to - from) / tps);
-        let to_ticks = |seconds: f64| (seconds * tps).round().max(0.0) as u64;
+        let period = take.looped.map(|(from, to)| secs(to) - secs(from));
+        let to_ticks = |seconds: f64| map.seconds_to_tick(seconds).round().max(0.0) as u64;
         let (span_from, span_to) = (to_ticks(span.0), to_ticks(span.1).max(to_ticks(span.0) + 1));
         let frames = |seconds: f64| (seconds * f64::from(rate)).round() as i64;
         let mut waveforms = self.waveforms.0.as_ref().clone();
@@ -765,8 +775,8 @@ impl Workspace {
             let Some(index) = tracks.iter().position(|track| track.id == *id) else {
                 continue;
             };
-            let length = (span_to - span_from) as f64 / tps;
-            let starts = pass_starts(span_from as f64 / tps - land, length, period, duration);
+            let length = secs(span_to as f64) - secs(span_from as f64);
+            let starts = pass_starts(secs(span_from as f64) - land, length, period, duration);
             if starts.is_empty() {
                 continue;
             }
@@ -794,11 +804,11 @@ impl Workspace {
                     &tracks,
                     index,
                     (span_from, span_to),
-                    to_ticks(SLIVER),
+                    (map.advance(span_from as f64, SLIVER) - span_from as f64).round() as u64,
                     &name,
                     plays,
                     |into| {
-                        let into = into as f64 / tps;
+                        let into = secs((span_from + into) as f64) - secs(span_from as f64);
                         let takes = starts.iter().enumerate();
                         takes
                             .map(|(n, at)| {
@@ -811,7 +821,7 @@ impl Workspace {
                         next += 1;
                         next - 1
                     },
-                    self.frames_per_tick(),
+                    &justice_core::Timing::of(&self.project),
                 );
                 Arc::make_mut(&mut self.project).next_id = next;
                 tracks = after;
@@ -830,8 +840,11 @@ impl Workspace {
             let name = clip_name(&take.name, &tracks[index].name);
             let mut clip =
                 AudioClip::new(clip_id, &name, span_from, span_to - span_from, &take.source);
-            // Played to this tempo: it stays on its beats at another.
-            clip.follow_tempo = true;
+            // Played to this tempo: it stays on its beats at another. Played through a tempo
+            // change, its file is in seconds, and keeps its speed to stay in time.
+            clip.follow_tempo = !map
+                .tempo_change_ticks()
+                .any(|tick| tick > span_from && tick < span_to);
             if starts.len() == 1 && starts[0] >= 0.0 {
                 clip.offset_frames = frames(starts[0]).max(0) as u64;
             } else {
@@ -981,9 +994,13 @@ impl Workspace {
             .and_then(|take| {
                 let audio = self.transport.audio()?;
                 let record_start = audio.engine.telemetry().record_start()?;
-                let rate = f64::from(audio.stream.config.sample_rate.get());
-                let per_tick = rate / self.ticks_per_second();
-                let mut start = record_start as f64 / per_tick;
+                let rate_hz = audio.stream.config.sample_rate.get();
+                let rate = f64::from(rate_hz);
+                let map = Arc::clone(self.transport.map());
+                let at_rate =
+                    justice_core::SampleRate::new(rate_hz).unwrap_or(self.project.sample_rate);
+                let frame_of = |tick: f64| map.tick_to_frame_exact(tick, at_rate);
+                let mut start = map.frame_to_tick_exact(record_start as f64, at_rate);
                 let mut first_frame = 0.0;
                 if let Some((from, to)) = take.looped {
                     let written = take
@@ -991,14 +1008,14 @@ impl Workspace {
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
                         .frames();
-                    let lead = (to - start) * per_tick;
+                    let lead = frame_of(to) - record_start as f64;
                     // Round again: the pass from the loop's start. (Past the recording's own
                     // start, only the length of the file tells.)
                     if playhead < start || written > lead + rate {
                         first_frame = pass_frame(
                             lead,
-                            (to - from) * per_tick,
-                            (playhead - from) * per_tick,
+                            frame_of(to) - frame_of(from),
+                            frame_of(playhead) - frame_of(from),
                             written,
                         );
                         start = from;
@@ -1008,7 +1025,8 @@ impl Workspace {
                     peaks: take.peaks.clone(),
                     start,
                     first_frame,
-                    per_tick,
+                    map: Arc::clone(&map),
+                    rate: at_rate,
                 };
                 let mut range = (start, playhead);
                 if let Some((from, to)) = take.punch.map(|(f, t)| (f as f64, t as f64)) {
@@ -1060,7 +1078,8 @@ impl Workspace {
             return None;
         }
         let timeline = self.timeline;
-        let view = self.rows().tracks_view();
+        // Where the lanes begin, and how much of them shows.
+        let view = (self.lanes_top(), self.rows().tracks_view());
         let places: Vec<(f32, f32)> = band
             .iter()
             .flat_map(|(rows, _)| rows)
@@ -1092,12 +1111,13 @@ impl Workspace {
 }
 
 /// The waveform of the take being recorded: `first_frame` of the recording is at tick
-/// `start`, with `per_tick` frames to the tick.
+/// `start`; frames run through the song's tempo map at the engine's rate.
 struct Wave {
     peaks: Arc<Mutex<LivePeaks>>,
     start: f64,
     first_frame: f64,
-    per_tick: f64,
+    map: Arc<justice_core::TempoMap>,
+    rate: justice_core::SampleRate,
 }
 
 /// A time range in ticks as a punch range, if it is not empty.
@@ -1157,7 +1177,7 @@ fn paint_take(
     cell: &BoundsCell,
     timeline: crate::timeline::Timeline,
     rows: &[(f32, f32)],
-    view: f32,
+    (lanes_top, view): (f32, f32),
     (start, end): (f64, f64),
     color: Rgba,
 ) {
@@ -1170,7 +1190,7 @@ fn paint_take(
     if x1 <= x0 {
         return;
     }
-    let ruler = f32::from(theme::RULER_HEIGHT);
+    let ruler = lanes_top;
     // A pinned foot (the returns) covers the tracks under it.
     let tracks = Bounds::new(
         point(bounds.origin.x, bounds.origin.y + px(ruler)),
@@ -1210,7 +1230,7 @@ fn paint_wave(
     cell: &BoundsCell,
     timeline: crate::timeline::Timeline,
     rows: &[(f32, f32)],
-    view: f32,
+    (lanes_top, view): (f32, f32),
     (start, end): (f64, f64),
     wave: &Wave,
     [ink, clipped]: [Rgba; 2],
@@ -1221,7 +1241,9 @@ fn paint_wave(
     let width = f32::from(bounds.size.width);
     let x0 = timeline.tick_to_x(start).clamp(0.0, width);
     let x1 = timeline.tick_to_x(end).clamp(0.0, width);
-    let frame_at = |x: f32| wave.first_frame + (timeline.x_to_tick(x) - wave.start) * wave.per_tick;
+    let frame_of = |tick: f64| wave.map.tick_to_frame_exact(tick, wave.rate);
+    let start_frame = frame_of(wave.start);
+    let frame_at = |x: f32| wave.first_frame + frame_of(timeline.x_to_tick(x)) - start_frame;
     let mut columns = Vec::new();
     {
         let peaks = wave.peaks.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1234,7 +1256,7 @@ fn paint_wave(
             x += WAVE_STEP;
         }
     }
-    let ruler = f32::from(theme::RULER_HEIGHT);
+    let ruler = lanes_top;
     let tracks = Bounds::new(
         point(bounds.origin.x, bounds.origin.y + px(ruler)),
         size(bounds.size.width, px(view)),

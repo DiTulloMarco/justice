@@ -313,8 +313,9 @@ struct Scene {
     selection: Arc<BTreeSet<NoteId>>,
     marquee: Option<Marquee>,
     pressed: u128,
-    ticks_per_beat: u64,
-    ticks_per_bar: u64,
+    /// The bars the clip's ticks are counted in, and the clip's start in them
+    /// ([`clip_meter`]).
+    meter: (justice_core::TempoMap, u64),
     /// The project's scale: its rows are lit instead of the white keys'.
     scale: Option<justice_core::scale::Scale>,
     theme: Theme,
@@ -342,6 +343,10 @@ impl Props for PianoProps {
                 .child(tr("Double-click a MIDI clip to edit its notes."))
                 .into_any_element();
         };
+        let meter = clip_meter(
+            &self.project,
+            (clip.start_tick, clip.start_tick + clip.length_ticks),
+        );
         let scene = Scene {
             clip,
             color: t.track_color(&self.project.tracks[index]),
@@ -352,8 +357,7 @@ impl Props for PianoProps {
             selection: self.selection.clone(),
             marquee: self.marquee,
             pressed: self.pressed,
-            ticks_per_beat: self.project.ticks_per_beat(),
-            ticks_per_bar: self.project.ticks_per_bar(),
+            meter,
             scale: self.project.scale,
             theme: t.clone(),
         };
@@ -539,14 +543,18 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
     );
     let (first_pitch, last_pitch) = (g.pitch_at(g.grid_bottom()), g.pitch_at(RULER_HEIGHT));
     let (first_tick, last_tick) = scene.view.visible_range(g.width - KEYS_WIDTH);
-    let lines = crate::grid::lines(
+    let (map, offset) = (&scene.meter.0, scene.meter.1 as f64);
+    // In the clip's ticks.
+    let marks: Vec<(f64, crate::grid::Mark)> = crate::grid::marks(
         scene.grid,
         &scene.view,
-        scene.ticks_per_beat,
-        scene.ticks_per_bar,
+        map,
         14.0,
-    );
-    let step = lines.step;
+        (first_tick + offset, last_tick + offset),
+    )
+    .into_iter()
+    .map(|(tick, mark)| (tick as f64 - offset, mark))
+    .collect();
 
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
         window.paint_quad(fill(bounds, t.canvas));
@@ -576,23 +584,13 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                 }
             }
             // Time grid: bars strongest, beats, the grid step, then a faint finer layer.
-            let fine = lines.fine.unwrap_or(step);
-            let mut tick = (first_tick as u64 / fine) * fine;
-            while (tick as f64) <= last_tick {
-                let x = g.x_of(tick as f64).floor();
-                // Translucent, so a line reads the same over light and dark rows.
-                let alpha = if tick.is_multiple_of(scene.ticks_per_bar) {
-                    0.22
-                } else if tick.is_multiple_of(scene.ticks_per_beat) {
-                    0.12
-                } else if tick.is_multiple_of(step) {
-                    0.07
-                } else {
-                    0.035
+            for &(tick, mark) in &marks {
+                let x = g.x_of(tick).floor();
+                let color = Rgba {
+                    a: grid_alpha(mark),
+                    ..t.text
                 };
-                let color = Rgba { a: alpha, ..t.text };
                 window.paint_quad(fill(rect(o, x, RULER_HEIGHT, 1.0, g.grid_height()), color));
-                tick += fine;
             }
 
             // Rows of pressed keys, faintly lit across the grid.
@@ -831,26 +829,21 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                 bounds: rect(o, KEYS_WIDTH, 0.0, g.width - KEYS_WIDTH, RULER_HEIGHT),
             }),
             |window| {
-                let bar = scene.ticks_per_bar.max(1);
-                let bar_step = scene
-                    .view
-                    .grid_step(scene.ticks_per_beat, scene.ticks_per_bar, 40.0)
-                    .max(bar);
-                let mut tick = (first_tick as u64 / bar_step) * bar_step;
-                while (tick as f64) <= last_tick {
-                    let x = g.x_of(tick as f64).floor();
-                    window.paint_quad(fill(rect(o, x, 8.0, 1.0, RULER_HEIGHT - 8.0), t.text_muted));
-                    paint_text(
-                        window,
-                        cx,
-                        &format!("{}", tick / bar + 1),
-                        &mono,
-                        crate::theme::FONT_SMALL,
-                        t.text_muted,
-                        point(o.x + px(x + 3.0), o.y + px(3.0)),
-                        Align::Left,
-                    );
-                    tick += bar_step;
+                // Every so many bars, as far apart as the bars where the view begins allow.
+                let at = (first_tick + offset).max(0.0) as u64;
+                let (beat, bar) = (map.beat_length_at(at).max(1), map.bar_length_at(at).max(1));
+                let every = scene.view.grid_step(beat, bar, 40.0).max(bar) / bar;
+                let first_bar = map.bar_beat(offset as u64).bar;
+                let mut number = map.bar_beat(at).bar.saturating_sub(first_bar);
+                number -= number % every;
+                loop {
+                    let tick = map.bar_start(first_bar + number) as f64 - offset;
+                    if tick > last_tick {
+                        break;
+                    }
+                    let x = g.x_of(tick).floor();
+                    paint_bar_number(window, cx, t, &mono, (o, x), number + 1);
+                    number += every;
                 }
             },
         );
@@ -877,24 +870,12 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
         );
         window.with_content_mask(Some(ContentMask { bounds: lane_area }), |window| {
             // The time grid carries on under the stems, so a stem lines up with its note.
-            let fine = lines.fine.unwrap_or(step);
-            let mut tick = (first_tick as u64 / fine) * fine;
-            while (tick as f64) <= last_tick {
-                let x = g.x_of(tick as f64).floor();
-                let color = if tick.is_multiple_of(scene.ticks_per_bar) {
-                    widgets::mix_over(t.panel, t.text, 0.16)
-                } else if tick.is_multiple_of(scene.ticks_per_beat) {
-                    widgets::mix_over(t.panel, t.text, 0.08)
-                } else if tick.is_multiple_of(step) {
-                    widgets::mix_over(t.panel, t.text, 0.045)
-                } else {
-                    widgets::mix_over(t.panel, t.text, 0.022)
-                };
+            for &(tick, mark) in &marks {
+                let x = g.x_of(tick).floor();
                 window.paint_quad(fill(
                     rect(o, x, g.grid_bottom() + 1.0, 1.0, VELOCITY_HEIGHT),
-                    color,
+                    lane_grid_color(t, mark),
                 ));
-                tick += fine;
             }
             for note in scene.clip.notes.iter() {
                 let x = g.x_of(note.start_tick as f64).floor();
@@ -1083,7 +1064,11 @@ impl Workspace {
         // The clip and a quarter of its length after it (a beat at least), so its end shows
         // and there is room to put notes aside after it.
         let clip_ticks = clip.length_ticks.max(1);
-        let length = (clip_ticks + (clip_ticks / 4).max(self.ticks_per_beat())) as f32;
+        let beat = self
+            .transport
+            .map()
+            .beat_length_at(clip.start_tick + clip_ticks);
+        let length = (clip_ticks + (clip_ticks / 4).max(beat)) as f32;
         let mut view = Timeline::new(DEFAULT_PX_PER_QUARTER, TICKS_PER_QUARTER);
         view.zoom_at(width / length / view.px_per_tick, 0.0, TICKS_PER_QUARTER);
         view.scroll_tick = 0.0;
@@ -1121,13 +1106,37 @@ impl Workspace {
     }
 
     /// Snaps a clip tick to the piano roll's grid (half of it while Ctrl is held during a
-    /// note drag), unless `free`.
+    /// note drag), unless `free`. Under signature changes, in the song's bars.
     pub(crate) fn piano_snap(&self, tick: f64, free: bool) -> f64 {
         if free == self.snap {
             return tick.max(0.0);
         }
-        let step = self.piano_drag_step() as f64;
-        ((tick / step).round() * step).max(0.0)
+        let (map, offset) = self.piano_meter();
+        if offset == 0 {
+            let step = self.piano_drag_step() as f64;
+            return ((tick / step).round() * step).max(0.0);
+        }
+        let fine = self.piano.fine;
+        let offset = offset as f64;
+        let snapped = crate::grid::snap_by(tick + offset, &map, |span| {
+            let step = crate::grid::snap_step(
+                self.piano_grid,
+                &self.piano.view,
+                span.beat,
+                span.bar,
+                14.0,
+            );
+            if fine { (step / 2).max(1) } else { step }
+        });
+        (snapped - offset).max(0.0)
+    }
+
+    /// [`clip_meter`] for the clip the piano roll edits.
+    fn piano_meter(&self) -> (justice_core::TempoMap, u64) {
+        let span = self.piano_clip().map_or((0, 0), |(_, clip)| {
+            (clip.start_tick, clip.start_tick + clip.length_ticks)
+        });
+        clip_meter(&self.project, span)
     }
 
     /// The step a dragged note snaps to: the grid's, or half of it with Ctrl held.
@@ -1140,12 +1149,14 @@ impl Workspace {
         }
     }
 
+    /// The piano roll's grid step, in the bars where its clip starts.
     pub(crate) fn piano_step(&self) -> u64 {
+        let (map, offset) = self.piano_meter();
         crate::grid::snap_step(
             self.piano_grid,
             &self.piano.view,
-            self.ticks_per_beat(),
-            self.ticks_per_bar(),
+            map.beat_length_at(offset).max(1),
+            map.bar_length_at(offset).max(1),
             14.0,
         )
     }
@@ -1944,8 +1955,97 @@ impl Workspace {
     }
 }
 
+/// The bars an editor counts a clip's ticks in, and where the clip starts in them. Its bars
+/// are its own, from its start, as always, unless a signature of another length starts
+/// before its end: then the song's bars, at the clip's place. Bar numbers count from the
+/// bar the clip starts in either way.
+pub(crate) fn clip_meter(
+    project: &justice_core::Project,
+    (start, end): (u64, u64),
+) -> (justice_core::TempoMap, u64) {
+    let map = project.tempo_map();
+    let spans = map.meter_spans(0, end.saturating_sub(1).max(start));
+    let first = spans[0].2;
+    if spans.iter().all(|span| {
+        span.2.ticks_per_bar() == first.ticks_per_bar()
+            && span.2.denominator() == first.denominator()
+    }) {
+        (justice_core::TempoMap::from_changes(&[], &[(0, first)]), 0)
+    } else {
+        (map, start)
+    }
+}
+
+/// How strong a grid line is over the rows: translucent, so it reads the same over light
+/// and dark ones.
+fn grid_alpha(mark: crate::grid::Mark) -> f32 {
+    match mark {
+        crate::grid::Mark::Bar => 0.22,
+        crate::grid::Mark::Beat => 0.12,
+        crate::grid::Mark::Step => 0.07,
+        crate::grid::Mark::Fine => 0.035,
+    }
+}
+
+/// A grid line's colour in the velocity lane.
+fn lane_grid_color(t: &Theme, mark: crate::grid::Mark) -> Rgba {
+    let amount = match mark {
+        crate::grid::Mark::Bar => 0.16,
+        crate::grid::Mark::Beat => 0.08,
+        crate::grid::Mark::Step => 0.045,
+        crate::grid::Mark::Fine => 0.022,
+    };
+    widgets::mix_over(t.panel, t.text, amount)
+}
+
+/// A bar number on the ruler at `x`, with its tick.
+fn paint_bar_number(
+    window: &mut Window,
+    cx: &mut App,
+    t: &Theme,
+    mono: &Font,
+    (o, x): (Point<Pixels>, f32),
+    number: u64,
+) {
+    window.paint_quad(fill(rect(o, x, 8.0, 1.0, RULER_HEIGHT - 8.0), t.text_muted));
+    paint_text(
+        window,
+        cx,
+        &format!("{number}"),
+        mono,
+        crate::theme::FONT_SMALL,
+        t.text_muted,
+        point(o.x + px(x + 3.0), o.y + px(3.0)),
+        Align::Left,
+    );
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_clip_keeps_its_own_bars_and_numbers_unless_another_bar_length_comes_first() {
+        let signature = |n| justice_core::TimeSignature::new(n, 4).expect("signature");
+        let mut project = justice_core::Project::new(
+            "Bars",
+            justice_core::SampleRate::new(48_000).expect("rate"),
+            justice_core::Tempo::new(120.0).expect("tempo"),
+        );
+        // 3/4 from bar 16, far after the clip: its bars are its own, from its start.
+        project.signature_changes = vec![justice_core::SignatureChange {
+            bar: 16,
+            signature: signature(3),
+        }];
+        let (map, offset) = clip_meter(&project, (1_000, 8_680));
+        assert_eq!(offset, 0);
+        assert_eq!(map.bar_start(1), 3_840);
+        // A clip after the change counts in 3/4 from where it is, its bar 1 its first bar.
+        let start = 16 * 3_840 + 2_880;
+        let (map, offset) = clip_meter(&project, (start, start + 2_880));
+        assert_eq!(offset, start);
+        assert_eq!(map.bar_beat(offset).bar - map.bar_beat(start).bar + 1, 1);
+        assert_eq!(map.bar_length_at(offset), 2_880);
+    }
+
     use super::*;
 
     #[test]

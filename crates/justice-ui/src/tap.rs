@@ -175,7 +175,7 @@ impl Workspace {
                             .text_size(px(30.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(t.text)
-                            .child(format!("{:.1}", self.project.tempo.bpm())),
+                            .child(format!("{:.1}", self.field_value(crate::app::Field::Tempo))),
                     )
                     .child(
                         div()

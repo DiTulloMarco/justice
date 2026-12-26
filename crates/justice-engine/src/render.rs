@@ -98,7 +98,9 @@ pub struct Renderer {
     send_buf: [Vec<f32>; 2],
     /// The mix's plugin latency: rendered on past the end and trimmed off the start.
     latency: u64,
-    frames_per_tick: f64,
+    /// The song's time: automation's tick and the plug-ins' tempo at each block.
+    map: justice_core::TempoMap,
+    rate: justice_core::SampleRate,
     /// The project's tempo and metre, for plugins.
     transport: crate::plugin::Transport,
     nyquist: f64,
@@ -232,8 +234,8 @@ impl Renderer {
                 vec![0.0; INTERNAL_BLOCK_FRAMES],
             ],
             latency,
-            frames_per_tick: project.sample_rate.as_f64() * 60.0
-                / (project.tempo.bpm() * justice_core::TICKS_PER_QUARTER as f64),
+            map: project.tempo_map(),
+            rate: project.sample_rate,
             nyquist: project.sample_rate.nyquist(),
             transport: crate::plugin::Transport {
                 // An export plays from start to end.
@@ -266,7 +268,7 @@ impl Renderer {
 
     /// Plays the tracks' automation at `frame`, the start of a block.
     fn automate(&mut self, frame: u64) {
-        let tick = frame as f64 / self.frames_per_tick;
+        let tick = self.map.frame_to_tick_exact(frame as f64, self.rate);
         self.master_automation
             .apply(tick, &mut self.master_gain, &mut self.limiter_enabled);
         for track in self.tracks.iter_mut().flatten() {
@@ -342,7 +344,11 @@ impl Renderer {
             let mut right = [0.0_f32; INTERNAL_BLOCK_FRAMES];
             let mut cursor = block_start;
             self.automate(block_start);
-            let transport = self.transport.later(block_start as i64);
+            let tick = self.map.frame_to_tick(block_start, self.rate);
+            let transport = self
+                .transport
+                .later(block_start as i64)
+                .in_time(&self.map, tick);
             for track in self.tracks.iter_mut().flatten() {
                 track.effects.set_transport(transport);
                 if let Some(synth) = track.synth.as_mut() {

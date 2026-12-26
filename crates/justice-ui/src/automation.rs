@@ -465,7 +465,7 @@ impl Workspace {
     /// The lane's vertical position on screen for `lane_index`, as the arrangement paints it.
     fn lane_top_px(&self, lane_index: usize) -> Option<f32> {
         let bounds = self.timeline_bounds.0.get()?;
-        Some(f32::from(bounds.origin.y + theme::RULER_HEIGHT) + self.rows().top(lane_index))
+        Some(f32::from(bounds.origin.y) + self.lanes_top() + self.rows().top(lane_index))
     }
 
     /// Changes a track's lane for `param`, creating it if needed, as one edit. False when
@@ -778,11 +778,7 @@ impl Workspace {
         let Some(lane_index) = self.row_of(param) else {
             return false;
         };
-        let tick = self
-            .transport
-            .position(self.ticks_per_second())
-            .max(0.0)
-            .round() as u64;
+        let tick = self.transport.position().max(0.0).round() as u64;
         let from = match (self.automation.writing, coalesce) {
             (Some((written, last)), Coalesce::WithPrevious) if written == param => Some(last),
             _ => None,
@@ -826,11 +822,7 @@ impl Workspace {
         let Some(&(first, _)) = values.first() else {
             return false;
         };
-        let tick = self
-            .transport
-            .position(self.ticks_per_second())
-            .max(0.0)
-            .round() as u64;
+        let tick = self.transport.position().max(0.0).round() as u64;
         // The first stands for them all: they are always turned together.
         let from = match (self.automation.writing, coalesce) {
             (Some((written, last)), Coalesce::WithPrevious) if written == first => Some(last),
@@ -858,7 +850,7 @@ impl Workspace {
 
     /// The value a control shows for `param`: its automation at the playhead if it has any.
     pub(crate) fn param_value(&self, param: Param) -> Option<f64> {
-        let tick = self.transport.position(self.ticks_per_second()).max(0.0);
+        let tick = self.transport.position().max(0.0);
         project_lane(&self.project, param)
             .and_then(|lane| lane.value_at(tick))
             .or_else(|| param.get(&self.project).ok())
@@ -883,7 +875,7 @@ impl Workspace {
                 revision,
             };
         }
-        let tick = self.transport.position(self.ticks_per_second()).max(0.0);
+        let tick = self.transport.position().max(0.0);
         let values: Vec<(Param, f64)> = lanes
             .iter()
             .filter_map(|(param, lane)| Some((*param, lane.value_at(tick)?)))

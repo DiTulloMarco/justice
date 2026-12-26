@@ -17,9 +17,7 @@ use crate::event::{EventKind, ScheduledEvent, build_events};
 use crate::instrument::{InstrumentPlayer, InstrumentSpec};
 use crate::render::INTERNAL_BLOCK_FRAMES;
 use crate::sample::{ProcessKey, SampleBuffer, SampleCache};
-use justice_core::{
-    Clip, NoteId, Project, SampleRate, TICKS_PER_QUARTER, TrackId, TrackKind, ticks_to_frames,
-};
+use justice_core::{Clip, NoteId, Project, SampleRate, TrackId, TrackKind};
 use justice_dsp::limiter::{DEFAULT_CEILING_DB, Limiter};
 use justice_dsp::loudness::Loudness;
 use justice_dsp::math::{db_to_linear, equal_power_pan};
@@ -464,10 +462,9 @@ struct State {
     spans: Vec<NoteSpan>,
     /// The most any event is moved by swing, in frames: 0 without swing.
     swing_reach: u64,
-    frames_per_tick: f64,
-    /// Ticks in a beat and in a bar: where the metronome clicks.
-    ticks_per_beat: u64,
-    ticks_per_bar: u64,
+    /// The song's time: automation's tick, the metronome's beats, the plug-ins' tempo.
+    map: Arc<justice_core::TempoMap>,
+    rate: SampleRate,
     master_gain: f32,
     limiter_enabled: bool,
     /// The master's automation, which moves `master_gain` and `limiter_enabled`.
@@ -968,7 +965,8 @@ pub struct EngineHandle {
     meters: Arc<TrackMeters>,
     sample_rate: SampleRate,
     previous: Vec<TrackSummary>,
-    frames_per_tick: f64,
+    /// The song's time, as last sent: ticks to frames and back.
+    map: Arc<justice_core::TempoMap>,
     /// Drum-pad samples, decoded at the engine's rate.
     samples: SampleCache,
     /// Running plugins, by device.
@@ -1002,9 +1000,11 @@ impl EngineHandle {
             events: Vec::new(),
             spans: Vec::new(),
             swing_reach: 0,
-            frames_per_tick: 1.0,
-            ticks_per_beat: TICKS_PER_QUARTER,
-            ticks_per_bar: 4 * TICKS_PER_QUARTER,
+            map: Arc::new(justice_core::TempoMap::from_changes(
+                &[(0, justice_core::Tempo::default())],
+                &[(0, justice_core::TimeSignature::default())],
+            )),
+            rate: SampleRate::default(),
             master_gain: 1.0,
             limiter_enabled: false,
             master_automation: crate::automation::MasterAutomated::default(),
@@ -1057,7 +1057,10 @@ impl EngineHandle {
             meters,
             sample_rate,
             previous: Vec::new(),
-            frames_per_tick: 1.0,
+            map: Arc::new(justice_core::TempoMap::from_changes(
+                &[(0, justice_core::Tempo::default())],
+                &[(0, justice_core::TimeSignature::default())],
+            )),
             samples: {
                 let mut samples = SampleCache::new(sample_rate.get());
                 samples.defer_processing();
@@ -1097,7 +1100,8 @@ impl EngineHandle {
         } else {
             self.requested
         };
-        frames as f64 / self.frames_per_tick
+        self.map
+            .frame_to_tick_exact(frames as f64, self.sample_rate)
     }
 
     /// The tick that was being sent to the device at `at`, a moment near now, not rounded to
@@ -1114,7 +1118,7 @@ impl EngineHandle {
             None => -began.duration_since(at).as_secs_f64(),
         };
         let frames = frame as f64 + since * self.sample_rate.as_f64();
-        Some(frames / self.frames_per_tick)
+        Some(self.map.frame_to_tick_exact(frames, self.sample_rate))
     }
 
     /// Whether the audio thread has applied the last play or stop.
@@ -1123,10 +1127,18 @@ impl EngineHandle {
         self.telemetry.applied.load(Ordering::Acquire) >= self.sent
     }
 
-    /// Frames per tick at the current tempo and the engine's rate.
+    /// Frames per tick at the song's first tempo and the engine's rate.
     #[must_use]
     pub fn frames_per_tick(&self) -> f64 {
-        self.frames_per_tick
+        self.map.frames_per_tick_at(0.0, self.sample_rate)
+    }
+
+    /// The frame a position in ticks is at, at the engine's rate.
+    fn tick_frame(&self, tick: f64) -> u64 {
+        self.map
+            .tick_to_frame_exact(tick.max(0.0), self.sample_rate)
+            .round()
+            .max(0.0) as u64
     }
 
     /// Loops playback between two positions in ticks, or stops looping. Playback that
@@ -1134,8 +1146,7 @@ impl EngineHandle {
     /// that starts after the end plays on.
     pub fn set_loop(&mut self, range: Option<(f64, f64)>) {
         let frames = range.and_then(|(start, end)| {
-            let to_frames = |tick: f64| (tick.max(0.0) * self.frames_per_tick).round() as u64;
-            let (start, end) = (to_frames(start), to_frames(end));
+            let (start, end) = (self.tick_frame(start), self.tick_frame(end));
             (end > start).then_some((start, end))
         });
         self.send(Command::Loop(frames));
@@ -1143,7 +1154,7 @@ impl EngineHandle {
 
     /// Plays from a position in ticks.
     pub fn play(&mut self, from_tick: f64) {
-        let from = (from_tick.max(0.0) * self.frames_per_tick).round() as u64;
+        let from = self.tick_frame(from_tick);
         self.sent += 1;
         self.requested = from;
         self.send(Command::Play {
@@ -1283,10 +1294,13 @@ impl EngineHandle {
         self.collect_garbage();
         self.samples.keep_processed_for(project);
         let rate = self.sample_rate;
-        let frames_per_tick = ticks_to_frames(TICKS_PER_QUARTER * 1_000, rate, project.tempo)
-            as f64
-            / (TICKS_PER_QUARTER * 1_000) as f64;
-        let tempo_changed = (frames_per_tick - self.frames_per_tick).abs() > f64::EPSILON;
+        let map = project.tempo_map();
+        let tempo_changed = map != *self.map;
+        let map = if tempo_changed {
+            Arc::new(map)
+        } else {
+            self.map.clone()
+        };
 
         // Same schedule as an export, at the engine's rate.
         let mut timed = project.clone();
@@ -1416,7 +1430,7 @@ impl EngineHandle {
             self.meters = Arc::new(TrackMeters::new(summaries.len()));
         }
         self.previous = summaries;
-        self.frames_per_tick = frames_per_tick;
+        self.map = map.clone();
         self.send(Command::Swap(Box::new(State {
             tracks,
             synths,
@@ -1424,9 +1438,8 @@ impl EngineHandle {
             events,
             spans,
             swing_reach,
-            frames_per_tick,
-            ticks_per_beat: project.ticks_per_beat().max(1),
-            ticks_per_bar: project.ticks_per_bar().max(1),
+            map,
+            rate,
             master_gain: db_to_linear(project.master.volume_db),
             limiter_enabled: project.master.limiter_enabled,
             master_automation: crate::automation::MasterAutomated::new(project),
@@ -1720,11 +1733,14 @@ impl LivePlayer {
     }
 
     fn swap(&mut self, mut next: Box<State>) {
-        // Keep the playhead and the loop on the same beats when the tempo changes.
-        let ratio = next.frames_per_tick / self.state.frames_per_tick;
+        // Keep the playhead and the loop on the same beats when the song's time changes:
+        // old frame, old map's tick, new map's frame. Look-ups only: nothing allocates.
+        let (old, new) = (&self.state.map, &next.map);
+        let changed = old != new || self.state.rate != next.rate;
         let remap = |frame: u64| {
-            if (ratio - 1.0).abs() > f64::EPSILON && self.state.frames_per_tick > 0.0 {
-                (frame as f64 * ratio).round() as u64
+            if changed {
+                let tick = old.frame_to_tick_exact(frame as f64, self.state.rate);
+                new.tick_to_frame_exact(tick, next.rate).round().max(0.0) as u64
             } else {
                 frame
             }
@@ -1952,17 +1968,15 @@ impl LivePlayer {
             tracks,
             synths,
             chains,
-            frames_per_tick,
+            map,
+            rate,
             nyquist,
             master_gain,
             limiter_enabled,
             master_automation,
             ..
         } = &mut *self.state;
-        if *frames_per_tick <= 0.0 {
-            return;
-        }
-        let tick = self.position as f64 / *frames_per_tick;
+        let tick = map.frame_to_tick_exact(self.position as f64, *rate);
         master_automation.apply(tick, master_gain, limiter_enabled);
         for ((track, synth), chain) in tracks
             .iter_mut()
@@ -2035,13 +2049,16 @@ impl LivePlayer {
             }
         }
         // Where the song is, for plugins: playing or not, and the loop.
+        let tick = self.state.map.frame_to_tick(self.position, self.state.rate);
         let mut transport = self.state.transport;
         transport.frame = self.position as i64;
+        let mut transport = transport.in_time(&self.state.map, tick);
         transport.playing = u32::from(self.playing);
         if let Some((start, end)) = self.loop_range {
             transport.looping = 1;
             transport.loop_start = start as i64;
             transport.loop_end = end as i64;
+            transport = transport.with_loop_beats(&self.state.map, self.state.rate);
         }
         for synth in self.state.synths.iter_mut().flatten() {
             synth.set_transport(transport);
@@ -2081,22 +2098,21 @@ impl LivePlayer {
                 frames = frames.min((end - self.position) as usize);
             }
             if self.metronome && self.playing {
-                let state = &self.state;
-                let beat = state.frames_per_tick * state.ticks_per_beat as f64;
+                // Beats walked through the bars, each at its frame: look-ups only.
+                let (map, rate) = (&self.state.map, self.state.rate);
                 let from = self.position;
-                let mut index = (from as f64 / beat).ceil() as u64;
+                let mut tick = map.frame_to_tick_exact(from as f64, rate).ceil().max(0.0) as u64;
                 loop {
-                    let frame = (index as f64 * beat).round() as u64;
+                    let (beat, downbeat) = map.next_beat(tick);
+                    let frame = map.tick_to_frame(beat, rate);
                     if frame >= from + frames as u64 || beat_count == beats.len() {
                         break;
                     }
                     if frame >= from {
-                        let downbeat =
-                            (index * state.ticks_per_beat).is_multiple_of(state.ticks_per_bar);
                         beats[beat_count] = (done + (frame - from) as usize, downbeat);
                         beat_count += 1;
                     }
-                    index += 1;
+                    tick = beat + 1;
                 }
             }
             self.render_span(
@@ -2488,7 +2504,7 @@ impl LivePlayer {
 mod tests {
     use super::*;
     use crate::Renderer;
-    use justice_core::{Param, SynthParam, Tempo, demo_project};
+    use justice_core::{Param, SynthParam, TICKS_PER_QUARTER, Tempo, demo_project};
 
     fn demo() -> Project {
         demo_project(
@@ -2801,6 +2817,126 @@ mod tests {
         for buffer in [37, 64, 256, 1_000] {
             let live = play(&project, frames, buffer);
             assert_eq!(live, offline, "buffer {buffer}");
+        }
+    }
+
+    /// The demo with its tempo halved from bar 2 (tick 3840, two seconds in) and 3/4 from
+    /// bar 3.
+    fn changed_demo() -> Project {
+        let mut project = demo();
+        project.tempo_changes = vec![justice_core::TempoChange {
+            tick: 3_840,
+            tempo: Tempo::new(60.0).unwrap(),
+        }];
+        project.signature_changes = vec![justice_core::SignatureChange {
+            bar: 2,
+            signature: justice_core::TimeSignature::new(3, 4).unwrap(),
+        }];
+        assert!(project.validate().is_ok());
+        project
+    }
+
+    #[test]
+    fn a_song_with_a_tempo_change_plays_live_as_in_an_export() {
+        let project = changed_demo();
+        let frames = 48_000 * 5;
+        let offline = Renderer::new(&project, frames as u64)
+            .expect("renderer")
+            .render()
+            .expect("render")
+            .samples;
+        let steady = Renderer::new(&demo(), frames as u64)
+            .expect("renderer")
+            .render()
+            .expect("render")
+            .samples;
+        assert_ne!(offline, steady, "the change changes the song");
+        assert_eq!(offline[..2 * 90_000], steady[..2 * 90_000], "not before it");
+        for buffer in [64, 1_000] {
+            assert_eq!(play(&project, frames, buffer), offline, "buffer {buffer}");
+        }
+    }
+
+    #[test]
+    fn the_metronome_follows_a_tempo_change() {
+        let mut project = Project::new(
+            "click",
+            SampleRate::new(48_000).unwrap(),
+            Tempo::new(120.0).unwrap(),
+        );
+        project.tempo_changes = vec![justice_core::TempoChange {
+            tick: 3_840,
+            tempo: Tempo::new(60.0).unwrap(),
+        }];
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        handle.set_metronome(true);
+        handle.play(0.0);
+        let mut out = vec![0.0_f32; 2 * 250_000];
+        for chunk in out.chunks_mut(2 * 256) {
+            player.process(chunk, 2);
+        }
+        let left: Vec<f32> = out.chunks(2).map(|frame| frame[0]).collect();
+        let loud = |at: usize| {
+            left[at..at + 400]
+                .iter()
+                .fold(0.0_f32, |m, s| m.max(s.abs()))
+        };
+        // Four beats at 120 (24 000 frames), then a beat a second.
+        for at in [0, 24_000, 48_000, 72_000, 96_000, 144_000, 192_000] {
+            assert!(loud(at) > 0.1, "a click at {at}");
+        }
+        assert!(loud(120_000) < 1.0e-3, "none where 120 BPM would click");
+    }
+
+    #[test]
+    fn a_loop_across_a_tempo_change_plays_the_hit_after_it_each_pass() {
+        use justice_core::{
+            Clip, ClipId, DrumSettings, DrumSound, Instrument, MidiClip, Note, NoteId, Track,
+            TrackId,
+        };
+        let mut project = Project::new(
+            "Loop",
+            SampleRate::new(48_000).unwrap(),
+            Tempo::new(120.0).unwrap(),
+        );
+        project.tempo_changes = vec![justice_core::TempoChange {
+            tick: 3_840,
+            tempo: Tempo::new(60.0).unwrap(),
+        }];
+        let mut track = Track::instrument(
+            TrackId::new(1),
+            "Drums",
+            Instrument::Drums(DrumSettings::default()),
+        );
+        let mut clip = MidiClip::new(ClipId::new(2), "Beat", 0, 7_680);
+        let rim = DrumSound::Rim.pitch();
+        // One beat after the change: frame 96 000 + 48 000.
+        Arc::make_mut(&mut clip.notes).push(Note::new(NoteId::new(3), rim, 127, 4_800, 240));
+        track.clips.push(Clip::Midi(clip));
+        project.tracks.push(Arc::new(track));
+        project.next_id = 4;
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        // From beat 3 at 120 (48 000) to two beats after the change (192 000).
+        handle.set_loop(Some((1_920.0, 5_760.0)));
+        let out = {
+            handle.play(1_920.0);
+            let mut out = vec![0.0; (3 * 144_000 + master_latency()) * 2];
+            for chunk in out.chunks_mut(512) {
+                player.process(chunk, 2);
+            }
+            out.drain(..master_latency() * 2);
+            out
+        };
+        let loud = |from: usize, to: usize| out[from * 2..to * 2].iter().any(|s| s.abs() > 1e-3);
+        for pass in 0..3 {
+            let hit = pass * 144_000 + 96_000;
+            assert!(
+                !loud(pass * 144_000 + 1_000, hit - 100),
+                "pass {pass}: quiet before"
+            );
+            assert!(loud(hit, hit + 2_400), "pass {pass}: the hit at {hit}");
         }
     }
 
