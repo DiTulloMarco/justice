@@ -600,7 +600,15 @@ pub(crate) fn sends_card(
                     .text_color(t.text_muted)
                     .child(tr("SENDS")),
             )
-            .child(div().flex().flex_wrap().gap(px(10.0)).children(controls)),
+            // In the middle of what a tall dock leaves, as on the device cards.
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .justify_center()
+                    .child(div().flex().flex_wrap().gap(px(10.0)).children(controls)),
+            ),
     )
 }
 

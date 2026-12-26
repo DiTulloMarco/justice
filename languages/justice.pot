@@ -3717,8 +3717,8 @@ msgstr ""
 msgid "Saved preset “{name}”."
 msgstr ""
 
-#: crates/justice-ui/src/dock.rs
-msgid "Saw"
+#: crates/justice-ui/src/controls.rs
+msgid "Saw: bright and full"
 msgstr ""
 
 #: crates/justice-ui/src/hosted.rs
@@ -4311,8 +4311,8 @@ msgstr ""
 msgid "Show {panel}"
 msgstr ""
 
-#: crates/justice-ui/src/dock.rs
-msgid "Sine"
+#: crates/justice-ui/src/controls.rs
+msgid "Sine: the pure tone, with nothing for the filter to cut"
 msgstr ""
 
 #: crates/justice-ui/src/effects.rs
@@ -4441,8 +4441,8 @@ msgstr ""
 msgid "Split the selected clips (or the selected track's) at the playhead"
 msgstr ""
 
-#: crates/justice-ui/src/dock.rs
-msgid "Square"
+#: crates/justice-ui/src/controls.rs
+msgid "Square: hollow; PW sets how wide the pulse is"
 msgstr ""
 
 #: crates/justice-ui/src/browser.rs
@@ -4840,8 +4840,8 @@ msgstr ""
 msgid "Transpose the selected notes a semitone (Ctrl: an octave)"
 msgstr ""
 
-#: crates/justice-ui/src/dock.rs
-msgid "Tri"
+#: crates/justice-ui/src/controls.rs
+msgid "Triangle: soft, a little brighter than a sine"
 msgstr ""
 
 #: crates/justice-ui/src/clips.rs
@@ -5039,7 +5039,7 @@ msgstr ""
 msgid "WAV float"
 msgstr ""
 
-#: crates/justice-ui/src/dock.rs
+#: crates/justice-ui/src/controls.rs
 msgid "Wave"
 msgstr ""
 

@@ -11,6 +11,7 @@
 //! window-wide listener (`docs/gpui.md` rule 10), not by the control itself.
 
 use crate::help::Help as _;
+use crate::icons::WaveShape;
 use crate::typed_value::Format;
 use crate::{
     app::{Drag, Workspace},
@@ -173,12 +174,65 @@ pub(crate) fn selector(
             this.step_param(param, 1.0, true, Coalesce::No, cx);
         }
     });
+    let button = widgets::selector(t, label, name).on_mouse_down(MouseButton::Left, on_down);
+    choice(t, ws, project, param, button)
+}
+
+/// The synth's waveforms, in the order of its parameter's values.
+const WAVES: [&str; 4] = [
+    msg("Sine: the pure tone, with nothing for the filter to cut"),
+    msg("Saw: bright and full"),
+    msg("Square: hollow; PW sets how wide the pulse is"),
+    msg("Triangle: soft, a little brighter than a sine"),
+];
+
+/// The synth's wave for `param`: a button for each shape, the pulse as wide as `width`.
+pub(crate) fn wave_picker(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    param: Param,
+    width: f32,
+) -> AnyElement {
+    let spec = param.spec();
+    let chosen = param.get(project).unwrap_or(spec.default) - spec.min;
+    let shapes = [
+        WaveShape::Sine,
+        WaveShape::Saw,
+        WaveShape::pulse(width),
+        WaveShape::Triangle,
+    ];
+    let buttons = shapes.into_iter().enumerate().map(|(index, shape)| {
+        let on_down = ws.listener(move |this, _: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            this.set_param(param, spec.min + index as f64, Coalesce::No, cx);
+        });
+        widgets::wave_button(t, ("wave", index), shape, chosen.round() as usize == index)
+            .on_mouse_down(MouseButton::Left, on_down)
+            .hint(tr(WAVES[index]), None)
+    });
+    let row = widgets::labelled(
+        t,
+        tr("Wave"),
+        div().flex().gap(gpui::px(2.0)).children(buttons),
+    );
+    choice(t, ws, project, param, row)
+}
+
+/// What every control that picks one of a few has: scrolling steps it, a right-click opens
+/// its menu, and it shows whether it is automated or mapped.
+fn choice(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    param: Param,
+    control: Div,
+) -> AnyElement {
     // Its place, for MIDI Learn's outline.
     let spot = crate::arrangement::BoundsCell::default();
     div()
         .cursor_pointer()
         .child(crate::effect_picker::report_bounds(spot.clone()))
-        .on_mouse_down(MouseButton::Left, on_down)
         .on_mouse_down(
             MouseButton::Right,
             ws.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -197,7 +251,7 @@ pub(crate) fn selector(
         }))
         .relative()
         .help(crate::help::choice_text(param))
-        .child(widgets::selector(t, label, name))
+        .child(control)
         .when_some(marker(t, project, param), |element, color| {
             element.child(
                 div()

@@ -1590,7 +1590,13 @@ fn subtractive_card(
                 t,
                 tr("OSC"),
                 vec![
-                    controls::selector(t, ws, project, p(SynthParam::Waveform), tr("Wave"), &WAVES),
+                    controls::wave_picker(
+                        t,
+                        ws,
+                        project,
+                        p(SynthParam::Waveform),
+                        settings.map_or(0.5, |settings| settings.oscillator.pulse_width),
+                    ),
                     knob(SynthParam::Octave, tr("Octave"), |v| format!("{v:+.0}")),
                     knob(SynthParam::Detune, tr("Detune"), |v| format!("{v:+.0} ct")),
                     knob(SynthParam::PulseWidth, tr("PW"), |v| {
@@ -2710,8 +2716,6 @@ impl Props for DevicesProps {
     }
 }
 
-/// The synth's waveforms; the selector shows them translated.
-const WAVES: [&str; 4] = [msg("Sine"), msg("Saw"), msg("Square"), msg("Tri")];
 /// The synth's filter types.
 const FILTERS: [&str; 3] = [msg("LP"), msg("BP"), msg("HP")];
 

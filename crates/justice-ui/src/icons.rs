@@ -188,6 +188,59 @@ fn knob_arc_svg(path: &str) -> Option<String> {
     ))
 }
 
+/// The shape of an oscillator's wave, one cycle of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaveShape {
+    Sine,
+    Saw,
+    /// High for this many percent of the cycle.
+    Pulse(u8),
+    Triangle,
+}
+
+const WAVE_SHAPE_PREFIX: &str = "wave-shape/";
+
+impl WaveShape {
+    /// A pulse high for `width` (0..=1) of the cycle, to the nearest 5%: few enough
+    /// pictures to keep.
+    #[must_use]
+    pub fn pulse(width: f32) -> Self {
+        Self::Pulse((width.clamp(0.05, 0.95) * 20.0).round() as u8 * 5)
+    }
+
+    /// Its generated asset path, drawn and kept as a [`knob_arc`] is.
+    #[must_use]
+    pub fn path(self) -> SharedString {
+        let name: SharedString = match self {
+            Self::Sine => "sine".into(),
+            Self::Saw => "saw".into(),
+            Self::Pulse(percent) => percent.to_string().into(),
+            Self::Triangle => "triangle".into(),
+        };
+        format!("{WAVE_SHAPE_PREFIX}{name}.svg").into()
+    }
+}
+
+/// The SVG for a [`WaveShape`]'s path, in the icons' style.
+fn wave_shape_svg(path: &str) -> Option<String> {
+    let name = path.strip_prefix(WAVE_SHAPE_PREFIX)?.strip_suffix(".svg")?;
+    let line = match name {
+        "sine" => "M3 12C5.5 3 9.5 3 12 12S18.5 21 21 12".to_owned(),
+        "saw" => "M3 18L20 6V18".to_owned(),
+        "triangle" => "M3 12L7.5 6L16.5 18L21 12".to_owned(),
+        percent => {
+            let percent: u8 = percent.parse().ok().filter(|percent| *percent <= 100)?;
+            let fall = 3.0 + 18.0 * f32::from(percent) / 100.0;
+            format!("M3 18V6H{fall:.2}V18H21")
+        }
+    };
+    Some(format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\">\
+         <path d=\"{line}\" fill=\"none\" stroke=\"#000\" stroke-width=\"1.75\" \
+         stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+    ))
+}
+
 const SIDEWAYS_PREFIX: &str = "sideways/";
 /// How wide a line of [`sideways`] text is, across its letters.
 pub const SIDEWAYS_WIDTH: f32 = 14.0;
@@ -356,6 +409,9 @@ impl AssetSource for Assets {
         if let Some(svg) = knob_arc_svg(path) {
             return Ok(Some(Cow::Owned(svg.into_bytes())));
         }
+        if let Some(svg) = wave_shape_svg(path) {
+            return Ok(Some(Cow::Owned(svg.into_bytes())));
+        }
         if let Some(svg) = sideways_svg(path) {
             return Ok(Some(Cow::Owned(svg.into_bytes())));
         }
@@ -467,6 +523,20 @@ mod tests {
         assert!(left.contains("A10.5 10.5 0 0 0 4.575 19.425"), "{left}");
         assert!(knob_arc_svg("knob-arc/x/3.svg").is_none());
         assert!(knob_arc_svg("knob-arc/u/999.svg").is_none());
+    }
+
+    #[test]
+    fn a_pulse_is_drawn_as_wide_as_it_is() {
+        let svg = |shape: WaveShape| wave_shape_svg(&shape.path()).unwrap();
+        assert!(svg(WaveShape::pulse(0.5)).contains("M3 18V6H12.00V18H21"));
+        assert!(svg(WaveShape::pulse(0.05)).contains("H3.90V18"));
+        // Near widths share a picture.
+        assert_eq!(WaveShape::pulse(0.51), WaveShape::pulse(0.49));
+        for shape in [WaveShape::Sine, WaveShape::Saw, WaveShape::Triangle] {
+            assert!(Assets.load(&shape.path()).unwrap().is_some());
+        }
+        assert!(wave_shape_svg("wave-shape/noise.svg").is_none());
+        assert!(wave_shape_svg("wave-shape/101.svg").is_none());
     }
 
     #[test]

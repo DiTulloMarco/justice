@@ -122,7 +122,17 @@ fn parse(text: &str, param: Param, current: f64, format: Format) -> Option<f64> 
     let from = first(&|value| value >= target);
     let to = first(&|value| value > target);
     let value = f64::midpoint(spec.from_normalized(from), spec.from_normalized(to));
-    Some((value * 1e4).round() / 1e4)
+    let value = (value * 1e4).round() / 1e4;
+    // The number itself, where the control's value is that number (or its hundredth, for
+    // a percentage) and shows as close to it: "1000" is 1000 Hz, not the middle of 1.00 kHz.
+    let off = |value: f64| {
+        read(&format(value)).map_or(f64::INFINITY, |shown| (shown.value() - target).abs())
+    };
+    let exact = [target, target / 100.0]
+        .into_iter()
+        .filter(|exact| (spec.min..=spec.max).contains(exact))
+        .find(|&exact| off(exact).is_finite() && off(exact) <= off(value));
+    Some(exact.unwrap_or(value))
 }
 
 impl Workspace {
@@ -247,6 +257,21 @@ mod tests {
         assert!(near(read("800", 1200.0), 800.0));
         assert!(near(read("1.2k", 300.0), 1200.0));
         assert!(near(read("440", 300.0), 440.0));
+    }
+
+    #[test]
+    fn a_typed_number_is_the_value_itself() {
+        let hertz: Format = |v| format::hertz(v as f32);
+        let cutoff = Param::Synth(TrackId::new(1), justice_core::SynthParam::Cutoff);
+        assert_eq!(parse("1000", cutoff, 500.0, hertz), Some(1000.0));
+        assert_eq!(parse("1.5k", cutoff, 500.0, hertz), Some(1500.0));
+        let percent: Format = |v| format!("{:.0}%", v * 100.0);
+        let sustain = Param::Synth(TrackId::new(1), justice_core::SynthParam::AmpSustain);
+        assert_eq!(parse("100", sustain, 0.6, percent), Some(1.0));
+        assert_eq!(parse("35", sustain, 0.6, percent), Some(0.35));
+        let pan: Format = |v| format::pan(v as f32);
+        let track = Param::TrackPan(TrackId::new(1));
+        assert_eq!(parse("25L", track, 0.0, pan), Some(-0.25));
     }
 
     #[test]

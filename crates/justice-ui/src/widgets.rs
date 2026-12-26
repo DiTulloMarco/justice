@@ -201,35 +201,69 @@ pub fn send_knob(t: &Theme, normalized: f32, pre_fader: bool) -> AnyElement {
 }
 
 /// A labelled discrete value (waveform, filter type) styled like a knob slot.
-pub fn selector(t: &Theme, label: &'static str, value: &'static str) -> AnyElement {
+pub fn selector(t: &Theme, label: &'static str, value: &'static str) -> Div {
+    labelled(
+        t,
+        label,
+        div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(26.0))
+            .w(px(46.0))
+            .rounded(theme::RADIUS_SMALL)
+            .bg(t.control)
+            .border_1()
+            .border_color(t.border)
+            .text_size(crate::theme::FONT_SMALL)
+            .text_color(t.text)
+            .child(value),
+    )
+}
+
+/// A control under its name, as tall as a knob so that the names in a row line up.
+pub(crate) fn labelled(t: &Theme, label: &'static str, control: Div) -> Div {
     div()
         .flex()
         .flex_col()
         .items_center()
         .gap(px(2.0))
-        .w(px(KNOB_WIDTH))
+        .min_w(px(KNOB_WIDTH))
+        .h(px(KNOB_HEIGHT))
         .child(
             div()
                 .text_size(crate::theme::FONT_SMALL)
                 .text_color(t.text_muted)
                 .child(label),
         )
+        .child(control)
+}
+
+/// A button with the shape of a wave, in the accent while it is the chosen one.
+pub(crate) fn wave_button(
+    t: &Theme,
+    id: impl Into<gpui::ElementId>,
+    shape: crate::icons::WaveShape,
+    chosen: bool,
+) -> gpui::Stateful<Div> {
+    let hover = mix_over(t.control, t.text, 0.08);
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(26.0))
+        .rounded(theme::RADIUS_SMALL)
+        .border_1()
+        .border_color(if chosen { t.accent } else { t.border })
+        .bg(if chosen { menu_open(t) } else { t.control })
+        .when(!chosen, |button| button.hover(move |style| style.bg(hover)))
         .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .h(px(26.0))
-                .w(px(46.0))
-                .rounded(theme::RADIUS_SMALL)
-                .bg(t.control)
-                .border_1()
-                .border_color(t.border)
-                .text_size(crate::theme::FONT_SMALL)
-                .text_color(t.text)
-                .child(value),
+            gpui::svg()
+                .path(shape.path())
+                .size(px(18.0))
+                .text_color(if chosen { t.accent } else { t.text_muted }),
         )
-        .into_any_element()
 }
 
 /// A line of text that reads upwards, `length` px tall from its foot, cut short with "…"
