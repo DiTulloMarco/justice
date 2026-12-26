@@ -742,6 +742,8 @@ impl Editor<'_> {
                     one_line(match settings.sample {
                         Some(_) => sound_name(settings),
                         // No room for "Built-in" here; the field below the grid has it.
+                        // Nor anything to add when the pad is named after it.
+                        None if settings.name == settings.sound.name() => SharedString::default(),
                         None => tr(settings.sound.name()).into(),
                     })
                     .flex_none()

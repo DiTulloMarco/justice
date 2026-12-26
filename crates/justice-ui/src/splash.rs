@@ -3,9 +3,9 @@
 //! press or key ends it.
 
 use crate::app::Workspace;
+use crate::icons;
 use crate::region::WorkspaceHandle;
 use crate::theme::Theme;
-use crate::{icons, widgets};
 use gpui::{Div, MouseButton, Rgba, Window, div, prelude::*, px, svg};
 use std::cell::Cell;
 use std::time::{Duration, Instant};
@@ -85,12 +85,13 @@ impl Workspace {
     }
 }
 
-/// The logo's J, `size` pixels tall, its diamond in the accent. Its drawing is 104 by 228.
+/// The logo's J, `size` pixels tall, its diamond red as in the whole logo: in the accent it
+/// would be taken for the dot of unsaved changes beside it. Its drawing is 104 by 228.
 pub(crate) fn mark(t: &Theme, size: f32) -> Div {
     two_colours(
         (icons::MARK, icons::MARK_DIAMOND),
         (size * 104.0 / 228.0, size),
-        (t.text, widgets::mix_over(t.panel, t.accent, 1.0)),
+        (t.text, gpui::rgb(RED)),
     )
 }
 
