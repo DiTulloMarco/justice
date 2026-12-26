@@ -129,6 +129,10 @@ msgstr ""
 msgid "Add Audio Track"
 msgstr ""
 
+#: crates/justice-ui/src/piano_roll.rs
+msgid "Add Clip"
+msgstr ""
+
 #: crates/justice-ui/src/eq.rs
 msgid "Add EQ Band"
 msgstr ""
@@ -2520,6 +2524,14 @@ msgstr ""
 msgid "Neutral"
 msgstr ""
 
+#: crates/justice-ui/src/piano_roll.rs
+msgid "New Clip"
+msgstr ""
+
+#: crates/justice-ui/src/piano_roll.rs
+msgid "New Clip: adds an empty two-bar clip at the start marker's bar"
+msgstr ""
+
 #: crates/justice-ui/src/step_grid.rs
 msgid "New Pattern"
 msgstr ""
@@ -4836,6 +4848,10 @@ msgstr ""
 
 #: crates/justice-ui/src/backups.rs
 msgid "This project has not been saved yet, so it has no backups (unsaved sessions are under Recent projects)."
+msgstr ""
+
+#: crates/justice-ui/src/piano_roll.rs
+msgid "This track has no clip yet."
 msgstr ""
 
 #: crates/justice-ui/src/effects.rs
