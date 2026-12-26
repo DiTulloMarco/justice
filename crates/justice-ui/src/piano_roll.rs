@@ -300,6 +300,8 @@ pub(crate) struct PianoProps {
     pub bounds: BoundsCell,
     pub edge_cursor: crate::edge_cursor::EdgeCursor,
     pub tool: crate::tools::Tool,
+    /// With no clip open: the selected instrument track, which has none.
+    pub without_clip: Option<usize>,
 }
 
 /// Everything the paint closure needs, captured by value.
@@ -333,14 +335,29 @@ impl Props for PianoProps {
             Some((index, clip.clone()))
         });
         let Some((index, clip)) = found else {
+            let without_clip = self.without_clip;
             return div()
                 .flex()
+                .flex_col()
                 .size_full()
                 .items_center()
                 .justify_center()
+                .gap(px(10.0))
                 .text_size(crate::theme::FONT_TEXT)
                 .text_color(t.text_muted)
-                .child(tr("Double-click a MIDI clip to edit its notes."))
+                .child(match without_clip {
+                    Some(_) => tr("This track has no clip yet."),
+                    None => tr("Double-click a MIDI clip to edit its notes."),
+                })
+                .children(without_clip.map(|index| {
+                    crate::step_grid::tool(t, "first-clip", tr("New Clip"), false)
+                        .help(tr(
+                            "New Clip: adds an empty two-bar clip at the start marker's bar",
+                        ))
+                        .on_click(ws.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                            this.add_first_clip(index, cx);
+                        }))
+                }))
                 .into_any_element();
         };
         let meter = clip_meter(
@@ -1949,8 +1966,46 @@ impl Workspace {
             marquee: self.piano.marquee,
             pressed: self.pressed_pitches(),
             bounds: self.piano.bounds.clone(),
+            without_clip: self.selected_track.filter(|&index| {
+                self.project.tracks.get(index).is_some_and(|track| {
+                    track.kind == justice_core::TrackKind::Instrument
+                        && track.instrument.as_ref().and_then(|i| i.drums()).is_none()
+                        && track.clips.is_empty()
+                })
+            }),
         }
     }
+
+    /// An instrument track's first clip: empty, two bars at the start marker's bar, open in
+    /// the piano roll, as one undo step.
+    pub(crate) fn add_first_clip(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        let (start, length) = first_clip_span(
+            self.transport.map(),
+            self.transport.marker_tick.max(0.0) as u64,
+        );
+        let id = ClipId::new(Arc::make_mut(&mut self.project).alloc_id());
+        let mut after = self.project.tracks.clone();
+        let Some(slot) = after.get_mut(index) else {
+            return;
+        };
+        let (track, name) = (slot.id, slot.name.clone());
+        Arc::make_mut(slot)
+            .clips
+            .push(justice_core::Clip::Midi(MidiClip::new(
+                id, name, start, length,
+            )));
+        if self.set_tracks(after, msg("Add Clip"), Coalesce::No, cx) {
+            self.piano.target = Some(Target { track, clip: id });
+            self.piano.center_pending = true;
+        }
+        cx.notify();
+    }
+}
+
+/// Where a track's first clip goes: two bars from the bar the start marker is in.
+fn first_clip_span(map: &justice_core::TempoMap, marker: u64) -> (u64, u64) {
+    let start = map.bar_floor(marker);
+    (start, map.bars_from(start, 2))
 }
 
 /// The bars an editor counts a clip's ticks in, and where the clip starts in them. Its bars
@@ -2020,6 +2075,19 @@ fn paint_bar_number(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_first_clip_is_two_bars_from_the_start_markers_bar() {
+        let four_four = justice_core::TempoMap::from_changes(&[], &[]);
+        assert_eq!(first_clip_span(&four_four, 0), (0, 7_680));
+        assert_eq!(first_clip_span(&four_four, 5_000), (3_840, 7_680));
+        // Bars of 3/4 from bar 2: two of them.
+        let signature = |n| justice_core::TimeSignature::new(n, 4).expect("signature");
+        let changed =
+            justice_core::TempoMap::from_changes(&[], &[(0, signature(4)), (2, signature(3))]);
+        assert_eq!(first_clip_span(&changed, 8_000), (7_680, 5_760));
+    }
+
     #[test]
     fn a_clip_keeps_its_own_bars_and_numbers_unless_another_bar_length_comes_first() {
         let signature = |n| justice_core::TimeSignature::new(n, 4).expect("signature");
