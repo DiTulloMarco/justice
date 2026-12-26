@@ -37,6 +37,8 @@ pub enum Icon {
     Metronome,
     /// Two arrows chasing each other: loop.
     Loop,
+    /// A dot between brackets: record only inside a range (punch in/out).
+    Punch,
     /// Triangle: play.
     Play,
     /// Square: stop.
@@ -90,6 +92,7 @@ impl Icon {
             Self::Search => "icons/search.svg",
             Self::Metronome => "icons/metronome.svg",
             Self::Loop => "icons/loop.svg",
+            Self::Punch => "icons/punch.svg",
             Self::Play => "icons/play.svg",
             Self::Stop => "icons/stop.svg",
             Self::Record => "icons/record.svg",
@@ -381,6 +384,10 @@ const ASSETS: &[(&str, &[u8])] = &[
     ),
     ("icons/loop.svg", include_bytes!("../assets/icons/loop.svg")),
     (
+        "icons/punch.svg",
+        include_bytes!("../assets/icons/punch.svg"),
+    ),
+    (
         "icons/arrow-up.svg",
         include_bytes!("../assets/icons/arrow-up.svg"),
     ),
@@ -434,7 +441,7 @@ impl AssetSource for Assets {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 31] = [
+    const ALL: [Icon; 32] = [
         Icon::Automation,
         Icon::Pointer,
         Icon::Scissors,
@@ -463,6 +470,7 @@ mod tests {
         Icon::Float,
         Icon::Close,
         Icon::Loop,
+        Icon::Punch,
         Icon::Play,
         Icon::Stop,
         Icon::Record,

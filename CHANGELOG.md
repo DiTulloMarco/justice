@@ -164,6 +164,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The synth's wave is chosen from buttons with the waves' shapes; the square one follows the pulse width. A number typed over a control sets exactly that value.
 - The synth's envelopes and filter are graphs with dots to drag, in place of ten knobs. Their values are under them, to drag, type, automate or map to a controller.
 - Device cards are as tall as the dock: the sampler's waveform and the knobs use the room that was empty under them.
+- Punch In/Out in the transport is an icon button like Loop and the metronome, instead of the word PUNCH, and stays in narrower windows.
+- The browser no longer keeps two lines of instructions under Instruments and Effects; the help bar says them when you point at the browser.
 - Text is easier to read: three text sizes instead of fifteen, greys that reach a readable contrast in every theme, clip and marker names dark or light by the colour under them, and values all in one face and size. Grid lines closer than 8 px are left out, and bar lines stand out more.
 - Piano roll: a drag on empty grid always draws a note, also with notes selected; Shift- or Ctrl-drag selects by box.
 - Piano roll: dragging while drawing a note sets its length, instead of moving it.
@@ -188,6 +190,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A selected track's instrument, volume and pan stay readable on its colour wash, and the top bar's "Key" is no longer drawn in the grey of something unavailable.
 - In a light theme, waveforms are drawn darker than their clip instead of lighter, so they show, on muted clips too.
 - Preferences, Audio, Export, the plug-in manager and the other sheets scroll to their very end, and are never taller than a small window.
 - In another language, the command palette also finds commands by their English names; units, export formats and plug-in statuses are translated; and longer texts no longer push the browser's Samples button out of view.

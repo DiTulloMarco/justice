@@ -483,8 +483,6 @@ impl crate::app::Workspace {
 /// Props of the browser region.
 #[derive(Clone, PartialEq)]
 pub(crate) struct BrowserProps {
-    /// The track a plug-in loads onto, if one is selected.
-    pub target: Option<SharedString>,
     /// The target takes an instrument (not a return or audio track).
     pub target_plays: bool,
     pub filter: BrowserFilter,
@@ -678,22 +676,6 @@ impl BrowserProps {
             let id = plugin_id(&row);
             out.entry(id, self.plugin_row(t, ws, row));
         }
-        let hint = match (section, &self.target) {
-            (Section::Instruments, _) => tr(
-                "Double-click or +: a new track playing it. Drag it onto a track to replace \
-                 that track's instrument.",
-            )
-            .to_owned(),
-            (Section::Effects, Some(track)) => tr_format!(
-                "Double-click or +: add to {track}'s devices.  Or drag onto a track.",
-                track = track
-            ),
-            (Section::Effects, None) => {
-                tr("Select a track, then double-click or + to add it; or drag onto a track.")
-                    .to_owned()
-            }
-        };
-        out.push(note(t, hint));
     }
 
     fn plugin_row(&self, t: &Theme, ws: &WorkspaceHandle, row: Row) -> Stateful<Div> {

@@ -1118,14 +1118,6 @@ msgstr ""
 msgid "Double-click on a sample"
 msgstr ""
 
-#: crates/justice-ui/src/browser.rs
-msgid "Double-click or +: a new track playing it. Drag it onto a track to replace that track's instrument."
-msgstr ""
-
-#: crates/justice-ui/src/browser.rs
-msgid "Double-click or +: add to {track}'s devices.  Or drag onto a track."
-msgstr ""
-
 #: crates/justice-ui/src/app.rs
 msgid "Double-click track"
 msgstr ""
@@ -2870,10 +2862,6 @@ msgstr ""
 msgid "PLAY"
 msgstr ""
 
-#: crates/justice-ui/src/topbar.rs
-msgid "PUNCH"
-msgstr ""
-
 #: crates/justice-ui/src/dock.rs
 msgid "PW"
 msgstr ""
@@ -3809,10 +3797,6 @@ msgstr ""
 
 #: crates/justice-ui/src/dock.rs
 msgid "Select a track to see its devices."
-msgstr ""
-
-#: crates/justice-ui/src/browser.rs
-msgid "Select a track, then double-click or + to add it; or drag onto a track."
 msgstr ""
 
 #: crates/justice-ui/src/menu.rs

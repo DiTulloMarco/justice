@@ -1716,6 +1716,13 @@ fn track_header(
 ) -> gpui::Stateful<Div> {
     let color = t.track_color(track);
     let full = height >= f32::from(theme::TRACK_ROW_HEIGHT);
+    // The wash is strongest at the left, where the texts start.
+    let wash = widgets::mix_over(t.panel, color, 0.22);
+    let muted = if selected {
+        t.muted_on(wash)
+    } else {
+        t.text_muted
+    };
 
     div()
         .id(("track-header", index))
@@ -1739,7 +1746,7 @@ fn track_header(
         .when(selected, |header| {
             header.bg(gpui::linear_gradient(
                 90.0,
-                gpui::linear_color_stop(widgets::mix_over(t.panel, color, 0.22), 0.0),
+                gpui::linear_color_stop(wash, 0.0),
                 gpui::linear_color_stop(widgets::mix_over(t.panel, color, 0.06), 1.0),
             ))
         })
@@ -1779,7 +1786,7 @@ fn track_header(
                             .w_full()
                             .h(px(15.0))
                             .text_size(crate::theme::FONT_TEXT)
-                            .text_color(t.text_muted)
+                            .text_color(muted)
                     };
                     column
                         .child(match subtitle {
