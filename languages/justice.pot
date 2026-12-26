@@ -197,6 +197,14 @@ msgstr ""
 msgid "Add a strip to the selection"
 msgstr ""
 
+#: crates/justice-ui/src/channel.rs
+msgid "Add an EQ"
+msgstr ""
+
+#: crates/justice-ui/src/channel.rs
+msgid "Add an EQ: shape this track's sound, first in its chain"
+msgstr ""
+
 #: crates/justice-ui/src/arrangement.rs
 msgid "Add an audio track"
 msgstr ""
@@ -693,10 +701,6 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Click time"
-msgstr ""
-
-#: crates/justice-ui/src/channel.rs
-msgid "Click to add an EQ"
 msgstr ""
 
 #: crates/justice-ui/src/sends.rs

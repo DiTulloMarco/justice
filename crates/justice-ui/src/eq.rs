@@ -301,22 +301,6 @@ fn frame(t: &Theme) -> Stateful<Div> {
         .border_color(t.border)
 }
 
-/// The small graph with nothing on it: a track without an EQ.
-pub(crate) fn empty(t: &Theme) -> Stateful<Div> {
-    let (grid, ink) = (t.border, t.text_muted);
-    frame(t).flex_none().h(px(SMALL_HEIGHT)).child(
-        canvas(
-            |_, _, _| {},
-            move |bounds, (), window, cx| {
-                paint_grid(window, bounds, grid, false);
-                paint_labels(window, cx, bounds, &[], ink, false);
-            },
-        )
-        .absolute()
-        .inset_0(),
-    )
-}
-
 /// The graph and, under it, the picked band's values.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn editor(

@@ -774,8 +774,9 @@ const EFFECT_ROW: f32 = 16.0;
 const EFFECT_GAP: f32 = 2.0;
 /// Height of the "+N more" line, with its gap.
 const MORE_LINE: f32 = 14.0;
-/// The height a strip's fader keeps while its sends and effect rows can give way.
-const FADER_LEAST: f32 = 84.0;
+/// The height a strip's fader keeps while its sends and effect rows can give way: the
+/// effect list shows only where the fader is this long without it.
+const FADER_LEAST: f32 = 200.0;
 /// The least it shrinks to on a very short strip.
 const FADER_SHORTEST: f32 = 64.0;
 /// How much more readily the sends and effects shrink than the fader.
@@ -2191,9 +2192,8 @@ fn strip_frame(t: &Theme, selected: bool) -> Div {
         .w(px(STRIP_WIDTH))
         .h_full()
         .pb(px(6.0))
+        // No line between strips: the selected one is a shade lighter.
         .bg(if selected { t.elevated } else { t.panel })
-        .border_r_1()
-        .border_color(t.border)
 }
 
 /// The strip of `dragged` is moved among the others by its name.
@@ -2421,7 +2421,18 @@ fn channel_strip(
             .relative()
             .when(most > 0, |fader| fader.child(measure(1))),
         )
-        .child(mute_solo(index, track, t, ws))
+        // M S ●: a track that records has its arm button here too.
+        .child(mute_solo(index, track, t, ws).when(
+            track.kind != justice_core::TrackKind::Bus,
+            |row| {
+                row.child(crate::monitoring::arm_chip(
+                    ("strip-arm", index),
+                    track,
+                    t,
+                    ws,
+                ))
+            },
+        ))
 }
 
 /// Effects shown on a strip, at most this many; the rest are counted.
