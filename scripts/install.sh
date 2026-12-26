@@ -2,7 +2,7 @@
 # Installs Justice for the current user: the binary, its icon, a desktop entry that opens
 # .jstc projects by default, the sample
 # library folder (with the drum machine's sounds as a starter kit) and, on
-# Hyprland with a Lua config, the focus integration (packaging/hyprland).
+# Hyprland, the window rules and focus integration (packaging/hyprland).
 # Usage: scripts/install.sh [--no-build]   (PREFIX defaults to ~/.local)
 set -euo pipefail
 
@@ -63,8 +63,8 @@ if [[ ! -d "$library/Justice Kit" ]]; then
 fi
 echo "Sample library: $library (put WAV, FLAC, MP3, OGG, M4A or AIFF files here)"
 
-# Hyprland: Lua configs (Hyprland 0.5x, Omarchy) can follow focus; the older
-# hyprland.conf format cannot change settings per window, so it is left alone.
+# Hyprland: the window rules (plug-in editors, the logo at the start). Lua configs
+# (Omarchy) can also follow focus; hyprland.conf cannot change settings per window.
 hypr="$config/hypr"
 if [[ -f "$hypr/hyprland.lua" ]]; then
   install -Dm644 "$root/packaging/hyprland/justice.lua" "$hypr/justice.lua"
@@ -83,7 +83,56 @@ if [[ -f "$hypr/hyprland.lua" ]]; then
     fi
   fi
 elif [[ -f "$hypr/hyprland.conf" ]]; then
-  echo "Hyprland with hyprland.conf: no per-window integration. To keep the pointer"
+  # The window rules only, in the words this Hyprland knows (they changed in 0.53): each
+  # file is tried, and taken back when Hyprland reports an error it did not have before.
+  if command -v hyprctl >/dev/null && [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+    errors_now() {
+      hyprctl reload >/dev/null
+      sleep 0.3
+      hyprctl configerrors | sed '/^[[:space:]]*$/d; /^no errors$/d'
+    }
+    conf="$hypr/hyprland.conf"
+    line="source = $hypr/justice.conf"
+    # Edits go through a link (dotfiles) to the file itself.
+    keep="$(mktemp)"
+    cp "$conf" "$keep"
+    had_rules=""
+    if [[ -f "$hypr/justice.conf" ]]; then
+      had_rules="$(mktemp)"
+      cp "$hypr/justice.conf" "$had_rules"
+    fi
+    before="$(errors_now)"
+    added=""
+    for rules in justice.conf justice-old.conf; do
+      install -Dm644 "$root/packaging/hyprland/$rules" "$hypr/justice.conf"
+      if ! grep -qxF "$line" "$conf"; then
+        printf '\n%s\n%s\n' "${marker/--/#}" "$line" >> "$conf"
+      fi
+      if [[ "$(errors_now)" == "$before" ]]; then
+        added=1
+        break
+      fi
+    done
+    if [[ -n "$added" ]]; then
+      if ! cmp -s "$keep" "$conf"; then
+        cp "$keep" "$conf.bak.$(date +%s)"
+      fi
+      echo "Installed the Hyprland window rules ($hypr/justice.conf)"
+    else
+      cat "$keep" > "$conf"
+      if [[ -n "$had_rules" ]]; then
+        cp "$had_rules" "$hypr/justice.conf"
+      else
+        rm -f "$hypr/justice.conf"
+      fi
+      errors_now >/dev/null
+      echo "This Hyprland takes none of Justice's window rules: nothing was changed."
+    fi
+    rm -f "$keep" ${had_rules:+"$had_rules"}
+  else
+    echo "Hyprland is not running: run this again in it for Justice's window rules."
+  fi
+  echo "Hyprland with hyprland.conf has no settings per window. To keep the pointer"
   echo "usable while playing notes, set cursor:hide_on_key_press and"
   echo "input:touchpad:disable_while_typing to false."
 fi

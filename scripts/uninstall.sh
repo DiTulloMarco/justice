@@ -31,7 +31,11 @@ if [[ -f "$hypr/hyprland.lua" ]] && grep -qF 'require("hypr.justice")' "$hypr/hy
   # The require line and the marker comment above it.
   sed -i '/^-- Justice (added by its installer/d; /^require("hypr\.justice")$/d' "$hypr/hyprland.lua"
 fi
-rm -f "$hypr/justice.lua"
+if [[ -f "$hypr/hyprland.conf" ]] && grep -qF "source = $hypr/justice.conf" "$hypr/hyprland.conf"; then
+  cp "$hypr/hyprland.conf" "$hypr/hyprland.conf.bak.$(date +%s)"
+  sed --follow-symlinks -i '/^# Justice (added by its installer/d; \|^source = .*/justice\.conf$|d' "$hypr/hyprland.conf"
+fi
+rm -f "$hypr/justice.lua" "$hypr/justice.conf"
 if command -v hyprctl >/dev/null && [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
   hyprctl reload >/dev/null
 fi

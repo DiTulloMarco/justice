@@ -2,8 +2,13 @@ post_install() {
   cat <<'NOTE'
 Justice creates its sample library (~/Music/Justice/Samples, with a starter kit)
 the first time it starts.
-Hyprland: to keep the pointer usable while playing notes on the computer keyboard,
-set cursor:hide_on_key_press and input:touchpad:disable_while_typing to false
-(make install from the source tree does this for Omarchy's Lua config).
+Hyprland: the rules for Justice's windows are in /usr/share/justice/hyprland. With a
+Lua config (Omarchy), copy justice.lua to ~/.config/hypr and add
+  require("hypr.justice")
+to hyprland.lua. With a hyprland.conf, add
+  source = /usr/share/justice/hyprland/justice.conf
+to it (justice-old.conf before Hyprland 0.53), and set cursor:hide_on_key_press and
+input:touchpad:disable_while_typing to false to keep the pointer usable while playing
+notes on the computer keyboard.
 NOTE
 }

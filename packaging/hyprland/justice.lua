@@ -15,6 +15,13 @@
 
 hl.window_rule({ match = { class = "^justice-plugin$" }, float = true, center = true })
 
+-- The logo while Justice starts: only the logo, with no frame, blur or shadow.
+hl.window_rule({
+  match = { class = "^justice-splash$" },
+  float = true, center = true, border_size = 0, no_blur = true, no_shadow = true,
+  opacity = "1.0 override 1.0 override",
+})
+
 local settings = {
   { path = "cursor.hide_on_key_press", set = function(on) hl.config({ cursor = { hide_on_key_press = on } }) end },
   {

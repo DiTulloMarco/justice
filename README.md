@@ -59,8 +59,11 @@ On Hyprland with a Lua config (Omarchy included), the installer also adds
 `hyprland.lua` (backing it up first). While a Justice window has focus it turns
 off `cursor.hide_on_key_press` and `input.touchpad.disable_while_typing`, so the
 pointer and touchpad keep working while the computer keyboard plays notes; the
-configured values come back when focus moves on. With an older `hyprland.conf`
-nothing is changed, and the installer says which two settings to turn off.
+configured values come back when focus moves on. The file also has the rules for
+Justice's windows: plug-in editors float, and the logo at the start stands without a
+frame. With a `hyprland.conf` the installer adds only those rules (`justice.conf` and a
+`source` line), takes them back if Hyprland reports an error, and says which two settings
+to turn off.
 
 ## Project format
 

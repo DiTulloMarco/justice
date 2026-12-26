@@ -59,6 +59,9 @@ package() {
     install -Dm644 "packaging/icons/justice-$size.png" \
       "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/justice.png"
   done
+  # For Hyprland, to copy or source from the user's own config.
+  install -Dm644 -t "$pkgdir/usr/share/justice/hyprland" packaging/hyprland/justice.{lua,conf} \
+    packaging/hyprland/justice-old.conf
   install -Dm644 packaging/justice.xml "$pkgdir/usr/share/mime/packages/justice.xml"
   install -Dm644 LICENSE-MIT "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
   install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
