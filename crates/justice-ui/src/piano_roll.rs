@@ -411,11 +411,11 @@ impl Props for PianoProps {
         let edge_cursor = self.edge_cursor.clone();
         let help = if self.selection.is_empty() {
             tr(
-                "Notes: the clip's notes [Click] draw one [Drag] set its length [Drag a right end] change a length [Shift+drag] select [Right-click] delete",
+                "Notes: the clip's notes [Click] draw one [Drag] set its length [Drag a right end] change a length [Shift+drag] select [Right-click] delete [Scroll] pitches [Shift+scroll] time [Ctrl+scroll] zoom [Middle-drag] move the view",
             )
         } else {
             tr(
-                "Notes: some are selected [Click beside them] let them go [Drag] draw a new note [Shift+drag] select others",
+                "Notes: some are selected [Click beside them] let them go [Drag] draw a new note [Shift+drag] select others [Ctrl+scroll] zoom [Middle-drag] move the view",
             )
         };
         // Only the pointer resizes notes.
@@ -2317,6 +2317,22 @@ mod tests {
         assert_eq!(g.key_at(KEYS_WIDTH - 2.0, top + height / 2.0), 71);
         // On a white key's own row it is that key, wherever the pointer is.
         assert_eq!(g.key_at(5.0, middle(64)), 64);
+    }
+
+    #[test]
+    fn leaving_the_finer_layer_out_keeps_snapping_on_the_step() {
+        use crate::grid::{GridMode, Mark};
+        let (beat, bar) = (TICKS_PER_QUARTER, 4 * TICKS_PER_QUARTER);
+        let view = Timeline::new(96.0, TICKS_PER_QUARTER);
+        let lines = crate::grid::lines(GridMode::Adaptive, &view, beat, bar, 14.0);
+        let fine = lines.fine.expect("a finer layer at this zoom");
+        // The finer layer is not drawn...
+        assert_eq!(line_strength(Mark::Fine), None);
+        assert!(line_strength(Mark::Step).is_some());
+        // ...and snapping goes by the step, as before, never by the finer lines.
+        let step = crate::grid::snap_step(GridMode::Adaptive, &view, beat, bar, 14.0);
+        assert_eq!(step, lines.step);
+        assert!(fine < step);
     }
 
     #[test]
