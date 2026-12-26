@@ -4198,6 +4198,20 @@ impl Render for Workspace {
                             .inset_0(),
                     )
                     .children(self.take_overlay(t, position))
+                    // The slice and mute tools' cursors over the lanes: under every panel,
+                    // sheet and menu, which bring the system's cursor back over them.
+                    .child(
+                        crate::tools::overlay(
+                            self.tool,
+                            cx.entity_id(),
+                            &self.timeline_bounds,
+                            (px(self.lanes_top()), px(0.0), px(0.0)),
+                            self.arrangement_cut(),
+                            t,
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
                     .children(self.bottom_dock(t, cx))
                     .children(self.floating_panels(t, cx))
                     .children(self.toast_view(t))
@@ -4226,15 +4240,6 @@ impl Render for Workspace {
             .children(self.typed_value_view(t))
             .children(self.tap_panel_view(t, cx))
             .children(self.roll_panel_view(t, window, cx))
-            // The slice and mute tools' cursors over the lanes.
-            .child(crate::tools::overlay(
-                self.tool,
-                cx.entity_id(),
-                &self.timeline_bounds,
-                (px(self.lanes_top()), px(0.0), px(0.0)),
-                self.arrangement_cut(),
-                t,
-            ))
             // Justice's resize cursor, over everything.
             .child(
                 crate::edge_cursor::overlay(

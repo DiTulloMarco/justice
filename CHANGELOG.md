@@ -218,6 +218,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The slice and mute tools' cursors no longer stay over a question, menu or floating panel that opens above the lanes.
 - Adding Drums no longer puts an empty pattern clip on the new track: the drum editor shows the track with its "New Pattern" button.
 - A selected track's instrument, volume and pan stay readable on its colour wash, and the top bar's "Key" is no longer drawn in the grey of something unavailable.
 - In a light theme, waveforms are drawn darker than their clip instead of lighter, so they show, on muted clips too.
