@@ -975,10 +975,7 @@ impl BrowserProps {
             crate::waveform::WaveColors::on(t, t.accent)
         } else {
             let grey = mix_over(t.panel, t.text, 0.5);
-            crate::waveform::WaveColors {
-                fill: grey,
-                core: grey,
-            }
+            crate::waveform::WaveColors { ink: grey }
         };
         // Only where two files differ by it alone.
         let extension = extension_shown

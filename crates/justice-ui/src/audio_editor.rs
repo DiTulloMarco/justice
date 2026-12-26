@@ -732,7 +732,7 @@ pub(crate) fn paint_comp(
                 Bounds::new(point(px(x0), body.top()), size(px(1.0), body.size.height)),
                 Rgba {
                     a: 0.5,
-                    ..colors.core
+                    ..colors.ink
                 },
             ));
         }
