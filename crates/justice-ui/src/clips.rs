@@ -285,6 +285,19 @@ fn still_selected(before: &[Arc<Track>], after: &[Arc<Track>], selected: usize) 
         .or((!after.is_empty()).then_some(0))
 }
 
+/// `tracks` with a new instrument track, without clips, after the last track that is not a
+/// return, and its place.
+fn with_new_track(
+    tracks: &[Arc<Track>],
+    id: TrackId,
+    name: String,
+    instrument: Instrument,
+) -> (Vec<Arc<Track>>, usize) {
+    let index = arrange::first_return(tracks);
+    let track = Track::instrument(id, name, instrument);
+    (arrange::insert_track(tracks, index, track), index)
+}
+
 impl Workspace {
     /// After an undo or redo changed the tracks from `before`: tracks it brought back are
     /// selected, else the same ones as before, not whichever moved into their places.
@@ -1026,49 +1039,26 @@ impl Workspace {
             .unwrap_or_else(|| base.to_owned())
     }
 
-    /// Adds a track at the end with one empty clip of `length` at the start, as one undo
-    /// step, and selects it.
-    pub(crate) fn insert_track_with_clip(
-        &mut self,
-        name: String,
-        instrument: Instrument,
-        length: u64,
-        cx: &mut Context<'_, Self>,
-    ) -> Option<(TrackId, ClipId)> {
-        let index = arrange::first_return(&self.project.tracks);
-        let id = TrackId::new(self.alloc_id());
-        let clip = ClipId::new(self.alloc_id());
-        let mut track = Track::instrument(id, name, instrument);
-        track
-            .clips
-            .push(Clip::Midi(MidiClip::new(clip, "Pattern", 0, length)));
-        let after = arrange::insert_track(&self.project.tracks, index, track);
-        if !self.set_tracks(after, msg("Add Track"), Coalesce::No, cx) {
-            return None;
-        }
-        self.select_track(index, cx);
-        Some((id, clip))
-    }
-
-    /// Adds a track at the end, named after `base` ("Synth 2" if "Synth" exists).
+    /// Adds a track at the end, named after `base` ("Synth 2" if "Synth" exists), with no
+    /// clips. False if nothing changed.
     pub(crate) fn add_track_with(
         &mut self,
         base: &str,
         instrument: Instrument,
         cx: &mut Context<'_, Self>,
-    ) {
-        let index = arrange::first_return(&self.project.tracks);
+    ) -> bool {
         let name = self.free_track_name(base);
         let id = TrackId::new(self.alloc_id());
-        let track = Track::instrument(id, name, instrument);
-        let after = arrange::insert_track(&self.project.tracks, index, track);
-        if self.set_tracks(after, msg("Add Track"), Coalesce::No, cx) {
+        let (after, index) = with_new_track(&self.project.tracks, id, name, instrument);
+        let added = self.set_tracks(after, msg("Add Track"), Coalesce::No, cx);
+        if added {
             self.select_track(index, cx);
             // The sequencer would go on showing another track's steps.
             if self.panels.is_visible(crate::panels::PanelId::Sequencer) {
                 self.panels.show(crate::panels::PanelId::Devices);
             }
         }
+        added
     }
 
     /// Loads factory preset `index` onto the selected track, or adds a track playing it when
@@ -1678,6 +1668,33 @@ fn copy_name(name: &str, taken: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_new_drum_track_comes_without_a_clip() {
+        // Before the returns, and empty: the drum editor offers "New Pattern" for it.
+        let ret = justice_core::Track::new(
+            justice_core::TrackId::new(1),
+            "Return",
+            justice_core::TrackKind::Bus,
+        );
+        let tracks = vec![Arc::new(ret)];
+        let (after, index) = super::with_new_track(
+            &tracks,
+            justice_core::TrackId::new(2),
+            "Drums".into(),
+            crate::drag::PluginKind::Drums.instrument(),
+        );
+        assert_eq!(index, 0);
+        assert!(after[0].clips.is_empty());
+        assert!(
+            after[0]
+                .instrument
+                .as_ref()
+                .and_then(|i| i.drums())
+                .is_some()
+        );
+    }
+
     use super::*;
 
     #[test]

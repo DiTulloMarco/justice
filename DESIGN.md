@@ -241,7 +241,7 @@ A panel of its own (F8; a bottom-dock tab that can float), with its own open cli
 - **A pad's menu** (right-click on its row): rename, duplicate, back to the built-in sound, fill every step or every 2nd or 4th, shift the row left or right (round within the pattern), clear its steps, delete the pad (with its steps in every clip of the track and its automation; one undo step).
 - **Kits** are folders in the library and the linked folders with samples named after at least three of the built-in sounds ("BD 01", "Closed Hat", "CH"), or with folders so named ("Kicks", "Snares", "Hats"), of which each gives its first sample. The menu says that a kit replaces every pad's sound; an added pad with a sample the new kit has nothing for goes, unless it has steps, automation or a controller. Loading one puts each file on the pad of its sound, at neutral level, tune, decay and pan, so the pattern plays on; files of other sounds become pads of their own.
 - **Playback:** the step under the playhead is lit across the pads.
-- **No pattern yet:** a drum track without clips shows a button that makes an empty two-bar one.
+- **No pattern yet:** a drum track without clips shows a button that makes an empty two-bar one. A drum track added from the browser or the palette starts that way, with no clip made for it, and the drum editor shows it.
 - **What a step is:** a note on the pad's pitch, one step long. A pattern is an ordinary MIDI clip, so it moves, duplicates, loops and undoes like any other, and patterns from other software map, since pads use General MIDI drum notes (kick 36, snare 38, closed hat 42, …).
 
 ### The sampler and audio clips
