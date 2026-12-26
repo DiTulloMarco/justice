@@ -41,9 +41,9 @@ Press **Space** to play from the start marker, and **Space** again to stop.
 1. In the browser, under **Instruments**, double-click **Subtractive**. A new track
    plays this synth.
 2. Press **Ctrl+M** to play the selected track from the computer keyboard.
-3. The bottom row plays the white keys from C: **\\ Z X C V B N M , .** (the key left of
-   Z is C), and **A S F G H K L** the black keys. The top row, **Q W E R T Y U I O P**,
-   plays the octave above, with **2 3 5 6 7 9 0** its black keys.
+3. **Q W E R T Y U I O P** are the white keys from C, and **2 3 5 6 7 9 0** the black
+   ones. The row below plays the octave under it: **\\ Z X C V B N M , .** the white keys
+   (C is the key left of Z), **A S F G H K L** the black ones.
 4. **-** and **=** move an octave down or up; **[** and **]** play softer or louder.
 
 Press **Ctrl+M** again to give the keyboard back to the shortcuts.
@@ -55,8 +55,9 @@ Press **Ctrl+M** again to give the keyboard back to the shortcuts.
 2. Click **New Pattern**. An empty two-bar pattern appears on the track.
 3. Each row is a pad: kick, snare, hats and so on. Click a step to set it; click again to
    clear it. Hold the button and drag along a row to set several.
-4. Press **Space** to hear it. Playback runs along the song, so the pattern plays once; to
-   hear it again and again, loop it (part 7).
+4. Press **Space** to hear it. Playback runs along the song, so the pattern plays once. To
+   hear it again and again, click the pattern's clip in the arrangement to select it and
+   press **Ctrl+L**; **Ctrl+L** again stops looping.
 5. Scroll over a set step to make it louder or softer. Click a pad's name to see its
    velocities as bars below the pads, and drag across them to draw.
 6. The bar above the pads has **Step** (1/16, 1/32 or 1/8T), **Bars** (1, 2 or 4),
