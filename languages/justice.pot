@@ -1,6 +1,10 @@
 msgid ""
 msgstr "Content-Type: text/plain; charset=UTF-8\nLanguage: \nX-Language-Name: \nPlural-Forms: nplurals=2; plural=(n != 1);\n"
 
+#: crates/justice-ui/src/effects.rs
+msgid "(deleted)"
+msgstr ""
+
 #: crates/justice-ui/src/browser.rs
 msgid "+ Link folder"
 msgstr ""
@@ -4214,6 +4218,10 @@ msgstr ""
 msgid "Set Send Level"
 msgstr ""
 
+#: crates/justice-ui/src/effects.rs
+msgid "Set Sidechain"
+msgstr ""
+
 #: crates/justice-ui/src/tempo_lane.rs
 msgid "Set Signature Change"
 msgstr ""
@@ -4330,6 +4338,14 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Show {panel}"
+msgstr ""
+
+#: crates/justice-ui/src/effects.rs
+msgid "Sidechain"
+msgstr ""
+
+#: crates/justice-ui/src/effects.rs
+msgid "Sidechain: the track that turns this one down, such as the kick under a bass [Click] choose it"
 msgstr ""
 
 #: crates/justice-ui/src/tempo_lane.rs

@@ -842,6 +842,7 @@ impl Workspace {
     /// The items of the drum editor's menus.
     pub(crate) fn drum_menu(&self, kind: MenuKind) -> Vec<MenuItem> {
         let choice = |label: String, checked: bool, action| MenuItem {
+            swatch: None,
             label: label.into(),
             hint: None,
             checked,
@@ -851,6 +852,7 @@ impl Workspace {
             action: MenuAction::Drums(action),
         };
         let command = |label: &'static str, separated: bool, enabled: bool, action| MenuItem {
+            swatch: None,
             label: label.into(),
             hint: None,
             checked: false,
@@ -890,6 +892,7 @@ impl Workspace {
                         .iter()
                         .enumerate()
                         .map(|(index, kit)| MenuItem {
+                            swatch: None,
                             label: kit.name.clone().into(),
                             hint: (kit.place != kit.name).then(|| tr_place(&kit.place).into()),
                             separated: index == 0,

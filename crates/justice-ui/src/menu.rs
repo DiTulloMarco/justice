@@ -48,6 +48,8 @@ pub(crate) enum MenuKind {
     DrumStep,
     DrumPad(usize),
     DrumChoke(usize),
+    /// A compressor's sidechain: Off, or the track it listens to.
+    Sidechain(justice_core::TrackId, justice_core::EffectId),
 }
 
 /// An open menu, anchored in window coordinates at its top-left corner.
@@ -101,6 +103,12 @@ pub(crate) enum MenuAction {
     Marker(crate::song_markers::MarkerAction),
     /// The drum editor's menus.
     Drums(crate::drum_pads::DrumAction),
+    /// A compressor (track, effect) listens to this track, or to its own (`None`).
+    Sidechain(
+        justice_core::TrackId,
+        justice_core::EffectId,
+        Option<justice_core::TrackId>,
+    ),
     /// An audio clip's volume back to 0 dB.
     ResetClipGain(justice_core::ClipId),
     /// Split the selected clips at a tick.
@@ -150,6 +158,8 @@ pub(crate) struct MenuItem {
     /// A command rather than a choice: its label reads in full text colour.
     pub command: bool,
     pub action: MenuAction,
+    /// A dot of colour before the label: this track's.
+    pub swatch: Option<justice_core::TrackId>,
 }
 
 const WIDTH: f32 = 224.0;
@@ -249,6 +259,7 @@ impl Workspace {
         let track = self.project.tracks.get(index)?;
         let shown = self.automation.view;
         Some(MenuItem {
+            swatch: None,
             label: if shown {
                 tr("Hide automation")
             } else {
@@ -278,6 +289,7 @@ impl Workspace {
                     self.arrangement_grid
                 };
                 let mut items = vec![MenuItem {
+                    swatch: None,
                     label: tr("Adaptive").into(),
                     hint: Some(tr("follows zoom").into()),
                     checked: current == GridMode::Adaptive,
@@ -287,6 +299,7 @@ impl Workspace {
                     action: MenuAction::Grid(kind, GridMode::Adaptive),
                 }];
                 items.extend(Division::ALL.into_iter().map(|division| MenuItem {
+                    swatch: None,
                     label: division.label().into(),
                     hint: None,
                     checked: current == GridMode::Fixed(division),
@@ -296,6 +309,7 @@ impl Workspace {
                     action: MenuAction::Grid(kind, GridMode::Fixed(division)),
                 }));
                 items.push(MenuItem {
+                    swatch: None,
                     label: tr("Snap to grid").into(),
                     hint: Some("Ctrl+4".into()),
                     checked: self.snap,
@@ -311,6 +325,7 @@ impl Workspace {
                 let selected = self.has_selected_notes();
                 let scoped = |some: &str, all: &str| if selected { some } else { all }.to_owned();
                 let item = |label: String, hint: &str, separated, enabled, command| MenuItem {
+                    swatch: None,
                     label: label.into(),
                     hint: Some(SharedString::from(hint.to_owned())),
                     checked: false,
@@ -425,6 +440,7 @@ impl Workspace {
                 let named = !items.is_empty();
                 items.extend([
                     MenuItem {
+                        swatch: None,
                         label: if several {
                             tr("Duplicate clips")
                         } else if named {
@@ -441,6 +457,7 @@ impl Workspace {
                         action: MenuAction::Run(crate::palette::Command::Duplicate),
                     },
                     MenuItem {
+                        swatch: None,
                         label: if several {
                             tr("Delete clips")
                         } else if named {
@@ -457,6 +474,7 @@ impl Workspace {
                         action: MenuAction::Run(crate::palette::Command::DeleteClips),
                     },
                     MenuItem {
+                        swatch: None,
                         label: tr("Split here").into(),
                         hint: Some(tr("Ctrl+E at the playhead").into()),
                         checked: false,
@@ -473,6 +491,7 @@ impl Workspace {
                             })
                         });
                         MenuItem {
+                            swatch: None,
                             label: if mute { tr("Mute") } else { tr("Unmute") }.into(),
                             hint: Some(tr("Alt+3: mute tool").into()),
                             checked: false,
@@ -488,6 +507,7 @@ impl Workspace {
                 }
                 if audio_shaped.is_some() {
                     items.push(MenuItem {
+                        swatch: None,
                         label: tr("Slice at hits").into(),
                         hint: None,
                         checked: false,
@@ -498,6 +518,7 @@ impl Workspace {
                     });
                     let one_file = self.plays_one_file(id);
                     items.push(MenuItem {
+                        swatch: None,
                         label: tr("Slice to Sampler").into(),
                         hint: Some(
                             if one_file {
@@ -514,6 +535,7 @@ impl Workspace {
                         action: MenuAction::SliceToSampler(id),
                     });
                     items.push(MenuItem {
+                        swatch: None,
                         label: tr("Normalize").into(),
                         hint: Some(tr("peak at -0.3 dB").into()),
                         checked: false,
@@ -523,6 +545,7 @@ impl Workspace {
                         action: MenuAction::Normalize(id),
                     });
                     items.push(MenuItem {
+                        swatch: None,
                         label: tr("Loops Follow the Tempo").into(),
                         hint: None,
                         checked: false,
@@ -534,6 +557,7 @@ impl Workspace {
                 }
                 if let Some(shaped) = audio_shaped {
                     items.push(MenuItem {
+                        swatch: None,
                         label: tr("Reset volume line").into(),
                         hint: Some(tr("0 dB").into()),
                         checked: false,
@@ -555,6 +579,7 @@ impl Workspace {
                 let slot = self.project.tracks.get(index).map(|t| t.color_slot());
                 let mut items = vec![
                     MenuItem {
+                        swatch: None,
                         label: tr("Rename").into(),
                         hint: Some("F2".into()),
                         checked: false,
@@ -564,6 +589,7 @@ impl Workspace {
                         action: MenuAction::RenameTrack(index),
                     },
                     MenuItem {
+                        swatch: None,
                         label: tr("Duplicate track").into(),
                         hint: Some("Ctrl+Shift+D".into()),
                         checked: false,
@@ -573,6 +599,7 @@ impl Workspace {
                         action: MenuAction::DuplicateTrack(index),
                     },
                     MenuItem {
+                        swatch: None,
                         label: tr("Remove instrument").into(),
                         hint: None,
                         checked: false,
@@ -586,6 +613,7 @@ impl Workspace {
                         action: MenuAction::RemoveInstrument(index),
                     },
                     MenuItem {
+                        swatch: None,
                         label: tr("Delete track").into(),
                         hint: Some("Ctrl+Del".into()),
                         checked: false,
@@ -597,6 +625,7 @@ impl Workspace {
                 ];
                 items.extend(self.automation_item(index));
                 items.extend((0..justice_core::TRACK_COLORS).map(|color| MenuItem {
+                    swatch: None,
                     // Named when drawn, from the theme's colour.
                     label: tr("Colour").into(),
                     hint: None,
@@ -612,6 +641,7 @@ impl Workspace {
                 use justice_core::scale::{Mode, Scale};
                 let current = self.project.scale;
                 let item = |label: String, checked: bool, separated: bool, scale| MenuItem {
+                    swatch: None,
                     label: SharedString::from(label),
                     hint: None,
                     checked,
@@ -657,6 +687,7 @@ impl Workspace {
                 let item =
                     |label: &'static str, hint: &'static str, separated, enabled, command| {
                         MenuItem {
+                            swatch: None,
                             label: label.into(),
                             hint: (!hint.is_empty()).then(|| hint.into()),
                             checked: false,
@@ -713,6 +744,7 @@ impl Workspace {
                         Command::ToggleLoop,
                     ),
                     MenuItem {
+                        swatch: None,
                         checked: self.tempo_lane,
                         ..item(tr("Tempo lane"), "", true, true, Command::ToggleTempoLane)
                     },
@@ -721,6 +753,7 @@ impl Workspace {
             MenuKind::App => {
                 use crate::palette::Command;
                 let item = |label: &str, hint: &str, separated, command| MenuItem {
+                    swatch: None,
                     label: SharedString::from(label.to_owned()),
                     hint: (!hint.is_empty()).then(|| SharedString::from(hint.to_owned())),
                     checked: false,
@@ -735,6 +768,7 @@ impl Workspace {
                     item(tr("New project"), "Ctrl+N", false, Command::NewProject),
                     item(tr("Open project…"), "Ctrl+O", false, Command::OpenProject),
                     MenuItem {
+                        swatch: None,
                         label: tr("Recent projects").into(),
                         hint: (!recent).then(|| "none".into()),
                         checked: false,
@@ -776,6 +810,7 @@ impl Workspace {
             MenuKind::Control(param) => {
                 let learning = self.midi.learning == Some(param);
                 let mut items = vec![MenuItem {
+                    swatch: None,
                     label: if learning {
                         tr("Learning: move a control…").into()
                     } else {
@@ -790,6 +825,7 @@ impl Workspace {
                 }];
                 if let Some(mapping) = self.project.midi_map.iter().find(|m| m.param == param) {
                     items.push(MenuItem {
+                        swatch: None,
                         label: tr("Forget MIDI").into(),
                         hint: Some(
                             format!("CC {} · ch {}", mapping.controller, mapping.channel + 1)
@@ -804,6 +840,7 @@ impl Workspace {
                 }
                 if param.track().is_some() || crate::automation::MASTER_PARAMS.contains(&param) {
                     items.push(MenuItem {
+                        swatch: None,
                         label: tr("Show automation").into(),
                         hint: Some("Alt+A".into()),
                         checked: false,
@@ -814,6 +851,7 @@ impl Workspace {
                     });
                     if crate::automation::is_automated(&self.project, param) {
                         items.push(MenuItem {
+                            swatch: None,
                             label: tr("Clear automation").into(),
                             hint: None,
                             checked: false,
@@ -831,6 +869,7 @@ impl Workspace {
             | MenuKind::DrumStep
             | MenuKind::DrumPad(_)
             | MenuKind::DrumChoke(_) => self.drum_menu(kind),
+            MenuKind::Sidechain(track, effect) => self.sidechain_menu((track, effect)),
             MenuKind::Automation(index) => {
                 let Some(track) = self.project.tracks.get(index) else {
                     // The master's row: its volume and limiter.
@@ -843,6 +882,7 @@ impl Workspace {
                         .map(|param| {
                             let automated = crate::automation::is_automated(&self.project, param);
                             MenuItem {
+                                swatch: None,
                                 label: self.param_name(param).into(),
                                 hint: Some(
                                     if automated {
@@ -870,6 +910,7 @@ impl Workspace {
                         let automated = crate::automation::lane_of(track, param)
                             .is_some_and(|lane| !lane.points.is_empty());
                         items.push(MenuItem {
+                            swatch: None,
                             label: self.param_name(param).into(),
                             hint: Some(
                                 if automated {
@@ -891,6 +932,7 @@ impl Workspace {
             }
             MenuKind::CardParam(key, id) => {
                 let item = |label: &'static str, separated, enabled, action| MenuItem {
+                    swatch: None,
                     label: label.into(),
                     hint: None,
                     checked: false,
@@ -928,6 +970,7 @@ impl Workspace {
                     .and_then(|settings| self.user_presets.matching(settings));
                 let current = self.selected_preset().filter(|_| own.is_none());
                 let command = |label: SharedString, separated, action| MenuItem {
+                    swatch: None,
                     label,
                     hint: None,
                     checked: false,
@@ -946,6 +989,7 @@ impl Workspace {
                     .into_iter()
                     .enumerate()
                     .map(|(index, preset)| MenuItem {
+                        swatch: None,
                         label: preset.name.into(),
                         hint: Some(preset.kind.into()),
                         checked: current == Some(index),
@@ -957,6 +1001,7 @@ impl Workspace {
                 items.extend(factory);
                 let presets = self.user_presets.all();
                 items.extend(presets.iter().enumerate().map(|(index, preset)| MenuItem {
+                    swatch: None,
                     label: shortened(&preset.name, 40).into(),
                     hint: Some("yours".into()),
                     checked: own == Some(index),
@@ -1063,6 +1108,9 @@ impl Workspace {
             MenuAction::TrackColor(index, color) => self.set_track_color(index, color, cx),
             MenuAction::Marker(action) => self.run_marker_action(action, cx),
             MenuAction::Drums(action) => self.run_drum_action(action, cx),
+            MenuAction::Sidechain(track, effect, source) => {
+                self.set_sidechain((track, effect), source, cx);
+            }
             MenuAction::ForgetMidi(param) => self.forget_midi(param, cx),
             MenuAction::ShowAutomation(param) => self.show_automation(param, cx),
             MenuAction::ClearAutomation(param) => self.clear_automation(param, cx),
@@ -1195,13 +1243,19 @@ impl Workspace {
                                     .child(if item.checked { "✓" } else { "" }),
                             )
                             .when_some(
-                                match action {
-                                    MenuAction::TrackColor(_, color)
-                                    | MenuAction::Marker(
-                                        crate::song_markers::MarkerAction::Color(_, Some(color)),
-                                    ) => Some(t.clip_color(usize::from(color))),
-                                    _ => None,
-                                },
+                                item.swatch
+                                    .and_then(|id| self.project.track(id))
+                                    .map(|track| t.track_color(track))
+                                    .or(match action {
+                                        MenuAction::TrackColor(_, color)
+                                        | MenuAction::Marker(
+                                            crate::song_markers::MarkerAction::Color(
+                                                _,
+                                                Some(color),
+                                            ),
+                                        ) => Some(t.clip_color(usize::from(color))),
+                                        _ => None,
+                                    }),
                                 |row, color| {
                                     row.child(
                                         div().flex_none().size(px(10.0)).rounded_full().bg(color),

@@ -449,6 +449,8 @@ struct TrackProgram {
     sends: Vec<crate::sends::SendTap>,
     /// It plays the audio input through itself, on top of its clips.
     monitors: bool,
+    /// Its compressors' sidechains (`crate::sidechain`).
+    links: Vec<crate::sidechain::Link>,
 }
 
 /// Everything the audio thread plays, built on the UI thread.
@@ -472,6 +474,10 @@ struct State {
     meters: Arc<TrackMeters>,
     /// The returns' inputs, by track index (empty for other tracks).
     inputs: Vec<[Vec<f32>; 2]>,
+    /// Track places in the order they render: sidechain sources before their readers.
+    order: Vec<usize>,
+    /// The sidechain sources' sound this block.
+    bank: crate::sidechain::KeyBank,
     /// The metronome waits for the plugins' latency like the tracks.
     click_delay: crate::latency::Delay,
     nyquist: f64,
@@ -1010,6 +1016,8 @@ impl EngineHandle {
             master_automation: crate::automation::MasterAutomated::default(),
             meters: meters.clone(),
             inputs: Vec::new(),
+            order: Vec::new(),
+            bank: crate::sidechain::KeyBank::default(),
             click_delay: crate::latency::Delay::default(),
             nyquist: sample_rate.nyquist(),
             transport: crate::plugin::Transport::default(),
@@ -1307,8 +1315,10 @@ impl EngineHandle {
         timed.sample_rate = rate;
 
         let any_solo = project.tracks.iter().any(|track| track.solo);
-        let compensation = crate::latency::compensation(project, &self.plugins);
+        let mut compensation = crate::latency::compensation(project, &self.plugins);
         let latency = compensation.total;
+        let plan = std::mem::take(&mut compensation.plan);
+        let mut links = crate::sidechain::links(&plan);
         let output_delay = latency + justice_dsp::limiter::latency_at(rate.as_f64() as f32) as u32;
         self.telemetry
             .output_delay
@@ -1317,11 +1327,12 @@ impl EngineHandle {
         let mut synths = Vec::with_capacity(project.tracks.len());
         let mut chains = Vec::with_capacity(project.tracks.len());
         let mut summaries = Vec::with_capacity(project.tracks.len());
-        for ((track, delay), send_delay) in project
+        for (index, ((track, delay), send_delay)) in project
             .tracks
             .iter()
             .zip(compensation.master)
             .zip(compensation.sends)
+            .enumerate()
         {
             let bus = track.kind == TrackKind::Bus;
             let audible = if bus {
@@ -1414,6 +1425,7 @@ impl EngineHandle {
                 bus,
                 sends: crate::sends::taps(project, track, send_delay),
                 monitors: track.monitors(),
+                links: std::mem::take(&mut links[index]),
             });
             summaries.push(summary);
         }
@@ -1445,6 +1457,8 @@ impl EngineHandle {
             master_automation: crate::automation::MasterAutomated::new(project),
             meters: self.meters.clone(),
             inputs: crate::sends::inputs(project, INTERNAL_BLOCK_FRAMES),
+            bank: crate::sidechain::KeyBank::new(&plan),
+            order: plan.order,
             // The metronome joins after the limiter: it waits for the limiter's look-ahead too.
             click_delay: crate::latency::Delay::new(output_delay),
             nyquist: rate.nyquist(),
@@ -1778,6 +1792,17 @@ impl LivePlayer {
                 // the old program).
                 if old.delay.frames() == track.delay.frames() {
                     std::mem::swap(&mut track.delay, &mut old.delay);
+                }
+                // A sidechain's delays keep what they hold when they stay the same.
+                for link in &mut track.links {
+                    if let Some(was) = old.links.iter_mut().find(|was| was.unit == link.unit) {
+                        if was.key_delay.frames() == link.key_delay.frames() {
+                            std::mem::swap(&mut link.key_delay, &mut was.key_delay);
+                        }
+                        if was.pre_delay.frames() == link.pre_delay.frames() {
+                            std::mem::swap(&mut link.pre_delay, &mut was.pre_delay);
+                        }
+                    }
                 }
             }
         }
@@ -2273,6 +2298,8 @@ impl LivePlayer {
             chains,
             meters,
             inputs,
+            order,
+            bank,
             ..
         } = &mut *self.state;
         crate::sends::clear(inputs, frames);
@@ -2283,12 +2310,15 @@ impl LivePlayer {
         let glide = self.glide;
         let edge = self.stop_fade;
         let tap = &self.telemetry.tap;
-        for (index, ((track, synth), chain)) in tracks
-            .iter_mut()
-            .zip(synths.iter_mut())
-            .zip(chains.iter_mut())
-            .enumerate()
-        {
+        // Sidechain sources before the compressors that read them (`crate::sidechain`).
+        for &index in order.iter() {
+            let (Some(track), Some(synth), Some(chain)) = (
+                tracks.get_mut(index),
+                synths.get_mut(index),
+                chains.get_mut(index),
+            ) else {
+                continue;
+            };
             if track.bus {
                 continue;
             }
@@ -2309,6 +2339,7 @@ impl LivePlayer {
                 for send in &mut track.sends {
                     send.current = send.target(track.volume_db, track.pan);
                 }
+                bank.silence(index, frames);
                 continue;
             }
             let buffer = &mut self.track_buf[..frames];
@@ -2407,10 +2438,14 @@ impl LivePlayer {
             };
             let chain = chain.as_deref_mut().unwrap_or(&mut none);
             let mono = chain.is_empty() && !stereo_ready;
+            let keys = (!track.links.is_empty()).then(|| crate::sidechain::Keys {
+                links: &mut track.links,
+                bank,
+            });
             let peak = crate::render::mix_track(
                 buffer,
                 stereo_ready,
-                chain,
+                (chain, keys),
                 [&mut effect_l[..frames], &mut effect_r[..frames]],
                 &mut track.current,
                 [track.gain * track.pan_left, track.gain * track.pan_right],
@@ -2424,6 +2459,7 @@ impl LivePlayer {
                 [&effect_l[..frames], &effect_r[..frames]]
             };
             tap.write(index, source);
+            bank.write(index, source);
             if !track.sends.is_empty() {
                 crate::sends::feed(
                     &mut track.sends,
@@ -2444,7 +2480,10 @@ impl LivePlayer {
         }
 
         // The returns, after every track has fed them.
-        for (index, (track, chain)) in tracks.iter_mut().zip(chains.iter_mut()).enumerate() {
+        for &index in order.iter() {
+            let (Some(track), Some(chain)) = (tracks.get_mut(index), chains.get_mut(index)) else {
+                continue;
+            };
             if !track.bus {
                 continue;
             }
@@ -2464,10 +2503,14 @@ impl LivePlayer {
             } else {
                 (&mut left[..frames], &mut right[..frames])
             };
+            let keys = (!track.links.is_empty()).then(|| crate::sidechain::Keys {
+                links: &mut track.links,
+                bank,
+            });
             let peak = crate::render::mix_track(
                 buffer,
                 true,
-                chain.as_deref_mut().unwrap_or(&mut none),
+                (chain.as_deref_mut().unwrap_or(&mut none), keys),
                 [&mut effect_l[..frames], &mut effect_r[..frames]],
                 &mut track.current,
                 [track.gain * track.pan_left, track.gain * track.pan_right],
@@ -2476,6 +2519,7 @@ impl LivePlayer {
                 out_r,
             );
             tap.write(index, [&effect_l[..frames], &effect_r[..frames]]);
+            bank.write(index, [&effect_l[..frames], &effect_r[..frames]]);
             if delayed {
                 crate::render::add_delayed(&mut track.delay, delay_buf, frames, left, right);
             }
@@ -3398,6 +3442,217 @@ mod tests {
             .map(|(a, b)| (a - b).abs())
             .fold(0.0, f32::max);
         assert!(worst < 1.0e-6, "live lines up: off by {worst}");
+    }
+
+    /// A muted kick for the first second, a held pad for two, the pad's compressor keyed by
+    /// the kick (`key` as its sidechain, its id 1).
+    fn ducked(key: Option<u64>) -> Project {
+        use justice_core::{
+            Clip, ClipId, CompressorSettings, Effect, EffectId, EffectKind, Instrument, MidiClip,
+            Note, NoteId, SubtractiveSettings, Track, TrackId,
+        };
+        let mut project = Project::new(
+            "Ducked",
+            SampleRate::new(48_000).expect("rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        project.master.limiter_enabled = false;
+        let track = |id: u64, length: u64| {
+            let mut track = Track::instrument(
+                TrackId::new(id),
+                "T",
+                Instrument::Subtractive(SubtractiveSettings::default()),
+            );
+            let mut clip = MidiClip::new(ClipId::new(id * 10), "C", 0, 3_840);
+            Arc::make_mut(&mut clip.notes).push(Note::new(
+                NoteId::new(id * 10 + 1),
+                if id == 1 { 36 } else { 64 },
+                110,
+                0,
+                length,
+            ));
+            track.clips.push(Clip::Midi(clip));
+            track
+        };
+        // The trigger is heard nowhere: muted, it still keys.
+        let mut kick = track(1, 1_920);
+        kick.mute = true;
+        let mut pad = track(2, 3_840);
+        pad.effects.push(Effect::new(
+            EffectId::new(30),
+            EffectKind::Compressor(CompressorSettings {
+                threshold_db: -50.0,
+                ratio: 20.0,
+                attack_ms: 0.1,
+                release_ms: 5.0,
+                makeup_db: 0.0,
+                sidechain: key.map(TrackId::new),
+            }),
+        ));
+        project.tracks = vec![Arc::new(kick), Arc::new(pad)];
+        project.next_id = 100;
+        project
+    }
+
+    fn export(project: &Project, plugins: &crate::plugin::PluginSlots) -> Vec<f32> {
+        Renderer::with_plugins(project, 96_000, None, plugins)
+            .expect("renderer")
+            .render()
+            .expect("render")
+            .samples
+    }
+
+    fn rms(samples: &[f32], (from, to): (usize, usize)) -> f32 {
+        let part = &samples[from * 2..to * 2];
+        (part.iter().map(|s| s * s).sum::<f32>() / part.len() as f32).sqrt()
+    }
+
+    #[test]
+    fn a_sidechain_turns_a_track_down_while_its_muted_source_sounds() {
+        let plugins = crate::plugin::PluginSlots::new();
+        // Keyed by the kick: the pad is down while the kick plays, back after it.
+        let keyed = export(&ducked(Some(1)), &plugins);
+        let (with, after) = (rms(&keyed, (12_000, 43_000)), rms(&keyed, (60_000, 91_000)));
+        assert!(with < after * 0.5, "ducked {with} against {after}");
+        // On its own sound, the pad is turned down alike all along.
+        let own = export(&ducked(None), &plugins);
+        let (first, second) = (rms(&own, (12_000, 43_000)), rms(&own, (60_000, 91_000)));
+        assert!(
+            (first / second - 1.0).abs() < 0.25,
+            "{first} against {second}"
+        );
+        // A source that is gone is no sidechain: bit for bit the track's own.
+        assert_eq!(export(&ducked(Some(99)), &plugins), own);
+    }
+
+    #[test]
+    fn tracks_keying_each_other_play_live_as_in_an_export() {
+        use justice_core::{CompressorSettings, Effect, EffectId, EffectKind, TrackId};
+        let mut project = ducked(Some(1));
+        Arc::make_mut(&mut project.tracks[0])
+            .effects
+            .push(Effect::new(
+                EffectId::new(40),
+                EffectKind::Compressor(CompressorSettings {
+                    sidechain: Some(TrackId::new(2)),
+                    ..CompressorSettings::default()
+                }),
+            ));
+        let plugins = crate::plugin::PluginSlots::new();
+        let exported = export(&project, &plugins);
+        assert!(exported.iter().all(|s| s.is_finite()));
+        assert!(exported.iter().any(|s| s.abs() > 0.01));
+        let total = crate::latency::compensation(&project, &plugins).total as usize;
+        let live = play(&project, 96_000 + total, 256);
+        let worst = live[total * 2..]
+            .iter()
+            .zip(&exported)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f32::max);
+        assert!(worst < 1.0e-6, "live lines up: off by {worst}");
+    }
+
+    #[test]
+    fn a_late_source_or_a_late_reader_lines_the_key_up_live_and_in_an_export() {
+        use crate::plugin::{PluginSlot, PluginSlots};
+        use justice_core::{Effect, EffectId, EffectKind, PluginDevice};
+        const LATE: u32 = 300;
+        let plain = ducked(Some(1));
+        let expected = export(&plain, &PluginSlots::new());
+        // From 0.1 s on: a compressor that waits starts its settings' glide earlier, in the
+        // silence before its sound, as any compressor behind a late plug-in does.
+        const FROM: usize = 4_800 * 2;
+        for on_source in [true, false] {
+            // A plug-in that only delays: on the kick, or on the pad before its compressor.
+            let mut project = plain.clone();
+            let at = usize::from(!on_source);
+            let effect = EffectId::new(50);
+            Arc::make_mut(&mut project.tracks[at]).effects.insert(
+                0,
+                Effect::new(
+                    effect,
+                    EffectKind::Plugin(PluginDevice::new("test.late", "Late")),
+                ),
+            );
+            let late = || {
+                let slot = PluginSlot::new(Box::new(LatePlugin {
+                    line: std::iter::repeat_n([0.0; 2], LATE as usize).collect(),
+                }));
+                slot.set_latency(LATE);
+                let mut slots = PluginSlots::new();
+                slots.insert((project.tracks[at].id, Some(effect)), slot);
+                slots
+            };
+            let exported = export(&project, &late());
+            let worst = exported[FROM..]
+                .iter()
+                .zip(&expected[FROM..])
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0, f32::max);
+            assert!(
+                worst < 1.0e-5,
+                "source late {on_source}: the export is off by {worst}"
+            );
+            let total = crate::latency::compensation(&project, &late()).total as usize;
+            assert_eq!(total, LATE as usize);
+            let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+            handle.set_plugins(late());
+            handle.set_project(&project);
+            let live = play_from(&mut handle, &mut player, 96_000 + total, 256);
+            let worst = live[total * 2 + FROM..]
+                .iter()
+                .zip(&expected[FROM..])
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0, f32::max);
+            assert!(
+                worst < 1.0e-5,
+                "source late {on_source}: live is off by {worst}"
+            );
+        }
+    }
+
+    /// The engine's cost with 16 tracks, keyed or not: printed, and keyed is not much dearer.
+    #[test]
+    fn sixteen_tracks_cost_about_the_same_with_sidechains() {
+        use justice_core::{CompressorSettings, Effect, EffectId, EffectKind, TrackId};
+        let base = ducked(None);
+        let build = |keyed: bool| {
+            let mut project = base.clone();
+            let pad = (*project.tracks[1]).clone();
+            project.tracks.truncate(1);
+            for n in 0..15_u64 {
+                let mut track = pad.clone();
+                track.id = TrackId::new(200 + n);
+                for clip in &mut track.clips {
+                    if let justice_core::Clip::Midi(midi) = clip {
+                        midi.id = justice_core::ClipId::new(400 + n * 10);
+                        for note in Arc::make_mut(&mut midi.notes) {
+                            note.id = justice_core::NoteId::new(401 + n * 10);
+                        }
+                    }
+                }
+                track.effects = vec![Effect::new(
+                    EffectId::new(300 + n),
+                    EffectKind::Compressor(CompressorSettings {
+                        sidechain: keyed.then_some(TrackId::new(1)),
+                        ..CompressorSettings::default()
+                    }),
+                )];
+                project.tracks.push(Arc::new(track));
+            }
+            project.next_id = 1_000;
+            project
+        };
+        let time = |project: &Project| {
+            let start = std::time::Instant::now();
+            for _ in 0..3 {
+                let _ = export(project, &crate::plugin::PluginSlots::new());
+            }
+            start.elapsed().as_secs_f64() / 3.0
+        };
+        let (plain, keyed) = (time(&build(false)), time(&build(true)));
+        eprintln!("16 tracks, 2 s: {plain:.4} s without sidechains, {keyed:.4} s with");
+        assert!(keyed < plain * 1.5 + 0.05, "{keyed} against {plain}");
     }
 
     /// A plugin effect whose gain is its parameter 7, set by parameter events at their

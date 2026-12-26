@@ -16,6 +16,7 @@ pub mod patterns;
 pub mod presets;
 pub mod scale;
 pub mod sections;
+pub mod sidechain;
 pub mod swing;
 pub mod tempo_map;
 pub mod time;

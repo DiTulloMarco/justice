@@ -76,7 +76,18 @@ impl Compressor {
     /// Compresses one stereo frame.
     #[inline]
     pub fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
-        let level = left.abs().max(right.abs());
+        self.process_at(left.abs().max(right.abs()), left, right)
+    }
+
+    /// Compresses one stereo frame by another signal's level (a sidechain): `key` is that
+    /// frame's peak, `max(|l|, |r|)`.
+    #[inline]
+    pub fn process_keyed(&mut self, left: f32, right: f32, key: f32) -> (f32, f32) {
+        self.process_at(key, left, right)
+    }
+
+    #[inline]
+    fn process_at(&mut self, level: f32, left: f32, right: f32) -> (f32, f32) {
         let (threshold, slope) = (self.threshold_db.tick(), self.slope.tick());
         let target = Self::target(linear_to_db(level.max(1.0e-6)), threshold, slope);
         // Turning down follows the attack; letting go follows the release.

@@ -18,6 +18,7 @@ pub mod render;
 pub mod sample;
 pub mod sampler;
 mod sends;
+pub mod sidechain;
 pub mod stretch;
 pub mod synth;
 pub mod wav;

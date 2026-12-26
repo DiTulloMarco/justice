@@ -382,6 +382,7 @@ impl Workspace {
         }
         let item =
             |label: String, hint: Option<SharedString>, separated, enabled, action| MenuItem {
+                swatch: None,
                 label: label.into(),
                 hint,
                 checked: false,
