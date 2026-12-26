@@ -213,6 +213,49 @@ fn counted_beat(numerator: u8, denominator: u8, per_beat: u64) -> u64 {
     }
 }
 
+/// Where a counted beat begins in a pattern: ticks from its start, the bar counted from the
+/// one it starts in, and the beat of that bar, both from 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BeatMark {
+    tick: u64,
+    bar: u64,
+    beat: u64,
+}
+
+/// The counted beats in `length` ticks from tick `offset` of `map`, each bar in its own
+/// signature.
+fn beat_marks(map: &justice_core::TempoMap, offset: u64, length: u64) -> Vec<BeatMark> {
+    let first = map.bar_beat(offset).bar;
+    let end = offset + length;
+    let mut marks = Vec::new();
+    let mut bar = first;
+    loop {
+        let start = map.bar_start(bar);
+        if start >= end {
+            return marks;
+        }
+        let signature = map.signature_at(start);
+        let per_beat = counted_beat(
+            signature.numerator(),
+            signature.denominator(),
+            map.beat_length_at(start),
+        )
+        .max(1);
+        let ticks = signature.ticks_per_bar().max(1);
+        for beat in 0..ticks.div_ceil(per_beat) {
+            let at = start + beat * per_beat;
+            if (offset..end).contains(&at) {
+                marks.push(BeatMark {
+                    tick: at - offset,
+                    bar: bar - first + 1,
+                    beat: beat + 1,
+                });
+            }
+        }
+        bar += 1;
+    }
+}
+
 /// Number of steps of `step` ticks a clip shows, at least one.
 fn step_count(length: u64, step: u64) -> usize {
     length.div_ceil(step).max(1) as usize
@@ -379,13 +422,20 @@ impl Editor<'_> {
         let (t, ws) = (self.t, self.ws);
         let step = self.props.step.ticks();
         let grid = velocities(self.clip, self.drums, step);
-        let (per_beat, per_bar) = self.beats();
+        let marks = self.beats();
+        // Whether a beat, or a bar, begins within a step.
+        let begins = |tick: u64, bars_only: bool| {
+            let from = marks.partition_point(|mark| mark.tick < tick);
+            marks[from..]
+                .iter()
+                .take_while(|mark| mark.tick < tick + step)
+                .any(|mark| !bars_only || mark.beat == 1)
+        };
         let cells: Rc<Vec<Cell>> = Rc::new(
             (0..step_count(self.clip.length_ticks, step))
                 .map(|at| {
                     let tick = at as u64 * step;
-                    let in_bar = tick % per_bar;
-                    let beat = in_bar % per_beat < step;
+                    let beat = begins(tick, false);
                     Cell {
                         // Beats are found by their stronger marks.
                         empty: if beat {
@@ -394,7 +444,7 @@ impl Editor<'_> {
                             t.knob_track(t.panel)
                         },
                         beat,
-                        bar: in_bar < step,
+                        bar: begins(tick, true),
                     }
                 })
                 .collect(),
@@ -417,7 +467,7 @@ impl Editor<'_> {
                 ws.listener(|this, _, _, cx| this.end_step_paint(cx)),
             )
             .child(self.tools())
-            .child(self.ruler(per_beat, per_bar))
+            .child(self.ruler(&marks))
             .child(
                 div()
                     .relative()
@@ -457,17 +507,12 @@ impl Editor<'_> {
             .into_any_element()
     }
 
-    /// The ticks in a counted beat and in a bar, in the signature where the pattern starts.
-    fn beats(&self) -> (u64, u64) {
-        let map = self.project().tempo_map();
-        let at = self.clip.start_tick;
-        let signature = map.signature_at(at);
-        let per_beat = counted_beat(
-            signature.numerator(),
-            signature.denominator(),
-            map.beat_length_at(at),
-        );
-        (per_beat.max(1), signature.ticks_per_bar().max(1))
+    /// Where the pattern's counted beats begin, in the bars the piano roll counts it in: its
+    /// own, or the song's where a signature of another length is on its way.
+    fn beats(&self) -> Vec<BeatMark> {
+        let (start, length) = (self.clip.start_tick, self.clip.length_ticks.max(1));
+        let (map, offset) = crate::piano_roll::clip_meter(self.project(), (start, start + length));
+        beat_marks(&map, offset, length)
     }
 
     /// The bar over the grid: kit, step size, length and swing.
@@ -573,25 +618,23 @@ impl Editor<'_> {
     }
 
     /// Bar and beat numbers over the steps.
-    fn ruler(&self, per_beat: u64, per_bar: u64) -> Div {
+    fn ruler(&self, marks: &[BeatMark]) -> Div {
         let t = self.t;
         let length = self.clip.length_ticks.max(1);
         // The grid ends with its last whole step, which may be past the clip's end.
         let step = self.props.step.ticks();
         let shown = step_count(length, step) as u64 * step;
-        let marks = (0..length.div_ceil(per_beat)).map(|beat| {
-            let tick = beat * per_beat;
-            let (bar, in_bar) = (tick / per_bar, tick % per_bar);
-            (
-                tick,
-                if in_bar == 0 {
-                    format!("{}", bar + 1)
+        let marks: Vec<_> = marks
+            .iter()
+            .map(|mark| {
+                let label = if mark.beat == 1 {
+                    mark.bar.to_string()
                 } else {
-                    format!("·{}", in_bar / per_beat + 1)
-                },
-                in_bar == 0,
-            )
-        });
+                    format!("·{}", mark.beat)
+                };
+                (mark.tick, label, mark.beat == 1)
+            })
+            .collect();
         let cell = self.props.bounds.0.clone();
         // Where a tick is over the steps, as they are scrolled; shared out before the
         // steps have been laid out.
@@ -625,7 +668,7 @@ impl Editor<'_> {
                     .on_scroll_wheel(ws.listener(|this, event: &ScrollWheelEvent, _, cx| {
                         this.scroll_steps_sideways(event, cx);
                     }))
-                    .children(marks.map(|(tick, label, bar)| {
+                    .children(marks.into_iter().map(|(tick, label, bar)| {
                         div()
                             .absolute()
                             .left(place(tick))
@@ -1606,6 +1649,44 @@ mod tests {
         for (n, d, per) in [(3, 8, 2), (5, 8, 2), (7, 8, 2), (3, 4, 4), (4, 4, 4)] {
             assert_eq!(counted_beat(n, d, per), per, "{n}/{d}");
         }
+    }
+
+    #[test]
+    fn each_bar_of_a_pattern_is_counted_in_its_own_signature() {
+        let signature = |n, d| justice_core::TimeSignature::new(n, d).expect("signature");
+        let tempo = justice_core::Tempo::new(120.0).expect("tempo");
+        let starts = |marks: &[BeatMark]| -> Vec<(u64, u64, u64)> {
+            marks.iter().map(|m| (m.tick, m.bar, m.beat)).collect()
+        };
+        // A bar of 4/4, then 3/4: four beats, then three, then the next bar.
+        let map = justice_core::TempoMap::from_changes(
+            &[(0, tempo)],
+            &[(0, signature(4, 4)), (1, signature(3, 4))],
+        );
+        assert_eq!(
+            starts(&beat_marks(&map, 0, 7_680)),
+            [
+                (0, 1, 1),
+                (960, 1, 2),
+                (1_920, 1, 3),
+                (2_880, 1, 4),
+                (3_840, 2, 1),
+                (4_800, 2, 2),
+                (5_760, 2, 3),
+                (6_720, 3, 1),
+            ]
+        );
+        // From the middle of a bar: its bar line is not drawn, the next one is.
+        assert_eq!(
+            starts(&beat_marks(&map, 1_920, 2_880)),
+            [(0, 1, 3), (960, 1, 4), (1_920, 2, 1)]
+        );
+        // 6/8 is counted in dotted quarters.
+        let map = justice_core::TempoMap::from_changes(&[(0, tempo)], &[(0, signature(6, 8))]);
+        assert_eq!(
+            starts(&beat_marks(&map, 0, 2_880)),
+            [(0, 1, 1), (1_440, 1, 2)]
+        );
     }
 
     #[test]
