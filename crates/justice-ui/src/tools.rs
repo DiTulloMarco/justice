@@ -2,8 +2,8 @@
 //! slice tool that cuts clips where it is pressed, and the mute tool that silences them.
 //!
 //! The tool is picked in the arrangement header or with Alt+1, Alt+2, Alt+3. Slice and
-//! mute replace the system cursor over the lanes with their own (scissors, a crossed
-//! speaker); the slice tool also shows where it will cut, on the grid. The piano roll has
+//! mute replace the system cursor over the lanes with their buttons' pictures; over a clip
+//! the slice tool is only the dashed line where it will cut. The piano roll has
 //! the same three for its notes.
 
 use crate::help::Help as _;
@@ -39,15 +39,7 @@ pub enum Tool {
 impl Tool {
     pub const ALL: [Self; 3] = [Self::Pointer, Self::Slice, Self::Mute];
 
-    fn icon(self) -> Icon {
-        match self {
-            Self::Pointer => Icon::Pointer,
-            Self::Slice => Icon::Scissors,
-            Self::Mute => Icon::Mute,
-        }
-    }
-
-    /// Its button in the toolbar (the pointer over the lanes keeps [`Tool::icon`]).
+    /// Its button in the toolbar, and its cursor over the lanes: one picture for both.
     fn button_icon(self) -> Icon {
         match self {
             Self::Pointer => Icon::Select,
@@ -104,6 +96,10 @@ pub(crate) fn picker(
         }))
 }
 
+/// The slice tool's cut line: dashes and gaps, as on its button.
+const CUT_DASH: f32 = 4.0;
+const CUT_GAP: f32 = 3.0;
+
 /// The tool's cursor over the lanes, and the slice tool's cut line: drawn at the pointer
 /// over everything, the system cursor hidden there. `view` is drawn again as the pointer
 /// moves. The lanes are `area` less `inset` (top, left, bottom). `cut_at` says where a slice
@@ -153,33 +149,37 @@ pub(crate) fn overlay(
                 return;
             }
             let at = window.mouse_position();
+            // Over a clip the slice tool is its cut: the dashed line of its button, across
+            // the clip where it will cut, and nothing else.
             if tool == Tool::Slice
                 && let Some(area) = paint_area.get()
             {
                 let from = point(at.x - area.left(), at.y - area.top());
                 if let Some((x, top, height)) = cut_at(from) {
                     let (x, top) = (area.left() + px(x), area.top() + px(top));
-                    window.paint_quad(fill(
-                        Bounds::new(point(x - px(1.5), top), size(px(3.0), px(height))),
-                        dark,
-                    ));
-                    window.paint_quad(fill(
-                        Bounds::new(
-                            point(x - px(0.5), top + px(1.0)),
-                            size(px(1.0), px((height - 2.0).max(1.0))),
-                        ),
-                        cut,
-                    ));
+                    let mut y = 0.0;
+                    while y < height {
+                        let dash = (height - y).min(CUT_DASH);
+                        window.paint_quad(fill(
+                            Bounds::new(point(x - px(1.5), top + px(y)), size(px(3.0), px(dash))),
+                            dark,
+                        ));
+                        window.paint_quad(fill(
+                            Bounds::new(
+                                point(x - px(0.5), top + px(y + 0.5)),
+                                size(px(1.0), px((dash - 1.0).max(1.0))),
+                            ),
+                            cut,
+                        ));
+                        y += CUT_DASH + CUT_GAP;
+                    }
+                    return;
                 }
             }
             // The glyph: dark copies around a light one, so it reads on any colour.
             let glyph = 18.0;
-            let origin = match tool {
-                // The blades' crossing a little up and right of the pointer.
-                Tool::Slice => point(at.x + px(2.0), at.y - px(glyph - 2.0)),
-                _ => point(at.x - px(glyph / 2.0), at.y - px(glyph / 2.0)),
-            };
-            let path = tool.icon().path();
+            let origin = point(at.x - px(glyph / 2.0), at.y - px(glyph / 2.0));
+            let path = tool.button_icon().path();
             let unit = TransformationMatrix::unit();
             for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
                 let shifted = Bounds::new(
