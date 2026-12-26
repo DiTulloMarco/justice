@@ -482,8 +482,9 @@ const FADER_TICKS: [f32; 10] = [
 const NUMBER_ORDER: [f32; 10] = [
     0.0, -12.0, -24.0, -48.0, 6.0, -6.0, -18.0, -36.0, -30.0, -42.0,
 ];
-/// The least height between two numbers' centres.
+/// The least height between two numbers' centres, and between two ticks.
 const NUMBER_ROOM: f32 = 12.0;
+const TICK_ROOM: f32 = 4.0;
 
 /// Left edge of a fader's two meter wells, inside its track, their width and the distance
 /// between them. The wells are painted empty here; `meters::overlay` fills them.
@@ -525,8 +526,16 @@ pub fn fader(t: &Theme, volume_db: f32, on_layout: impl Fn(f32) + 'static) -> An
             // where they fit. A very short fader has no room for it.
             let y_of = |db: f32| (1.0 - fader_position(db)) * travel + half;
             if travel >= 60.0 {
+                // A tick that would come too close to the last one drawn is left out: low
+                // on a short fader the steps bunch together.
+                let mut last = f32::NEG_INFINITY;
                 for db in FADER_TICKS {
-                    window.paint_quad(rect(at(FADER_TRACK_X - 6.0, y_of(db), 4.0, 1.0), 0.5, mark));
+                    let y = y_of(db);
+                    if y - last < TICK_ROOM {
+                        continue;
+                    }
+                    last = y;
+                    window.paint_quad(rect(at(FADER_TRACK_X - 6.0, y, 4.0, 1.0), 0.5, mark));
                 }
                 let mut shown: Vec<f32> = Vec::new();
                 for db in NUMBER_ORDER {
