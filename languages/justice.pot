@@ -95,6 +95,10 @@ msgstr ""
 msgid "A sampler holds at most {slices} slices."
 msgstr ""
 
+#: crates/justice-ui/src/tempo_lane.rs
+msgid "A time signature is beats per bar and a beat note, as 3/4 or 6/8"
+msgstr ""
+
 #: crates/justice-ui/src/synth_graphs.rs
 msgid "AMP ENV"
 msgstr ""
@@ -165,8 +169,16 @@ msgstr ""
 msgid "Add Sampler Tracks"
 msgstr ""
 
+#: crates/justice-ui/src/tempo_lane.rs
+msgid "Add Signature Change"
+msgstr ""
+
 #: crates/justice-ui/src/slicing.rs
 msgid "Add Slice"
+msgstr ""
+
+#: crates/justice-ui/src/tempo_lane.rs
+msgid "Add Tempo Change"
 msgstr ""
 
 #: crates/justice-ui/src/clips.rs
@@ -963,8 +975,16 @@ msgstr ""
 msgid "Delete Pad"
 msgstr ""
 
+#: crates/justice-ui/src/tempo_lane.rs
+msgid "Delete Signature Change"
+msgstr ""
+
 #: crates/justice-ui/src/take_lanes.rs
 msgid "Delete Takes"
+msgstr ""
+
+#: crates/justice-ui/src/tempo_lane.rs
+msgid "Delete Tempo Change"
 msgstr ""
 
 #: crates/justice-core/src/sections.rs
@@ -1743,6 +1763,10 @@ msgstr ""
 msgid "Help"
 msgstr ""
 
+#: crates/justice-ui/src/app.rs
+msgid "Hide Tempo Lane"
+msgstr ""
+
 #: crates/justice-ui/src/menu.rs
 msgid "Hide automation"
 msgstr ""
@@ -2361,8 +2385,16 @@ msgstr ""
 msgid "Move Notes"
 msgstr ""
 
+#: crates/justice-ui/src/tempo_lane.rs
+msgid "Move Signature Change"
+msgstr ""
+
 #: crates/justice-ui/src/slicing.rs
 msgid "Move Slice"
+msgstr ""
+
+#: crates/justice-ui/src/tempo_lane.rs
+msgid "Move Tempo Change"
 msgstr ""
 
 #: crates/justice-ui/src/clips.rs
@@ -4190,6 +4222,10 @@ msgstr ""
 msgid "Set Send Level"
 msgstr ""
 
+#: crates/justice-ui/src/tempo_lane.rs
+msgid "Set Signature Change"
+msgstr ""
+
 #: crates/justice-core/src/param.rs
 msgid "Set Slice Count"
 msgstr ""
@@ -4209,6 +4245,10 @@ msgstr ""
 #: crates/justice-core/src/edit.rs
 #: crates/justice-ui/src/topbar.rs
 msgid "Set Tempo"
+msgstr ""
+
+#: crates/justice-ui/src/tempo_lane.rs
+msgid "Set Tempo Change"
 msgstr ""
 
 #: crates/justice-core/src/param.rs
@@ -4273,6 +4313,10 @@ msgid "Shift-drag, Ctrl-drag"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
+msgid "Show Tempo Lane"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
 msgid "Show Time as Bars and Beats"
 msgstr ""
 
@@ -4294,6 +4338,10 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Show {panel}"
+msgstr ""
+
+#: crates/justice-ui/src/tempo_lane.rs
+msgid "Signature"
 msgstr ""
 
 #: crates/justice-ui/src/controls.rs
@@ -4629,12 +4677,33 @@ msgstr ""
 msgid "Teal"
 msgstr ""
 
+#: crates/justice-ui/src/tempo_lane.rs
+msgid "Tempo"
+msgstr ""
+
+#: crates/justice-ui/src/topbar.rs
+msgid "Tempo at the playhead, from bar {bar}: beats per minute [Drag] adjust [Shift] 0.01 steps [Scroll] step [Double-click] type"
+msgstr ""
+
+#: crates/justice-ui/src/tempo_lane.rs
+msgid "Tempo change: from here the song plays at this speed [Double-click] add one or type its value [Drag] move or set it [Delete] remove it"
+msgstr ""
+
+#: crates/justice-ui/src/tempo_lane.rs
 #: crates/justice-ui/src/topbar.rs
 msgid "Tempo goes from {least} to {most} BPM"
 msgstr ""
 
+#: crates/justice-ui/src/menu.rs
+msgid "Tempo lane"
+msgstr ""
+
+#: crates/justice-ui/src/tempo_lane.rs
+msgid "Tempo lane: the song's tempo and time signatures along it [Double-click] add a change [Drag] move or set one [Delete] remove the selected one"
+msgstr ""
+
 #: crates/justice-ui/src/topbar.rs
-msgid "Tempo: beats per minute. Drag up or down (Shift: 0.01 steps), scroll, or double-click to type it"
+msgid "Tempo: beats per minute [Drag] adjust [Shift] 0.01 steps [Scroll] step [Double-click] type"
 msgstr ""
 
 #: crates/justice-ui/src/slicing.rs
@@ -4705,6 +4774,10 @@ msgstr ""
 msgid "The sample is still being read: try again in a moment."
 msgstr ""
 
+#: crates/justice-ui/src/tempo_lane.rs
+msgid "The song's first tempo and signature stay; type to change them"
+msgstr ""
+
 #: crates/justice-ui/src/time_edit.rs
 msgid "The song's time can change once the recording has ended and is saved."
 msgstr ""
@@ -4766,11 +4839,19 @@ msgid "Time"
 msgstr ""
 
 #: crates/justice-ui/src/topbar.rs
-msgid "Time signature: beats in a bar. Drag up or down, scroll, or double-click to type it"
+msgid "Time signature at the playhead, from bar {bar} [Drag] adjust [Scroll] step [Double-click] type"
 msgstr ""
 
 #: crates/justice-ui/src/topbar.rs
-msgid "Time signature: the note that is one beat. Drag up or down, scroll, or double-click to type it"
+msgid "Time signature: beats in a bar [Drag] adjust [Scroll] step [Double-click] type"
+msgstr ""
+
+#: crates/justice-ui/src/tempo_lane.rs
+msgid "Time signature: from this bar on, the beats in a bar and the beat note [Double-click] add one or type it [Drag] move it by bars [Delete] remove it"
+msgstr ""
+
+#: crates/justice-ui/src/topbar.rs
+msgid "Time signature: the note that is one beat [Drag] adjust [Scroll] step [Double-click] type"
 msgstr ""
 
 #: crates/justice-core/src/param.rs
@@ -5823,6 +5904,10 @@ msgstr ""
 msgid "{name} stems"
 msgstr ""
 
+#: crates/justice-ui/src/arrangement.rs
+msgid "{name} · muted"
+msgstr ""
+
 #: crates/justice-ui/src/audio_editor.rs
 msgid "{name} · {n} take"
 msgid_plural "{name} · {n} takes"
@@ -6134,6 +6219,7 @@ msgstr ""
 msgid "“{name}” cannot be opened."
 msgstr ""
 
+#: crates/justice-ui/src/tempo_lane.rs
 #: crates/justice-ui/src/topbar.rs
 msgid "“{text}” is not a number"
 msgstr ""
