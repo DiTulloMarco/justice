@@ -1,5 +1,5 @@
-//! Minimaps: a thin strip over the arrangement and over the piano roll showing the whole
-//! song (or clip) at once, with a box around the part in view.
+//! The minimap: a thin strip over the arrangement showing the whole song at once, with a box
+//! around the part in view. (The piano roll has none: scrolling and a middle-drag move it.)
 //!
 //! Drag the box to scroll, drag either of its ends to zoom (the other end stays), press
 //! outside it to centre the view there and keep dragging. The strip lines up with the
@@ -30,7 +30,6 @@ const NARROWEST: f32 = 6.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Minimap {
     Arrangement,
-    Piano,
 }
 
 /// What a press on a minimap took hold of.
@@ -49,7 +48,6 @@ pub enum Grab {
 #[derive(Default)]
 pub(crate) struct Minimaps {
     pub arrangement: BoundsCell,
-    pub piano: BoundsCell,
 }
 
 /// One thing a minimap shows: a span of ticks, a band of its height (0 top, 1 bottom), a
@@ -120,9 +118,6 @@ pub(crate) fn strip(
         .help(match which {
             Minimap::Arrangement => {
                 tr("Overview: the whole song [Drag the box] scroll [Drag its ends] zoom")
-            }
-            Minimap::Piano => {
-                tr("Overview: the whole clip [Drag the box] scroll [Drag its ends] zoom")
             }
         })
         .on_mouse_down(
@@ -236,46 +231,6 @@ impl Workspace {
         )
     }
 
-    /// The piano roll's minimap: the clip's notes, by pitch, in its track's colour.
-    pub(crate) fn piano_minimap(&self, t: &Theme, playhead: f64) -> Option<impl IntoElement> {
-        let (index, clip) = self.piano_clip()?;
-        let color = t.track_color(&self.project.tracks[index]);
-        let (low, high) = clip.notes.iter().fold((u8::MAX, u8::MIN), |(l, h), n| {
-            (l.min(n.pitch), h.max(n.pitch))
-        });
-        let (low, high) = if low > high { (60, 60) } else { (low, high) };
-        let rows = f32::from(high - low) + 1.0;
-        let marks = clip
-            .notes
-            .iter()
-            .map(|note| {
-                let top = f32::from(high - note.pitch) / rows;
-                Mark {
-                    from: note.start_tick,
-                    to: note.start_tick + note.duration_ticks,
-                    top,
-                    bottom: top + 1.0 / rows,
-                    color,
-                }
-            })
-            .collect();
-        let start = clip.start_tick as f64;
-        Some(strip(
-            t,
-            Minimap::Piano,
-            marks,
-            self.piano_minimap_span(),
-            self.piano.view,
-            (start..start + clip.length_ticks as f64)
-                .contains(&playhead)
-                .then_some(playhead - start),
-            &self.piano.bounds,
-            crate::piano_roll::KEYS_WIDTH,
-            &self.minimaps.piano,
-            &self.handle,
-        ))
-    }
-
     /// The view a minimap moves, and the ticks it spans.
     fn minimap_frame(&self, which: Minimap, span: Option<f64>) -> Option<Frame> {
         match which {
@@ -292,27 +247,6 @@ impl Workspace {
                     width,
                 })
             }
-            Minimap::Piano => {
-                let area = self.piano.bounds.0.get()?;
-                let left = f32::from(area.left()) + crate::piano_roll::KEYS_WIDTH;
-                let width = (f32::from(area.right()) - left).max(1.0);
-                let view = self.piano.view;
-                let end = view.scroll_tick + f64::from(width / view.px_per_tick);
-                // Notes may lie past the clip's end: they must be reachable too.
-                let clip = self.piano_clip()?.1;
-                let length = clip
-                    .notes
-                    .iter()
-                    .map(|note| note.start_tick + note.duration_ticks)
-                    .fold(clip.length_ticks, u64::max) as f64;
-                Some(Frame {
-                    view,
-                    view_width: width,
-                    span: span.unwrap_or_else(|| length.max(end)),
-                    left,
-                    width,
-                })
-            }
         }
     }
 
@@ -322,19 +256,12 @@ impl Workspace {
             .map_or(self.content_ticks() as f64, |frame| frame.span)
     }
 
-    /// The ticks the piano roll's minimap spans.
-    pub(crate) fn piano_minimap_span(&self) -> f64 {
-        self.minimap_frame(Minimap::Piano, None)
-            .map_or(1.0, |frame| frame.span)
-    }
-
     fn set_minimap_view(&mut self, which: Minimap, view: Timeline) {
         match which {
             Minimap::Arrangement => {
                 self.auto_fit = false;
                 self.timeline = view;
             }
-            Minimap::Piano => self.piano.view = view,
         }
     }
 

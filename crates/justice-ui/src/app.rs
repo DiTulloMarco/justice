@@ -815,6 +815,12 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Pitches / time / zoom",
         None,
     ),
+    shortcut(
+        "Piano Roll",
+        "Middle-drag",
+        "Move the view in time and pitch",
+        None,
+    ),
     shortcut("Values", "Drag", "Change tempo or time signature", None),
     shortcut("Values", "Shift+Drag", "Fine tempo steps (0.01 BPM)", None),
     shortcut("Values", "Scroll", "Step tempo or time signature", None),
@@ -1706,6 +1712,8 @@ pub struct Workspace {
     pub(crate) timeline_bounds: BoundsCell,
     /// Last pointer x while middle-dragging the timeline.
     pub(crate) pan_anchor: Option<Pixels>,
+    /// While the middle button drags the piano roll: where the pointer was.
+    pub(crate) piano_pan: Option<gpui::Point<Pixels>>,
     /// While true, the arrangement re-fits whenever the view width changes.
     pub(crate) auto_fit: bool,
     fit_width: Option<f32>,
@@ -1966,6 +1974,7 @@ impl Workspace {
             toast_generation: 0,
             timeline_bounds: BoundsCell::default(),
             pan_anchor: None,
+            piano_pan: None,
             auto_fit: true,
             fit_width: None,
             palette: None,

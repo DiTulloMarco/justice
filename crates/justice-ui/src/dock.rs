@@ -21,7 +21,8 @@ use crate::{
 };
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent,
-    ScrollHandle, SharedString, Stateful, StyleRefinement, Window, canvas, div, prelude::*, px,
+    MouseMoveEvent, ScrollHandle, SharedString, Stateful, StyleRefinement, Window, canvas, div,
+    prelude::*, px,
 };
 use justice_core::{Coalesce, Edit, Instrument, Param, Project, SynthParam, Track, TrackId};
 use justice_i18n::{tr, tr_format, tr_plural};
@@ -126,7 +127,10 @@ impl Workspace {
                     .flex_col()
                     .flex_1()
                     .size_full()
-                    .children(self.piano_minimap(t, position))
+                    // The tools and the grid, beside the editor (no overview strip: scroll,
+                    // Shift+scroll, Ctrl+scroll or scroll over the ruler, and a middle-drag,
+                    // move and zoom the view).
+                    .child(self.piano_tools_row(t, &self.handle))
                     .child(
                         div()
                             .relative()
@@ -134,6 +138,23 @@ impl Workspace {
                             .flex_1()
                             .min_h(px(0.0))
                             .w_full()
+                            .on_mouse_down(
+                                MouseButton::Middle,
+                                self.handle.listener(|this, event: &MouseDownEvent, _, _| {
+                                    this.piano_pan = Some(event.position);
+                                }),
+                            )
+                            .on_mouse_up(
+                                MouseButton::Middle,
+                                self.handle.listener(|this, _: &gpui::MouseUpEvent, _, _| {
+                                    this.piano_pan = None;
+                                }),
+                            )
+                            .on_mouse_move(self.handle.listener(
+                                |this, event: &MouseMoveEvent, _, cx| {
+                                    this.pan_piano(event, cx);
+                                },
+                            ))
                             .child(region::cached(&regions.piano, style()))
                             .child(overlay.absolute().inset_0())
                             .when(self.piano_clip().is_some(), |roll| {
@@ -306,7 +327,7 @@ impl Workspace {
                                 .flex()
                                 .items_center()
                                 .gap(px(10.0))
-                                .child(self.panel_tools(active, t, cx))
+                                .child(self.panel_tools(active, t))
                                 .children(crate::editor_height::is_editor(active).then(|| {
                                     let filled = self.editor_filled;
                                     frame_button(
@@ -383,8 +404,7 @@ impl Workspace {
 
     /// A panel's header tools, docked or floating: the piano roll's Notes and Grid menus, and
     /// the track the panel shows (the edited clip's, in the piano roll and the sequencer).
-    fn panel_tools(&self, id: PanelId, t: &Theme, cx: &Context<'_, Self>) -> Div {
-        let ws = crate::region::WorkspaceHandle::new(cx.weak_entity());
+    fn panel_tools(&self, id: PanelId, t: &Theme) -> Div {
         let track = match id {
             PanelId::PianoRoll => self.piano_clip().map(|(index, _)| index),
             PanelId::Sequencer => self.step_clip().map(|(index, _, _)| index),
@@ -403,37 +423,68 @@ impl Workspace {
             .gap(px(10.0))
             // Buttons here must not start a floating panel's title-bar drag.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .when(id == PanelId::PianoRoll, |row| {
-                let (beat, bar) = (self.ticks_per_beat(), self.ticks_per_bar());
-                row.when(self.piano_clip().is_some(), |row| {
-                    row.child(crate::tools::picker(
-                        t,
-                        &ws,
-                        "piano-tools",
-                        self.piano.tool,
-                        Self::set_piano_tool,
-                    ))
-                    .child(notes_button(
-                        t,
-                        &ws,
-                        self.piano.selection.len(),
-                        self.menu
-                            .is_some_and(|menu| menu.kind == crate::menu::MenuKind::Notes),
-                    ))
-                })
-                .child(crate::arrangement::grid_button(
+            .children(track.map(|track| track_badge(t, track)))
+    }
+
+    /// The piano roll's tools, Notes menu and grid, in a row at the editor's top-left, over
+    /// its keyboard and ruler.
+    fn piano_tools_row(&self, t: &Theme, ws: &crate::region::WorkspaceHandle) -> Div {
+        let (beat, bar) = (self.ticks_per_beat(), self.ticks_per_bar());
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.0))
+            .h(px(32.0))
+            .px(px(8.0))
+            .when(self.piano_clip().is_some(), |row| {
+                row.child(crate::tools::picker(
                     t,
-                    &ws,
-                    "piano-grid",
-                    crate::grid::label(self.piano_grid, &self.piano.view, beat, bar, 14.0),
-                    self.piano_grid,
-                    self.snap,
-                    crate::menu::MenuKind::PianoGrid,
+                    ws,
+                    "piano-tools",
+                    self.piano.tool,
+                    Self::set_piano_tool,
+                ))
+                .child(notes_button(
+                    t,
+                    ws,
+                    self.piano.selection.len(),
                     self.menu
-                        .is_some_and(|menu| menu.kind == crate::menu::MenuKind::PianoGrid),
+                        .is_some_and(|menu| menu.kind == crate::menu::MenuKind::Notes),
                 ))
             })
-            .children(track.map(|track| track_badge(t, track)))
+            .child(crate::arrangement::grid_button(
+                t,
+                ws,
+                "piano-grid",
+                crate::grid::label(self.piano_grid, &self.piano.view, beat, bar, 14.0),
+                self.piano_grid,
+                self.snap,
+                crate::menu::MenuKind::PianoGrid,
+                self.menu
+                    .is_some_and(|menu| menu.kind == crate::menu::MenuKind::PianoGrid),
+            ))
+    }
+
+    /// A middle-drag over the piano roll: the view follows the pointer, in time and pitch.
+    fn pan_piano(&mut self, event: &MouseMoveEvent, cx: &mut Context<'_, Self>) {
+        let Some(from) = self.piano_pan else {
+            return;
+        };
+        if event.pressed_button != Some(MouseButton::Middle) {
+            self.piano_pan = None;
+            return;
+        }
+        let (dx, dy) = (
+            f32::from(from.x - event.position.x),
+            f32::from(from.y - event.position.y),
+        );
+        self.piano.view.scroll_by(dx);
+        if let Some((_, g)) = self.piano_geometry() {
+            self.piano.scroll_y = (self.piano.scroll_y + dy).clamp(0.0, g.max_scroll_y());
+        }
+        self.piano_pan = Some(event.position);
+        cx.notify();
     }
 
     fn floating_panel(&self, id: PanelId, t: &Theme, cx: &Context<'_, Self>) -> Stateful<Div> {
@@ -510,7 +561,7 @@ impl Workspace {
                             .flex()
                             .items_center()
                             .gap(px(10.0))
-                            .child(self.panel_tools(id, t, cx))
+                            .child(self.panel_tools(id, t))
                             .child(self.panel_controls(id, t, cx)),
                     ),
             )
