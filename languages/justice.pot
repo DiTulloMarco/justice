@@ -99,6 +99,10 @@ msgstr ""
 msgid "A sampler holds at most {slices} slices."
 msgstr ""
 
+#: crates/justice-ui/src/menu.rs
+msgid "A take each pass"
+msgstr ""
+
 #: crates/justice-ui/src/tempo_lane.rs
 msgid "A time signature is beats per bar and a beat note, as 3/4 or 6/8"
 msgstr ""
@@ -875,7 +879,7 @@ msgid "Create Clip"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
-msgid "Create a one-bar clip and edit it"
+msgid "Create a two-bar clip and edit it"
 msgstr ""
 
 #: crates/justice-ui/src/menu.rs
@@ -2139,7 +2143,11 @@ msgid "Loop the selection / stop looping"
 msgstr ""
 
 #: crates/justice-ui/src/topbar.rs
-msgid "Loop: the selected time or clips, else the whole song"
+msgid "Loop: the selected time or clips, else the whole song; recording plays straight on past it [Right-click] loop recording"
+msgstr ""
+
+#: crates/justice-ui/src/topbar.rs
+msgid "Loop: the selected time or clips, else the whole song; recording round it makes a take each pass [Right-click] loop recording"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -2716,6 +2724,10 @@ msgstr ""
 msgid "Notes: the clip's notes [Click] draw one [Drag] set its length [Drag a right end] change a length [Shift+drag] select [Right-click] delete"
 msgstr ""
 
+#: crates/justice-ui/src/projects.rs
+msgid "Nothing is at {path}: it may have been moved, renamed or deleted. Justice opened a new song instead."
+msgstr ""
+
 #: crates/justice-ui/src/app.rs
 msgid "Nothing is selected: click a track's name first to delete or duplicate it."
 msgstr ""
@@ -2762,6 +2774,10 @@ msgstr ""
 
 #: crates/justice-ui/src/recording.rs
 msgid "Nothing was recorded."
+msgstr ""
+
+#: crates/justice-ui/src/projects.rs
+msgid "OK"
 msgstr ""
 
 #: crates/justice-ui/src/dock.rs
@@ -4298,6 +4314,10 @@ msgstr ""
 
 #: crates/justice-core/src/param.rs
 msgid "Set Waveform"
+msgstr ""
+
+#: crates/justice-ui/src/step_grid.rs
+msgid "Set a step above to see and draw how hard it is hit"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -6253,6 +6273,10 @@ msgstr ""
 
 #: crates/justice-ui/src/projects.rs
 msgid "“{name}” cannot be opened."
+msgstr ""
+
+#: crates/justice-ui/src/projects.rs
+msgid "“{name}” is missing."
 msgstr ""
 
 #: crates/justice-ui/src/tempo_lane.rs
