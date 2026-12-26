@@ -177,7 +177,7 @@ msgid "Add a note to the selection"
 msgstr ""
 
 #: crates/justice-ui/src/step_grid.rs
-msgid "Add a pad: click for an empty one, or drop a sample here for one that plays it"
+msgid "Add a pad: drop a sample here for a pad that plays it [Click] an empty one"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -345,7 +345,7 @@ msgid "Audio Settings"
 msgstr ""
 
 #: crates/justice-ui/src/audio_editor.rs
-msgid "Audio clip: drag the markers for its start and end, the squares at the top for its fades, the line for its volume; double-click a point removes it"
+msgid "Audio clip: markers for its start and end, squares for its fades, the line for its volume [Drag] move one [Double-click] remove a point"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -660,10 +660,6 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Click bar numbers"
-msgstr ""
-
-#: crates/justice-ui/src/help.rs
-msgid "Click for the next one, scroll for any; right-click for MIDI Learn"
 msgstr ""
 
 #: crates/justice-ui/src/clipboard.rs
@@ -1130,14 +1126,6 @@ msgstr ""
 msgid "Drag"
 msgstr ""
 
-#: crates/justice-ui/src/help.rs
-msgid "Drag (Shift: fine steps); double-click resets; right-click for MIDI Learn"
-msgstr ""
-
-#: crates/justice-ui/src/help.rs
-msgid "Drag (Shift: fine steps); double-click to type a value; right-click for MIDI Learn"
-msgstr ""
-
 #: crates/justice-ui/src/app.rs
 msgid "Drag a clip"
 msgstr ""
@@ -1407,11 +1395,11 @@ msgid "EQ Mid Width"
 msgstr ""
 
 #: crates/justice-ui/src/channel.rs
-msgid "EQ: click to open it large in Devices; drag to move it in the chain"
+msgid "EQ [Click] open it large in Devices [Drag] move it in the chain"
 msgstr ""
 
 #: crates/justice-ui/src/eq.rs
-msgid "EQ: drag a dot for its frequency and gain, scroll on it (or Alt+drag) for its width; double-click a dot to switch it on or off, empty space to add a band"
+msgid "EQ: shapes the tone by frequency [Drag] move a dot [Scroll] width [Double-click] a dot on or off, or a new band"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -1441,11 +1429,11 @@ msgid "Effect"
 msgstr ""
 
 #: crates/justice-ui/src/channel.rs
-msgid "Effect: click to show or hide its controls, double-click for its window; drag to move it in the chain"
+msgid "Effect [Click] show or hide its controls [Double-click] its window [Drag] move it in the chain"
 msgstr ""
 
 #: crates/justice-ui/src/channel.rs
-msgid "Effect: click to show or hide its knobs; drag to move it in the chain"
+msgid "Effect [Click] show or hide its knobs [Drag] move it in the chain"
 msgstr ""
 
 #: crates/justice-ui/src/browser.rs
@@ -1466,7 +1454,7 @@ msgid "Env"
 msgstr ""
 
 #: crates/justice-ui/src/synth_graphs.rs
-msgid "Envelope: drag the first dot for the attack, the second for the decay and the sustain level, the last for the release; Shift drags finely, a double-click resets a dot"
+msgid "Envelope: the dots are the attack, the decay and sustain, and the release [Drag] move a dot [Shift] fine [Double-click] reset it"
 msgstr ""
 
 #: crates/justice-ui/src/dock.rs
@@ -1619,7 +1607,7 @@ msgid "Filter Type"
 msgstr ""
 
 #: crates/justice-ui/src/synth_graphs.rs
-msgid "Filter: drag the dot across for the cutoff, up and down for the resonance; Shift drags finely, a double-click resets it"
+msgid "Filter: across is the cutoff, up the resonance [Drag] move the dot [Shift] fine [Double-click] reset"
 msgstr ""
 
 #: crates/justice-ui/src/sample_files.rs
@@ -2879,7 +2867,7 @@ msgid "Pad {pad} {control}"
 msgstr ""
 
 #: crates/justice-ui/src/step_grid.rs
-msgid "Pad: click to choose it and see its velocities and sound below, double-click to rename it, drop a sample on it to play that; right-click for more"
+msgid "Pad: drop a sample on it to play that [Click] choose [Double-click] rename [Right-click] more"
 msgstr ""
 
 #: crates/justice-core/src/param.rs
@@ -3080,7 +3068,7 @@ msgid "Preferences…"
 msgstr ""
 
 #: crates/justice-ui/src/dock.rs
-msgid "Preset: click to load a sound, or to save this one as your own"
+msgid "Preset: a sound to load, or this one saved as your own [Click] choose"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -4486,7 +4474,7 @@ msgid "Step: how long one step of the grid is. What is set stays where it is"
 msgstr ""
 
 #: crates/justice-ui/src/step_grid.rs
-msgid "Steps: click one to set or clear it (it plays), drag across to set or clear the others alike; scroll over a set step for its velocity; right-click fills or shifts the row"
+msgid "Steps [Click] set or clear [Drag] several [Scroll] velocity [Right-click] fill or shift the row"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -4549,11 +4537,11 @@ msgid "Swing"
 msgstr ""
 
 #: crates/justice-ui/src/step_grid.rs
-msgid "Swing step: whether the swing moves every other 1/16 or every other 1/8. Click to change it"
+msgid "Swing step: whether the swing moves every other 1/16 or every other 1/8 [Click] change"
 msgstr ""
 
 #: crates/justice-ui/src/step_grid.rs
-msgid "Swing: plays every other step late, for a looser beat. Drag up or down; a double-click plays straight again"
+msgid "Swing: plays every other step late, for a looser beat [Drag] adjust [Double-click] straight"
 msgstr ""
 
 #: crates/justice-ui/src/eq.rs
@@ -5003,7 +4991,7 @@ msgid "Velocity −10"
 msgstr ""
 
 #: crates/justice-ui/src/step_grid.rs
-msgid "Velocity: how hard each step of the chosen pad is hit. Drag across the bars to draw them"
+msgid "Velocity: how hard each step of the chosen pad is hit [Drag] draw"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -5095,6 +5083,18 @@ msgstr ""
 msgid "Zoom to fit"
 msgstr ""
 
+#: crates/justice-ui/src/help.rs
+msgid "[Click] next [Scroll] any [Right-click] MIDI Learn"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "[Drag] adjust [Shift] fine [Double-click] reset [Right-click] MIDI Learn"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "[Drag] adjust [Shift] fine [Double-click] type [Right-click] MIDI Learn"
+msgstr ""
+
 #: crates/justice-ui/src/menu.rs
 msgid "a key for each hit"
 msgstr ""
@@ -5135,6 +5135,10 @@ msgstr[1] ""
 
 #: crates/justice-project/src/error.rs
 msgid "backup not found: {folder}"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "bar {bar}"
 msgstr ""
 
 #: crates/justice-ui/src/topbar.rs
@@ -5814,7 +5818,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: crates/justice-ui/src/hosted.rs
-msgid "{name}: {value}. Right-click for its automation, or to take it off the card"
+msgid "{name}: {value} [Right-click] automation, or take it off the card"
 msgstr ""
 
 #: crates/justice-ui/src/topbar.rs
@@ -5851,6 +5855,12 @@ msgstr[1] ""
 #: crates/justice-ui/src/plugin_manager.rs
 msgid "{n} blocked"
 msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "{n} clip"
+msgid_plural "{n} clips"
+msgstr[0] ""
+msgstr[1] ""
 
 #: crates/justice-ui/src/clipboard.rs
 msgid "{n} clip copied: Ctrl+V pastes it at the playhead."
@@ -5911,6 +5921,12 @@ msgstr[1] ""
 #: crates/justice-ui/src/sends.rs
 msgid "{n} more send below: click, or scroll between the knobs"
 msgid_plural "{n} more sends below: click, or scroll between the knobs"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/justice-ui/src/help.rs
+msgid "{n} note"
+msgid_plural "{n} notes"
 msgstr[0] ""
 msgstr[1] ""
 

@@ -183,12 +183,13 @@ pub(crate) struct StepState {
 
 /// The help bar's text over the steps, as `press_step`, `sweep_step` and `scroll_step` do.
 const STEPS_HELP: &str = msg(
-    "Steps: click one to set or clear it (it plays), drag across to set or clear the others \
-     alike; scroll over a set step for its velocity; right-click fills or shifts the row",
+    "Steps [Click] set or clear [Drag] several [Scroll] velocity [Right-click] fill or shift \
+     the row",
 );
 
-/// How much of the text colour shades every other beat's empty steps.
-const BEAT_SHADE: f32 = 0.12;
+/// The radius of the mark of an empty step, and of one that begins a beat.
+const MARK: f32 = 1.5;
+const BEAT_MARK: f32 = 2.25;
 
 /// The ticks in a beat as a musician counts it, for the grid's shading and labels only: in
 /// compound time (6/8, 9/8, 12/8) a beat is a dotted quarter, three of the denominator's
@@ -199,13 +200,6 @@ fn counted_beat(numerator: u8, denominator: u8, per_beat: u64) -> u64 {
     } else {
         per_beat
     }
-}
-
-/// Whether `at` is in a shaded beat: the second, fourth… of each bar's beats, so a bar
-/// always starts unshaded (an odd count of beats, as 3/4, shades the second only).
-fn shaded(at: u64, per_beat: u64, per_bar: u64) -> bool {
-    let in_bar = at % per_bar.max(1);
-    (in_bar / per_beat.max(1)) % 2 == 1
 }
 
 /// Number of steps of `step` ticks a clip shows, at least one.
@@ -326,6 +320,7 @@ fn caption(t: &Theme, text: &'static str) -> Div {
 #[derive(Clone, Copy)]
 struct Cell {
     empty: Rgba,
+    beat: bool,
     bar: bool,
 }
 
@@ -356,15 +351,17 @@ impl Editor<'_> {
             (0..step_count(self.clip.length_ticks, step))
                 .map(|at| {
                     let tick = at as u64 * step;
+                    let in_bar = tick % per_bar;
+                    let beat = in_bar % per_beat < step;
                     Cell {
-                        // A step of text over the control colour reads on light themes and
-                        // dark alike, and stays well under a lit step.
-                        empty: if shaded(tick, per_beat, per_bar) {
-                            widgets::mix_over(t.control, t.text, BEAT_SHADE)
+                        // Beats are found by their stronger marks.
+                        empty: if beat {
+                            t.text_muted
                         } else {
-                            t.control
+                            t.knob_track(t.panel)
                         },
-                        bar: tick % per_bar < step,
+                        beat,
+                        bar: in_bar < step,
                     }
                 })
                 .collect(),
@@ -506,8 +503,8 @@ impl Editor<'_> {
                 .min_w(px(42.0))
                 .justify_center()
                 .help(tr(
-                    "Swing: plays every other step late, for a looser beat. Drag up or down; a \
-                     double-click plays straight again",
+                    "Swing: plays every other step late, for a looser beat [Drag] adjust \
+                     [Double-click] straight",
                 ))
                 .on_mouse_down(
                     MouseButton::Left,
@@ -532,8 +529,8 @@ impl Editor<'_> {
                 )
                 .text_color(t.text_muted)
                 .help(tr(
-                    "Swing step: whether the swing moves every other 1/16 or every other 1/8. \
-                     Click to change it",
+                    "Swing step: whether the swing moves every other 1/16 or every other 1/8 \
+                     [Click] change",
                 ))
                 .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.toggle_swing_step(cx))),
             )
@@ -719,8 +716,8 @@ impl Editor<'_> {
                 .gap(px(6.0))
                 .cursor_pointer()
                 .help(tr(
-                    "Pad: click to choose it and see its velocities and sound below, double-click \
-                     to rename it, drop a sample on it to play that; right-click for more",
+                    "Pad: drop a sample on it to play that [Click] choose [Double-click] \
+                     rename [Right-click] more",
                 ))
                 .on_mouse_down(
                     MouseButton::Left,
@@ -823,7 +820,7 @@ impl Editor<'_> {
             .child(crate::icons::icon(Icon::Plus, 11.0, t.text_muted))
             .child(tr("Pad"))
             .help(tr(
-                "Add a pad: click for an empty one, or drop a sample here for one that plays it",
+                "Add a pad: drop a sample here for a pad that plays it [Click] an empty one",
             ))
             .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.add_pad(cx)))
             .drag_over::<Dragged>(move |style, dragged, _, _| match dragged {
@@ -868,8 +865,7 @@ impl Editor<'_> {
                     .min_w(px(0.0))
                     .h_full()
                     .help(tr(
-                        "Velocity: how hard each step of the chosen pad is hit. Drag across the \
-                         bars to draw them",
+                        "Velocity: how hard each step of the chosen pad is hit [Drag] draw",
                     ))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -1049,7 +1045,19 @@ fn step_span(bounds: &Bounds<Pixels>, at: usize, steps: usize) -> (f32, f32) {
     (at as f32 * width, width)
 }
 
-/// A pad's steps. One that is not heard is drawn faintly.
+/// How large a step's dot is: its area grows with the velocity, up to what its cell holds.
+fn dot_radius(velocity: u8, width: f32, height: f32) -> f32 {
+    let most = (width.min(height) / 2.0 - 0.5).min(11.0);
+    most * (0.3 + 0.7 * f32::from(velocity) / 127.0).sqrt()
+}
+
+/// How large an empty step's mark is, smaller where the steps are narrow.
+fn mark_radius(beat: bool, width: f32) -> f32 {
+    (if beat { BEAT_MARK } else { MARK }).min(width / 6.0)
+}
+
+/// A pad's steps: dots that grow with the velocity, small marks where there is none. One
+/// that is not heard is drawn faintly.
 fn steps_canvas(
     row: Vec<Option<u8>>,
     cells: Rc<Vec<Cell>>,
@@ -1062,22 +1070,18 @@ fn steps_canvas(
         move |bounds, (), window, _| {
             for (at, (velocity, cell)) in row.iter().zip(cells.iter()).enumerate() {
                 let (left, width) = step_span(&bounds, at, row.len());
-                let gap = if width < 6.0 { 0.5 } else { 1.0 };
+                let height = f32::from(bounds.size.height);
                 let origin = bounds.origin + point(px(left), px(0.0));
-                let ink = velocity.map_or(cell.empty, |v| Rgba {
-                    a: (0.35 + 0.65 * f32::from(v) / 127.0) * if heard { 1.0 } else { SILENT },
-                    ..color
-                });
-                window.paint_quad(
-                    fill(
-                        Bounds::new(
-                            origin + point(px(gap), px(1.0)),
-                            size(px(width - 2.0 * gap), bounds.size.height - px(2.0)),
-                        ),
-                        ink,
-                    )
-                    .corner_radii(px(3.0_f32.min(width / 4.0))),
-                );
+                let (radius, ink) = velocity
+                    .map_or((mark_radius(cell.beat, width), cell.empty), |velocity| {
+                        (dot_radius(velocity, width, height), color)
+                    });
+                let ink = Rgba {
+                    a: ink.a * if heard { 1.0 } else { SILENT },
+                    ..ink
+                };
+                let center = origin + point(px(width / 2.0), px(height / 2.0));
+                window.paint_quad(widgets::disc(center, radius, ink));
                 if cell.bar && at > 0 {
                     window.paint_quad(fill(
                         Bounds::new(
@@ -1462,23 +1466,17 @@ mod tests {
         for (n, d, per) in [(3, 8, 2), (5, 8, 2), (7, 8, 2), (3, 4, 4), (4, 4, 4)] {
             assert_eq!(counted_beat(n, d, per), per, "{n}/{d}");
         }
-        // 6/8: a bar of 12 steps is two shaded groups of six, the second shaded.
-        let bar: Vec<bool> = (0..12).map(|step| shaded(step, 6, 12)).collect();
-        assert_eq!(bar, [[false; 6], [true; 6]].concat());
     }
 
     #[test]
-    fn every_other_beat_is_shaded_and_each_bar_starts_plain() {
-        // 4/4 in sixteenths: beats 2 and 4.
-        let four: Vec<bool> = (0..16).map(|step| shaded(step, 4, 16)).collect();
-        assert_eq!(
-            four,
-            [[false; 4], [true; 4], [false; 4], [true; 4]].concat()
-        );
-        // 3/4: the second beat only, and the next bar plain again.
-        let three: Vec<bool> = (0..16).map(|step| shaded(step, 4, 12)).collect();
-        assert_eq!(three[4..8], [true; 4]);
-        assert!(!three[8] && !three[12]);
+    fn a_step_grows_with_its_velocity_and_stays_larger_than_an_empty_one() {
+        // A wide step is as large as its row lets it be, a narrow one as its own width does.
+        assert_eq!(dot_radius(127, 40.0, 24.0), 11.0);
+        assert!((dot_radius(127, 9.0, 24.0) - 4.0).abs() < 1e-6);
+        assert!(dot_radius(100, 40.0, 24.0) > dot_radius(60, 40.0, 24.0));
+        for width in [8.0, 24.0, 60.0] {
+            assert!(dot_radius(1, width, 24.0) > mark_radius(true, width));
+        }
     }
 
     #[test]

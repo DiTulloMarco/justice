@@ -937,7 +937,7 @@ pub(crate) fn plugin_body(
                 .justify_center()
                 .child(widgets::knob(t, label, text, normalized, false))
                 .help(tr_format!(
-                    "{name}: {value}. Right-click for its automation, or to take it off the card",
+                    "{name}: {value} [Right-click] automation, or take it off the card",
                     name = param.name,
                     value = param.text
                 ))

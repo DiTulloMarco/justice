@@ -382,9 +382,8 @@ impl Props for AudioEditorProps {
                         }),
                     )
                     .help(tr(
-                        "Audio clip: drag the markers for its start and end, the squares at the \
-                         top for its fades, the line for its volume; double-click a point \
-                         removes it",
+                        "Audio clip: markers for its start and end, squares for its fades, the \
+                         line for its volume [Drag] move one [Double-click] remove a point",
                     ))
                     .child(wave_canvas(
                         t,

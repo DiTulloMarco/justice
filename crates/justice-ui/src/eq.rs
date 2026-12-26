@@ -426,8 +426,8 @@ pub(crate) fn editor(
             }),
         )
         .help(tr(
-            "EQ: drag a dot for its frequency and gain, scroll on it (or Alt+drag) for its width; \
-             double-click a dot to switch it on or off, empty space to add a band",
+            "EQ: shapes the tone by frequency [Drag] move a dot [Scroll] width [Double-click] \
+             a dot on or off, or a new band",
         ));
     let graph = if big {
         graph.flex_1().min_h(px(BIG_LEAST))

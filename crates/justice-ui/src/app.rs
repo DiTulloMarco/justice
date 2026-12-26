@@ -1675,6 +1675,8 @@ pub struct Workspace {
     pub(crate) handle: WorkspaceHandle,
     /// Created on the first render, from the workspace's own state.
     regions: Option<Regions>,
+    /// What the bar at the foot says of the control under the pointer.
+    pub(crate) help_text: SharedString,
     /// The piano roll's clip, view and note selection.
     pub(crate) piano: crate::piano_roll::PianoRoll,
     /// The drum editor: its own clip, independent of the piano roll's.
@@ -1919,6 +1921,7 @@ impl Workspace {
             focus: cx.focus_handle(),
             handle: WorkspaceHandle::new(cx.weak_entity()),
             regions: None,
+            help_text: SharedString::default(),
             piano: crate::piano_roll::PianoRoll::default(),
             sequencer: crate::step_grid::Sequencer::default(),
             audio_editor: crate::audio_editor::AudioEditor::default(),
@@ -3534,6 +3537,7 @@ impl Workspace {
                 update_region(&regions.piano, piano, cx);
                 update_region(&regions.sequencer, sequencer, cx);
                 update_region(&regions.audio_clip, audio_clip, cx);
+                update_region(&regions.help, self.help_props(), cx);
             }
             None => {
                 let ws = &self.handle;
@@ -3547,13 +3551,7 @@ impl Workspace {
                     channel: new_region(channel, ws, cx),
                     devices: new_region(devices, ws, cx),
                     mixer: new_region(mixer, ws, cx),
-                    help: new_region(
-                        crate::help::HelpProps {
-                            text: SharedString::default(),
-                        },
-                        ws,
-                        cx,
-                    ),
+                    help: new_region(self.help_props(), ws, cx),
                     piano: new_region(piano, ws, cx),
                     sequencer: new_region(sequencer, ws, cx),
                     audio_clip: new_region(audio_clip, ws, cx),
@@ -3563,9 +3561,10 @@ impl Workspace {
     }
 
     /// Shows `text` in the bar at the window's foot (nothing when empty).
-    pub(crate) fn show_help(&self, text: SharedString, cx: &mut Context<'_, Self>) {
+    pub(crate) fn show_help(&mut self, text: SharedString, cx: &mut Context<'_, Self>) {
+        self.help_text = text;
         if let Some(regions) = &self.regions {
-            update_region(&regions.help, crate::help::HelpProps { text }, cx);
+            update_region(&regions.help, self.help_props(), cx);
         }
     }
 

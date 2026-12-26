@@ -385,8 +385,8 @@ pub(crate) fn envelope(
         false,
     )
     .help(tr(
-        "Envelope: drag the first dot for the attack, the second for the decay and the sustain \
-         level, the last for the release; Shift drags finely, a double-click resets a dot",
+        "Envelope: the dots are the attack, the decay and sustain, and the release [Drag] move \
+         a dot [Shift] fine [Double-click] reset it",
     ));
     let [a, d, s, r] = which.params();
     let value = |param, label, text| field(t, ws, project, Param::Synth(track, param), label, text);
@@ -424,8 +424,8 @@ pub(crate) fn filter(
         true,
     )
     .help(tr(
-        "Filter: drag the dot across for the cutoff, up and down for the resonance; Shift drags \
-         finely, a double-click resets it",
+        "Filter: across is the cutoff, up the resonance [Drag] move the dot [Shift] fine \
+         [Double-click] reset",
     ));
     let value = |param, label, text| field(t, ws, project, Param::Synth(track, param), label, text);
     section(

@@ -12,14 +12,19 @@ use crate::theme::Theme;
 use crate::widgets;
 use gpui::{
     AnyElement, App, Hitbox, HitboxBehavior, IntoElement, MouseMoveEvent, ParentElement, Pixels,
-    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, px,
+    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div,
+    prelude::FluentBuilder as _, px,
 };
 use justice_core::{DrumParam, EffectParam, Param, PianoParam, SamplerParam, SynthParam};
-use justice_i18n::{msg, tr};
+use justice_i18n::{msg, tr, tr_format, tr_plural};
 use std::cell::RefCell;
 
 /// The bar's height.
-pub(crate) const BAR_HEIGHT: f32 = 22.0;
+pub(crate) const BAR_HEIGHT: f32 = 24.0;
+/// Height of its text, and about how wide a letter of it is: an explanation asks for the
+/// room it needs, and shrinks from there.
+const LINE_HEIGHT: f32 = 18.0;
+const LETTER: f32 = 6.4;
 
 thread_local! {
     /// The smallest area offered so far on this pointer move, and its text.
@@ -73,7 +78,21 @@ pub(crate) fn split(text: &str) -> (&str, &str) {
     text.split_once(": ").unwrap_or((text, ""))
 }
 
-/// Text for the bar. "Name: what it does": the name is set apart.
+/// What a control does, and its gestures as (keys, what they do), from the part of a text
+/// after its name: "how loud it is [Drag] adjust [Double-click] reset". The brackets are in
+/// the translated texts too, so each language orders and words them as it needs.
+fn gestures(rest: &str) -> (&str, Vec<(&str, &str)>) {
+    let mut parts = rest.split('[');
+    let what = parts.next().unwrap_or_default().trim();
+    let gestures = parts
+        .filter_map(|part| part.split_once(']'))
+        .map(|(keys, does)| (keys.trim(), does.trim()))
+        .collect();
+    (what, gestures)
+}
+
+/// Text for the bar. "Name: what it does [Drag] how": the name is set apart, and what is in
+/// brackets is drawn as keys.
 pub(crate) trait Help: ParentElement + Sized {
     fn help(self, text: impl Into<SharedString>) -> Self {
         self.child(area(text))
@@ -98,7 +117,7 @@ impl<E: ParentElement> Help for E {}
 /// `text` with the keys of `command`, as the bar shows them.
 pub(crate) fn with_keys(text: &str, command: Command) -> SharedString {
     match crate::app::shortcut_for(command) {
-        Some(keys) => format!("{text}  ({keys})").into(),
+        Some(keys) => format!("{text} [{keys}]").into(),
         None => text.to_owned().into(),
     }
 }
@@ -142,47 +161,137 @@ pub(crate) fn listener(ws: &WorkspaceHandle) -> impl IntoElement {
 #[derive(PartialEq)]
 pub(crate) struct HelpProps {
     pub text: SharedString,
+    /// What is selected, at the bar's left.
+    pub selection: SharedString,
+}
+
+impl Workspace {
+    /// The bar as it is now.
+    pub(crate) fn help_props(&self) -> HelpProps {
+        HelpProps {
+            text: self.help_text.clone(),
+            selection: self.selection_text(),
+        }
+    }
+
+    /// The selected track, and how many clips or notes are selected and from which bar.
+    fn selection_text(&self) -> SharedString {
+        let track = self
+            .selected_track
+            .and_then(|index| self.project.tracks.get(index));
+        let mut parts: Vec<String> = track.map(|track| track.name.clone()).into_iter().collect();
+        if self.has_selected_notes() {
+            let count = self.piano.selection.len();
+            parts.push(tr_plural!("{n} note", "{n} notes", count));
+        } else if !self.clips.selection.is_empty() {
+            let count = self.clips.selection.len();
+            parts.push(tr_plural!("{n} clip", "{n} clips", count));
+            let first = self
+                .project
+                .tracks
+                .iter()
+                .flat_map(|track| track.clips.iter())
+                .filter(|clip| self.clips.selection.contains(&clip.id()))
+                .map(justice_core::Clip::start_tick)
+                .min();
+            if let Some(first) = first {
+                let bar = first / self.ticks_per_bar().max(1) + 1;
+                parts.push(tr_format!("bar {bar}", bar = bar));
+            }
+        }
+        parts.join(" · ").into()
+    }
 }
 
 impl Props for HelpProps {
     fn render(&self, t: &Theme, _: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
         let (name, rest) = split(&self.text);
-        let (name, rest) = (name.to_owned(), rest.to_owned());
+        let (what, gestures) = gestures(rest);
+        // A text without ": " may have its keys after the name.
+        let (name, keys) = self::gestures(name);
+        let gestures: Vec<_> = keys.into_iter().chain(gestures).collect();
         let bar = div()
             .flex()
             .items_center()
-            .gap(px(8.0))
+            .gap(px(12.0))
             .size_full()
             .px(px(10.0))
             .bg(t.panel)
             .border_t_1()
             .border_color(t.border)
-            .text_size(crate::theme::FONT_TEXT);
-        if self.text.is_empty() {
-            return bar
-                .text_color(t.text_disabled)
-                .child(tr("Point at a control to see what it does"))
-                .into_any_element();
-        }
-        bar.child(div().flex_none().text_color(t.text).child(name))
+            .text_size(crate::theme::FONT_TEXT)
+            .text_color(t.text_muted)
             .child(
                 div()
-                    .flex_1()
+                    .flex()
+                    .flex_basis(px(220.0))
+                    .flex_grow()
+                    .flex_shrink()
                     .min_w(px(0.0))
-                    .text_color(t.text_muted)
-                    .child(widgets::line(rest)),
+                    .h_full()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex()
+                            .w_full()
+                            .h(px(LINE_HEIGHT))
+                            .child(widgets::line(self.selection.clone())),
+                    ),
+            );
+        if self.text.is_empty() {
+            return bar
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(t.text_disabled)
+                        .child(tr("Point at a control to see what it does")),
+                )
+                .into_any_element();
+        }
+        // From the right, so that the gestures stay whole and the explanation is what is cut
+        // short in a narrow window.
+        let keycap = |key: &str| {
+            crate::palette::keycap(t, key)
+                .h(px(16.0))
+                .line_height(px(13.0))
+        };
+        bar.child(
+            div()
+                .flex_none()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(t.text)
+                .child(name.to_owned()),
+        )
+        .when(!what.is_empty(), |bar| {
+            bar.child(
+                div()
+                    .flex()
+                    .flex_shrink()
+                    .flex_basis(px(what.chars().count() as f32 * LETTER))
+                    .min_w(px(0.0))
+                    .h(px(LINE_HEIGHT))
+                    .child(widgets::line(what.to_owned())),
             )
-            .into_any_element()
+        })
+        .children(gestures.into_iter().map(|(keys, does)| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(4.0))
+                .children(crate::palette::split_keys(keys).map(keycap))
+                .when(!does.is_empty(), |gesture| gesture.child(does.to_owned()))
+        }))
+        .into_any_element()
     }
 }
 
 /// How a knob or fader is moved, after what it does.
-const MOVES: &str =
-    msg("Drag (Shift: fine steps); double-click resets; right-click for MIDI Learn");
+const MOVES: &str = msg("[Drag] adjust [Shift] fine [Double-click] reset [Right-click] MIDI Learn");
 
 /// How a value shown as a number alone is moved.
 const VALUE_MOVES: &str =
-    msg("Drag (Shift: fine steps); double-click to type a value; right-click for MIDI Learn");
+    msg("[Drag] adjust [Shift] fine [Double-click] type [Right-click] MIDI Learn");
 
 /// The bar's text for a value of `param` shown as a number alone.
 pub(crate) fn value_text(param: Param) -> String {
@@ -198,7 +307,7 @@ pub(crate) fn param_text(param: Param) -> String {
 pub(crate) fn choice_text(param: Param) -> String {
     text_of(
         param,
-        tr("Click for the next one, scroll for any; right-click for MIDI Learn"),
+        tr("[Click] next [Scroll] any [Right-click] MIDI Learn"),
     )
 }
 
@@ -261,7 +370,7 @@ fn text_of(param: Param, moves: &str) -> String {
     if what.is_empty() {
         format!("{name}: {moves}")
     } else {
-        format!("{name}: {what}. {moves}")
+        format!("{name}: {what} {moves}")
     }
 }
 
@@ -331,6 +440,20 @@ mod tests {
         assert_eq!(split("Menu and settings"), ("Menu and settings", ""));
         // Only the first ": " parts them.
         assert_eq!(split("Gain: 0 dB: unity"), ("Gain", "0 dB: unity"));
+    }
+
+    #[test]
+    fn gestures_are_told_from_what_a_control_does() {
+        assert_eq!(
+            gestures("how loud it is [Drag] adjust [Shift+drag] fine [Ctrl+L]"),
+            (
+                "how loud it is",
+                vec![("Drag", "adjust"), ("Shift+drag", "fine"), ("Ctrl+L", "")]
+            )
+        );
+        assert_eq!(gestures("no gesture here"), ("no gesture here", vec![]));
+        // A bracket never closed is dropped, not shown broken.
+        assert_eq!(gestures("a [Drag"), ("a", vec![]));
     }
 
     #[test]

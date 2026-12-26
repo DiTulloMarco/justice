@@ -430,7 +430,7 @@ pub(crate) fn line(text: impl Into<SharedString>) -> gpui::Canvas<()> {
 }
 
 /// A filled circle as a quad: corner radii make it round, and GPUI antialiases its edge.
-fn disc(center: gpui::Point<Pixels>, radius: f32, color: Rgba) -> PaintQuad {
+pub(crate) fn disc(center: gpui::Point<Pixels>, radius: f32, color: Rgba) -> PaintQuad {
     rect(
         Bounds::new(
             point(center.x - px(radius), center.y - px(radius)),

@@ -1520,7 +1520,7 @@ fn preset_button(
     div()
         .id("preset-button")
         .help(tr(
-            "Preset: click to load a sound, or to save this one as your own",
+            "Preset: a sound to load, or this one saved as your own [Click] choose",
         ))
         .flex()
         .items_center()

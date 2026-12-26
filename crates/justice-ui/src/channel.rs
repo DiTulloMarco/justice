@@ -219,13 +219,13 @@ impl ChannelProps {
             .cursor_pointer()
             .help(if has_window {
                 tr(
-                    "Effect: click to show or hide its controls, double-click for its window; drag \
-                 to move it in the chain",
+                    "Effect [Click] show or hide its controls [Double-click] its window [Drag] \
+                     move it in the chain",
                 )
             } else if is_eq {
-                tr("EQ: click to open it large in Devices; drag to move it in the chain")
+                tr("EQ [Click] open it large in Devices [Drag] move it in the chain")
             } else {
-                tr("Effect: click to show or hide its knobs; drag to move it in the chain")
+                tr("Effect [Click] show or hide its knobs [Drag] move it in the chain")
             })
             .child(
                 button(

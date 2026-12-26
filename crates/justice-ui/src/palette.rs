@@ -642,7 +642,7 @@ fn entry_row(
 }
 
 /// Splits `Ctrl+Shift+Z` into keys, keeping a literal `+` or `-` key intact (`Ctrl+-`).
-fn split_keys(shortcut: &'static str) -> impl Iterator<Item = &'static str> {
+pub(crate) fn split_keys(shortcut: &str) -> impl Iterator<Item = &str> {
     let mut keys = Vec::new();
     let mut rest = shortcut;
     while !rest.is_empty() {
