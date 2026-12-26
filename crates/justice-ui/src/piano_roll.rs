@@ -567,7 +567,7 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
     let ui_font = window.text_style().font();
     let mono = Font {
         family: theme::mono_font(),
-        ..ui_font
+        ..ui_font.clone()
     };
     let grid_area = rect(
         o,
@@ -668,42 +668,32 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                     scene.color
                 };
                 let body = widgets::mix_over(t.canvas, color, strength);
-                window.paint_quad(quad(
-                    rect(
-                        o,
-                        x0,
-                        g.y_of(note.pitch) + 1.0,
-                        (x1 - x0 - 1.0).max(2.0),
-                        g.row - 2.0,
-                    ),
-                    // Softened, not pill-shaped: a note's ends must read as its start and end.
-                    px(2.5),
-                    if selected {
-                        widgets::mix_over(color, t.text, 0.65)
-                    } else {
-                        body
-                    },
-                    px(1.0),
-                    if selected {
-                        t.text
-                    } else {
-                        widgets::mix_over(body, t.canvas, 0.35)
-                    },
-                    gpui::BorderStyle::default(),
-                ));
-                let label_room = x1 - x0;
-                // Its pitch, where the note is wide enough to hold it.
-                if label_room >= 30.0 && g.row >= 12.0 {
+                let fill_color = if selected {
+                    widgets::mix_over(color, t.text, 0.65)
+                } else {
+                    body
+                };
+                let bounds = rect(
+                    o,
+                    x0,
+                    g.y_of(note.pitch) + 1.0,
+                    (x1 - x0 - 1.0).max(2.0),
+                    g.row - 2.0,
+                );
+                paint_note(window, t, bounds, fill_color, selected);
+                // Its pitch, where the note is wide enough to hold it, in a colour that reads
+                // on it.
+                if x1 - x0 >= NOTE_LABEL_ROOM && g.row >= 12.0 {
                     paint_text(
                         window,
                         cx,
                         &crate::computer_keys::pitch_name_in(scene.scale, note.pitch),
-                        &mono,
+                        &ui_font,
                         crate::theme::FONT_SMALL,
-                        widgets::mix_over(t.canvas, scene.color, 0.15),
+                        t.ink_on(fill_color),
                         point(
-                            o.x + px(x0.max(KEYS_WIDTH) + 4.0),
-                            o.y + px(g.y_of(note.pitch) + 2.0),
+                            o.x + px(x0.max(KEYS_WIDTH) + 6.0),
+                            o.y + px(g.y_of(note.pitch) + 1.5),
                         ),
                         Align::Left,
                     );
@@ -1998,6 +1988,50 @@ pub(crate) fn clip_meter(
     } else {
         (map, start)
     }
+}
+
+/// The narrowest a note shows its name.
+const NOTE_LABEL_ROOM: f32 = 28.0;
+
+/// A note: rounded, in `color` (brighter for a louder note), with a darker edge on its left
+/// where it starts; a selected one has a ring in the text colour.
+fn paint_note(window: &mut Window, t: &Theme, bounds: Bounds<Pixels>, color: Rgba, selected: bool) {
+    let radius = px(3.0);
+    window.paint_quad(quad(
+        bounds,
+        radius,
+        color,
+        px(if selected { 1.0 } else { 0.0 }),
+        t.text,
+        gpui::BorderStyle::default(),
+    ));
+    // The start: a 3 px edge, darker, rounded with the note's left corners.
+    let edge = Bounds::new(
+        bounds.origin,
+        size(
+            px(3.0_f32.min(f32::from(bounds.size.width))),
+            bounds.size.height,
+        ),
+    );
+    let black = Rgba {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 1.0,
+    };
+    window.paint_quad(quad(
+        edge,
+        gpui::Corners {
+            top_left: radius,
+            bottom_left: radius,
+            top_right: px(0.0),
+            bottom_right: px(0.0),
+        },
+        widgets::mix_over(color, black, 0.35),
+        px(0.0),
+        gpui::transparent_black(),
+        gpui::BorderStyle::default(),
+    ));
 }
 
 /// The keyboard's greys: white keys, black keys, the line between two white keys, and C's
