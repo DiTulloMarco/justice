@@ -166,6 +166,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- The drum editor uses a tall dock for larger rows and steps instead of a large empty velocity lane, and the beat numbers stand over their steps.
 - A new clip is two bars wherever it is made (a double-click in a lane, New Clip, New Pattern), shorter only where the next clip begins.
 - Loop Recording shows: a small mark on the loop button while each pass of the loop records a take, and a right-click on the loop button turns it on or off ("A take each pass").
 - No lines between the arrangement, the browser, the dock and the help bar: each region is one surface step from the next, and device cards lose their border. Every theme, built in or from a file, keeps those steps visible.

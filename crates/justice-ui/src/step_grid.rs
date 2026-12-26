@@ -47,14 +47,19 @@ use std::{
 const HEADER_WIDTH: f32 = 320.0;
 /// Height of a pad's row, and the gap under it.
 const ROW_HEIGHT: f32 = 24.0;
+/// The most a pad's row grows to in a tall dock, its dots with it.
+const ROW_MOST: f32 = 64.0;
 const ROW_GAP: f32 = 2.0;
 /// Height of the bar with the kit, step, length and swing.
 const TOOLS_HEIGHT: f32 = 30.0;
 /// Height of the step ruler.
 const RULER_HEIGHT: f32 = 18.0;
-/// The velocity lane's least height (it takes the room the pads leave), and the space its bars
-/// keep from its ends, so that the softest and the loudest are easy to reach.
+/// The velocity lane's height, least and most: the pads take three parts of a tall dock's
+/// room for each one of the lane's. Its bars keep some space from its ends, so that the
+/// softest and the loudest are easy to reach.
 const VELOCITY_HEIGHT: f32 = 60.0;
+const VELOCITY_MOST: f32 = 240.0;
+const PADS_SHARE: f32 = 3.0;
 const VELOCITY_INSET: f32 = 5.0;
 /// Height of the chosen pad's fields.
 const FIELDS_HEIGHT: f32 = 32.0;
@@ -451,8 +456,24 @@ impl Editor<'_> {
         );
         let chosen = grid[self.pad].clone();
         let list = self.props.list.0.clone();
-        // The pads, and "+ Pad" while there is room for one.
-        let rows = (self.drums.pads.len() + 1).min(MAX_DRUM_PADS);
+        // The pads, and "+ Pad" while there is room for one: as tall as they are, taller
+        // with the dock, and less, scrolling, in a low one.
+        let pads = self.drums.pads.len();
+        let add = if pads < MAX_DRUM_PADS {
+            ROW_HEIGHT + ROW_GAP
+        } else {
+            0.0
+        };
+        let tall = |row: f32| px(pads as f32 * (row + ROW_GAP) + add + ROW_GAP);
+        let mut room = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_shrink()
+            .flex_basis(tall(ROW_HEIGHT))
+            .min_h(px(0.0))
+            .max_h(tall(ROW_MOST));
+        room.style().flex_grow = Some(PADS_SHARE);
         div()
             .id("drum-editor")
             .flex()
@@ -469,38 +490,30 @@ impl Editor<'_> {
             .child(self.tools())
             .child(self.ruler(&marks))
             .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    // As tall as the pads; less, and scrolling, in a low window.
-                    .h(px(rows as f32 * (ROW_HEIGHT + ROW_GAP) + ROW_GAP))
-                    .flex_shrink()
-                    .min_h(px(0.0))
-                    .child(
-                        canvas(move |b, _, _| list.set(Some(b)), |_, (), _, _| {})
-                            .absolute()
-                            .inset_0(),
-                    )
-                    .child(
-                        div()
-                            .id("drum-pads")
-                            .flex()
-                            .flex_col()
-                            .size_full()
-                            .overflow_y_scroll()
-                            .on_scroll_wheel(ws.listener(|this, _: &ScrollWheelEvent, _, _| {
-                                this.sequencer.steps.scrolled = Some(Instant::now());
-                            }))
-                            .children(
-                                grid.into_iter()
-                                    .enumerate()
-                                    .map(|(pad, row)| self.row(pad, row, Rc::clone(&cells))),
-                            )
-                            .when(self.drums.pads.len() < MAX_DRUM_PADS, |list| {
-                                list.child(self.add_row())
-                            }),
-                    ),
+                room.child(
+                    canvas(move |b, _, _| list.set(Some(b)), |_, (), _, _| {})
+                        .absolute()
+                        .inset_0(),
+                )
+                .child(
+                    div()
+                        .id("drum-pads")
+                        .flex()
+                        .flex_col()
+                        .size_full()
+                        .overflow_y_scroll()
+                        .on_scroll_wheel(ws.listener(|this, _: &ScrollWheelEvent, _, _| {
+                            this.sequencer.steps.scrolled = Some(Instant::now());
+                        }))
+                        .children(
+                            grid.into_iter()
+                                .enumerate()
+                                .map(|(pad, row)| self.row(pad, row, Rc::clone(&cells))),
+                        )
+                        .when(self.drums.pads.len() < MAX_DRUM_PADS, |list| {
+                            list.child(self.add_row())
+                        }),
+                ),
             )
             .child(self.velocity_lane(chosen))
             .child(self.fields())
@@ -647,6 +660,10 @@ impl Editor<'_> {
                 - scroll)),
             None => relative(tick as f32 / shown as f32),
         };
+        let label_width = match view {
+            Some(view) => gpui::DefiniteLength::from(px(step_width(view, steps))),
+            None => relative(1.0 / steps as f32),
+        };
         let ws = self.ws;
         div()
             .flex()
@@ -671,9 +688,13 @@ impl Editor<'_> {
                     .children(marks.into_iter().map(|(tick, label, bar)| {
                         div()
                             .absolute()
+                            // Over the middle of its step, where the dot is.
                             .left(place(tick))
+                            .w(label_width)
+                            .flex()
+                            .justify_center()
+                            .whitespace_nowrap()
                             .bottom(px(1.0))
-                            .pl(px(2.0))
                             .text_size(crate::theme::FONT_SMALL)
                             .text_color(if bar { t.text } else { t.text_muted })
                             .child(label)
@@ -689,8 +710,10 @@ impl Editor<'_> {
         div()
             .id(("drum-row", pad))
             .flex()
-            .flex_none()
-            .h(px(ROW_HEIGHT))
+            .flex_grow()
+            .flex_shrink_0()
+            .flex_basis(px(ROW_HEIGHT))
+            .max_h(px(ROW_MOST))
             .mb(px(ROW_GAP))
             .pr(px(RIGHT))
             .drag_over::<Dragged>(move |style, dragged, _, _| match dragged {
@@ -949,11 +972,13 @@ impl Editor<'_> {
         let color = self.color;
         let ground = t.canvas;
         let scroll = self.props.scroll_x;
+        let empty = row.iter().all(Option::is_none);
         div()
             .flex()
             .flex_grow()
             .flex_shrink_0()
             .flex_basis(px(VELOCITY_HEIGHT))
+            .max_h(px(VELOCITY_MOST))
             .pr(px(RIGHT))
             .border_t_1()
             .border_color(t.border)
@@ -1025,7 +1050,20 @@ impl Editor<'_> {
                             },
                         )
                         .size_full(),
-                    ),
+                    )
+                    .when(empty, |lane| {
+                        lane.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(crate::theme::FONT_TEXT)
+                                .text_color(t.text_muted)
+                                .child(tr("Set a step above to see and draw how hard it is hit")),
+                        )
+                    }),
             )
     }
 
@@ -1161,7 +1199,7 @@ fn step_span(bounds: &Bounds<Pixels>, at: usize, steps: usize, scroll: f32) -> (
 
 /// How large a step's dot is: its area grows with the velocity, up to what its cell holds.
 fn dot_radius(velocity: u8, width: f32, height: f32) -> f32 {
-    let most = (width.min(height) / 2.0 - 0.5).min(11.0);
+    let most = (width.min(height) / 2.0 - 1.0).min(16.0);
     most * (0.3 + 0.7 * f32::from(velocity) / 127.0).sqrt()
 }
 
@@ -1693,7 +1731,10 @@ mod tests {
     fn a_step_grows_with_its_velocity_and_stays_larger_than_an_empty_one() {
         // A wide step is as large as its row lets it be, a narrow one as its own width does.
         assert_eq!(dot_radius(127, 40.0, 24.0), 11.0);
-        assert!((dot_radius(127, 9.0, 24.0) - 4.0).abs() < 1e-6);
+        assert!((dot_radius(127, 9.0, 24.0) - 3.5).abs() < 1e-6);
+        // A tall row's dots are larger, to a point.
+        assert_eq!(dot_radius(127, 48.0, 30.0), 14.0);
+        assert_eq!(dot_radius(127, 90.0, 64.0), 16.0);
         assert!(dot_radius(100, 40.0, 24.0) > dot_radius(60, 40.0, 24.0));
         for width in [8.0, 24.0, 60.0] {
             assert!(dot_radius(1, width, 24.0) > mark_radius(true, width));
