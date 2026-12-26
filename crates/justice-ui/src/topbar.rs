@@ -381,7 +381,9 @@ impl TopBarProps {
                     .text_size(crate::theme::FONT_TEXT)
                     .text_color(t.text)
                     // Justice's J, then the song's name; no room for both in a narrow window.
-                    .when(!fit.compact, |row| row.child(crate::splash::mark(t, 22.0)))
+                    .when(!fit.compact || self.name.is_empty(), |row| {
+                        row.child(crate::splash::mark(t, 22.0))
+                    })
                     // The dot comes first, where a long name can't push it away.
                     .when(self.unsaved, |row| {
                         row.child(

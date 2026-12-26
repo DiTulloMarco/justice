@@ -185,6 +185,14 @@ pub(crate) fn is_automated(project: &Project, param: Param) -> bool {
     project_lane(project, param).is_some_and(|lane| !lane.points.is_empty())
 }
 
+/// The first point of a lane that a turn begins at `tick`: the value from before the turn,
+/// just ahead of it, so that the song up to there sounds as it did.
+fn begin_lane(lane: &mut AutomationLane, tick: u64, before: Option<f64>) {
+    if let Some(before) = before {
+        lane.put(tick.saturating_sub(1), before);
+    }
+}
+
 /// Sets track parameters in `project`: an automated one gets a point at `tick`, replacing
 /// those passed since `from`, any other its own value. False when one is not there.
 fn write_values(
@@ -762,9 +770,11 @@ impl Workspace {
         coalesce: Coalesce,
         cx: &mut Context<'_, Self>,
     ) -> bool {
-        if !is_automated(&self.project, param) {
+        let begins = self.begins_automation(param);
+        if !begins && !is_automated(&self.project, param) {
             return false;
         }
+        let before = self.param_value(param);
         let Some(lane_index) = self.row_of(param) else {
             return false;
         };
@@ -778,6 +788,9 @@ impl Workspace {
             _ => None,
         };
         self.edit_lane(lane_index, param, PUT, coalesce, cx, |lane| {
+            if begins {
+                begin_lane(lane, tick, before);
+            }
             if let Some(from) = from {
                 lane.clear_between(from, tick);
             }
@@ -785,6 +798,19 @@ impl Workspace {
         });
         self.automation.writing = Some((param, tick));
         true
+    }
+
+    /// Whether a turn of `param` now starts its automation: while playing, with its lane
+    /// chosen and in sight, and no points in it yet.
+    fn begins_automation(&self, param: Param) -> bool {
+        let shown = match param.track() {
+            Some(track) => self.automation.shown.get(&track) == Some(&param),
+            None => self.automation.master_shown == Some(param),
+        };
+        shown
+            && self.automation.view
+            && self.transport.is_playing()
+            && !is_automated(&self.project, param)
     }
 
     /// Turns several parameters of a track at once, as one edit: each as
@@ -811,6 +837,18 @@ impl Workspace {
             _ => None,
         };
         let mut project = (*self.project).clone();
+        for &(param, _) in values {
+            if self.begins_automation(param)
+                && let Some(index) = self.row_of(param)
+                && let Some(track) = project.tracks.get_mut(index)
+            {
+                let mut lane = AutomationLane::new(param);
+                begin_lane(&mut lane, tick, self.param_value(param));
+                let lanes = &mut Arc::make_mut(track).automation;
+                lanes.retain(|one| one.param != param);
+                lanes.push(lane);
+            }
+        }
         if !write_values(&mut project, values, tick, from) {
             return false;
         }
@@ -896,6 +934,21 @@ mod tests {
         assert_eq!(segment_at(&lane, 150.0), Some(0));
         assert_eq!(segment_at(&lane, 50.0), None);
         assert_eq!(segment_at(&lane, 250.0), None);
+    }
+
+    #[test]
+    fn the_first_turn_leaves_the_song_before_it_as_it_was() {
+        let mut lane = AutomationLane::new(Param::TrackPan(TrackId::new(1)));
+        begin_lane(&mut lane, 960, Some(-0.5));
+        lane.put(960, 0.25);
+        assert_eq!(lane.value_at(0.0), Some(-0.5));
+        assert_eq!(lane.value_at(959.0), Some(-0.5));
+        assert_eq!(lane.value_at(5_000.0), Some(0.25));
+        // At the song's start there is nothing before: the turn's value replaces it.
+        let mut lane = AutomationLane::new(Param::TrackPan(TrackId::new(1)));
+        begin_lane(&mut lane, 0, Some(-0.5));
+        lane.put(0, 0.25);
+        assert_eq!(lane.points.len(), 1);
     }
 
     #[test]
