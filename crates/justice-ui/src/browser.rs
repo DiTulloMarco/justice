@@ -40,9 +40,51 @@ impl PartialEq for ListScroll {
     }
 }
 
-/// Each entry's position among the list's rows, written by the last render.
+/// Where each entry sits in the list (its top and height, from the list's top), written by
+/// the last render, with the heights measured of the parts that are not rows.
 #[derive(Clone, Default)]
-pub(crate) struct RowIndex(pub Rc<RefCell<HashMap<SharedString, usize>>>);
+pub(crate) struct RowIndex(pub Rc<RefCell<RowPlaces>>);
+
+#[derive(Default)]
+pub(crate) struct RowPlaces {
+    pub at: HashMap<SharedString, (f32, f32)>,
+    /// Painting writes them, the next render reads them.
+    measured: Rc<RefCell<HashMap<usize, f32>>>,
+}
+
+/// Rows built past the visible part, above and below, so a quick scroll shows no gap.
+const OVERSCAN: f32 = 240.0;
+/// The visible height assumed before the list has been laid out once.
+const FIRST_VIEW: f32 = 2000.0;
+
+/// Scrolls the list just far enough to show the part from `top`, `height` tall.
+pub(crate) fn reveal(scroll: &ListScroll, (top, height): (f32, f32)) {
+    let handle = &scroll.0;
+    let view = f32::from(handle.bounds().size.height);
+    let mut offset = handle.offset();
+    let shown = -f32::from(offset.y);
+    if let Some(to) = reveal_offset(shown, view, top, height) {
+        offset.y = px(-to);
+        handle.set_offset(offset);
+    }
+}
+
+/// The scroll position that shows the part, or `None` when it is in view already.
+fn reveal_offset(shown: f32, view: f32, top: f32, height: f32) -> Option<f32> {
+    if top < shown {
+        Some(top)
+    } else if top + height > shown + view {
+        Some((top + height - view).max(0.0))
+    } else {
+        None
+    }
+}
+
+/// Which part of a list, `0.0..total`, to build: the visible part and some on each side.
+fn built_range(shown: f32, view: f32) -> (f32, f32) {
+    let view = if view > 0.0 { view } else { FIRST_VIEW };
+    ((shown - OVERSCAN).max(0.0), shown + view + OVERSCAN)
+}
 
 impl PartialEq for RowIndex {
     fn eq(&self, other: &Self) -> bool {
@@ -84,19 +126,94 @@ fn plugin_id(row: &Row) -> SharedString {
 }
 
 /// The list being built: its rows, and where each entry landed among them.
+/// The list being built. Only the rows in or near view are made; the rest of each run of
+/// rows becomes one empty space of their height, so a folder of thousands costs what the
+/// screenful does.
 struct Rows {
     elements: Vec<AnyElement>,
-    index: HashMap<SharedString, usize>,
+    at: HashMap<SharedString, (f32, f32)>,
+    /// The height of every row.
+    row: f32,
+    /// The part of the list to build, from its top.
+    range: (f32, f32),
+    /// The top of the next part.
+    y: f32,
+    /// Rows left out since the last part built.
+    gap: f32,
+    /// Heights of the parts that are not rows, as last painted.
+    measured: Rc<RefCell<HashMap<usize, f32>>>,
+    parts: usize,
 }
 
 impl Rows {
-    fn push(&mut self, element: impl IntoElement) {
-        self.elements.push(element.into_any_element());
+    fn new(row: f32, range: (f32, f32), measured: Rc<RefCell<HashMap<usize, f32>>>) -> Self {
+        Self {
+            elements: Vec::new(),
+            at: HashMap::new(),
+            row,
+            range,
+            y: 0.0,
+            gap: 0.0,
+            measured,
+            parts: 0,
+        }
     }
 
-    fn entry(&mut self, id: SharedString, element: impl IntoElement) {
-        self.index.insert(id, self.elements.len());
-        self.elements.push(element.into_any_element());
+    fn close_gap(&mut self) {
+        if self.gap > 0.0 {
+            self.elements
+                .push(div().flex_none().h(px(self.gap)).into_any_element());
+            self.gap = 0.0;
+        }
+    }
+
+    /// A part that is not a row (a heading, a note, a button): always built, its height
+    /// measured for the next render.
+    fn push(&mut self, element: impl IntoElement) {
+        self.close_gap();
+        let key = self.parts;
+        self.parts += 1;
+        let measured = self.measured.clone();
+        self.elements.push(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .child(element)
+                .child(
+                    canvas(
+                        move |bounds, _, _| {
+                            measured
+                                .borrow_mut()
+                                .insert(key, f32::from(bounds.size.height));
+                        },
+                        |_, (), _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+                .into_any_element(),
+        );
+        let height = self.measured.borrow().get(&key).copied();
+        self.y += height.unwrap_or(24.0);
+    }
+
+    /// A row, made only when it comes in or near view.
+    fn entry<E: IntoElement>(&mut self, id: SharedString, build: impl FnOnce() -> E) {
+        let (top, height) = (self.y, self.row);
+        self.at.insert(id, (top, height));
+        self.y += height;
+        if top + height < self.range.0 || top > self.range.1 {
+            self.gap += height;
+        } else {
+            self.close_gap();
+            self.elements.push(build().into_any_element());
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.elements.is_empty() && self.gap == 0.0
     }
 }
 
@@ -658,7 +775,7 @@ impl BrowserProps {
         // the plain rows are built, as cheap as before.
         for row in rows {
             let id = plugin_id(&row);
-            out.entry(id, self.plugin_row(t, ws, row));
+            out.entry(id, || self.plugin_row(t, ws, row));
         }
     }
 
@@ -733,10 +850,9 @@ impl BrowserProps {
                     .parent()
                     .map(crate::places::folder_name)
                     .unwrap_or_default();
-                out.entry(
-                    sample_id(&sample.path),
-                    self.sample_row(t, ws, sample, folder, 0, shown),
-                );
+                out.entry(sample_id(&sample.path), || {
+                    self.sample_row(t, ws, sample, folder, 0, shown)
+                });
             }
             return;
         }
@@ -755,8 +871,7 @@ impl BrowserProps {
             let open = self.settings.open_folders.contains(&place.path);
             let id = folder_id(&place.path);
             let focused = self.cursor.as_ref() == Some(&id);
-            out.entry(
-                id,
+            out.entry(id, || {
                 folder_row(
                     t,
                     ws,
@@ -772,8 +887,8 @@ impl BrowserProps {
                     open,
                     place.linked,
                     focused,
-                ),
-            );
+                )
+            });
             if open {
                 self.folder_children(t, ws, &place.path, 1, out);
             }
@@ -808,8 +923,7 @@ impl BrowserProps {
                     let open = self.settings.open_folders.contains(path);
                     let id = folder_id(path);
                     let focused = self.cursor.as_ref() == Some(&id);
-                    out.entry(
-                        id,
+                    out.entry(id, || {
                         folder_row(
                             t,
                             ws,
@@ -820,15 +934,14 @@ impl BrowserProps {
                             open,
                             false,
                             focused,
-                        ),
-                    );
+                        )
+                    });
                     if open && depth < MAX_TREE_DEPTH {
                         self.folder_children(t, ws, path, depth + 1, out);
                     }
                 }
                 Entry::Sample(sample) => {
-                    out.entry(
-                        sample_id(&sample.path),
+                    out.entry(sample_id(&sample.path), || {
                         self.sample_row(
                             t,
                             ws,
@@ -836,8 +949,8 @@ impl BrowserProps {
                             sample.kind.clone(),
                             depth,
                             twins.contains(file_stem(&sample.path)),
-                        ),
-                    );
+                        )
+                    });
                 }
             }
         }
@@ -1057,10 +1170,14 @@ impl Props for BrowserProps {
         let searching = !query.is_empty();
         let matches = |text: &str| query.is_empty() || text.to_lowercase().contains(&query);
 
-        let mut rows = Rows {
-            elements: Vec::new(),
-            index: HashMap::new(),
-        };
+        let shown = -f32::from(self.scroll.0.offset().y);
+        let view = f32::from(self.scroll.0.bounds().size.height);
+        let measured = self.row_index.0.borrow().measured.clone();
+        let mut rows = Rows::new(
+            self.settings.row_size.row(),
+            built_range(shown, view),
+            measured,
+        );
         let shows_plugins = self.filter.shows_instruments() || self.filter.shows_effects();
         if self.filter.shows_instruments() {
             self.section(t, ws, Section::Instruments, searching, &matches, &mut rows);
@@ -1129,14 +1246,15 @@ impl Props for BrowserProps {
         if self.filter.shows_samples() {
             self.samples_section(t, ws, searching, &matches, &mut rows);
         }
-        if rows.elements.is_empty() && searching {
+        if rows.is_empty() && searching {
             rows.push(note(
                 t,
                 tr_format!("Nothing matches “{query}”.", query = self.query),
             ));
         }
 
-        *self.row_index.0.borrow_mut() = std::mem::take(&mut rows.index);
+        rows.close_gap();
+        self.row_index.0.borrow_mut().at = std::mem::take(&mut rows.at);
         let rows = rows.elements;
         let list = div()
             .id("browser-list")
@@ -1595,6 +1713,62 @@ fn item(t: &Theme, size: RowSize, label: impl Into<SharedString>) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Builds a list of `n` rows, 20 px each, after one 30 px heading, over `range`.
+    fn built(n: usize, range: (f32, f32)) -> (usize, Rows) {
+        let mut rows = Rows::new(
+            20.0,
+            range,
+            Rc::new(RefCell::new(HashMap::from([(0, 30.0)]))),
+        );
+        rows.push(div());
+        let mut made = 0;
+        for i in 0..n {
+            rows.entry(SharedString::from(format!("r{i}")), || {
+                made += 1;
+                div()
+            });
+        }
+        rows.close_gap();
+        (made, rows)
+    }
+
+    #[test]
+    fn only_rows_near_the_view_are_built() {
+        // At the top: the heading and the rows down to the view's foot and past it.
+        let (made, rows) = built(2000, built_range(0.0, 400.0));
+        assert_eq!(made, 31);
+        // Heading, rows, one space for the rest.
+        assert_eq!(rows.elements.len(), 1 + 31 + 1);
+        assert_eq!(rows.y, 30.0 + 2000.0 * 20.0);
+        // In the middle: a space above and below.
+        let (made, rows) = built(2000, built_range(20_000.0, 400.0));
+        assert_eq!(made, 45);
+        assert_eq!(rows.elements.len(), 1 + 1 + 45 + 1);
+        assert_eq!(rows.at["r1000"], (30.0 + 20_000.0, 20.0));
+        // At the end: no space after the last row.
+        let (made, rows) = built(2000, built_range(39_630.0, 400.0));
+        assert_eq!(made, 33);
+        assert_eq!(rows.elements.len(), 1 + 1 + 33);
+        // A list shorter than the view: every row, no space.
+        let (made, rows) = built(5, built_range(0.0, 400.0));
+        assert_eq!(made, 5);
+        assert_eq!(rows.elements.len(), 6);
+        // Before the first layout the view counts as tall.
+        assert_eq!(built_range(0.0, 0.0), (0.0, FIRST_VIEW + OVERSCAN));
+    }
+
+    #[test]
+    fn a_target_outside_the_view_scrolls_just_far_enough() {
+        // In view: no scroll.
+        assert_eq!(reveal_offset(100.0, 400.0, 200.0, 20.0), None);
+        // Below: its foot lands on the view's foot.
+        assert_eq!(reveal_offset(0.0, 400.0, 1000.0, 20.0), Some(620.0));
+        // Above: its top lands on the view's top.
+        assert_eq!(reveal_offset(5000.0, 400.0, 40.0, 20.0), Some(40.0));
+        // Half out at the foot counts as out.
+        assert_eq!(reveal_offset(0.0, 400.0, 390.0, 20.0), Some(10.0));
+    }
 
     #[test]
     fn a_double_click_never_replaces_an_instrument() {

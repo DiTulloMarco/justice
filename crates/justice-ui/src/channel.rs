@@ -166,17 +166,34 @@ impl ChannelProps {
         if let Some((effect, eq)) = eq::first_eq(track) {
             return eq::editor(t, ws, &self.project, track, effect, eq, &self.eq, false);
         }
-        let hover = widgets::mix_over(t.canvas, t.text, 0.04);
+        // No EQ yet: a small dashed slot that adds one, so the chain and fader keep the room.
+        let hover = t.control;
         div().flex().flex_col().flex_none().child(
-            eq::empty(t)
-                .cursor_pointer()
+            div()
+                .id("channel-add-eq")
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(crate::theme::FONT_TEXT)
+                .gap(px(4.0))
+                .h(px(28.0))
+                .mx(px(8.0))
+                .rounded(theme::RADIUS_SMALL)
+                .border_1()
+                .border_dashed()
+                .border_color(t.border)
+                .cursor_pointer()
+                .text_size(crate::theme::FONT_SMALL)
                 .text_color(t.text_muted)
                 .hover(move |style| style.bg(hover))
-                .child(tr("Click to add an EQ"))
+                .child(crate::icons::icon(
+                    crate::icons::Icon::Plus,
+                    10.0,
+                    t.text_muted,
+                ))
+                .child(tr("Add an EQ"))
+                .help(tr(
+                    "Add an EQ: shape this track's sound, first in its chain",
+                ))
                 .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
                     this.add_effect(index, EffectType::Eq, cx);
                 })),
