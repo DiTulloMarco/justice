@@ -348,8 +348,9 @@ impl Workspace {
                 NavItem::Sample(sample) => Some(sample.path.clone()),
                 _ => None,
             };
-            if let Some(&row) = self.browser_rows.0.borrow().get(&entry.id) {
-                self.browser_scroll.0.scroll_to_item(row);
+            let place = self.browser_rows.0.borrow().at.get(&entry.id).copied();
+            if let Some(place) = place {
+                crate::browser::reveal(&self.browser_scroll, place);
             }
         }
         cx.notify();
@@ -379,8 +380,9 @@ impl Workspace {
             } else {
                 this.browser_selected = None;
             }
-            if let Some(&row) = this.browser_rows.0.borrow().get(&entry.id) {
-                this.browser_scroll.0.scroll_to_item(row);
+            let place = this.browser_rows.0.borrow().at.get(&entry.id).copied();
+            if let Some(place) = place {
+                crate::browser::reveal(&this.browser_scroll, place);
             }
             cx.notify();
         };

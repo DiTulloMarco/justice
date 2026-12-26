@@ -474,16 +474,14 @@ const FADER_TRACK_X: f32 = 22.0;
 const FADER_TRACK_WIDTH: f32 = 2.0 * METER_WELL_WIDTH + (METER_WELL_STEP - METER_WELL_WIDTH) + 6.0;
 /// The level's handle at the track's right edge.
 const FADER_HANDLE_WIDTH: f32 = 6.0;
-/// The gains ticked beside a fader, every 6 dB. A number goes with a tick where it has
-/// room; these come first, so 0 and the round steps keep theirs on a short fader.
-const FADER_TICKS: [f32; 10] = [
-    6.0, 0.0, -6.0, -12.0, -18.0, -24.0, -30.0, -36.0, -42.0, -48.0,
-];
-const NUMBER_ORDER: [f32; 10] = [
-    0.0, -12.0, -24.0, -48.0, 6.0, -6.0, -18.0, -36.0, -30.0, -42.0,
-];
-/// The least height between two numbers' centres.
+/// The gains marked beside a fader, each with a tick, down to silence at the foot. A
+/// number goes with its tick where it has room; these come first, so 0, the foot and the
+/// round steps keep theirs on a short fader.
+const FADER_TICKS: [f32; 7] = [6.0, 0.0, -6.0, -12.0, -24.0, -48.0, f32::NEG_INFINITY];
+const NUMBER_ORDER: [f32; 7] = [0.0, f32::NEG_INFINITY, -12.0, -24.0, -48.0, 6.0, -6.0];
+/// The least height between two numbers' centres, and between two ticks.
 const NUMBER_ROOM: f32 = 12.0;
+const TICK_ROOM: f32 = 4.0;
 
 /// Left edge of a fader's two meter wells, inside its track, their width and the distance
 /// between them. The wells are painted empty here; `meters::overlay` fills them.
@@ -521,12 +519,20 @@ pub fn fader(t: &Theme, volume_db: f32, on_layout: impl Fn(f32) + 'static) -> An
                     size(px(w), px(h)),
                 )
             };
-            // The scale, for the level and the meters alike: a tick every 6 dB, and numbers
+            // The scale, for the level and the meters alike: a tick at each mark, and numbers
             // where they fit. A very short fader has no room for it.
             let y_of = |db: f32| (1.0 - fader_position(db)) * travel + half;
             if travel >= 60.0 {
+                // A tick that would come too close to the last one drawn is left out: low
+                // on a short fader the steps bunch together.
+                let mut last = f32::NEG_INFINITY;
                 for db in FADER_TICKS {
-                    window.paint_quad(rect(at(FADER_TRACK_X - 6.0, y_of(db), 4.0, 1.0), 0.5, mark));
+                    let y = y_of(db);
+                    if y - last < TICK_ROOM {
+                        continue;
+                    }
+                    last = y;
+                    window.paint_quad(rect(at(FADER_TRACK_X - 6.0, y, 4.0, 1.0), 0.5, mark));
                 }
                 let mut shown: Vec<f32> = Vec::new();
                 for db in NUMBER_ORDER {
@@ -604,6 +610,9 @@ const FADER_TAPER: [(f32, f32); 8] = [
 
 /// A fader scale mark, without its sign: there is no room, and 0 tells above from below.
 fn fader_mark(db: f32) -> String {
+    if db == f32::NEG_INFINITY {
+        return "∞".into();
+    }
     format!("{:.0}", db.abs())
 }
 
@@ -869,6 +878,7 @@ mod tests {
         assert_eq!(fader_mark(6.0), "6");
         assert_eq!(fader_mark(0.0), "0");
         assert_eq!(fader_mark(-12.0), "12");
+        assert_eq!(fader_mark(f32::NEG_INFINITY), "∞");
         // On the shortest fader with every mark (110 px of travel), 6 and 0 are more than
         // a line of 8 px text apart.
         let gap = (fader_position(6.0) - fader_position(0.0)) * 110.0;

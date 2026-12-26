@@ -122,6 +122,24 @@ fn monitor_text(monitor: Monitor) -> &'static str {
     }
 }
 
+/// The arm button (●) of a track that records.
+pub(crate) fn arm_chip(
+    id: impl Into<gpui::ElementId>,
+    track: &Track,
+    t: &Theme,
+    ws: &WorkspaceHandle,
+) -> gpui::Stateful<gpui::Div> {
+    let track_id = track.id;
+    let armed = track.armed;
+    widgets::chip(id, t, "●", armed, t.recording)
+        .help(tr("Arm: Record (Ctrl+R) records on this track"))
+        .cursor_pointer()
+        .on_click(ws.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.set_track_armed(track_id, !armed, cx);
+        }))
+}
+
 /// A track header's buttons: mute and solo, and below them arm (●), and for an audio track
 /// monitoring (I: on, A: auto, dim I: off).
 pub(crate) fn header_chips(index: usize, track: &Track, t: &Theme, ws: &WorkspaceHandle) -> Div {
@@ -129,16 +147,9 @@ pub(crate) fn header_chips(index: usize, track: &Track, t: &Theme, ws: &Workspac
     if track.kind == TrackKind::Bus {
         return mute_solo;
     }
-    let id = track.id;
     let armed = track.armed;
     let monitored = track.clone();
-    let arm = widgets::chip(("arm", index), t, "●", armed, t.recording)
-        .help(tr("Arm: Record (Ctrl+R) records on this track"))
-        .cursor_pointer()
-        .on_click(ws.listener(move |this, _, _, cx| {
-            cx.stop_propagation();
-            this.set_track_armed(id, !armed, cx);
-        }));
+    let arm = arm_chip(("arm", index), track, t, ws);
     // One row: M, S, arm, and on an audio track the monitor.
     let row = div().flex().gap(px(3.0)).child(mute_solo).child(arm);
     if track.kind == TrackKind::Instrument {

@@ -166,9 +166,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - No lines between the arrangement, the browser, the dock and the help bar: each region is one surface step from the next, and device cards lose their border. Every theme, built in or from a file, keeps those steps visible.
 - The browser is quieter: plug-ins are plain names (no "built-in" tag on each), the + shows on the row you point at, headings are a name and a count, the filter is one segmented control, folders lose their icons for thin nesting lines, and samples show their length and a small grey waveform instead of a bright block.
-- The mixer's faders are one track holding the meters, the level a line with a small handle, the scale ticked every 6 dB beside it and the level in dB above. A red line holds each meter's peak for a few seconds before it falls. The Channel panel uses the same fader.
+- The mixer's faders are one track holding the meters, the level a line with a small handle, the marks 6, 0, 6, 12, 24, 48 and ∞ beside it and the level in dB above; it takes all the height the strip has left, and the strip has M S ● under it. A red line holds each meter's peak for a few seconds before it falls. The Channel panel uses the same fader.
 - Knobs are a thin ring with a short tick inside it, without the raised cap.
-- The Channel panel's title says what the track plays; "+ Add" sits on the effects heading, and an effect's move and remove buttons show on the row you point at.
+- The Channel panel's title says what the track plays; "+ Add" sits on the effects heading, and an effect's move and remove buttons show on the row you point at. A track without an EQ shows a small "+ Add an EQ" slot.
+- The browser builds only the rows in view: a folder of 2 000 samples scrolls as smoothly as a short one.
 - With a knob's automation lane shown, turning the knob while the song plays records the movement, also when the lane is still empty.
 - Calmer clips in the arrangement: a faint body in the track's colour with a thin border and the name on it, instead of a solid title band; notes and waveforms are drawn in the full colour.
 - A MIDI clip's preview shows its notes as short bars placed by pitch over the clip's height, so its melody can be read.
