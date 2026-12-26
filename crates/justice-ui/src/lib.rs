@@ -60,6 +60,7 @@ mod sends;
 mod slicing;
 mod song_markers;
 mod spectrum;
+mod splash;
 mod stale_editors;
 mod step_grid;
 mod synth_graphs;

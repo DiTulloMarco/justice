@@ -56,7 +56,7 @@ struct Fit {
 }
 
 /// Room the name keeps before it shortens further.
-const NAME_MIN: f32 = 60.0;
+const NAME_MIN: f32 = 86.0;
 /// The keyboard chip, when it shows.
 const KEYS_CHIP: f32 = 120.0;
 const KEYS_ICON: f32 = 30.0;
@@ -375,11 +375,13 @@ impl TopBarProps {
                     .flex()
                     .flex_1()
                     .min_w(px(0.0))
-                    .h(px(20.0))
+                    .h(px(22.0))
                     .items_center()
-                    .gap(px(6.0))
+                    .gap(px(8.0))
                     .text_size(crate::theme::FONT_TEXT)
                     .text_color(t.text)
+                    // Justice's J, then the song's name; no room for both in a narrow window.
+                    .when(!fit.compact, |row| row.child(crate::splash::mark(t, 22.0)))
                     // The dot comes first, where a long name can't push it away.
                     .when(self.unsaved, |row| {
                         row.child(

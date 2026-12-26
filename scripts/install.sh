@@ -27,6 +27,11 @@ echo "Installed $data/applications/justice.desktop"
 
 # The app icon, for launchers and the window.
 install -Dm644 "$root/packaging/justice.svg" "$data/icons/hicolor/scalable/apps/justice.svg"
+# A simpler drawing for small sizes.
+for size in 16 22 24 32; do
+  install -Dm644 "$root/packaging/icons/justice-$size.png" \
+    "$data/icons/hicolor/${size}x${size}/apps/justice.png"
+done
 if command -v gtk-update-icon-cache >/dev/null && [[ -f "$data/icons/hicolor/index.theme" ]]; then
   gtk-update-icon-cache -q "$data/icons/hicolor" || true
 fi

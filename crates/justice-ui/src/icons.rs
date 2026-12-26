@@ -129,6 +129,13 @@ pub fn icon(icon: Icon, size_px: f32, color: Rgba) -> impl IntoElement {
         .text_color(color)
 }
 
+/// Justice's logo and its J alone, each in two parts: the letters, and the diamond that is
+/// in a colour of its own.
+pub const LOGO: &str = "icons/logo.svg";
+pub const LOGO_DIAMOND: &str = "icons/logo-diamond.svg";
+pub const MARK: &str = "icons/mark.svg";
+pub const MARK_DIAMOND: &str = "icons/mark-diamond.svg";
+
 /// The playhead's head: a rounded pointer over the ruler, tinted with the record colour.
 pub const PLAYHEAD: &str = "icons/playhead.svg";
 
@@ -351,6 +358,16 @@ const ASSETS: &[(&str, &[u8])] = &[
     ),
     (KNOB_TRACK, include_bytes!("../assets/icons/knob-track.svg")),
     (PLAYHEAD, include_bytes!("../assets/icons/playhead.svg")),
+    (LOGO, include_bytes!("../assets/icons/logo.svg")),
+    (
+        LOGO_DIAMOND,
+        include_bytes!("../assets/icons/logo-diamond.svg"),
+    ),
+    (MARK, include_bytes!("../assets/icons/mark.svg")),
+    (
+        MARK_DIAMOND,
+        include_bytes!("../assets/icons/mark-diamond.svg"),
+    ),
     ("icons/plus.svg", include_bytes!("../assets/icons/plus.svg")),
     (
         "icons/chevron-down.svg",

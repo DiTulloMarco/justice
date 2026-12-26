@@ -55,6 +55,10 @@ package() {
   install -Dm755 target/release/justice "$pkgdir/usr/bin/justice"
   install -Dm644 packaging/justice.desktop "$pkgdir/usr/share/applications/justice.desktop"
   install -Dm644 packaging/justice.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/justice.svg"
+  for size in 16 22 24 32; do
+    install -Dm644 "packaging/icons/justice-$size.png" \
+      "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/justice.png"
+  done
   install -Dm644 packaging/justice.xml "$pkgdir/usr/share/mime/packages/justice.xml"
   install -Dm644 LICENSE-MIT "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
   install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"

@@ -11,6 +11,9 @@ hypr="$config/hypr"
 library="$("$prefix/bin/justice" samples 2>/dev/null || true)"
 rm -f "$prefix/bin/justice" "$data/applications/justice.desktop"
 rm -f "$data/icons/hicolor/scalable/apps/justice.svg"
+for size in 16 22 24 32; do
+  rm -f "$data/icons/hicolor/${size}x${size}/apps/justice.png"
+done
 # The .jstc file type and its default app.
 rm -f "$data/mime/packages/justice.xml"
 if command -v update-mime-database >/dev/null && [[ -d "$data/mime" ]]; then

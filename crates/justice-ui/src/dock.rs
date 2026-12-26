@@ -24,7 +24,7 @@ use gpui::{
     ScrollHandle, SharedString, Stateful, StyleRefinement, Window, canvas, div, prelude::*, px,
 };
 use justice_core::{Coalesce, Edit, Instrument, Param, Project, SynthParam, Track, TrackId};
-use justice_i18n::{msg, tr, tr_format, tr_plural};
+use justice_i18n::{tr, tr_format, tr_plural};
 
 impl Workspace {
     /// A panel's content, independent of where it is shown.

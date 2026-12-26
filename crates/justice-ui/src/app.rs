@@ -1675,6 +1675,7 @@ pub struct Workspace {
     pub(crate) handle: WorkspaceHandle,
     /// Created on the first render, from the workspace's own state.
     regions: Option<Regions>,
+    pub(crate) splash: crate::splash::Splash,
     /// What the bar at the foot says of the control under the pointer.
     pub(crate) help_text: SharedString,
     /// The piano roll's clip, view and note selection.
@@ -1758,6 +1759,7 @@ impl Workspace {
             let keystroke = event.keystroke.clone();
             editor
                 .update(cx, |this, cx| {
+                    this.splash.end();
                     if this.text_key(&keystroke, window, cx) {
                         cx.stop_propagation();
                     } else if this.roll.is_some() && keystroke.key == "enter" {
@@ -1921,6 +1923,7 @@ impl Workspace {
             focus: cx.focus_handle(),
             handle: WorkspaceHandle::new(cx.weak_entity()),
             regions: None,
+            splash: crate::splash::Splash::default(),
             help_text: SharedString::default(),
             piano: crate::piano_roll::PianoRoll::default(),
             sequencer: crate::step_grid::Sequencer::default(),
@@ -3329,7 +3332,11 @@ impl Workspace {
         let shown = self.clock_props(self.transport.position(self.ticks_per_second()));
         TopBarProps {
             clock_text: (shown.time.chars().count(), shown.caption),
-            name: self.project.name.clone().into(),
+            // The example song goes by the J alone.
+            name: match self.project.name.as_str() {
+                "Justice Demo" => SharedString::default(),
+                name => name.to_owned().into(),
+            },
             unsaved: self.history.is_dirty(),
             keyboard: self.keys.enabled.then(|| {
                 format!(
@@ -4180,6 +4187,7 @@ impl Render for Workspace {
                 .absolute()
                 .inset_0(),
             )
+            .children(self.splash_view(t, &self.handle, window))
     }
 }
 

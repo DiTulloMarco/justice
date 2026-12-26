@@ -406,7 +406,7 @@ msgstr ""
 msgid "Automation: click to show a lane on every track, where you draw how its volume or another control moves over time"
 msgstr ""
 
-#: crates/justice-ui/src/dock.rs
+#: crates/justice-ui/src/synth_graphs.rs
 msgid "BP"
 msgstr ""
 
@@ -432,6 +432,10 @@ msgstr ""
 
 #: crates/justice-ui/src/effects.rs
 msgid "Band"
+msgstr ""
+
+#: crates/justice-ui/src/synth_graphs.rs
+msgid "Band-pass: lets a band around the cutoff through"
 msgstr ""
 
 #: crates/justice-ui/src/step_grid.rs
@@ -1722,7 +1726,7 @@ msgstr ""
 msgid "Grow or shrink the selection"
 msgstr ""
 
-#: crates/justice-ui/src/dock.rs
+#: crates/justice-ui/src/synth_graphs.rs
 msgid "HP"
 msgstr ""
 
@@ -1761,6 +1765,10 @@ msgstr ""
 
 #: crates/justice-ui/src/eq.rs
 msgid "High shelf"
+msgstr ""
+
+#: crates/justice-ui/src/synth_graphs.rs
+msgid "High-pass: lets the highs through"
 msgstr ""
 
 #: crates/justice-core/src/param.rs
@@ -1938,7 +1946,7 @@ msgstr ""
 msgid "Kit: loads a folder of drum samples onto the pads, each on the pad of its sound; the pattern stays"
 msgstr ""
 
-#: crates/justice-ui/src/dock.rs
+#: crates/justice-ui/src/synth_graphs.rs
 msgid "LP"
 msgstr ""
 
@@ -2126,6 +2134,10 @@ msgstr ""
 
 #: crates/justice-ui/src/eq.rs
 msgid "Low shelf"
+msgstr ""
+
+#: crates/justice-ui/src/synth_graphs.rs
+msgid "Low-pass: lets the lows through"
 msgstr ""
 
 #: crates/justice-core/src/param.rs
@@ -4840,7 +4852,6 @@ msgstr ""
 msgid "Turn on"
 msgstr ""
 
-#: crates/justice-ui/src/dock.rs
 #: crates/justice-ui/src/effects.rs
 msgid "Type"
 msgstr ""
