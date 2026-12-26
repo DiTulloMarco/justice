@@ -3429,6 +3429,7 @@ impl Workspace {
             }),
             playing: self.transport.is_playing(),
             looping: self.looping,
+            loop_takes: self.loop_takes,
             metronome: self.transport.metronome,
             record_armed: self.record_armed,
             punch: self.project.punch.is_some(),

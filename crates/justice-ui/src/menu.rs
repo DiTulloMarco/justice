@@ -48,6 +48,8 @@ pub(crate) enum MenuKind {
     DrumStep,
     DrumPad(usize),
     DrumChoke(usize),
+    /// The loop button's (right-click): loop, and Loop Recording.
+    Loop,
     /// A compressor's sidechain: Off, or the track it listens to.
     Sidechain(justice_core::TrackId, justice_core::EffectId),
 }
@@ -870,6 +872,41 @@ impl Workspace {
             | MenuKind::DrumPad(_)
             | MenuKind::DrumChoke(_) => self.drum_menu(kind),
             MenuKind::Sidechain(track, effect) => self.sidechain_menu((track, effect)),
+            MenuKind::Loop => {
+                use crate::palette::Command;
+                let item = |label: &'static str, checked, command| MenuItem {
+                    label: label.into(),
+                    hint: None,
+                    checked,
+                    separated: false,
+                    enabled: true,
+                    command: true,
+                    action: MenuAction::Run(command),
+                    swatch: None,
+                };
+                vec![
+                    MenuItem {
+                        hint: Some("Ctrl+L".into()),
+                        ..item(
+                            if self.looping {
+                                tr("Stop looping")
+                            } else {
+                                tr("Loop")
+                            },
+                            false,
+                            Command::ToggleLoop,
+                        )
+                    },
+                    MenuItem {
+                        separated: true,
+                        ..item(
+                            tr("A take each pass"),
+                            self.loop_takes,
+                            Command::ToggleLoopTakes,
+                        )
+                    },
+                ]
+            }
             MenuKind::Automation(index) => {
                 let Some(track) = self.project.tracks.get(index) else {
                     // The master's row: its volume and limiter.

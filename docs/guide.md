@@ -89,8 +89,9 @@ The track's sound is in **Devices** (**F6**): turn the knobs on the synth's card
 4. Press **Ctrl+R** to record, and **Ctrl+R** again to stop. The recording becomes a clip.
 
 **Takes:** to sing a part several times, select it on the ruler (part 7), turn the loop on
-(**Ctrl+L**), and record. With **Loop Recording On (A Take Each Pass)** (in the command
-palette, **Ctrl+P**) each pass of the loop becomes a take. The takes show as strips under
+(**Ctrl+L**), and record. Each pass of the loop becomes a take while **A take each pass**
+is checked: right-click the loop button in the top bar to see it. A small red mark on the
+loop button shows it is on. The takes show as strips under
 the clip. Click a strip to use that take for the section under the pointer, or drag to use
 it over a stretch.
 
