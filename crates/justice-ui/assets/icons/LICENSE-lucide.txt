@@ -1,5 +1,4 @@
-The gear, magnet, wave (audio waveform), wrench, pointer
-(mouse-pointer-2), scissors, mute (volume-x) and automation (activity) icons in this
+The gear, magnet, wave (audio waveform) and wrench icons in this
 folder are from Lucide (https://lucide.dev), some redrawn to Justice's grid, under this licence:
 
 ISC License
