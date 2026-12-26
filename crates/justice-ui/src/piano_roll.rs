@@ -577,8 +577,9 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
         // Rows: black-key rows a shade darker, a line under each B (octave boundary). With a
         // scale, its notes' rows are the light ones and its root's rows carry the accent.
         window.with_content_mask(Some(ContentMask { bounds: grid_area }), |window| {
-            let light = widgets::mix_over(t.canvas, t.text, 0.035);
-            let in_scale = widgets::mix_over(t.canvas, t.text, 0.06);
+            // Far enough apart to read which row is a black key at a glance.
+            let light = widgets::mix_over(t.canvas, t.text, 0.075);
+            let in_scale = widgets::mix_over(t.canvas, t.text, 0.09);
             let root = widgets::mix_over(t.canvas, t.accent, 0.13);
             for pitch in first_pitch..=last_pitch {
                 let y = g.y_of(pitch);
