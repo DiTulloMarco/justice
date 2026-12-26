@@ -164,6 +164,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The synth's wave is chosen from buttons with the waves' shapes; the square one follows the pulse width. A number typed over a control sets exactly that value.
 - The synth's envelopes and filter are graphs with dots to drag, in place of ten knobs. Their values are under them, to drag, type, automate or map to a controller.
 - Device cards are as tall as the dock: the sampler's waveform and the knobs use the room that was empty under them.
+- Knobs have a visible ring showing their whole travel, a raised cap and a line pointer, instead of a dot on a cap the colour of the card; the mixer's pan and send knobs too.
 - Punch In/Out in the transport is an icon button like Loop and the metronome, instead of the word PUNCH, and stays in narrower windows.
 - The browser no longer keeps two lines of instructions under Instruments and Effects; the help bar says them when you point at the browser.
 - Text is easier to read: three text sizes instead of fifteen, greys that reach a readable contrast in every theme, clip and marker names dark or light by the colour under them, and values all in one face and size. Grid lines closer than 8 px are left out, and bar lines stand out more.

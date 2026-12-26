@@ -244,6 +244,37 @@ fn wave_shape_svg(path: &str) -> Option<String> {
     ))
 }
 
+const KNOB_POINTER_PREFIX: &str = "knob-pointer/";
+
+/// A knob cap's pointer at `normalized` (0..=1): a line from near the centre to near the
+/// cap's edge, as a generated asset path on the value arc's steps, so a panel of knobs
+/// costs a cached sprite each (`docs/gpui.md`).
+#[must_use]
+pub fn knob_pointer(normalized: f32) -> SharedString {
+    let step = (normalized.clamp(0.0, 1.0) * KNOB_ARC_STEPS as f32).round() as u32;
+    format!("{KNOB_POINTER_PREFIX}{step}.svg").into()
+}
+
+/// The SVG for a `knob-pointer/<step>.svg` path: drawn on a 20×20 cap, centred.
+fn knob_pointer_svg(path: &str) -> Option<String> {
+    let step: u32 = path
+        .strip_prefix(KNOB_POINTER_PREFIX)?
+        .strip_suffix(".svg")?
+        .parse()
+        .ok()?;
+    if step > KNOB_ARC_STEPS {
+        return None;
+    }
+    let radians = (135.0 + 270.0 * f64::from(step) / f64::from(KNOB_ARC_STEPS)).to_radians();
+    let at = |radius: f64| (10.0 + radius * radians.cos(), 10.0 + radius * radians.sin());
+    let ((x0, y0), (x1, y1)) = (at(3.0), at(7.6));
+    Some(format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 20\">\
+         <path d=\"M{x0:.3} {y0:.3}L{x1:.3} {y1:.3}\" fill=\"none\" stroke=\"#000\" \
+         stroke-width=\"2\" stroke-linecap=\"round\"/></svg>"
+    ))
+}
+
 const SIDEWAYS_PREFIX: &str = "sideways/";
 /// How wide a line of [`sideways`] text is, across its letters.
 pub const SIDEWAYS_WIDTH: f32 = 14.0;
@@ -419,6 +450,9 @@ impl AssetSource for Assets {
         if let Some(svg) = wave_shape_svg(path) {
             return Ok(Some(Cow::Owned(svg.into_bytes())));
         }
+        if let Some(svg) = knob_pointer_svg(path) {
+            return Ok(Some(Cow::Owned(svg.into_bytes())));
+        }
         if let Some(svg) = sideways_svg(path) {
             return Ok(Some(Cow::Owned(svg.into_bytes())));
         }
@@ -515,6 +549,18 @@ mod tests {
                 assert!(bytes.starts_with(b"<svg"), "{path}");
             }
         }
+    }
+
+    #[test]
+    fn knob_pointers_are_generated_for_every_step() {
+        for step in 0..=KNOB_ARC_STEPS {
+            let path = knob_pointer(step as f32 / KNOB_ARC_STEPS as f32);
+            let bytes = Assets.load(&path).unwrap().expect("generated pointer");
+            assert!(bytes.starts_with(b"<svg"), "{path}");
+        }
+        // Straight up at the middle.
+        let up = knob_pointer_svg(&knob_pointer(0.5)).unwrap();
+        assert!(up.contains("M10.000 7.000L10.000 2.400"), "{up}");
     }
 
     #[test]

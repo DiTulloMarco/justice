@@ -125,15 +125,15 @@ impl MovingVolumes {
     }
 
     /// Paints `volumes` where the headers left room for them.
-    fn overlay(&self, t: &Theme, volumes: Vec<(justice_core::TrackId, f64)>) -> Canvas<()> {
-        let (places, color) = (self.0.clone(), t.text_muted);
+    fn overlay(&self, volumes: Vec<(justice_core::TrackId, f64, gpui::Rgba)>) -> Canvas<()> {
+        let places = self.0.clone();
         canvas(
             |_, _, _| {},
             move |_, (), window, cx| {
                 let places = places.borrow();
                 // As the still ones are (`controls::value_text`).
                 let font = gpui::font(theme::mono_font());
-                for (track, volume) in volumes {
+                for (track, volume, color) in volumes {
                     let Some((bounds, clip)) = places.get(&track) else {
                         continue;
                     };
@@ -164,13 +164,20 @@ impl Workspace {
             .project
             .tracks
             .iter()
-            .filter_map(|track| {
+            .enumerate()
+            .filter_map(|(index, track)| {
                 let param = justice_core::Param::TrackVolume(track.id);
                 let lane = crate::automation::lane_of(track, param)?;
-                Some((track.id, lane.value_at(position.max(0.0))?))
+                // A selected header is washed with its colour: the grey is raised for it.
+                let color = if self.selected_track == Some(index) {
+                    t.muted_on(widgets::mix_over(t.panel, t.track_color(track), 0.22))
+                } else {
+                    t.text_muted
+                };
+                Some((track.id, lane.value_at(position.max(0.0))?, color))
             })
             .collect();
-        self.moving_volumes.overlay(t, volumes)
+        self.moving_volumes.overlay(volumes)
     }
 }
 

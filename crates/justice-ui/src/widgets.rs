@@ -13,7 +13,6 @@ use gpui::{
     AnyElement, App, Bounds, Div, ElementId, Font, PaintQuad, Pixels, Rgba, SharedString, Stateful,
     TextRun, TransformationMatrix, Window, canvas, div, fill, point, prelude::*, px, size,
 };
-use std::f32::consts::PI;
 
 /// A small latched chip such as mute or solo.
 pub fn chip(
@@ -47,8 +46,6 @@ pub const KNOB_WIDTH: f32 = 52.0;
 pub const KNOB_HEIGHT: f32 = 62.0;
 /// Knob ring diameter; `assets/icons/knob-track.svg` is drawn for this size's ring geometry.
 const KNOB_SIZE: f32 = 32.0;
-const KNOB_START: f32 = 0.75 * PI;
-const KNOB_SWEEP: f32 = 1.5 * PI;
 
 /// A rotary parameter: label, ring and value, as one element (`docs/gpui.md`).
 ///
@@ -62,10 +59,14 @@ pub fn knob(
 ) -> AnyElement {
     let normalized = normalized.clamp(0.0, 1.0);
     let arc = icons::knob_arc(normalized, bipolar);
+    let needle = icons::knob_pointer(normalized);
     let value = SharedString::from(value);
     let label: SharedString = label.into();
     let (label_color, value_color) = (t.text_muted, t.text);
-    let (groove, fill, pointer) = (t.control, t.accent, t.text);
+    // Knobs sit on device cards.
+    let groove = t.knob_track(t.elevated);
+    let (cap_color, shadow) = t.knob_cap(t.elevated);
+    let (fill, pointer, tick) = (t.accent, t.text, t.text_muted);
 
     canvas(
         |_, _, _| {},
@@ -99,12 +100,27 @@ pub fn knob(
                 window.paint_svg(ring, arc, unit, fill.into(), cx).ok();
             }
 
-            // Cap: a raised disc with a pointer dot.
-            let center = ring.center();
-            let cap = KNOB_SIZE / 2.0 - 6.5;
-            let angle = KNOB_START + KNOB_SWEEP * normalized;
-            window.paint_quad(disc(center, cap, groove));
-            window.paint_quad(disc(polar(center, cap - 3.5, angle), 1.6, pointer));
+            // A bipolar knob's centre: a tick at 12 o'clock, outside the ring.
+            if bipolar {
+                window.paint_quad(rect(
+                    Bounds::new(
+                        point(center_x - px(0.75), ring.top() - px(2.0)),
+                        size(px(1.5), px(2.0)),
+                    ),
+                    0.75,
+                    tick,
+                ));
+            }
+            // Cap: a raised disc on a shadow, with a line pointer.
+            paint_cap(
+                window,
+                cx,
+                ring.center(),
+                KNOB_CAP,
+                (cap_color, shadow),
+                &needle,
+                pointer,
+            );
 
             paint_text(
                 window,
@@ -124,6 +140,38 @@ pub fn knob(
     .into_any_element()
 }
 
+/// Radius of a knob's cap.
+const KNOB_CAP: f32 = 10.0;
+/// Radius of a small (pan, send) knob's cap.
+const SMALL_CAP: f32 = 6.5;
+
+/// A knob's cap: a shadow a little below, the disc, and the pointer line on it.
+fn paint_cap(
+    window: &mut Window,
+    cx: &mut App,
+    center: gpui::Point<Pixels>,
+    radius: f32,
+    (cap, shadow): (Rgba, Rgba),
+    needle: &SharedString,
+    pointer: Rgba,
+) {
+    window.paint_quad(disc(point(center.x, center.y + px(0.8)), radius, shadow));
+    window.paint_quad(disc(center, radius, cap));
+    let bounds = Bounds::new(
+        point(center.x - px(radius), center.y - px(radius)),
+        size(px(radius * 2.0), px(radius * 2.0)),
+    );
+    window
+        .paint_svg(
+            bounds,
+            needle.clone(),
+            TransformationMatrix::unit(),
+            pointer.into(),
+            cx,
+        )
+        .ok();
+}
+
 /// Size of the mixer's pan knob.
 pub const PAN_KNOB_SIZE: f32 = 22.0;
 
@@ -133,7 +181,9 @@ pub fn pan_knob(t: &Theme, pan: f32) -> AnyElement {
     let pan = pan.clamp(-1.0, 1.0);
     let normalized = (pan + 1.0) / 2.0;
     let arc = icons::knob_arc(normalized, true);
+    let needle = icons::knob_pointer(normalized);
     let groove = knob_ground(t);
+    let cap_colors = t.knob_cap(t.control);
     // Left takes the accent, right the meters' amber: both read on every theme.
     let fill = if pan < 0.0 { t.accent } else { t.meter_warn };
     let pointer = if pan.abs() < 0.005 {
@@ -151,11 +201,15 @@ pub fn pan_knob(t: &Theme, pan: f32) -> AnyElement {
             if let Some(arc) = arc.clone() {
                 window.paint_svg(bounds, arc, unit, fill.into(), cx).ok();
             }
-            let center = bounds.center();
-            let cap = PAN_KNOB_SIZE / 2.0 - 5.0;
-            let angle = KNOB_START + KNOB_SWEEP * normalized;
-            window.paint_quad(disc(center, cap, groove));
-            window.paint_quad(disc(polar(center, cap - 2.5, angle), 1.3, pointer));
+            paint_cap(
+                window,
+                cx,
+                bounds.center(),
+                SMALL_CAP,
+                cap_colors,
+                &needle,
+                pointer,
+            );
         },
     )
     .flex_none()
@@ -163,10 +217,9 @@ pub fn pan_knob(t: &Theme, pan: f32) -> AnyElement {
     .into_any_element()
 }
 
-/// The ring and cap of a small knob: lighter than `control`, which is lost on the selected
-/// strip.
+/// The ring of a small knob: a grey that reaches 3:1 even on a selected strip's `control`.
 fn knob_ground(t: &Theme) -> Rgba {
-    mix_over(t.control, t.text, 0.14)
+    t.knob_track(t.control)
 }
 
 /// A send's knob, the size of the pan knob: its arc fills from off; amber when the send
@@ -175,7 +228,9 @@ pub fn send_knob(t: &Theme, normalized: f32, pre_fader: bool) -> AnyElement {
     let normalized = normalized.clamp(0.0, 1.0);
     let on = normalized > 0.0;
     let arc = on.then(|| icons::knob_arc(normalized, false)).flatten();
+    let needle = icons::knob_pointer(normalized);
     let groove = knob_ground(t);
+    let cap_colors = t.knob_cap(t.control);
     let fill = if pre_fader { t.meter_warn } else { t.accent };
     let pointer = if on { t.text } else { t.text_disabled };
     canvas(
@@ -188,11 +243,15 @@ pub fn send_knob(t: &Theme, normalized: f32, pre_fader: bool) -> AnyElement {
             if let Some(arc) = arc.clone() {
                 window.paint_svg(bounds, arc, unit, fill.into(), cx).ok();
             }
-            let center = bounds.center();
-            let cap = PAN_KNOB_SIZE / 2.0 - 5.0;
-            let angle = KNOB_START + KNOB_SWEEP * normalized;
-            window.paint_quad(disc(center, cap, groove));
-            window.paint_quad(disc(polar(center, cap - 2.5, angle), 1.3, pointer));
+            paint_cap(
+                window,
+                cx,
+                bounds.center(),
+                SMALL_CAP,
+                cap_colors,
+                &needle,
+                pointer,
+            );
         },
     )
     .flex_none()
@@ -391,13 +450,6 @@ fn rect(bounds: Bounds<Pixels>, radius: f32, color: Rgba) -> PaintQuad {
         px(0.0),
         gpui::transparent_black(),
         gpui::BorderStyle::default(),
-    )
-}
-
-fn polar(center: gpui::Point<Pixels>, radius: f32, angle: f32) -> gpui::Point<Pixels> {
-    point(
-        center.x + px(radius * angle.cos()),
-        center.y + px(radius * angle.sin()),
     )
 }
 
