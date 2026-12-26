@@ -830,8 +830,8 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
         paint_text(
             window,
             cx,
-            tr("VEL"),
-            &mono,
+            tr("Velocity"),
+            &ui_font,
             crate::theme::FONT_SMALL,
             t.text_muted,
             point(o.x + px(6.0), o.y + px(g.grid_bottom() + 4.0)),
@@ -849,6 +849,14 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                     color,
                 ));
             }
+            // Guides at velocity 64 and 127, so a bar's height can be read.
+            for velocity in [64, 127] {
+                let y = g.height - Geometry::stem_height(velocity);
+                window.paint_quad(fill(
+                    rect(o, KEYS_WIDTH, y.floor(), g.width - KEYS_WIDTH, 1.0),
+                    Rgba { a: 0.14, ..t.text },
+                ));
+            }
             for note in scene.clip.notes.iter() {
                 let x = g.x_of(note.start_tick as f64).floor();
                 if x < KEYS_WIDTH - STEM_GRAB || x > g.width {
@@ -860,26 +868,19 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                 } else {
                     scene.color
                 };
-                let h = Geometry::stem_height(note.velocity);
-                // A rounded stem with a round head, like a lollipop: its top is the velocity.
+                // A thin bar from the lane's foot: its top is the velocity.
+                let h = Geometry::stem_height(note.velocity).max(2.0);
                 window.paint_quad(quad(
-                    rect(o, x, g.height - h + 3.0, 2.0, h - 3.0),
-                    px(1.0),
+                    rect(o, x, g.height - h, VELOCITY_BAR, h),
+                    gpui::Corners {
+                        top_left: px(1.0),
+                        top_right: px(1.0),
+                        bottom_left: px(0.0),
+                        bottom_right: px(0.0),
+                    },
                     color,
                     px(0.0),
                     gpui::transparent_black(),
-                    gpui::BorderStyle::default(),
-                ));
-                window.paint_quad(quad(
-                    rect(o, x - 3.0, g.height - h - 3.0, 8.0, 8.0),
-                    px(4.0),
-                    if selected {
-                        color
-                    } else {
-                        widgets::mix_over(t.panel, color, 0.35)
-                    },
-                    px(1.5),
-                    color,
                     gpui::BorderStyle::default(),
                 ));
             }
@@ -1989,6 +1990,9 @@ pub(crate) fn clip_meter(
         (map, start)
     }
 }
+
+/// How wide a velocity bar is.
+const VELOCITY_BAR: f32 = 3.0;
 
 /// The narrowest a note shows its name.
 const NOTE_LABEL_ROOM: f32 = 28.0;
