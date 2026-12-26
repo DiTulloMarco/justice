@@ -71,6 +71,8 @@ struct TrackRenderer {
     /// A return track: it plays what tracks send it, after them.
     bus: bool,
     sends: Vec<crate::sends::SendTap>,
+    /// Its compressors' sidechains.
+    links: Vec<crate::sidechain::Link>,
 }
 
 /// A compiled render graph for a project.
@@ -98,6 +100,9 @@ pub struct Renderer {
     send_buf: [Vec<f32>; 2],
     /// The mix's plugin latency: rendered on past the end and trimmed off the start.
     latency: u64,
+    /// Track places in the order they render, and the sidechain sources' sound.
+    order: Vec<usize>,
+    bank: crate::sidechain::KeyBank,
     /// The song's time: automation's tick and the plug-ins' tempo at each block.
     map: justice_core::TempoMap,
     rate: justice_core::SampleRate,
@@ -142,14 +147,17 @@ impl Renderer {
 
         let any_solo = project.tracks.iter().any(|track| track.solo);
         let mut tracks = Vec::with_capacity(project.tracks.len());
-        let compensation = crate::latency::compensation(project, plugins);
+        let mut compensation = crate::latency::compensation(project, plugins);
         let latency = compensation.total;
+        let plan = std::mem::take(&mut compensation.plan);
+        let mut links = crate::sidechain::links(&plan);
 
-        for ((track, delay), send_delay) in project
+        for (index, ((track, delay), send_delay)) in project
             .tracks
             .iter()
             .zip(compensation.master)
             .zip(compensation.sends)
+            .enumerate()
         {
             let bus = track.kind == TrackKind::Bus;
             let audible = if bus {
@@ -200,6 +208,7 @@ impl Renderer {
                     delay: crate::latency::Delay::new(delay),
                     bus,
                     sends: crate::sends::taps(project, track, send_delay),
+                    links: std::mem::take(&mut links[index]),
                 }),
             );
         }
@@ -234,6 +243,8 @@ impl Renderer {
                 vec![0.0; INTERNAL_BLOCK_FRAMES],
             ],
             latency,
+            bank: crate::sidechain::KeyBank::new(&plan),
+            order: plan.order,
             map: project.tempo_map(),
             rate: project.sample_rate,
             nyquist: project.sample_rate.nyquist(),
@@ -467,12 +478,18 @@ impl Renderer {
             delay_buf,
             inputs,
             send_buf,
+            order,
+            bank,
             ..
         } = self;
         crate::sends::clear(inputs, frames);
 
-        // Tracks first, feeding the returns; then the returns.
-        for track in tracks.iter_mut().flatten().filter(|track| !track.bus) {
+        // Tracks first, feeding the returns; then the returns. Sidechain sources before
+        // their readers (`crate::sidechain`).
+        for &index in order.iter() {
+            let Some(track) = tracks[index].as_mut().filter(|track| !track.bus) else {
+                continue;
+            };
             let buffer = &mut track_buf[..frames];
             buffer.fill(0.0);
             let [effect_l, effect_r] = effect_buf;
@@ -510,10 +527,14 @@ impl Renderer {
                 (&mut left[..frames], &mut right[..frames])
             };
             let mono = track.effects.is_empty() && !stereo_ready;
+            let keys = (!track.links.is_empty()).then(|| crate::sidechain::Keys {
+                links: &mut track.links,
+                bank,
+            });
             mix_track(
                 buffer,
                 stereo_ready,
-                &mut track.effects,
+                (&mut track.effects, keys),
                 [&mut effect_l[..frames], &mut effect_r[..frames]],
                 &mut track.current,
                 target,
@@ -521,12 +542,13 @@ impl Renderer {
                 out_l,
                 out_r,
             );
+            let source: [&[f32]; 2] = if mono {
+                [&buffer[..], &buffer[..]]
+            } else {
+                [&effect_l[..frames], &effect_r[..frames]]
+            };
+            bank.write(index, source);
             if !track.sends.is_empty() {
-                let source: [&[f32]; 2] = if mono {
-                    [&buffer[..], &buffer[..]]
-                } else {
-                    [&effect_l[..frames], &effect_r[..frames]]
-                };
                 crate::sends::feed(
                     &mut track.sends,
                     track.volume_db,
@@ -542,8 +564,8 @@ impl Renderer {
             }
         }
 
-        for (index, slot) in tracks.iter_mut().enumerate() {
-            let Some(track) = slot.as_mut().filter(|track| track.bus) else {
+        for &index in order.iter() {
+            let Some(track) = tracks[index].as_mut().filter(|track| track.bus) else {
                 continue;
             };
             let [input_l, input_r] = &inputs[index];
@@ -562,10 +584,14 @@ impl Renderer {
             } else {
                 (&mut left[..frames], &mut right[..frames])
             };
+            let keys = (!track.links.is_empty()).then(|| crate::sidechain::Keys {
+                links: &mut track.links,
+                bank,
+            });
             mix_track(
                 buffer,
                 true,
-                &mut track.effects,
+                (&mut track.effects, keys),
                 [&mut effect_l[..frames], &mut effect_r[..frames]],
                 &mut track.current,
                 target,
@@ -573,6 +599,7 @@ impl Renderer {
                 out_l,
                 out_r,
             );
+            bank.write(index, [&effect_l[..frames], &effect_r[..frames]]);
             if delayed {
                 add_delayed(&mut track.delay, delay_buf, frames, left, right);
             }
@@ -632,7 +659,10 @@ pub(crate) fn add_delayed(
 pub(crate) fn mix_track(
     mono: &[f32],
     stereo_ready: bool,
-    effects: &mut crate::effects::EffectChain,
+    (effects, keys): (
+        &mut crate::effects::EffectChain,
+        Option<crate::sidechain::Keys<'_>>,
+    ),
     stereo: [&mut [f32]; 2],
     gains: &mut [f32; 2],
     target: [f32; 2],
@@ -662,7 +692,7 @@ pub(crate) fn mix_track(
             effect_l.copy_from_slice(mono);
             effect_r.copy_from_slice(mono);
         }
-        effects.process(effect_l, effect_r);
+        effects.process_with(effect_l, effect_r, keys);
         for index in 0..mono.len() {
             let gain_l = step(&mut gains[0], target[0], coefficient);
             let gain_r = step(&mut gains[1], target[1], coefficient);

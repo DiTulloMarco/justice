@@ -418,6 +418,16 @@ impl Workspace {
                 .on_click(cx.listener(move |this, _, _, cx| this.answer_open(answer, cx)))
         };
         let (title, detail, buttons) = match opening {
+            // Nothing there at all: nothing to repair, only to say so.
+            Opening::Repair(path, _) if !path.exists() => (
+                tr_format!("“{name}” is missing.", name = project_name(path)),
+                tr_format!(
+                    "Nothing is at {path}: it may have been moved, renamed or deleted. Justice \
+                     opened a new song instead.",
+                    path = path.display()
+                ),
+                vec![button("open-cancel", tr("OK").into(), true, Answer::Cancel)],
+            ),
             Opening::Repair(path, error) => (
                 tr_format!("“{name}” cannot be opened.", name = project_name(path)),
                 tr_format!(

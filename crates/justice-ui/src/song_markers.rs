@@ -548,6 +548,7 @@ impl Workspace {
     /// The Time menu's first item.
     pub(crate) fn add_marker_here_item(&self) -> MenuItem {
         MenuItem {
+            swatch: None,
             label: tr("Add Marker Here").into(),
             hint: None,
             checked: false,
@@ -567,6 +568,7 @@ impl Workspace {
             .find(|marker| marker.id == id)
             .and_then(|marker| marker.color);
         let item = |label: &'static str, separated: bool, action| MenuItem {
+            swatch: None,
             label: label.into(),
             hint: None,
             checked: false,
@@ -581,6 +583,7 @@ impl Workspace {
             item(tr("Loop Section"), false, MarkerAction::LoopSection(id)),
         ];
         items.extend((0..justice_core::TRACK_COLORS).map(|slot| MenuItem {
+            swatch: None,
             // Named when drawn, from the theme's colour.
             label: tr("Colour").into(),
             hint: None,
@@ -591,6 +594,7 @@ impl Workspace {
             action: MenuAction::Marker(MarkerAction::Color(id, Some(slot))),
         }));
         items.push(MenuItem {
+            swatch: None,
             checked: color.is_none(),
             ..item(tr("No colour"), false, MarkerAction::Color(id, None))
         });

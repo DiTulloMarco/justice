@@ -32,6 +32,8 @@ pub struct Compensation {
     pub sends: Vec<u32>,
     /// How late the whole mix is.
     pub total: u32,
+    /// The sidechains: render order, their delays, and the latency they add.
+    pub plan: crate::sidechain::Plan,
 }
 
 /// Each track's compensating delays and the mix's latency.
@@ -42,10 +44,12 @@ pub struct Compensation {
 /// late. Without returns this is each track waiting for the slowest.
 #[must_use]
 pub fn compensation(project: &Project, plugins: &PluginSlots) -> Compensation {
+    let plan = crate::sidechain::plan(project, plugins);
     let latencies: Vec<u32> = project
         .tracks
         .iter()
-        .map(|track| track_latency(track, plugins))
+        .zip(&plan.extra)
+        .map(|(track, extra)| track_latency(track, plugins) + extra)
         .collect();
     let is_bus = |index: usize| project.tracks[index].kind == justice_core::TrackKind::Bus;
     let most = |bus: bool| {
@@ -60,6 +64,7 @@ pub fn compensation(project: &Project, plugins: &PluginSlots) -> Compensation {
     let (tracks, returns) = (most(false), most(true));
     let mut compensation = Compensation {
         total: tracks + returns,
+        plan,
         ..Compensation::default()
     };
     for (index, own) in latencies.iter().enumerate() {

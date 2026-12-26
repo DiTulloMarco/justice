@@ -774,7 +774,15 @@ impl Workspace {
 
     /// An empty two-bar pattern at the start of a drum track that has none.
     pub(crate) fn add_first_pattern(&mut self, index: usize, cx: &mut Context<'_, Self>) {
-        let length = self.transport.map().bars_from(0, 2);
+        let next = self
+            .project
+            .tracks
+            .get(index)
+            .and_then(|track| track.clips.iter().map(justice_core::Clip::start_tick).min());
+        let length = crate::clips::new_clip_length(self.transport.map(), 0, next);
+        if length == 0 {
+            return;
+        }
         let id = ClipId::new(Arc::make_mut(&mut self.project).alloc_id());
         let mut after = self.project.tracks.clone();
         let Some(slot) = after.get_mut(index) else {
@@ -842,6 +850,7 @@ impl Workspace {
     /// The items of the drum editor's menus.
     pub(crate) fn drum_menu(&self, kind: MenuKind) -> Vec<MenuItem> {
         let choice = |label: String, checked: bool, action| MenuItem {
+            swatch: None,
             label: label.into(),
             hint: None,
             checked,
@@ -851,6 +860,7 @@ impl Workspace {
             action: MenuAction::Drums(action),
         };
         let command = |label: &'static str, separated: bool, enabled: bool, action| MenuItem {
+            swatch: None,
             label: label.into(),
             hint: None,
             checked: false,
@@ -890,6 +900,7 @@ impl Workspace {
                         .iter()
                         .enumerate()
                         .map(|(index, kit)| MenuItem {
+                            swatch: None,
                             label: kit.name.clone().into(),
                             hint: (kit.place != kit.name).then(|| tr_place(&kit.place).into()),
                             separated: index == 0,

@@ -330,7 +330,7 @@ fn sound_name(pad: &DrumPad) -> SharedString {
 }
 
 /// A small text button of the editor.
-fn tool(
+pub(crate) fn tool(
     t: &Theme,
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,

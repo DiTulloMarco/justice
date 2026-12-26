@@ -36,6 +36,8 @@ cargo run -- info ~/Music/JusticeDemo
 cargo run -- ui ~/Music/JusticeDemo
 ```
 
+New to music software? [docs/guide.md](docs/guide.md) takes you from a first sound to an exported song.
+
 The interface follows the current Omarchy theme live. [DESIGN.md](DESIGN.md) describes the layout, theme tokens and key bindings.
 
 ## Install

@@ -1,6 +1,10 @@
 msgid ""
 msgstr "Content-Type: text/plain; charset=UTF-8\nLanguage: \nX-Language-Name: \nPlural-Forms: nplurals=2; plural=(n != 1);\n"
 
+#: crates/justice-ui/src/effects.rs
+msgid "(deleted)"
+msgstr ""
+
 #: crates/justice-ui/src/browser.rs
 msgid "+ Link folder"
 msgstr ""
@@ -123,6 +127,10 @@ msgstr ""
 #: crates/justice-ui/src/app.rs
 #: crates/justice-ui/src/clips.rs
 msgid "Add Audio Track"
+msgstr ""
+
+#: crates/justice-ui/src/piano_roll.rs
+msgid "Add Clip"
 msgstr ""
 
 #: crates/justice-ui/src/eq.rs
@@ -2516,6 +2524,14 @@ msgstr ""
 msgid "Neutral"
 msgstr ""
 
+#: crates/justice-ui/src/piano_roll.rs
+msgid "New Clip"
+msgstr ""
+
+#: crates/justice-ui/src/piano_roll.rs
+msgid "New Clip: adds an empty two-bar clip at the start marker's bar"
+msgstr ""
+
 #: crates/justice-ui/src/step_grid.rs
 msgid "New Pattern"
 msgstr ""
@@ -4218,6 +4234,10 @@ msgstr ""
 msgid "Set Send Level"
 msgstr ""
 
+#: crates/justice-ui/src/effects.rs
+msgid "Set Sidechain"
+msgstr ""
+
 #: crates/justice-ui/src/tempo_lane.rs
 msgid "Set Signature Change"
 msgstr ""
@@ -4334,6 +4354,14 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Show {panel}"
+msgstr ""
+
+#: crates/justice-ui/src/effects.rs
+msgid "Sidechain"
+msgstr ""
+
+#: crates/justice-ui/src/effects.rs
+msgid "Sidechain: the track that turns this one down, such as the kick under a bass [Click] choose it"
 msgstr ""
 
 #: crates/justice-ui/src/tempo_lane.rs
@@ -4820,6 +4848,10 @@ msgstr ""
 
 #: crates/justice-ui/src/backups.rs
 msgid "This project has not been saved yet, so it has no backups (unsaved sessions are under Recent projects)."
+msgstr ""
+
+#: crates/justice-ui/src/piano_roll.rs
+msgid "This track has no clip yet."
 msgstr ""
 
 #: crates/justice-ui/src/effects.rs

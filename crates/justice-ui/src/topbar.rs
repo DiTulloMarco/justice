@@ -204,6 +204,8 @@ pub(crate) struct TopBarProps {
     pub punch: bool,
     /// Whether playback loops the selection.
     pub looping: bool,
+    /// Loop Recording: each pass of the loop is a take.
+    pub loop_takes: bool,
     /// Whether the metronome clicks.
     pub metronome: bool,
     pub tempo: SharedString,
@@ -551,13 +553,46 @@ impl TopBarProps {
                             Icon::Loop,
                             self.looping.then_some(t.accent),
                             (
-                                tr("Loop: the selected time or clips, else the whole song"),
+                                if self.loop_takes {
+                                    tr("Loop: the selected time or clips, else the whole song; \
+                                     recording round it makes a take each pass [Right-click] \
+                                     loop recording")
+                                } else {
+                                    tr("Loop: the selected time or clips, else the whole song; \
+                                     recording plays straight on past it [Right-click] loop \
+                                     recording")
+                                },
                                 Command::ToggleLoop,
                             ),
                         )
+                        .relative()
+                        // Loop Recording on: a small mark in its corner.
+                        .when(self.loop_takes, |button| {
+                            button.child(
+                                div()
+                                    .absolute()
+                                    .right(px(4.0))
+                                    .bottom(px(4.0))
+                                    .size(px(4.0))
+                                    .rounded_full()
+                                    .bg(t.recording),
+                            )
+                        })
                         .on_click(ws.listener(|this, _, window, cx| {
                             this.run_command(Command::ToggleLoop, window, cx);
-                        })),
+                        }))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            ws.listener(|this, event: &MouseDownEvent, window, cx| {
+                                cx.stop_propagation();
+                                this.open_menu_at(
+                                    crate::menu::MenuKind::Loop,
+                                    event.position,
+                                    window,
+                                    cx,
+                                );
+                            }),
+                        ),
                     )
                     .child(
                         transport_button(

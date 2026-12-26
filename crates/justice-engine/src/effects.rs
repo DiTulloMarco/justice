@@ -216,9 +216,41 @@ impl EffectChain {
 
     /// Processes a stereo buffer in place.
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        self.process_with(left, right, None);
+    }
+
+    /// [`EffectChain::process`], with the sidechains of its compressors (`keys`).
+    pub fn process_with(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        mut keys: Option<crate::sidechain::Keys<'_>>,
+    ) {
         let transport = self.transport;
         self.transport = transport.later(left.len().min(right.len()) as i64);
-        for unit in self.units.iter_mut().filter(|unit| unit.enabled) {
+        for (index, unit) in self.units.iter_mut().enumerate() {
+            if !unit.enabled {
+                continue;
+            }
+            // A compressor turned down by another track's sound.
+            if let (Dsp::Compressor(c), Some(keys)) = (&mut unit.dsp, keys.as_mut())
+                && let Some(link) = keys.links.iter_mut().find(|link| link.unit == index)
+                && let Some([key_l, key_r]) = keys.bank.get(link.source)
+            {
+                let frames = left.len().min(key_l.len());
+                link.pre_delay
+                    .process(&mut left[..frames], &mut right[..frames]);
+                let [scratch_l, scratch_r] = &mut link.scratch;
+                scratch_l[..frames].copy_from_slice(&key_l[..frames]);
+                scratch_r[..frames].copy_from_slice(&key_r[..frames]);
+                link.key_delay
+                    .process(&mut scratch_l[..frames], &mut scratch_r[..frames]);
+                for frame in 0..frames {
+                    let key = scratch_l[frame].abs().max(scratch_r[frame].abs());
+                    (left[frame], right[frame]) = c.process_keyed(left[frame], right[frame], key);
+                }
+                continue;
+            }
             match &mut unit.dsp {
                 Dsp::Eq(eq) => {
                     for (l, r) in left.iter_mut().zip(right.iter_mut()) {

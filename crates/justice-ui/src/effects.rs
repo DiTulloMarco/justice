@@ -234,12 +234,13 @@ pub(crate) fn effect_body(
     let millis = |v: f64| format::millis(v as f32);
     let percent = |v: f64| format!("{:.0}%", v * 100.0);
     let sections: Vec<(&'static str, Vec<AnyElement>)> = match &effect.kind {
-        EffectKind::Compressor(_) => vec![
+        EffectKind::Compressor(settings) => vec![
             (
                 msg("DETECT"),
                 vec![
                     knob(EffectParam::CompThreshold, tr("Thresh"), gain),
                     knob(EffectParam::CompRatio, tr("Ratio"), |v| format!("{v:.1}:1")),
+                    sidechain_chooser(t, ws, project, (track, effect.id), settings.sidechain),
                 ],
             ),
             (
@@ -360,6 +361,149 @@ pub(crate) fn effect_body(
                         .when(stacked && !last, Styled::border_b_1)
                 }),
         )
+}
+
+/// A compressor's sidechain: "Off", or the track whose sound turns this one down, chosen
+/// from a menu.
+fn sidechain_chooser(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    (track, effect): (TrackId, EffectId),
+    source: Option<TrackId>,
+) -> AnyElement {
+    use crate::help::Help as _;
+    use gpui::px;
+    let chosen = source.and_then(|id| project.track(id));
+    let label: gpui::SharedString = match (source, chosen) {
+        (None, _) => tr("Off").into(),
+        (Some(_), Some(chosen)) => chosen.name.clone().into(),
+        // Its track was deleted: the compressor hears its own track.
+        (Some(_), None) => tr("(deleted)").into(),
+    };
+    let kind = crate::menu::MenuKind::Sidechain(track, effect);
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(4.0))
+        .w(px(84.0))
+        .child(
+            div()
+                .text_size(crate::theme::FONT_SMALL)
+                .text_color(t.text_muted)
+                .child(tr("Sidechain")),
+        )
+        .child(
+            div()
+                .id(("sidechain", effect.get() as usize))
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .h(px(22.0))
+                .max_w(px(84.0))
+                .px(px(6.0))
+                .rounded(crate::theme::RADIUS_SMALL)
+                .bg(t.control)
+                .cursor_pointer()
+                .text_size(crate::theme::FONT_SMALL)
+                .text_color(if chosen.is_some() {
+                    t.text
+                } else {
+                    t.text_muted
+                })
+                .when_some(chosen, |button, chosen| {
+                    button.child(
+                        div()
+                            .flex_none()
+                            .size(px(8.0))
+                            .rounded_full()
+                            .bg(t.track_color(chosen)),
+                    )
+                })
+                .child(div().min_w(px(0.0)).truncate().child(label))
+                .child(crate::icons::icon(
+                    crate::icons::Icon::ChevronDown,
+                    10.0,
+                    t.text_muted,
+                ))
+                .help(tr(
+                    "Sidechain: the track that turns this one down, such as the kick under a \
+                     bass [Click] choose it",
+                ))
+                .on_click(
+                    ws.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        this.toggle_menu(kind, event, window, cx);
+                    }),
+                ),
+        )
+        .into_any_element()
+}
+
+impl Workspace {
+    /// The Sidechain menu of a compressor: Off, then the tracks it may listen to, by name and
+    /// colour (`justice_core::sidechain::sources`).
+    pub(crate) fn sidechain_menu(
+        &self,
+        (track, effect): (TrackId, EffectId),
+    ) -> Vec<crate::menu::MenuItem> {
+        use crate::menu::{MenuAction, MenuItem};
+        let current = self
+            .project
+            .track(track)
+            .and_then(|reader| reader.effects.iter().find(|e| e.id == effect))
+            .and_then(|e| match &e.kind {
+                EffectKind::Compressor(settings) => settings.sidechain,
+                _ => None,
+            });
+        let item = |label: gpui::SharedString, source: Option<TrackId>, swatch| MenuItem {
+            label,
+            hint: None,
+            checked: current == source,
+            separated: false,
+            enabled: true,
+            command: false,
+            action: MenuAction::Sidechain(track, effect, source),
+            swatch,
+        };
+        std::iter::once(item(tr("Off").into(), None, None))
+            .chain(
+                justice_core::sidechain::sources(&self.project, track)
+                    .into_iter()
+                    .filter_map(|id| self.project.track(id))
+                    .map(|source| {
+                        item(source.name.clone().into(), Some(source.id), Some(source.id))
+                    }),
+            )
+            .collect()
+    }
+
+    /// Sets a compressor's sidechain, as one undo step.
+    pub(crate) fn set_sidechain(
+        &mut self,
+        (track, effect): (TrackId, EffectId),
+        source: Option<TrackId>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let mut after = self.project.tracks.clone();
+        let Some(reader) = after.iter_mut().find(|t| t.id == track) else {
+            return;
+        };
+        let reader = Arc::make_mut(reader);
+        let Some(EffectKind::Compressor(settings)) = reader
+            .effects
+            .iter_mut()
+            .find(|e| e.id == effect)
+            .map(|e| &mut e.kind)
+        else {
+            return;
+        };
+        if settings.sidechain == source {
+            return;
+        }
+        settings.sidechain = source;
+        self.set_tracks(after, msg("Set Sidechain"), Coalesce::No, cx);
+    }
 }
 
 /// The piano's card body.

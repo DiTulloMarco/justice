@@ -834,6 +834,11 @@ pub struct CompressorSettings {
     pub release_ms: f32,
     /// Gain after compressing, dB, 0..=24.
     pub makeup_db: f32,
+    /// The track whose sound turns this one down (a kick under a bass), taken after its
+    /// effects and before its volume; `None`: the track's own sound. A track that is gone
+    /// counts as `None`. Left out of files when `None`, so they read as before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sidechain: Option<TrackId>,
 }
 
 impl Default for CompressorSettings {
@@ -844,6 +849,7 @@ impl Default for CompressorSettings {
             attack_ms: 10.0,
             release_ms: 120.0,
             makeup_db: 0.0,
+            sidechain: None,
         }
     }
 }

@@ -275,8 +275,8 @@ impl Workspace {
         }
     }
 
-    /// Adds a track playing a plug-in. A drum track starts with an empty two-bar pattern,
-    /// open in the step grid.
+    /// Adds a track playing a plug-in. A drum track starts without clips: the drum editor
+    /// shows it with its "New Pattern" button.
     pub(crate) fn add_plugin_track(&mut self, kind: PluginKind, cx: &mut Context<'_, Self>) {
         match kind {
             PluginKind::Subtractive => self.load_preset(0, true, cx),
@@ -291,12 +291,12 @@ impl Workspace {
         }
     }
 
-    /// Adds a drum track with an empty two-bar pattern at the start, and opens it.
+    /// Adds a drum track, without a clip nobody asked for, and shows it in the drum editor,
+    /// whose "New Pattern" button makes its first.
     fn add_drum_track(&mut self, instrument: Instrument, base: &str, cx: &mut Context<'_, Self>) {
-        let name = self.free_track_name(base);
-        let length = self.transport.map().bars_from(0, 2);
-        if let Some((track, clip)) = self.insert_track_with_clip(name, instrument, length, cx) {
-            self.open_sequencer(track, clip, cx);
+        if self.add_track_with(base, instrument, cx) {
+            self.sequencer.target = None;
+            self.panels.show(crate::panels::PanelId::Sequencer);
         }
     }
 

@@ -3,7 +3,7 @@
 //! - click a clip: select it (Shift adds or removes); drag it: move the selection in time and
 //!   across tracks, snapped to the grid (Alt for free); hold Shift while dragging to duplicate
 //! - drag a clip's right end: resize the selection
-//! - double-click an empty lane: a one-bar clip, opened in the piano roll
+//! - double-click an empty lane: a two-bar clip ([`new_clip_length`]), opened in the piano roll
 //! - Ctrl+D duplicates the selection after itself, Delete removes it, Esc clears it
 //! - Ctrl+T adds an instrument track after the selected one; the palette deletes a track
 //!
@@ -283,6 +283,26 @@ fn still_selected(before: &[Arc<Track>], after: &[Arc<Track>], selected: usize) 
         .rev()
         .find_map(|old| after.iter().position(|track| track.id == old.id))
         .or((!after.is_empty()).then_some(0))
+}
+
+/// How long a new clip is, wherever it is made (a double-click in a lane, New Clip, New
+/// Pattern): two bars from `start`, cut where the next clip on its track begins.
+pub(crate) fn new_clip_length(map: &justice_core::TempoMap, start: u64, next: Option<u64>) -> u64 {
+    let two = map.bars_from(start, 2);
+    next.map_or(two, |next| next.saturating_sub(start).min(two))
+}
+
+/// `tracks` with a new instrument track, without clips, after the last track that is not a
+/// return, and its place.
+fn with_new_track(
+    tracks: &[Arc<Track>],
+    id: TrackId,
+    name: String,
+    instrument: Instrument,
+) -> (Vec<Arc<Track>>, usize) {
+    let index = arrange::first_return(tracks);
+    let track = Track::instrument(id, name, instrument);
+    (arrange::insert_track(tracks, index, track), index)
 }
 
 impl Workspace {
@@ -868,7 +888,8 @@ impl Workspace {
         self.clips.copying = false;
     }
 
-    /// A one-bar MIDI clip on a lane at the bar under `tick`, opened in the piano roll.
+    /// A new MIDI clip on a lane at the bar under `tick` ([`new_clip_length`]), opened in the
+    /// piano roll.
     pub(crate) fn create_clip(&mut self, lane: usize, tick: f64, cx: &mut Context<'_, Self>) {
         let Some(track) = self.project.tracks.get(lane).cloned() else {
             return;
@@ -890,8 +911,7 @@ impl Workspace {
             .map(Clip::start_tick)
             .filter(|&clip_start| clip_start > start)
             .min();
-        let bar = self.transport.map().bar_length_at(start).max(1);
-        let length = next.map_or(bar, |next| (next - start).min(bar));
+        let length = new_clip_length(self.transport.map(), start, next);
         if length == 0 {
             return;
         }
@@ -1026,49 +1046,26 @@ impl Workspace {
             .unwrap_or_else(|| base.to_owned())
     }
 
-    /// Adds a track at the end with one empty clip of `length` at the start, as one undo
-    /// step, and selects it.
-    pub(crate) fn insert_track_with_clip(
-        &mut self,
-        name: String,
-        instrument: Instrument,
-        length: u64,
-        cx: &mut Context<'_, Self>,
-    ) -> Option<(TrackId, ClipId)> {
-        let index = arrange::first_return(&self.project.tracks);
-        let id = TrackId::new(self.alloc_id());
-        let clip = ClipId::new(self.alloc_id());
-        let mut track = Track::instrument(id, name, instrument);
-        track
-            .clips
-            .push(Clip::Midi(MidiClip::new(clip, "Pattern", 0, length)));
-        let after = arrange::insert_track(&self.project.tracks, index, track);
-        if !self.set_tracks(after, msg("Add Track"), Coalesce::No, cx) {
-            return None;
-        }
-        self.select_track(index, cx);
-        Some((id, clip))
-    }
-
-    /// Adds a track at the end, named after `base` ("Synth 2" if "Synth" exists).
+    /// Adds a track at the end, named after `base` ("Synth 2" if "Synth" exists), with no
+    /// clips. False if nothing changed.
     pub(crate) fn add_track_with(
         &mut self,
         base: &str,
         instrument: Instrument,
         cx: &mut Context<'_, Self>,
-    ) {
-        let index = arrange::first_return(&self.project.tracks);
+    ) -> bool {
         let name = self.free_track_name(base);
         let id = TrackId::new(self.alloc_id());
-        let track = Track::instrument(id, name, instrument);
-        let after = arrange::insert_track(&self.project.tracks, index, track);
-        if self.set_tracks(after, msg("Add Track"), Coalesce::No, cx) {
+        let (after, index) = with_new_track(&self.project.tracks, id, name, instrument);
+        let added = self.set_tracks(after, msg("Add Track"), Coalesce::No, cx);
+        if added {
             self.select_track(index, cx);
             // The sequencer would go on showing another track's steps.
             if self.panels.is_visible(crate::panels::PanelId::Sequencer) {
                 self.panels.show(crate::panels::PanelId::Devices);
             }
         }
+        added
     }
 
     /// Loads factory preset `index` onto the selected track, or adds a track playing it when
@@ -1678,6 +1675,44 @@ fn copy_name(name: &str, taken: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_new_clip_is_two_bars_cut_at_the_next_one() {
+        let four_four = justice_core::TempoMap::from_changes(&[], &[]);
+        assert_eq!(super::new_clip_length(&four_four, 3_840, None), 7_680);
+        assert_eq!(
+            super::new_clip_length(&four_four, 3_840, Some(7_680)),
+            3_840
+        );
+        assert_eq!(super::new_clip_length(&four_four, 3_840, Some(3_840)), 0);
+    }
+
+    #[test]
+    fn a_new_drum_track_comes_without_a_clip() {
+        // Before the returns, and empty: the drum editor offers "New Pattern" for it.
+        let ret = justice_core::Track::new(
+            justice_core::TrackId::new(1),
+            "Return",
+            justice_core::TrackKind::Bus,
+        );
+        let tracks = vec![Arc::new(ret)];
+        let (after, index) = super::with_new_track(
+            &tracks,
+            justice_core::TrackId::new(2),
+            "Drums".into(),
+            crate::drag::PluginKind::Drums.instrument(),
+        );
+        assert_eq!(index, 0);
+        assert!(after[0].clips.is_empty());
+        assert!(
+            after[0]
+                .instrument
+                .as_ref()
+                .and_then(|i| i.drums())
+                .is_some()
+        );
+    }
+
     use super::*;
 
     #[test]

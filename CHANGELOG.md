@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- A getting-started guide (docs/guide.md) for people new to music software: a first sound, a beat, a bass, recording, arranging, mixing, tempo changes, saving and exporting.
+- The dock keeps one height for Devices and the editors, so switching between them moves nothing; the piano roll's black-key rows are clearly darker; a project that is not there any more is said to be missing instead of offered a repair.
+- The piano roll offers New Clip for an instrument track without clips: an empty two-bar clip at the start marker's bar, opened at once.
+- Sidechain: a compressor can be turned down by another track, such as the kick under a bass. Choose the track under Sidechain on the Compressor card; a muted track works too, as a silent trigger. Playback and export sound the same, with plug-in latency lined up.
 - Tempo and time signature changes along the song: a tempo lane under the ruler (the Time menu or the palette) shows the tempo as a line with a handle at each change and the signatures on their bar lines. Double-click to add a change, drag to move it or set its tempo, type its value, Delete to remove it, each one undo step. The top bar shows and edits the tempo and signature at the playhead. The grid, the ruler, snapping, the metronome, recording, export and the plug-ins follow every change; audio clips that follow the tempo keep their beats across one. A song without changes is saved exactly as before.
 - The drum editor (F8) replaces the step sequencer and the Drums card's knobs: every pad is a row with its play button, name, sound, mute, solo, level and steps. Click a name to see that pad's velocities as bars to draw, and its tune, decay, pan and choke group. Steps can be 1/16, 1/32 or 1/8 triplets, a pattern 1, 2 or 4 bars long or doubled with one click. Right-click a pad to fill, shift or clear its row, or to rename, duplicate or delete it; "+ Pad" adds up to 16. Kit loads a folder of drum samples onto the pads by their names.
 - Drum pads have pan, mute, solo and choke groups (the new kit's hats choke each other), and a MIDI clip can swing its 1/16 or 1/8 off-steps by up to 75%, heard the same in playback and exports. Older projects sound exactly as before.
@@ -162,6 +166,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- A new clip is two bars wherever it is made (a double-click in a lane, New Clip, New Pattern), shorter only where the next clip begins.
+- Loop Recording shows: a small mark on the loop button while each pass of the loop records a take, and a right-click on the loop button turns it on or off ("A take each pass").
 - No lines between the arrangement, the browser, the dock and the help bar: each region is one surface step from the next, and device cards lose their border. Every theme, built in or from a file, keeps those steps visible.
 - The browser is quieter: plug-ins are plain names (no "built-in" tag on each), the + shows on the row you point at, headings are a name and a count, the filter is one segmented control, folders lose their icons for thin nesting lines, and samples show their length and a small grey waveform instead of a bright block.
 - The mixer's faders are one track holding the meters, the level a line with a small handle, the marks 6, 0, 6, 12, 24, 48 and ∞ beside it and the level in dB above; it takes all the height the strip has left, and the strip has M S ● under it. A red line holds each meter's peak for a few seconds before it falls. The Channel panel uses the same fader.
@@ -211,6 +217,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Adding Drums no longer puts an empty pattern clip on the new track: the drum editor shows the track with its "New Pattern" button.
 - A selected track's instrument, volume and pan stay readable on its colour wash, and the top bar's "Key" is no longer drawn in the grey of something unavailable.
 - In a light theme, waveforms are drawn darker than their clip instead of lighter, so they show, on muted clips too.
 - Preferences, Audio, Export, the plug-in manager and the other sheets scroll to their very end, and are never taller than a small window.
