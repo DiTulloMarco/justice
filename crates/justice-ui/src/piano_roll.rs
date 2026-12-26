@@ -367,13 +367,11 @@ impl Props for PianoProps {
         let edge_cursor = self.edge_cursor.clone();
         let help = if self.selection.is_empty() {
             tr(
-                "Notes: click to draw one, drag to set its length; drag a note's right end to change its \
-             length; Shift+drag selects; right-click deletes",
+                "Notes: the clip's notes [Click] draw one [Drag] set its length [Drag a right end] change a length [Shift+drag] select [Right-click] delete",
             )
         } else {
             tr(
-                "Notes: some are selected, so a click beside them lets them go; a drag draws a new \
-             note, and Shift+drag selects others",
+                "Notes: some are selected [Click beside them] let them go [Drag] draw a new note [Shift+drag] select others",
             )
         };
         // Only the pointer resizes notes.

@@ -1033,7 +1033,7 @@ fn star(t: &Theme, index: usize, starred: bool, cx: &Context<'_, Workspace>) -> 
         .hover(move |style| style.bg(hover))
         .child(if starred { "★" } else { "☆" })
         .help(if starred {
-            tr("Starred: the browser lists it. Click to take the star away")
+            tr("Starred: the browser lists it [Click] take the star away")
         } else {
             tr("Star: the browser lists it, and it comes first here")
         })

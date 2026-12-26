@@ -78,8 +78,7 @@ pub(crate) fn strips() -> impl IntoElement {
             MARKER_LANE,
             CursorStyle::PointingHand,
             tr(
-                "Markers: click to add a song marker; drag a flag to move it, double-click it to \
-                select its section, right-click for more",
+                "Markers: the song's named places [Click] add one [Drag a flag] move it [Double-click a flag] select its section [Right-click] more",
             ),
         ))
         .child(strip(
@@ -87,9 +86,7 @@ pub(crate) fn strips() -> impl IntoElement {
             BAR_STRIP,
             CursorStyle::IBeam,
             tr(
-                "Bars: drag to select a range on every track, click to select a bar; Ctrl+L \
-                loops it, Ctrl+D repeats it, Esc or its × clears it; right-click for more. \
-                Scroll to zoom",
+                "Bars: select a range on every track [Drag] select a range [Click] select a bar [Ctrl+L] loop it [Ctrl+D] repeat it [Esc] clear it [Right-click] more [Scroll] zoom",
             ),
         ))
         .child(strip(
@@ -97,8 +94,7 @@ pub(crate) fn strips() -> impl IntoElement {
             LOWER_STRIP,
             CursorStyle::ResizeLeftRight,
             tr(
-                "Start marker: click or drag to place it, or the playhead while playing (Alt: \
-                off the grid); the loop's brace shows here",
+                "Start marker: where playback starts, or the playhead while playing; the loop's brace shows here [Click] place it [Drag] move it [Alt] off the grid",
             ),
         ))
 }

@@ -119,10 +119,10 @@ pub(crate) fn strip(
         .relative()
         .help(match which {
             Minimap::Arrangement => {
-                tr("Overview: the whole song. Drag the box to scroll, its ends to zoom")
+                tr("Overview: the whole song [Drag the box] scroll [Drag its ends] zoom")
             }
             Minimap::Piano => {
-                tr("Overview: the whole clip. Drag the box to scroll, its ends to zoom")
+                tr("Overview: the whole clip [Drag the box] scroll [Drag its ends] zoom")
             }
         })
         .on_mouse_down(

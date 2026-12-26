@@ -111,16 +111,13 @@ impl Workspace {
 fn monitor_text(monitor: Monitor) -> &'static str {
     match monitor {
         Monitor::Off => tr(
-            "Input monitoring, off: you do not hear your microphone or instrument through the \
-             track. Click for automatic",
+            "Input monitoring, off: you do not hear your microphone or instrument through the track [Click] automatic",
         ),
         Monitor::Auto => tr(
-            "Input monitoring, automatic: you hear your microphone or instrument through the \
-             track while it is armed (●). Click for always",
+            "Input monitoring, automatic: you hear your microphone or instrument through the track while it is armed (●) [Click] always",
         ),
         Monitor::On => tr(
-            "Input monitoring, always on: you hear your microphone or instrument through the \
-             track, armed or not. Click for off",
+            "Input monitoring, always on: you hear your microphone or instrument through the track, armed or not [Click] off",
         ),
     }
 }

@@ -138,13 +138,13 @@ fn sends_height(count: usize) -> f32 {
 fn send_text_of(to: &str, pre: bool, then: &str) -> String {
     if pre {
         tr_format!(
-            "Send to {to}, before the fader: the fader does not change it. {then}",
+            "Send to {to}, before the fader: the fader does not change it {then}",
             to = to,
             then = then
         )
     } else {
         tr_format!(
-            "Send to {to}, after the fader: it follows the fader. {then}",
+            "Send to {to}, after the fader: it follows the fader {then}",
             to = to,
             then = then
         )
@@ -241,7 +241,7 @@ fn send_control(
                     send_text_of(
                         &to.name,
                         pre,
-                        tr("Click to switch; turn the knob for how much"),
+                        tr("[Click] before or after the fader [Turn the knob] how much"),
                     ),
                     None,
                 )
@@ -558,7 +558,10 @@ fn send_row(
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover))
                 .child(if pre { tr("pre") } else { tr("post") })
-                .hint(send_text_of(&to.name, pre, tr("Click to switch")), None)
+                .hint(
+                    send_text_of(&to.name, pre, tr("[Click] before or after the fader")),
+                    None,
+                )
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();

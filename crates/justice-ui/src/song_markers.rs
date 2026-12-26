@@ -602,8 +602,7 @@ impl Workspace {
 /// The help bar's text over a flag.
 pub(crate) fn help_text() -> &'static str {
     tr(
-        "Marker: drag to move it (Alt: off the grid), double-click to select its section, \
-        right-click to rename, colour or delete it",
+        "Marker: a named place in the song [Drag] move it [Alt] off the grid [Double-click] select its section [Right-click] rename, colour or delete",
     )
 }
 

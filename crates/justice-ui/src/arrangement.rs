@@ -632,11 +632,9 @@ impl ArrangementProps {
             .h_full()
             .overflow_hidden()
             .help(if self.automation.is_some() {
-                tr("Automation: click to add a point and drag it; each lane shows one parameter of \
-                 its track, chosen on the header. Alt+A goes back to the clips")
+                tr("Automation: how a control of each track moves over time; each lane shows the parameter chosen on its header [Click] add a point [Drag] move it [Alt+A] back to the clips")
             } else {
-                tr("Arrangement: drag clips or their ends, double-click one to open it; drag empty \
-                 space to draw or select (Shift: always select); Ctrl+scroll zooms")
+                tr("Arrangement: the song's clips on their tracks [Drag] move a clip or its ends [Double-click] open it [Drag empty space] draw or select [Shift+drag] select [Ctrl+scroll] zoom")
             })
             .child(crate::ruler::strips())
             .when(self.tempo_lane.is_some(), |timeline| {
@@ -1811,8 +1809,7 @@ fn track_header(
         .id(("track-header", index))
         .relative()
         .help(tr(
-            "Track: click to select it, double-click for its devices, double-click the name to \
-             rename it; drag to move it, right-click for more",
+            "Track: its name, sound and level [Click] select [Double-click] its devices [Double-click the name] rename [Drag] move [Right-click] more",
         ))
         .flex()
         .flex_none()
@@ -2528,10 +2525,9 @@ fn automation_button(t: &Theme, ws: &WorkspaceHandle, on: bool) -> impl IntoElem
         ))
         .hint(
             if on {
-                tr("Automation: click to hide the lanes and edit clips again")
+                tr("Automation: the lanes are shown [Click] hide them and edit clips again")
             } else {
-                tr("Automation: click to show a lane on every track, where you draw how its volume \
-                 or another control moves over time")
+                tr("Automation: a lane on every track, where you draw how its volume or another control moves over time [Click] show the lanes")
             },
             Some(crate::palette::Command::ToggleAutomation),
         )

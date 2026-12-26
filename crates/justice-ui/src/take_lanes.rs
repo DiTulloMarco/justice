@@ -84,7 +84,7 @@ pub(crate) fn sound_line(
         .text_color(t.text)
         .hover(move |style| style.text_color(hover))
         .help(tr(
-            "Takes: click to show or hide this track's recordings under its clips",
+            "Takes: this track's recordings under its clips [Click] show or hide them",
         ))
         .flex()
         .items_center()
@@ -106,8 +106,7 @@ pub(crate) fn sound_line(
 
 /// What the bar says over the strips.
 pub(crate) const HELP: &str = msg(
-    "Take: click to play it here, between the nearest cuts; drag to play it over that stretch \
-     only (Alt: off the grid); right-click to delete it",
+    "Take: one recording of this stretch [Click] play it here, between the nearest cuts [Drag] play it over that stretch only [Alt] off the grid [Right-click] delete it",
 );
 
 /// How far the pointer may move and still be a click, pixels.

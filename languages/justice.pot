@@ -340,7 +340,7 @@ msgid "Arrangement"
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
-msgid "Arrangement: drag clips or their ends, double-click one to open it; drag empty space to draw or select (Shift: always select); Ctrl+scroll zooms"
+msgid "Arrangement: the song's clips on their tracks [Drag] move a clip or its ends [Double-click] open it [Drag empty space] draw or select [Shift+drag] select [Ctrl+scroll] zoom"
 msgstr ""
 
 #: crates/justice-ui/src/dock.rs
@@ -412,15 +412,15 @@ msgid "Automation view: draw a parameter over each track; press to add a point, 
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
-msgid "Automation: click to add a point and drag it; each lane shows one parameter of its track, chosen on the header. Alt+A goes back to the clips"
+msgid "Automation: a lane on every track, where you draw how its volume or another control moves over time [Click] show the lanes"
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
-msgid "Automation: click to hide the lanes and edit clips again"
+msgid "Automation: how a control of each track moves over time; each lane shows the parameter chosen on its header [Click] add a point [Drag] move it [Alt+A] back to the clips"
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
-msgid "Automation: click to show a lane on every track, where you draw how its volume or another control moves over time"
+msgid "Automation: the lanes are shown [Click] hide them and edit clips again"
 msgstr ""
 
 #: crates/justice-ui/src/synth_graphs.rs
@@ -460,7 +460,7 @@ msgid "Bars"
 msgstr ""
 
 #: crates/justice-ui/src/ruler.rs
-msgid "Bars: drag to select a range on every track, click to select a bar; Ctrl+L loops it, Ctrl+D repeats it, Esc or its × clears it; right-click for more. Scroll to zoom"
+msgid "Bars: select a range on every track [Drag] select a range [Click] select a bar [Ctrl+L] loop it [Ctrl+D] repeat it [Esc] clear it [Right-click] more [Scroll] zoom"
 msgstr ""
 
 #: crates/justice-ui/src/topbar.rs
@@ -709,14 +709,6 @@ msgstr ""
 
 #: crates/justice-ui/src/channel.rs
 msgid "Click to add an EQ"
-msgstr ""
-
-#: crates/justice-ui/src/sends.rs
-msgid "Click to switch"
-msgstr ""
-
-#: crates/justice-ui/src/sends.rs
-msgid "Click to switch; turn the knob for how much"
 msgstr ""
 
 #: crates/justice-ui/src/audio_editor.rs
@@ -1821,15 +1813,15 @@ msgid "Input device"
 msgstr ""
 
 #: crates/justice-ui/src/monitoring.rs
-msgid "Input monitoring, always on: you hear your microphone or instrument through the track, armed or not. Click for off"
+msgid "Input monitoring, always on: you hear your microphone or instrument through the track, armed or not [Click] off"
 msgstr ""
 
 #: crates/justice-ui/src/monitoring.rs
-msgid "Input monitoring, automatic: you hear your microphone or instrument through the track while it is armed (●). Click for always"
+msgid "Input monitoring, automatic: you hear your microphone or instrument through the track while it is armed (●) [Click] always"
 msgstr ""
 
 #: crates/justice-ui/src/monitoring.rs
-msgid "Input monitoring, off: you do not hear your microphone or instrument through the track. Click for automatic"
+msgid "Input monitoring, off: you do not hear your microphone or instrument through the track [Click] automatic"
 msgstr ""
 
 #: crates/justice-ui/src/audio_sheet.rs
@@ -2242,11 +2234,11 @@ msgid "Manage plug-ins…"
 msgstr ""
 
 #: crates/justice-ui/src/song_markers.rs
-msgid "Marker: drag to move it (Alt: off the grid), double-click to select its section, right-click to rename, colour or delete it"
+msgid "Marker: a named place in the song [Drag] move it [Alt] off the grid [Double-click] select its section [Right-click] rename, colour or delete"
 msgstr ""
 
 #: crates/justice-ui/src/ruler.rs
-msgid "Markers: click to add a song marker; drag a flag to move it, double-click it to select its section, right-click for more"
+msgid "Markers: the song's named places [Click] add one [Drag a flag] move it [Double-click a flag] select its section [Right-click] more"
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
@@ -2697,11 +2689,11 @@ msgid "Notes are copied: paste them in the piano roll."
 msgstr ""
 
 #: crates/justice-ui/src/piano_roll.rs
-msgid "Notes: click to draw one, drag to set its length; drag a note's right end to change its length; Shift+drag selects; right-click deletes"
+msgid "Notes: some are selected [Click beside them] let them go [Drag] draw a new note [Shift+drag] select others"
 msgstr ""
 
 #: crates/justice-ui/src/piano_roll.rs
-msgid "Notes: some are selected, so a click beside them lets them go; a drag draws a new note, and Shift+drag selects others"
+msgid "Notes: the clip's notes [Click] draw one [Drag] set its length [Drag a right end] change a length [Shift+drag] select [Right-click] delete"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -2884,11 +2876,11 @@ msgid "Output device"
 msgstr ""
 
 #: crates/justice-ui/src/minimap.rs
-msgid "Overview: the whole clip. Drag the box to scroll, its ends to zoom"
+msgid "Overview: the whole clip [Drag the box] scroll [Drag its ends] zoom"
 msgstr ""
 
 #: crates/justice-ui/src/minimap.rs
-msgid "Overview: the whole song. Drag the box to scroll, its ends to zoom"
+msgid "Overview: the whole song [Drag the box] scroll [Drag its ends] zoom"
 msgstr ""
 
 #: crates/justice-ui/src/dock.rs
@@ -3869,11 +3861,11 @@ msgid "Send Level"
 msgstr ""
 
 #: crates/justice-ui/src/sends.rs
-msgid "Send to {to}, after the fader: it follows the fader. {then}"
+msgid "Send to {to}, after the fader: it follows the fader {then}"
 msgstr ""
 
 #: crates/justice-ui/src/sends.rs
-msgid "Send to {to}, before the fader: the fader does not change it. {then}"
+msgid "Send to {to}, before the fader: the fader does not change it {then}"
 msgstr ""
 
 #: crates/justice-ui/src/plugin_params.rs
@@ -4495,7 +4487,7 @@ msgid "Starred: stays in the browser. Click to take the star away"
 msgstr ""
 
 #: crates/justice-ui/src/effect_picker.rs
-msgid "Starred: the browser lists it. Click to take the star away"
+msgid "Starred: the browser lists it [Click] take the star away"
 msgstr ""
 
 #: crates/justice-ui/src/dock.rs
@@ -4507,7 +4499,7 @@ msgid "Start marker to the beginning"
 msgstr ""
 
 #: crates/justice-ui/src/ruler.rs
-msgid "Start marker: click or drag to place it, or the playhead while playing (Alt: off the grid); the loop's brace shows here"
+msgid "Start marker: where playback starts, or the playhead while playing; the loop's brace shows here [Click] place it [Drag] move it [Alt] off the grid"
 msgstr ""
 
 #: crates/justice-ui/src/undo_history.rs
@@ -4650,7 +4642,7 @@ msgid "Take the sample off: the pad plays its built-in sound again"
 msgstr ""
 
 #: crates/justice-ui/src/take_lanes.rs
-msgid "Take: click to play it here, between the nearest cuts; drag to play it over that stretch only (Alt: off the grid); right-click to delete it"
+msgid "Take: one recording of this stretch [Click] play it here, between the nearest cuts [Drag] play it over that stretch only [Alt] off the grid [Right-click] delete it"
 msgstr ""
 
 #: crates/justice-ui/src/audio_sheet.rs
@@ -4662,7 +4654,7 @@ msgid "Takes are moved back by the devices' round trip: {ms} ms (measured by loo
 msgstr ""
 
 #: crates/justice-ui/src/take_lanes.rs
-msgid "Takes: click to show or hide this track's recordings under its clips"
+msgid "Takes: this track's recordings under its clips [Click] show or hide them"
 msgstr ""
 
 #: crates/justice-ui/src/tap.rs
@@ -4891,7 +4883,7 @@ msgid "Track Volume"
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
-msgid "Track: click to select it, double-click for its devices, double-click the name to rename it; drag to move it, right-click for more"
+msgid "Track: its name, sound and level [Click] select [Double-click] its devices [Double-click the name] rename [Drag] move [Right-click] more"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -5174,6 +5166,14 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Zoom to fit"
+msgstr ""
+
+#: crates/justice-ui/src/sends.rs
+msgid "[Click] before or after the fader"
+msgstr ""
+
+#: crates/justice-ui/src/sends.rs
+msgid "[Click] before or after the fader [Turn the knob] how much"
 msgstr ""
 
 #: crates/justice-ui/src/help.rs
