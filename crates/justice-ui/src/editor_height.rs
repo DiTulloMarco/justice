@@ -53,15 +53,16 @@ pub(crate) fn shown_height(stored: f32, window: f32, least: f32) -> f32 {
 }
 
 impl Workspace {
-    /// Gives an editor's tab its opening height, the first time only.
-    pub(crate) fn open_editor_height(&mut self, tab: PanelId) {
+    /// Gives the dock an editor's opening height when it has none yet.
+    pub(crate) fn open_editor_height(&mut self, _tab: PanelId) {
         let least = f32::from(theme::DOCK_HEIGHT);
         let height = opening_height(
-            self.dock_heights.get(&tab).copied(),
+            self.dock_heights.get(&crate::app::DOCK_HEIGHT_KEY).copied(),
             self.viewport_height,
             least,
         );
-        self.dock_heights.insert(tab, height);
+        self.dock_heights
+            .insert(crate::app::DOCK_HEIGHT_KEY, height);
     }
 
     /// Whether the dock shows a filled editor now.

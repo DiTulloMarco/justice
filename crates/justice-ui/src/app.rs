@@ -1758,6 +1758,10 @@ pub struct Workspace {
     pub(crate) hosted: crate::hosted::Hosted,
 }
 
+/// The one key the dock's height is kept under, whichever tab it shows (the map keeps
+/// its old shape, so saved view states still read).
+pub(crate) const DOCK_HEIGHT_KEY: PanelId = PanelId::Devices;
+
 impl Workspace {
     /// Creates the root view for a project, optionally backed by a project folder.
     pub fn new(
@@ -2137,24 +2141,15 @@ impl Workspace {
             return crate::editor_height::filled_height(self.viewport_height)
                 .max(f32::from(theme::DOCK_HEIGHT));
         }
-        let least = f32::from(match self.panels.bottom_tab() {
-            Some(PanelId::Devices) => theme::DEVICES_HEIGHT,
-            _ => theme::DOCK_HEIGHT,
-        });
-        let stored = match self.panels.bottom_tab() {
-            // As tall as its devices until an EQ is shown (`make_room_for_eq`) or it is
-            // given a height.
-            Some(PanelId::Devices) => self
-                .dock_heights
-                .get(&PanelId::Devices)
-                .copied()
-                .unwrap_or(0.0)
-                .max(f32::from(theme::DEVICES_HEIGHT)),
-            tab => tab
-                .and_then(|tab| self.dock_heights.get(&tab).copied())
-                .unwrap_or(0.0)
-                .max(f32::from(theme::DOCK_HEIGHT)),
-        };
+        // One height for every tab: switching between Devices and an editor moves nothing
+        // under the pointer.
+        let least = f32::from(theme::DOCK_HEIGHT);
+        let stored = self
+            .dock_heights
+            .get(&DOCK_HEIGHT_KEY)
+            .copied()
+            .unwrap_or(0.0)
+            .max(least);
         if self.viewport_height > 0.0 {
             crate::editor_height::shown_height(stored, self.viewport_height, least)
         } else {
@@ -2168,7 +2163,7 @@ impl Workspace {
     fn make_room_for_eq(&mut self) {
         if self.panels.bottom_tab() == Some(PanelId::Devices) && self.eq_in_dock() {
             self.dock_heights
-                .entry(PanelId::Devices)
+                .entry(DOCK_HEIGHT_KEY)
                 .or_insert(f32::from(theme::EQ_DEVICES_HEIGHT));
         }
     }
@@ -3283,16 +3278,11 @@ impl Workspace {
                 start_y,
                 start_height,
             } => {
-                let min = f32::from(match self.panels.bottom_tab() {
-                    Some(PanelId::Devices) => theme::DEVICES_HEIGHT,
-                    _ => theme::DOCK_HEIGHT,
-                });
+                let min = f32::from(theme::DOCK_HEIGHT);
                 let max = f32::from(window.viewport_size().height) - DOCK_MIN_ABOVE;
                 let height =
                     (start_height - f32::from(event.position.y - start_y)).clamp(min, max.max(min));
-                if let Some(tab) = self.panels.bottom_tab() {
-                    self.dock_heights.insert(tab, height);
-                }
+                self.dock_heights.insert(DOCK_HEIGHT_KEY, height);
                 cx.notify();
             }
             Drag::Value { .. } => self.drag_value(event, cx),
