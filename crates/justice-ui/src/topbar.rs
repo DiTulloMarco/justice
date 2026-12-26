@@ -258,8 +258,6 @@ impl Props for TopBarProps {
             .size_full()
             .px(theme::PADDING)
             .bg(t.panel)
-            .border_b_1()
-            .border_color(t.border)
             .gap(px(8.0))
             .child(self.left_section(t, ws, fit))
             .child(self.transport_section(t, ws, clock, fit))

@@ -116,8 +116,6 @@ impl ChannelProps {
             .flex_shrink_0()
             .gap(px(8.0))
             .pt(px(8.0))
-            .border_t_1()
-            .border_color(t.border)
             .when(!sends.is_empty(), |mix| {
                 mix.child(heading(t, tr("SENDS")))
                     .child(div().flex().flex_col().gap(px(2.0)).children(sends))
@@ -340,15 +338,7 @@ impl ChannelProps {
                     }
                     _ => crate::effects::effect_body(t, ws, &self.project, track, effect, true),
                 };
-                card.child(
-                    div()
-                        .flex()
-                        .w_full()
-                        .bg(t.elevated)
-                        .border_t_1()
-                        .border_color(t.border)
-                        .child(body),
-                )
+                card.child(div().flex().w_full().bg(t.elevated).child(body))
             })
     }
 }

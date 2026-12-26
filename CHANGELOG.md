@@ -162,6 +162,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- No lines between the arrangement, the browser, the dock and the help bar: each region is one surface step from the next, and device cards lose their border. Every theme, built in or from a file, keeps those steps visible.
 - The browser is quieter: plug-ins are plain names (no "built-in" tag on each), the + shows on the row you point at, headings are a name and a count, the filter is one segmented control, folders lose their icons for thin nesting lines, and samples show their length and a small grey waveform instead of a bright block.
 - The mixer's faders are one track holding the meters, the level a line with a small handle, the scale ticked every 6 dB beside it and the level in dB above. A red line holds each meter's peak for a few seconds before it falls. The Channel panel uses the same fader.
 - Knobs are a thin ring with a short tick inside it, without the raised cap.

@@ -165,9 +165,35 @@ impl Theme {
         // Surfaces are mixed from background towards foreground rather than taken from
         // `lighter_background`, whose meaning differs between dark and light themes.
         let surface = |amount| mix(background, foreground, amount);
+        // Without lines between regions, the step from one surface to the next separates
+        // them: each is found at least `SURFACE_STEP` lighter or darker than the one before
+        // (`stepped`), and the arrangement's canvas moves away from the foreground. A
+        // background at the end of the scale (white, black) leaves the canvas there and
+        // moves the panel instead.
         let canvas = colors
             .get("dark_background")
-            .unwrap_or_else(|| surface(-0.04));
+            .filter(|canvas| apart_enough(*canvas, background))
+            .or_else(|| stepped(background, background, (background, foreground), -1.0));
+        let (canvas, panel) = match canvas {
+            Some(canvas) => (canvas, background),
+            None => {
+                let canvas = surface(-1.0);
+                let panel = stepped(canvas, background, (background, foreground), 1.0)
+                    .unwrap_or(background);
+                (canvas, panel)
+            }
+        };
+        let further = |base: Rgba, usual: Rgba| {
+            let found = stepped(base, base, (background, foreground), 1.0).unwrap_or(usual);
+            if lightness_gap(usual, base) >= lightness_gap(found, base) {
+                usual
+            } else {
+                found
+            }
+        };
+        let elevated = further(panel, surface(0.06));
+        let control = further(elevated, surface(0.10));
+        let border = further(control, surface(0.16));
         let red = colors.get("red").unwrap_or(builtin.record);
         let accent = colors.get("accent").unwrap_or(builtin.accent);
 
@@ -179,13 +205,13 @@ impl Theme {
             source: Source::File { name: None },
             mode,
             canvas,
-            panel: background,
-            elevated: surface(0.06),
-            control: surface(0.10),
-            border: surface(0.16),
+            panel,
+            elevated,
+            control,
+            border,
             text: foreground,
-            text_muted: grey(foreground, surface(0.10), 0.70, READABLE),
-            text_disabled: grey(foreground, background, 0.38, FAINT),
+            text_muted: grey(foreground, control, 0.70, READABLE),
+            text_disabled: grey(foreground, panel, 0.38, FAINT),
             accent,
             on_accent: readable_on(accent, background, foreground),
             record: red,
@@ -584,6 +610,58 @@ fn with_alpha(color: Rgba, alpha: f32) -> Rgba {
     Rgba { a: alpha, ..color }
 }
 
+/// The least difference in lightness (OKLab L) between neighbouring surfaces: canvas and
+/// panel, panel and elevated, elevated and control.
+const SURFACE_STEP: f32 = 0.035;
+
+/// Lightness in OKLab, 0 (black) to 1 (white).
+fn oklab_lightness(color: Rgba) -> f32 {
+    let linear = |c: f32| {
+        if c <= 0.040_45 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let (r, g, b) = (linear(color.r), linear(color.g), linear(color.b));
+    let l = (0.412_221_47 * r + 0.536_332_55 * g + 0.051_445_99 * b).cbrt();
+    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+    0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s
+}
+
+fn lightness_gap(a: Rgba, b: Rgba) -> f32 {
+    (oklab_lightness(a) - oklab_lightness(b)).abs()
+}
+
+fn apart_enough(a: Rgba, b: Rgba) -> bool {
+    lightness_gap(a, b) >= SURFACE_STEP
+}
+
+/// The first colour on the way from `from` in the direction from `background` to
+/// `foreground` (`direction` 1) or the other way (-1), as far past the foreground as need
+/// be, whose lightness is `SURFACE_STEP` from `base`'s; `None` if the way reaches the end
+/// of the scale first.
+fn stepped(
+    base: Rgba,
+    from: Rgba,
+    (background, foreground): (Rgba, Rgba),
+    direction: f32,
+) -> Option<Rgba> {
+    let along = |a: f32, b: f32, c: f32, amount: f32| (a + (c - b) * amount).clamp(0.0, 1.0);
+    (0..=800)
+        .map(|step| {
+            let amount = direction * step as f32 * 0.005;
+            Rgba {
+                r: along(from.r, background.r, foreground.r, amount),
+                g: along(from.g, background.g, foreground.g, amount),
+                b: along(from.b, background.b, foreground.b, amount),
+                a: from.a,
+            }
+        })
+        .find(|color| apart_enough(*color, base))
+}
+
 /// Relative luminance per WCAG 2.
 fn luminance(color: Rgba) -> f32 {
     let linear = |c: f32| {
@@ -855,6 +933,8 @@ blue = "#7daea3"
         for (ink, surface, reach) in [
             (theme.text_muted, theme.control, READABLE),
             (theme.text_muted, theme.panel, READABLE),
+            (theme.text_muted, theme.elevated, READABLE),
+            (theme.text_muted, theme.canvas, READABLE),
             (theme.text_disabled, theme.panel, FAINT),
             // Knob rings show a knob's travel.
             (theme.knob_track(theme.elevated), theme.elevated, FAINT),
@@ -875,6 +955,46 @@ blue = "#7daea3"
                 got >= READABLE - 0.01 || ink.a >= 0.999,
                 "{name}, wash {index}: {got}"
             );
+        }
+    }
+
+    /// Neighbouring surfaces are far enough apart to stand without lines between them.
+    fn check_steps(theme: &Theme, name: &str) {
+        for (a, b, pair) in [
+            (theme.canvas, theme.panel, "canvas, panel"),
+            (theme.panel, theme.elevated, "panel, elevated"),
+            (theme.elevated, theme.control, "elevated, control"),
+        ] {
+            let gap = lightness_gap(a, b);
+            assert!(gap >= SURFACE_STEP - 0.001, "{name}: {pair} only {gap}");
+        }
+    }
+
+    #[test]
+    fn every_surface_steps_from_the_next() {
+        check_steps(&Theme::builtin(), "built-in");
+        check_steps(&Theme::from_colors_toml(GRUVBOX).unwrap(), "gruvbox");
+        for (name, source) in [
+            (
+                "latte",
+                "background = \"#eff1f5\"\nforeground = \"#4c4f69\"\n",
+            ),
+            (
+                "white",
+                "background = \"#ffffff\"\nforeground = \"#000000\"\n",
+            ),
+            (
+                "black",
+                "background = \"#000000\"\nforeground = \"#ffffff\"\n",
+            ),
+            (
+                "flat",
+                "background = \"#808080\"\nforeground = \"#8c8c8c\"\n",
+            ),
+        ] {
+            let theme = Theme::from_colors_toml(source).unwrap();
+            check_steps(&theme, name);
+            check_greys(&theme, name);
         }
     }
 
@@ -920,6 +1040,7 @@ blue = "#7daea3"
                 path.display()
             );
             check_greys(&theme, &path.display().to_string());
+            check_steps(&theme, &path.display().to_string());
         }
     }
 }

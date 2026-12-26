@@ -229,8 +229,6 @@ impl Workspace {
             .flex_none()
             .w(theme::BROWSER_WIDTH)
             .bg(t.panel)
-            .border_r_1()
-            .border_color(t.border)
             .overflow_hidden()
             .child(
                 div()
@@ -241,8 +239,6 @@ impl Workspace {
                     .h(theme::STRIP_HEIGHT)
                     .pl(theme::PADDING)
                     .pr(px(4.0))
-                    .border_b_1()
-                    .border_color(t.border)
                     .child(self.left_tabs(t, cx))
                     .child(self.panel_controls(PanelId::Browser, t, cx)),
             )
@@ -288,8 +284,6 @@ impl Workspace {
                 .relative()
                 .h(px(self.dock_height()))
                 .bg(t.panel)
-                .border_t_1()
-                .border_color(t.border)
                 .child(
                     div()
                         .flex()
@@ -298,8 +292,6 @@ impl Workspace {
                         .justify_between()
                         .h(theme::STRIP_HEIGHT)
                         .pr(px(4.0))
-                        .border_b_1()
-                        .border_color(t.border)
                         .child(tab_strip)
                         .child(
                             div()
@@ -1260,8 +1252,6 @@ fn device_card(
             gpui::linear_color_stop(widgets::mix_over(t.control, track_color, 0.28), 0.0),
             gpui::linear_color_stop(t.control, 0.6),
         ))
-        .border_b_1()
-        .border_color(t.border)
         .child(
             title_button(
                 t,
@@ -1371,8 +1361,6 @@ fn device_card(
         .rounded(theme::RADIUS)
         .overflow_hidden()
         .bg(t.elevated)
-        .border_1()
-        .border_color(t.border)
         .when(!enabled, |card| card.opacity(0.6))
         .child(bar)
 }
@@ -1407,8 +1395,6 @@ fn folded_card(
         .min_h(px(CARD_LEAST))
         .rounded(theme::RADIUS)
         .bg(t.elevated)
-        .border_1()
-        .border_color(t.border)
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
         .child(crate::icons::icon(Icon::ChevronRight, 11.0, t.text_muted))

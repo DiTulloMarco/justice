@@ -332,8 +332,6 @@ impl ArrangementProps {
             .flex_none()
             .w(theme::TRACK_HEADER_WIDTH)
             .bg(t.panel)
-            .border_r_1()
-            .border_color(t.border)
             .child(
                 div()
                     .flex()

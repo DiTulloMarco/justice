@@ -125,8 +125,6 @@ pub(crate) fn strip(
                 tr("Overview: the whole clip. Drag the box to scroll, its ends to zoom")
             }
         })
-        .border_b_1()
-        .border_color(t.border)
         .on_mouse_down(
             MouseButton::Left,
             ws.listener(move |this, event: &MouseDownEvent, _, cx| {

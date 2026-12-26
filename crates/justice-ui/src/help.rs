@@ -217,8 +217,6 @@ impl Props for HelpProps {
             .size_full()
             .px(px(10.0))
             .bg(t.panel)
-            .border_t_1()
-            .border_color(t.border)
             .text_size(crate::theme::FONT_TEXT)
             .text_color(t.text_muted)
             .child(

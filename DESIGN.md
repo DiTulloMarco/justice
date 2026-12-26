@@ -9,7 +9,7 @@ This document describes the interface as built, with planned parts marked **(pla
 ## 1. Principles
 
 - **High density, no decoration.** Every pixel conveys musical or technical state. No gradients, compact padding, and shadows only on floating layers (panels, the command palette and shortcuts guide).
-- **Soft and tactile.** Nothing is a bare square: corners follow one scale, `theme::RADIUS_SMALL` = 4 px (chips, meters, notes, selection boxes), `theme::RADIUS` = 6 px (buttons, controls, clips), `theme::RADIUS_LARGE` = 9 px (cards, strips, floating panels, the palette); round things are round (velocity heads, status dots), and the playhead is a pointer, not a bar. Structure still comes from 1 px hairlines and surface steps, not cards floating on shadows.
+- **Soft and tactile.** Nothing is a bare square: corners follow one scale, `theme::RADIUS_SMALL` = 4 px (chips, meters, notes, selection boxes), `theme::RADIUS` = 6 px (buttons, controls, clips), `theme::RADIUS_LARGE` = 9 px (cards, strips, floating panels, the palette); round things are round (velocity heads, status dots), and the playhead is a pointer, not a bar. Structure comes from surface steps, not lines or cards floating on shadows: no line between regions (the browser and Channel panel, the dock, the help bar and the track headers on `panel`, one step from the arrangement's `canvas`), and device cards on `elevated` without a border. Lines stay where they mean something: inputs (a 3:1 edge), selected states, the grid and the rows, the playhead, a splitter while pointed at, and menus and popovers, which float.
 - **Only what works is shown.** Features arrive in the interface when they work; there are no placeholder buttons or empty categories. Commands that exist but cannot run right now (Undo with nothing to undo) are dimmed in the command palette.
 - **Native to the desktop.** Colours and the monospace font come from the desktop theme.
 
@@ -29,11 +29,11 @@ Views never use colour literals. They read a `Theme` (crate `justice-ui`, `theme
 
 | Token | Used for | From Omarchy `colors.toml` | Built-in |
 | --- | --- | --- | --- |
-| `canvas` | Timeline background, wells | `dark_background` | `#141619` |
-| `panel` | Browser, headers, bars, dock | `background` | `#1C1E24` |
-| `elevated` | Device cards, selected rows | background → foreground 6% | `#252830` |
-| `control` | Buttons, knob slots at rest | background → foreground 10% | `#2E323C` |
-| `border` | 1 px hairlines, grid bar lines | background → foreground 16% | `#323642` |
+| `canvas` | Timeline background, wells | `dark_background`, or `background` moved away from `foreground` | `#141619` |
+| `panel` | Browser, headers, bars, dock, help bar | `background` | `#1C1E24` |
+| `elevated` | Device cards, selected rows | background → foreground 6%, or further | `#252830` |
+| `control` | Buttons, knob slots at rest | background → foreground 10%, or further | `#2E323C` |
+| `border` | 1 px lines that stay, grid bar lines | background → foreground 16%, or further | `#323642` |
 | `text` / `text_muted` / `text_disabled` | Labels: primary / metadata / unavailable | `foreground` at 100 / 70 / 38%, or more (see Contrast) | `#EBEBFA` at 87 / 68 / 38%, or more |
 | `accent` | Selection, play, active tabs, knob value arcs | `accent` | `#C82333` |
 | `on_accent` | Text on accent or clip colours | higher-contrast of panel / text | `#EBEBFA` |
@@ -42,7 +42,7 @@ Views never use colour literals. They read a `Theme` (crate `justice-ui`, `theme
 | `meter_ok` / `meter_warn` / `meter_clip` | Meters: nominal / headroom / clipping | `green` / `yellow` / always this red | `#3B9E6E` / `#D4A338` / `#FF1E27` |
 | `clips[0..6]` | Track and clip colours, cycled by track | blue, cyan, yellow, magenta, green, orange, each 25% towards `background` | slate blue, muted teal, ochre, plum, olive, rust |
 
-Surfaces are mixed from `background` towards `foreground` rather than read from `lighter_background`, whose meaning differs between dark and light themes. Mute chips use `meter_warn`; solo chips use `accent`.
+Surfaces are mixed from `background` towards `foreground` rather than read from `lighter_background`, whose meaning differs between dark and light themes. With no lines between regions, neighbouring surfaces (canvas and panel, panel and elevated, elevated and control) differ by at least 0.035 in OKLab lightness: each is searched from the one before (`theme::stepped`), past the usual percentage when a theme's colours are close, and a background at the end of the scale (white, black) leaves the canvas there and moves the panel. A test holds this for the built-in palette and every theme file found. Mute chips use `meter_warn`; solo chips use `accent`.
 
 **Kinds have colours** (`Theme::hue`, taken from the track colours so they follow the theme): instruments blue, effects magenta, samples cyan, folders yellow. They mark section icons, filter chips, guide lines and the effect cards' kind tag. Numbers (counts) and plug-in formats (built-in, CLAP, VST3, VST2) are never coloured: they sit in quiet grey pills. On a panel they are lifted 30% towards `text` (`hue_ink`) so dark hues still read.
 
