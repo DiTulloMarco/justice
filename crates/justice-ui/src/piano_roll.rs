@@ -626,13 +626,12 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                     ));
                 }
             }
-            // Time grid: bars strongest, beats, the grid step, then a faint finer layer.
+            // Time grid in three strengths: bars, beats, the grid step.
             for &(tick, mark) in &marks {
-                let x = g.x_of(tick).floor();
-                let color = Rgba {
-                    a: grid_alpha(mark),
-                    ..t.text
+                let Some(color) = grid_line_color(t, mark) else {
+                    continue;
                 };
+                let x = g.x_of(tick).floor();
                 window.paint_quad(fill(rect(o, x, RULER_HEIGHT, 1.0, g.grid_height()), color));
             }
 
@@ -851,10 +850,13 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
         window.with_content_mask(Some(ContentMask { bounds: lane_area }), |window| {
             // The time grid carries on under the stems, so a stem lines up with its note.
             for &(tick, mark) in &marks {
+                let Some(color) = lane_grid_color(t, mark) else {
+                    continue;
+                };
                 let x = g.x_of(tick).floor();
                 window.paint_quad(fill(
                     rect(o, x, g.grid_bottom() + 1.0, 1.0, VELOCITY_HEIGHT),
-                    lane_grid_color(t, mark),
+                    color,
                 ));
             }
             for note in scene.clip.notes.iter() {
@@ -2114,26 +2116,26 @@ fn paint_keyboard(
     ));
 }
 
-/// How strong a grid line is over the rows: translucent, so it reads the same over light
-/// and dark ones.
-fn grid_alpha(mark: crate::grid::Mark) -> f32 {
+/// How strong a grid line is, in three steps: bars, beats, then the grid step. The finer
+/// layer the arrangement has is left out here, so the three read apart.
+fn line_strength(mark: crate::grid::Mark) -> Option<f32> {
     match mark {
-        crate::grid::Mark::Bar => 0.22,
-        crate::grid::Mark::Beat => 0.12,
-        crate::grid::Mark::Step => 0.07,
-        crate::grid::Mark::Fine => 0.035,
+        crate::grid::Mark::Bar => Some(0.34),
+        crate::grid::Mark::Beat => Some(0.17),
+        crate::grid::Mark::Step => Some(0.07),
+        crate::grid::Mark::Fine => None,
     }
 }
 
-/// A grid line's colour in the velocity lane.
-fn lane_grid_color(t: &Theme, mark: crate::grid::Mark) -> Rgba {
-    let amount = match mark {
-        crate::grid::Mark::Bar => 0.16,
-        crate::grid::Mark::Beat => 0.08,
-        crate::grid::Mark::Step => 0.045,
-        crate::grid::Mark::Fine => 0.022,
-    };
-    widgets::mix_over(t.panel, t.text, amount)
+/// A grid line over the rows: translucent text colour, so it reads the same over light and
+/// dark rows.
+fn grid_line_color(t: &Theme, mark: crate::grid::Mark) -> Option<Rgba> {
+    line_strength(mark).map(|a| Rgba { a, ..t.text })
+}
+
+/// A grid line's colour in the velocity lane, the same three strengths over its ground.
+fn lane_grid_color(t: &Theme, mark: crate::grid::Mark) -> Option<Rgba> {
+    line_strength(mark).map(|amount| widgets::mix_over(t.panel, t.text, amount))
 }
 
 /// A bar number on the ruler at `x`, with its tick.
