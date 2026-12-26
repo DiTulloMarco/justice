@@ -327,7 +327,14 @@ fn field(
 }
 
 /// A section of the card holding a graph over its values.
-fn section(t: &Theme, label: &'static str, width: f32, graph: Stateful<Div>, row: Vec<Div>) -> Div {
+fn section(
+    t: &Theme,
+    label: &'static str,
+    beside: Option<gpui::AnyElement>,
+    width: f32,
+    graph: Stateful<Div>,
+    row: Vec<Div>,
+) -> Div {
     div()
         .flex()
         .flex_col()
@@ -336,10 +343,19 @@ fn section(t: &Theme, label: &'static str, width: f32, graph: Stateful<Div>, row
         .w(px(width))
         .child(
             div()
-                .text_size(theme::FONT_SMALL)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(t.text_muted)
-                .child(label),
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_between()
+                .h(px(16.0))
+                .child(
+                    div()
+                        .text_size(theme::FONT_SMALL)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.text_muted)
+                        .child(label),
+                )
+                .children(beside),
         )
         .child(graph)
         .child(
@@ -359,6 +375,16 @@ fn millis(value: f64) -> String {
 fn percent(value: f64) -> String {
     format!("{:.0}%", value * 100.0)
 }
+
+/// The filter's types, in the order of its parameter's values, with what each lets through.
+const FILTERS: [(&str, &str); 3] = [
+    (msg("LP"), msg("Low-pass: lets the lows through")),
+    (
+        msg("BP"),
+        msg("Band-pass: lets a band around the cutoff through"),
+    ),
+    (msg("HP"), msg("High-pass: lets the highs through")),
+];
 
 /// An envelope: its shape with a dot at each corner, and its four values.
 pub(crate) fn envelope(
@@ -393,6 +419,7 @@ pub(crate) fn envelope(
     section(
         t,
         label,
+        None,
         ENVELOPE_WIDTH,
         shape,
         vec![
@@ -431,6 +458,13 @@ pub(crate) fn filter(
     section(
         t,
         tr("FILTER"),
+        Some(crate::controls::chip_picker(
+            t,
+            ws,
+            project,
+            Param::Synth(track, SynthParam::FilterKind),
+            &FILTERS,
+        )),
         FILTER_WIDTH,
         shape,
         vec![

@@ -219,6 +219,48 @@ pub(crate) fn wave_picker(
     choice(t, ws, project, param, row)
 }
 
+/// A row of small named buttons for `param`, one per choice: (name, "Full name: what it does").
+pub(crate) fn chip_picker(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    param: Param,
+    choices: &'static [(&'static str, &'static str)],
+) -> AnyElement {
+    let spec = param.spec();
+    let chosen = param.get(project).unwrap_or(spec.default) - spec.min;
+    let hover = widgets::mix_over(t.control, t.text, 0.08);
+    let buttons = choices.iter().enumerate().map(|(index, (name, help))| {
+        let lit = chosen.round() as usize == index;
+        div()
+            .id(("choice", index))
+            .flex()
+            .items_center()
+            .h(gpui::px(16.0))
+            .px(gpui::px(5.0))
+            .rounded(crate::theme::RADIUS_SMALL)
+            .bg(if lit {
+                widgets::menu_open(t)
+            } else {
+                t.control
+            })
+            .text_size(crate::theme::FONT_SMALL)
+            .text_color(if lit { t.text } else { t.text_muted })
+            .when(!lit, |button| button.hover(move |style| style.bg(hover)))
+            .child(tr(name))
+            .on_mouse_down(
+                MouseButton::Left,
+                ws.listener(move |this, _: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.set_param(param, spec.min + index as f64, Coalesce::No, cx);
+                }),
+            )
+            .hint(tr(help), None)
+    });
+    let row = div().flex().gap(gpui::px(2.0)).children(buttons);
+    choice(t, ws, project, param, row)
+}
+
 /// What every control that picks one of a few has: scrolling steps it, a right-click opens
 /// its menu, and it shows whether it is automated or mapped.
 fn choice(

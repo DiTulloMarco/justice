@@ -1572,6 +1572,8 @@ fn subtractive_card(
     let knob = |param, label, format: fn(f64) -> String| {
         controls::knob(t, ws, project, p(param), label, format)
     };
+    let pulse = settings
+        .is_some_and(|settings| settings.oscillator.waveform == justice_core::Waveform::Square);
 
     device_card(
         t,
@@ -1599,9 +1601,13 @@ fn subtractive_card(
                     ),
                     knob(SynthParam::Octave, tr("Octave"), |v| format!("{v:+.0}")),
                     knob(SynthParam::Detune, tr("Detune"), |v| format!("{v:+.0} ct")),
-                    knob(SynthParam::PulseWidth, tr("PW"), |v| {
-                        format!("{:.0}%", v * 100.0)
-                    }),
+                    // Only the square wave has a pulse; its width can still be set before.
+                    div()
+                        .when(!pulse, |knob| knob.opacity(0.45))
+                        .child(knob(SynthParam::PulseWidth, tr("PW"), |v| {
+                            format!("{:.0}%", v * 100.0)
+                        }))
+                        .into_any_element(),
                 ],
             ))
             .children(settings.map(|settings| {
@@ -1621,24 +1627,13 @@ fn subtractive_card(
                 };
                 div()
                     .flex()
-                    .child(
-                        wrap()
-                            .child(div().flex().items_center().child(controls::selector(
-                                t,
-                                ws,
-                                project,
-                                p(SynthParam::FilterKind),
-                                tr("Type"),
-                                &FILTERS,
-                            )))
-                            .child(crate::synth_graphs::filter(
-                                t,
-                                ws,
-                                project,
-                                track,
-                                &settings.filter,
-                            )),
-                    )
+                    .child(wrap().child(crate::synth_graphs::filter(
+                        t,
+                        ws,
+                        project,
+                        track,
+                        &settings.filter,
+                    )))
                     .child(envelope(
                         crate::synth_graphs::Envelope::Amp,
                         &settings.amp_envelope,
@@ -2715,9 +2710,6 @@ impl Props for DevicesProps {
             .into_any_element()
     }
 }
-
-/// The synth's filter types.
-const FILTERS: [&str; 3] = [msg("LP"), msg("BP"), msg("HP")];
 
 #[allow(clippy::too_many_arguments)]
 fn device_chain(
