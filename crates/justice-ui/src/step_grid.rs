@@ -710,9 +710,20 @@ impl Editor<'_> {
                     .min_w(px(0.0))
                     .overflow_hidden()
                     .child(
-                        canvas(move |b, _, _| cell.set(Some(b)), |_, (), _, _| {})
-                            .absolute()
-                            .inset_0(),
+                        canvas(
+                            move |b, window, _| {
+                                cell.set(Some(b));
+                                // The ruler was placed with the width of the last layout: at
+                                // another width (a resized window or dock) the labels would
+                                // stand off their steps, so this region is drawn again.
+                                if view != Some(f32::from(b.size.width)) {
+                                    window.request_animation_frame();
+                                }
+                            },
+                            |_, (), _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
                     )
                     .on_scroll_wheel(ws.listener(|this, event: &ScrollWheelEvent, _, cx| {
                         this.scroll_steps_sideways(event, cx);
