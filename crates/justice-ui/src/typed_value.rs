@@ -81,6 +81,14 @@ fn parse(text: &str, param: Param, current: f64, format: Format) -> Option<f64> 
         return Some(value);
     }
     let typed = read(text)?;
+    // "20L" says a place between the speakers: only a control that writes such takes it.
+    let sided = |text: &str| {
+        let text = text.trim();
+        text.ends_with(['l', 'L', 'r', 'R']) && read(text).is_some_and(|written| written.unit)
+    };
+    if sided(text) && !sided(&format(spec.min)) {
+        return None;
+    }
     // A word in place of a number ("Off") stands at the end of the range it is at.
     let shown = |place: f64| {
         read(&format(spec.from_normalized(place))).map_or(
@@ -245,6 +253,13 @@ mod tests {
         assert_eq!(read("99"), volume().spec().max);
         assert_eq!(parse("loud", volume(), 0.0, db), None);
         assert_eq!(parse("", volume(), 0.0, db), None);
+        // A place between the speakers is no volume; a pan takes it.
+        assert_eq!(parse("100L", volume(), 0.0, db), None);
+        assert_eq!(parse("20 r", volume(), 0.0, db), None);
+        let pan = Param::TrackPan(TrackId::new(1));
+        let place: Format = |v| format::pan(v as f32);
+        assert_eq!(parse("100L", pan, 0.0, place), Some(-1.0));
+        assert_eq!(parse("25r", pan, 0.0, place), Some(0.25));
     }
 
     #[test]
