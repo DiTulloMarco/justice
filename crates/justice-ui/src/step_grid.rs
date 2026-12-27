@@ -740,16 +740,26 @@ impl Editor<'_> {
         let accent = t.accent;
         let heard = self.drums.audible(pad);
         let places = self.props.rows.0.clone();
+        let ws_handle = ws.clone();
         div()
             .id(("drum-row", pad))
             .relative()
             // Where the row is, for the Fill Steps panel: known before a click comes to it.
             .child(
                 canvas(
-                    move |b, _, _| {
+                    move |b, _, cx| {
                         let mut places = places.borrow_mut();
                         if places.len() <= pad {
                             places.resize(pad + 1, None);
+                        }
+                        // Moved (a resized window, a taller dock): an open Fill Steps panel
+                        // is placed again beside its row.
+                        if places[pad].is_some_and(|was| was != b) {
+                            ws_handle.after_frame(cx, |this, cx| {
+                                if this.fill.is_some() {
+                                    cx.notify();
+                                }
+                            });
                         }
                         places[pad] = Some(b);
                     },

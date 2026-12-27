@@ -141,6 +141,19 @@ impl WorkspaceHandle {
                 .ok();
         }
     }
+
+    /// Runs `f` on the workspace after the frame being drawn: for what a view learns while it
+    /// is laid out or painted.
+    pub(crate) fn after_frame(
+        &self,
+        cx: &mut App,
+        f: impl FnOnce(&mut Workspace, &mut Context<'_, Workspace>) + 'static,
+    ) {
+        let workspace = self.0.clone();
+        cx.defer(move |cx| {
+            workspace.update(cx, f).ok();
+        });
+    }
 }
 
 /// The project as props: compared by revision, which the workspace bumps on every change.
