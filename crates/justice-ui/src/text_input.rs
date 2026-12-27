@@ -314,6 +314,15 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<'_, Self>,
     ) -> bool {
+        if self.text_edit.is_none() {
+            return false;
+        }
+        // A function key is never text: it ends the field (keeping it) and does its command,
+        // so F7 right after a search in the browser opens the piano roll.
+        if is_function_key(&keystroke.key) {
+            self.finish_text(true, cx);
+            return false;
+        }
         let Some(edit) = &mut self.text_edit else {
             return false;
         };
@@ -411,9 +420,23 @@ impl Workspace {
     }
 }
 
+/// F1 to F24: keys that never type anything.
+fn is_function_key(key: &str) -> bool {
+    key.strip_prefix('f')
+        .and_then(|number| number.parse::<u8>().ok())
+        .is_some_and(|number| (1..=24).contains(&number))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn function_keys_are_not_text() {
+        assert!(is_function_key("f7") && is_function_key("f8") && is_function_key("f12"));
+        assert!(!is_function_key("f") && !is_function_key("f0") && !is_function_key("fx"));
+        assert!(!is_function_key("space") && !is_function_key("a"));
+    }
 
     fn edit(text: &str) -> TextEdit {
         TextEdit::new(TextTarget::NameTemplate, text.to_owned(), false)
