@@ -972,8 +972,7 @@ impl Props for MasterProps {
         let tracks = justice_core::arrange::first_return(&self.project.tracks);
         strip_frame(t, false)
                     .w(px(MASTER_WIDTH))
-                    .border_l_1()
-                    .child(div().flex_none().h(px(3.0)).w_full().bg(t.text_muted))
+                    .child(colour_cap(t.text_muted).w(px(MASTER_WIDTH - 2.0 * CARD_GAP - 20.0)))
                     .child(strip_name(
                         t,
                         tr("Master"),
@@ -2232,6 +2231,9 @@ fn empty_slot(t: &Theme, title: &'static str, detail: &'static str) -> Div {
         )
 }
 
+/// A strip is a card on the dock: a rounded surface a shade above the panel, the selected
+/// one tinted with the accent. The gap between cards is a border in the panel's colour, so a
+/// strip keeps its width ([`STRIP_WIDTH`]) and the culling of strips out of view its sums.
 fn strip_frame(t: &Theme, selected: bool) -> Div {
     div()
         .flex()
@@ -2242,8 +2244,28 @@ fn strip_frame(t: &Theme, selected: bool) -> Div {
         .w(px(STRIP_WIDTH))
         .h_full()
         .pb(px(6.0))
-        // No line between strips: the selected one is a shade lighter.
-        .bg(if selected { t.elevated } else { t.panel })
+        .border(px(CARD_GAP))
+        .border_color(t.panel)
+        .rounded(theme::RADIUS_LARGE + px(CARD_GAP))
+        .bg(if selected {
+            widgets::mix_over(t.elevated, t.accent, 0.12)
+        } else {
+            t.elevated
+        })
+}
+
+/// Half the room between two strip cards.
+const CARD_GAP: f32 = 3.0;
+
+/// A strip card's colour cap: a short rounded bar inset from the card's edges.
+fn colour_cap(color: gpui::Rgba) -> Div {
+    div()
+        .flex_none()
+        .mt(px(4.0))
+        .h(px(3.0))
+        .w(px(STRIP_WIDTH - 2.0 * CARD_GAP - 20.0))
+        .rounded(px(1.5))
+        .bg(color)
 }
 
 /// The strip of `dragged` is moved among the others by its name.
@@ -2375,7 +2397,7 @@ fn channel_strip(
                 this.drop_track(dragged.0, Some(index), cx);
             }),
         )
-        .child(div().flex_none().h(px(3.0)).w_full().bg({
+        .child(colour_cap({
             // Out of the mix (muted, or silenced by another track's solo): the colour fades.
             let color = t.track_color(track);
             if crate::arrangement::silenced(project, track) {
