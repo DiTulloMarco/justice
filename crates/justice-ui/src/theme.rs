@@ -257,6 +257,49 @@ impl Theme {
         crate::widgets::mix_over(self.hue(hue), self.text, 0.3)
     }
 
+    /// A clip's body under its title strip: its track colour at about 30% over the lanes'
+    /// panel, a little stronger while selected. Notes and waveforms are drawn on it in the
+    /// full colour.
+    #[must_use]
+    pub fn clip_body(&self, color: Rgba, selected: bool) -> Rgba {
+        // In a theme with little contrast of its own the body goes fainter, until its notes
+        // can still reach 3:1 on it.
+        let ink = self.clip_ink_end();
+        let mut amount: f32 = if selected { 0.40 } else { 0.30 };
+        loop {
+            let body = crate::widgets::mix_over(self.panel, color, amount);
+            if amount <= 0.06 || contrast(ink, body) >= FAINT {
+                return body;
+            }
+            amount -= 0.02;
+        }
+    }
+
+    /// Where a clip's notes are lifted towards: `text` on dark themes, black on light ones.
+    fn clip_ink_end(&self) -> Rgba {
+        match self.mode {
+            Mode::Light => rgb(0x000000),
+            Mode::Dark => self.text,
+        }
+    }
+
+    /// A clip's notes and waveform on its body: the track colour, lifted only until it shows
+    /// there (3:1), so it keeps its hue: towards `text` on dark themes, towards black on
+    /// light ones.
+    #[must_use]
+    pub fn clip_content(&self, color: Rgba, selected: bool) -> Rgba {
+        let body = self.clip_body(color, selected);
+        let toward = self.clip_ink_end();
+        let mut lift: f32 = 0.0;
+        loop {
+            let ink = crate::widgets::mix_over(color, toward, lift.min(1.0));
+            if lift >= 1.0 || contrast(ink, body) >= FAINT {
+                return ink;
+            }
+            lift += 0.02;
+        }
+    }
+
     /// A track's colour. It follows the track, not its row: adding or moving tracks leaves
     /// every other track its colour.
     #[must_use]
@@ -949,6 +992,22 @@ blue = "#7daea3"
             let clip = theme.clip_color(index);
             let got = contrast(clip, theme.on_clip(index));
             assert!(got >= READABLE, "{name}, clip {index}: {got}");
+            // A clip's title strip is its colour, its name in the ink that reads there.
+            let got = contrast(clip, theme.ink_on(clip));
+            assert!(got >= READABLE, "{name}, clip title {index}: {got}");
+            // The body stands apart from the lanes and from its title, and its notes and
+            // waveform, in the full colour, show on it, selected or not.
+            for selected in [false, true] {
+                let body = theme.clip_body(clip, selected);
+                assert!(body != theme.panel, "{name}, clip body {index}");
+                let got = contrast(theme.clip_content(clip, selected), body);
+                // A theme whose own text does not reach 3:1 on its panel cannot do better.
+                let limit = contrast(theme.clip_ink_end(), theme.panel) < FAINT;
+                assert!(
+                    got >= FAINT - 0.01 || limit,
+                    "{name}, clip notes {index}: {got}"
+                );
+            }
             // A selected track's header, washed with its colour where its texts start.
             let wash = mix(theme.panel, clip, 0.22);
             let ink = theme.muted_on(wash);

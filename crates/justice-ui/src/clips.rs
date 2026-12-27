@@ -107,8 +107,10 @@ pub(crate) fn fade_ends(
 
 /// How far in from the clip's edges a fade handle sits when its fade is off.
 pub(crate) const FADE_INSET: f32 = 5.0;
-/// Below the clip's top, where the fade handles sit (just under its title bar).
-pub(crate) const FADE_HANDLE_Y: f32 = 20.0;
+/// How tall a clip's title strip is; drawing and hit-testing both measure from it.
+pub(crate) const CLIP_TITLE: f32 = 15.0;
+/// Below the clip's top, where the fade handles sit (just under its title strip).
+pub(crate) const FADE_HANDLE_Y: f32 = CLIP_TITLE + 5.0;
 
 /// The audio clip on `lane` whose fade handle `(x, y)` takes, and which (true: the fade-in);
 /// `y` is from the lane's top.

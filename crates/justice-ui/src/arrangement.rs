@@ -2279,13 +2279,13 @@ fn paint_clip(
     } else {
         t.track_color(track)
     };
-    // The name's line at the top of the body; the content is under it.
-    let title_height = px(15.0);
+    // A solid title strip in the track colour, its name in the ink that reads there; the
+    // content (notes, waveform) under it in the full colour, on a body of the colour faint
+    // over the lane. Hit-testing (the fade handles) measures from the same strip.
+    let title_height = px(crate::clips::CLIP_TITLE);
     let radius = theme::RADIUS;
 
-    // A calm body: the track colour faint over the lane (a little stronger while
-    // selected), a 1 px border in the colour, and the content (notes, waveform) in the full
-    // colour. Selected: a 2 px ring just outside the clip, in the text colour.
+    // Selected: a 2 px ring just outside the clip, in the text colour, and a stronger body.
     if selected {
         window.paint_quad(quad(
             bounds.dilate(px(2.0)),
@@ -2299,7 +2299,7 @@ fn paint_clip(
     let body_color = if muted {
         t.panel
     } else {
-        clip_body(t, color, selected)
+        t.clip_body(color, selected)
     };
     window.paint_quad(quad(
         bounds,
@@ -2313,6 +2313,26 @@ fn paint_clip(
             gpui::BorderStyle::Solid
         },
     ));
+    let title = Bounds::new(
+        bounds.origin,
+        size(bounds.size.width, title_height.min(bounds.size.height)),
+    );
+    // A muted clip keeps no strip: grey and hatched, the quietest thing in the lanes.
+    if !muted {
+        window.paint_quad(quad(
+            title,
+            gpui::Corners {
+                top_left: radius,
+                top_right: radius,
+                bottom_left: px(0.0),
+                bottom_right: px(0.0),
+            },
+            color,
+            px(0.0),
+            gpui::transparent_black(),
+            gpui::BorderStyle::default(),
+        ));
+    }
     if muted {
         paint_hatch(
             window,
@@ -2321,14 +2341,8 @@ fn paint_clip(
             with_alpha(t.text_muted, 0.35),
         );
     }
-    let ink = if muted {
-        t.text_muted
-    } else {
-        clip_name_ink(t, color, body_color)
-    };
-    let title = Bounds::new(bounds.origin, size(bounds.size.width, title_height));
-    let name_mask = title;
-    window.with_content_mask(Some(ContentMask { bounds: name_mask }), |window| {
+    let ink = if muted { t.text_muted } else { t.ink_on(color) };
+    window.with_content_mask(Some(ContentMask { bounds: title }), |window| {
         let name = if muted {
             tr_format!("{name} · muted", name = clip.name())
         } else {
@@ -2353,7 +2367,12 @@ fn paint_clip(
         );
         let ticks_per_px = audio.length_ticks as f64 / f64::from(bounds.size.width).max(1.0);
         let time = audio.clip_time(timing);
-        let wave = crate::waveform::WaveColors::on_clip(t, color, muted);
+        let content = if muted {
+            color
+        } else {
+            t.clip_content(color, selected)
+        };
+        let wave = crate::waveform::WaveColors::on_clip(t, content, muted);
         if !audio.takes.is_empty() {
             crate::audio_editor::paint_comp(window, body, audio, waveforms, &time, wave);
             return;
@@ -2398,7 +2417,11 @@ fn paint_clip(
     let body_height = f32::from(bounds.size.height - title_height) - 5.0;
     let note_height = NOTE_BAR;
     let x_scale = f32::from(bounds.size.width) / clip.length_ticks() as f32;
-    let note_color = if muted { with_alpha(color, 0.5) } else { color };
+    let note_color = if muted {
+        with_alpha(color, 0.5)
+    } else {
+        t.clip_content(color, selected)
+    };
 
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
         window.paint_layer(bounds, |window| {
@@ -2470,33 +2493,6 @@ fn preview_y(pitch: u8, (low, high): (u8, u8), room: f32) -> f32 {
         return room / 2.0;
     }
     f32::from(high - pitch) / f32::from(high - low) * room
-}
-
-/// A clip's body: its track colour at about a fifth over the lane, a little more while
-/// selected.
-fn clip_body(t: &Theme, color: Rgba, selected: bool) -> Rgba {
-    widgets::mix_over(t.panel, color, if selected { 0.30 } else { 0.20 })
-}
-
-/// A clip's name on its body: the track colour, lifted only until it reads (4.5:1), so it
-/// keeps its hue. On a dark canvas it lifts towards the text; on a light one it goes darker
-/// in the same hue (towards black, not to grey).
-fn clip_name_ink(t: &Theme, color: Rgba, body: Rgba) -> Rgba {
-    let toward = if t.mode == theme::Mode::Light {
-        Rgba {
-            r: 0.0,
-            g: 0.0,
-            b: 0.0,
-            a: 1.0,
-        }
-    } else {
-        t.text
-    };
-    let mut lift = 0.0;
-    while lift < 1.0 && !theme::reads_on(widgets::mix_over(color, toward, lift), body) {
-        lift += 0.02;
-    }
-    widgets::mix_over(color, toward, lift.min(1.0))
 }
 
 fn with_alpha(color: Rgba, alpha: f32) -> Rgba {
@@ -2594,7 +2590,7 @@ pub(crate) fn paint_fade_handle(window: &mut Window, t: &Theme, x: Pixels, y: Pi
         px(1.5),
         color,
         px(1.0),
-        Rgba { a: 0.6, ..t.canvas },
+        Rgba { a: 0.6, ..t.panel },
         gpui::BorderStyle::default(),
     ));
 }
@@ -2655,8 +2651,8 @@ fn paint_fades(
     if x1 - x0 < 12.0 {
         return;
     }
-    let body_top = f32::from(top) + 4.0 + 15.0;
-    let body_height = f32::from(theme::TRACK_ROW_HEIGHT) - 9.0 - 15.0;
+    let body_top = f32::from(top) + 4.0 + crate::clips::CLIP_TITLE;
+    let body_height = f32::from(theme::TRACK_ROW_HEIGHT) - 9.0 - crate::clips::CLIP_TITLE;
     let shade = Rgba { a: 0.55, ..t.panel };
     let (fade_in, fade_out) = crate::clips::fade_handles(audio, timeline, map);
     let (in_end, out_start) = crate::clips::fade_ends(audio, map);
@@ -2669,7 +2665,7 @@ fn paint_fades(
         (in_end, out_start),
         (body_top, body_height),
     );
-    let handle = widgets::mix_over(t.on_track(track), t.canvas, 0.1);
+    let handle = widgets::mix_over(t.on_track(track), t.panel, 0.1);
     for x in [fade_in, fade_out] {
         let y = f32::from(top) + crate::clips::FADE_HANDLE_Y;
         paint_fade_handle(window, t, origin_x + px(x), px(y), handle);
