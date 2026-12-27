@@ -37,9 +37,8 @@ const WHEEL_GESTURE: Duration = Duration::from_millis(700);
 /// the window narrows, in this order: the spacing between the groups tightens, the CPU
 /// load goes, then the Drum editor and Audio clip buttons (their panels open from a clip,
 /// F8 and the palette), then the Punch button while it is off (it stays in the command
-/// palette), and last the keyboard chip keeps only its icon (its range in the help bar)
-/// while the name may shrink away. The name shortens with "…" all along. Stop, Play,
-/// Record, the position, Loop, the metronome, tempo, metre and key always stay.
+/// palette), and last the name may shrink away. The name shortens with "…" all along. Stop, Play,
+/// Record, the position, Loop, the metronome, the keyboard, tempo, metre and key always stay.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Fit {
     /// Between the groups: the name, the transport, the position, the modes, the tempo,
@@ -49,15 +48,12 @@ struct Fit {
     /// All six panel buttons, else the first four.
     all_panels: bool,
     punch: bool,
-    /// Last: the keyboard chip is its icon alone, and the name may shrink away.
+    /// Last: the name may shrink away.
     compact: bool,
 }
 
 /// Room the name keeps before it shortens further.
 const NAME_MIN: f32 = 86.0;
-/// The keyboard chip, when it shows.
-const KEYS_CHIP: f32 = 120.0;
-const KEYS_ICON: f32 = 30.0;
 /// "CPU 100%" in the small size.
 const CPU_WORD: f32 = 52.0;
 const PANEL_BUTTON: f32 = 28.0;
@@ -66,7 +62,7 @@ const PANEL_GROUP_GAP: f32 = 8.0;
 /// Stop is a plain button, Play and Record round ones a little larger.
 const STOP: f32 = 28.0;
 const ROUND: f32 = 30.0;
-/// A mode toggle: Loop, Punch, the metronome.
+/// A mode toggle: Loop, Punch, the metronome, the keyboard.
 const MODE: f32 = 26.0;
 /// Within a group.
 const TIGHT: f32 = 4.0;
@@ -118,14 +114,9 @@ impl Fit {
         },
     ];
 
-    /// The left section: the menu button, the name at its shortest, the keyboard chip.
-    fn left(self, keys: bool) -> f32 {
-        let (name, chip) = if self.compact {
-            (0.0, KEYS_ICON)
-        } else {
-            (NAME_MIN, KEYS_CHIP)
-        };
-        30.0 + 10.0 + name + if keys { 10.0 + chip } else { 0.0 }
+    /// The left section: the menu button and the name at its shortest.
+    fn left(self) -> f32 {
+        30.0 + 10.0 + if self.compact { 0.0 } else { NAME_MIN }
     }
 
     /// The panel buttons and the CPU load.
@@ -141,24 +132,20 @@ impl Fit {
     /// unit, the metre and the key, with a gap before each group.
     fn transport(self, clock: f32) -> f32 {
         let buttons = STOP + 2.0 * ROUND + 2.0 * TIGHT;
-        let modes = if self.punch { 3.0 } else { 2.0 };
+        let modes = if self.punch { 4.0 } else { 3.0 };
         let modes = modes * MODE + (modes - 1.0) * TIGHT;
         buttons + clock + modes + 100.0 + 60.0 + 56.0 + 6.0 * self.gap
     }
 
-    fn needs(self, clock: f32, keys: bool) -> f32 {
-        2.0 * f32::from(theme::PADDING)
-            + self.left(keys)
-            + self.right()
-            + self.transport(clock)
-            + 16.0
+    fn needs(self, clock: f32) -> f32 {
+        2.0 * f32::from(theme::PADDING) + self.left() + self.right() + self.transport(clock) + 16.0
     }
 
     /// The roomiest step that fits `width`; the last one when none does.
-    fn at(width: f32, clock: f32, keys: bool) -> Self {
+    fn at(width: f32, clock: f32) -> Self {
         Self::STEPS
             .into_iter()
-            .find(|fit| fit.needs(clock, keys) <= width)
+            .find(|fit| fit.needs(clock) <= width)
             .unwrap_or(Self::STEPS[Self::STEPS.len() - 1])
     }
 }
@@ -249,11 +236,7 @@ impl Props for TopBarProps {
         _: &mut App,
     ) -> AnyElement {
         let clock = clock_width(window, self.clock_text);
-        let fit = Fit::at(
-            f32::from(window.viewport_size().width),
-            f32::from(clock),
-            self.keyboard.is_some(),
-        );
+        let fit = Fit::at(f32::from(window.viewport_size().width), f32::from(clock));
         // Read left to right, no boxes: the groups part by space alone.
         div()
             .flex()
@@ -273,8 +256,6 @@ impl Props for TopBarProps {
 impl TopBarProps {
     /// The project's name and unsaved state are beside the settings; the command palette
     /// is Ctrl+P.
-    ///
-    /// While the computer keyboard plays notes, a chip says so, with its range and velocity.
     /// The scale, as small as it can be: its root and mode ("A min"), each opening its own
     /// menu; "Key" when there is none.
     fn scale_picker(&self, t: &Theme, ws: &WorkspaceHandle) -> Div {
@@ -393,44 +374,11 @@ impl TopBarProps {
                     })
                     .child(widgets::line(self.name.clone())),
             )
-            .children(self.keyboard.clone().map(|label| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .h(px(22.0))
-                    .px(px(8.0))
-                    .rounded(theme::RADIUS)
-                    .bg(widgets::mix_over(t.canvas, t.accent, 0.18))
-                    .border_1()
-                    .border_color(t.accent)
-                    .text_size(crate::theme::FONT_SMALL)
-                    .flex_none()
-                    .help(tr_format!(
-                        "Computer keyboard: plays notes ({label})",
-                        label = label
-                    ))
-                    .child(icons::icon(Icon::Keyboard, 13.0, t.accent))
-                    .when(!fit.compact, |chip| {
-                        chip.child(
-                            div()
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(t.accent)
-                                .child(tr("KEYS")),
-                        )
-                        .child(
-                            div()
-                                .font_family(theme::mono_font())
-                                .text_color(t.text)
-                                .child(label),
-                        )
-                    })
-            }))
     }
 
     /// From Stop to the key, each group a child of the bar so the bar's gap parts them:
     /// Stop, Play (always filled, the main action) and Record (always red); the position;
-    /// the modes (Loop, Punch, the metronome), tinted while on; the tempo; the metre; the
+    /// the modes (Loop, Punch, the metronome, the keyboard), tinted while on; the tempo; the metre; the
     /// key.
     fn transport_section(
         &self,
@@ -465,7 +413,7 @@ impl TopBarProps {
         let mode = |id: &'static str,
                     glyph: Icon,
                     on: Option<gpui::Rgba>,
-                    (tip, command): (&'static str, Command)| {
+                    (tip, command): (SharedString, Command)| {
             let tint = on.map(|color| widgets::mix_over(t.panel, color, 0.22));
             div()
                 .id(id)
@@ -567,7 +515,8 @@ impl TopBarProps {
                             tr("Loop: the selected time or clips, else the whole song; \
                              recording plays straight on past it [Right-click] loop \
                              recording")
-                        },
+                        }
+                        .into(),
                         Command::ToggleLoop,
                     ),
                 )
@@ -603,7 +552,7 @@ impl TopBarProps {
                         Icon::Punch,
                         self.punch.then_some(t.recording),
                         (
-                            tr("Punch: record only inside the loop range"),
+                            tr("Punch: record only inside the loop range").into(),
                             Command::TogglePunch,
                         ),
                     )
@@ -618,12 +567,40 @@ impl TopBarProps {
                     Icon::Metronome,
                     self.metronome.then_some(t.accent),
                     (
-                        tr("Metronome: a click on every beat while playing"),
+                        tr("Metronome: a click on every beat while playing").into(),
                         Command::ToggleMetronome,
                     ),
                 )
                 .on_click(ws.listener(|this, _, window, cx| {
                     this.run_command(Command::ToggleMetronome, window, cx);
+                })),
+            )
+            // Always there, so the bar keeps its shape when it goes on.
+            .child(
+                mode(
+                    "computer-keys",
+                    Icon::Keyboard,
+                    self.keyboard.is_some().then_some(t.accent),
+                    (
+                        self.keyboard.as_ref().map_or_else(
+                            || {
+                                tr("Computer keyboard: plays the selected track with the \
+                                 letter keys")
+                                .into()
+                            },
+                            |label| {
+                                tr_format!(
+                                    "Computer keyboard: plays notes ({label})",
+                                    label = label
+                                )
+                                .into()
+                            },
+                        ),
+                        Command::ToggleComputerKeys,
+                    ),
+                )
+                .on_click(ws.listener(|this, _, window, cx| {
+                    this.run_command(Command::ToggleComputerKeys, window, cx);
                 })),
             );
 
@@ -1391,24 +1368,21 @@ mod tests {
     fn a_narrowing_window_gives_way_in_order() {
         // A usual time display, about 110 px.
         let clock = 110.0;
-        let wide = Fit::at(3440.0, clock, true);
+        let wide = Fit::at(3440.0, clock);
         assert_eq!(wide, Fit::STEPS[0]);
         // Each step needs less than the one before, so narrowing only ever takes away.
         for pair in Fit::STEPS.windows(2) {
-            assert!(pair[1].needs(clock, false) < pair[0].needs(clock, false));
+            assert!(pair[1].needs(clock) < pair[0].needs(clock));
         }
         // At 800 px everything kept fits.
-        let narrow = Fit::at(800.0, clock, false);
-        assert!(narrow.needs(clock, false) <= 800.0, "{narrow:?}");
+        let narrow = Fit::at(800.0, clock);
+        assert!(narrow.needs(clock) <= 800.0, "{narrow:?}");
         assert!(!narrow.cpu);
-        // With the keyboard chip too, at worst the last step.
-        let keys = Fit::at(800.0, clock, true);
-        assert!(keys.needs(clock, true) <= 800.0, "{keys:?}");
         // Wider windows never keep less.
         let step = |width: u32| {
             Fit::STEPS
                 .iter()
-                .position(|fit| *fit == Fit::at(width as f32, clock, false))
+                .position(|fit| *fit == Fit::at(width as f32, clock))
                 .expect("a step")
         };
         for width in (600..2000).step_by(10) {
