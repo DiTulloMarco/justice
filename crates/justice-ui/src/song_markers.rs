@@ -275,7 +275,9 @@ pub(crate) fn rename_field(
             .absolute()
             .left(px(x + 4.0))
             .top_0()
-            .w(px(140.0))
+            // As wide as the name, like the label it stands in for, up to a limit.
+            .min_w(px(48.0))
+            .max_w(px(140.0))
             .child(crate::arrangement::rename_field(
                 t,
                 typed,

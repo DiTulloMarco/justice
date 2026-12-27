@@ -175,6 +175,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- A marker's name field is as wide as the name, not a fixed wide box.
 - Waveforms are one smooth shape: no thin gaps between columns and no steps on their slopes. Peaks keep their full height.
 - The arrangement's tools and grid have a row of their own across its top, above the overview; a filled editor and the dock's largest height leave room for it and a whole track.
 - The browser's section headings are quiet small capitals with their count; "All plug-ins ›" and "+ Link folder" are now a quiet "All ›" and "+ Folder" at the heading's right.
