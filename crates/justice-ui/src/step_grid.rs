@@ -1203,9 +1203,11 @@ fn dot_radius(velocity: u8, width: f32, height: f32) -> f32 {
     most * (0.3 + 0.7 * f32::from(velocity) / 127.0).sqrt()
 }
 
-/// How large an empty step's mark is, smaller where the steps are narrow.
-fn mark_radius(beat: bool, width: f32) -> f32 {
-    (if beat { BEAT_MARK } else { MARK }).min(width / 6.0)
+/// How large an empty step's mark is: smaller where the steps are narrow, and larger with
+/// the dots in tall rows.
+fn mark_radius(beat: bool, width: f32, height: f32) -> f32 {
+    let grown = (width.min(height) / ROW_HEIGHT).clamp(1.0, 1.8);
+    (if beat { BEAT_MARK } else { MARK } * grown).min(width / 6.0)
 }
 
 /// A pad's steps: dots that grow with the velocity, small marks where there is none. One
@@ -1227,10 +1229,10 @@ fn steps_canvas(
                 }
                 let height = f32::from(bounds.size.height);
                 let origin = bounds.origin + point(px(left), px(0.0));
-                let (radius, ink) = velocity
-                    .map_or((mark_radius(cell.beat, width), cell.empty), |velocity| {
-                        (dot_radius(velocity, width, height), color)
-                    });
+                let (radius, ink) = velocity.map_or(
+                    (mark_radius(cell.beat, width, height), cell.empty),
+                    |velocity| (dot_radius(velocity, width, height), color),
+                );
                 let ink = Rgba {
                     a: ink.a * if heard { 1.0 } else { SILENT },
                     ..ink
@@ -1735,9 +1737,12 @@ mod tests {
         // A tall row's dots are larger, to a point.
         assert_eq!(dot_radius(127, 48.0, 30.0), 14.0);
         assert_eq!(dot_radius(127, 90.0, 64.0), 16.0);
+        // So are the marks of empty steps, which stay well under the softest dot.
+        assert!(mark_radius(false, 48.0, 42.0) > mark_radius(false, 48.0, 24.0));
+        assert!(mark_radius(true, 48.0, 64.0) < 0.6 * dot_radius(1, 48.0, 64.0));
         assert!(dot_radius(100, 40.0, 24.0) > dot_radius(60, 40.0, 24.0));
         for width in [8.0, 24.0, 60.0] {
-            assert!(dot_radius(1, width, 24.0) > mark_radius(true, width));
+            assert!(dot_radius(1, width, 24.0) > mark_radius(true, width, 24.0));
         }
     }
 
