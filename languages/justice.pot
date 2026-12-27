@@ -6,7 +6,7 @@ msgid "(deleted)"
 msgstr ""
 
 #: crates/justice-ui/src/browser.rs
-msgid "+ Link folder"
+msgid "+ Folder"
 msgstr ""
 
 #: crates/justice-ui/src/dock.rs
@@ -287,11 +287,11 @@ msgid "All of this EQ's bands are in use."
 msgstr ""
 
 #: crates/justice-ui/src/browser.rs
-msgid "All plug-ins ›"
+msgid "All plug-ins: every installed plug-in ({count}), to search, star and add. The browser lists only the starred and recent ones"
 msgstr ""
 
 #: crates/justice-ui/src/browser.rs
-msgid "All plug-ins: every installed plug-in ({count}), to search, star and add. The browser lists only the starred and recent ones"
+msgid "All ›"
 msgstr ""
 
 #: crates/justice-ui/src/piano_roll.rs

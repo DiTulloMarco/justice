@@ -168,6 +168,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- The browser's section headings are quiet small capitals with their count; "All plug-ins ›" and "+ Link folder" are now a quiet "All ›" and "+ Folder" at the heading's right.
 - Clips have a solid title strip in their track's colour with the name in a dark or light ink that reads on it, over a body of the colour at 30%; notes and waveforms stay in the full colour. Selected clips keep their ring, muted ones stay grey and hatched.
 - Track headers are calmer: the name, the instrument smaller below it, and M, S and arm centred in one row. Volume and pan show on hover and on the selected track (still dragged, scrolled or typed in, and in the header's menu); an automated volume always shows. The selected header is a rounded, lighter card.
 - Mixer strips are cards: a rounded surface a shade above the dock, a little apart, the selected one tinted, with a short bar of the track's colour at the top.

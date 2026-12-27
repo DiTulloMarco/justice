@@ -1356,10 +1356,10 @@ pub(crate) fn star_button(
         }))
 }
 
-/// "All plug-ins ›" on the first plug-in heading: opens the panel listing every installed
+/// "All ›" on the first plug-in heading: opens the panel listing every installed
 /// plug-in.
 fn all_plugins_button(t: &Theme, ws: &WorkspaceHandle, count: usize) -> Stateful<Div> {
-    heading_button(t, "all-plugins", tr("All plug-ins ›"))
+    heading_button(t, "all-plugins", tr("All ›"))
         .help(tr_format!(
             "All plug-ins: every installed plug-in ({count}), to search, star and add. The \
              browser lists only the starred and recent ones",
@@ -1370,7 +1370,7 @@ fn all_plugins_button(t: &Theme, ws: &WorkspaceHandle, count: usize) -> Stateful
         }))
 }
 
-/// A quiet text button at a heading's right, in the accent.
+/// A quiet text button at a heading's right, muted like the heading.
 fn heading_button(t: &Theme, id: &'static str, label: &'static str) -> Stateful<Div> {
     let hover = t.control;
     div()
@@ -1380,7 +1380,7 @@ fn heading_button(t: &Theme, id: &'static str, label: &'static str) -> Stateful<
         .rounded(theme::RADIUS_SMALL)
         .text_size(crate::theme::FONT_SMALL)
         .font_weight(FontWeight::MEDIUM)
-        .text_color(t.accent)
+        .text_color(t.text_muted)
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1488,9 +1488,9 @@ fn folder_row(
         })
 }
 
-/// "+ Link folder" on the Samples heading: picks folders to show in the browser.
+/// "+ Folder" on the Samples heading: picks folders to show in the browser.
 fn link_button(t: &Theme, ws: &WorkspaceHandle) -> Stateful<Div> {
-    heading_button(t, "link-folder", tr("+ Link folder"))
+    heading_button(t, "link-folder", tr("+ Folder"))
         .help(tr("Link folder: show a folder of yours here"))
         .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
             cx.stop_propagation();
@@ -1670,7 +1670,8 @@ fn category(
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(t.text_muted)
         .children(chevron)
-        .child(label)
+        // Small capitals, so a heading reads apart from the rows without being louder.
+        .child(label.to_uppercase())
         .children(count.map(|count| {
             div()
                 .font_weight(FontWeight::NORMAL)
