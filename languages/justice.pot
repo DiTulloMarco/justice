@@ -2467,6 +2467,10 @@ msgstr ""
 msgid "Move the start marker"
 msgstr ""
 
+#: crates/justice-ui/src/app.rs
+msgid "Move the view in time and pitch"
+msgstr ""
+
 #: crates/justice-ui/src/menu.rs
 #: crates/justice-ui/src/tools.rs
 msgid "Mute"
@@ -2717,11 +2721,11 @@ msgid "Notes are copied: paste them in the piano roll."
 msgstr ""
 
 #: crates/justice-ui/src/piano_roll.rs
-msgid "Notes: some are selected [Click beside them] let them go [Drag] draw a new note [Shift+drag] select others"
+msgid "Notes: some are selected [Click beside them] let them go [Drag] draw a new note [Shift+drag] select others [Ctrl+scroll] zoom [Middle-drag] move the view"
 msgstr ""
 
 #: crates/justice-ui/src/piano_roll.rs
-msgid "Notes: the clip's notes [Click] draw one [Drag] set its length [Drag a right end] change a length [Shift+drag] select [Right-click] delete"
+msgid "Notes: the clip's notes [Click] draw one [Drag] set its length [Drag a right end] change a length [Shift+drag] select [Right-click] delete [Scroll] pitches [Shift+scroll] time [Ctrl+scroll] zoom [Middle-drag] move the view"
 msgstr ""
 
 #: crates/justice-ui/src/projects.rs
@@ -2909,10 +2913,6 @@ msgstr ""
 
 #: crates/justice-ui/src/audio_sheet.rs
 msgid "Output device"
-msgstr ""
-
-#: crates/justice-ui/src/minimap.rs
-msgid "Overview: the whole clip [Drag the box] scroll [Drag its ends] zoom"
 msgstr ""
 
 #: crates/justice-ui/src/minimap.rs
@@ -5087,10 +5087,6 @@ msgstr ""
 msgid "Utility"
 msgstr ""
 
-#: crates/justice-ui/src/piano_roll.rs
-msgid "VEL"
-msgstr ""
-
 #: crates/justice-core/src/model.rs
 msgid "VST2"
 msgstr ""
@@ -5103,6 +5099,7 @@ msgstr ""
 msgid "Values"
 msgstr ""
 
+#: crates/justice-ui/src/piano_roll.rs
 #: crates/justice-ui/src/step_grid.rs
 msgid "Velocity"
 msgstr ""

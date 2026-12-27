@@ -46,7 +46,7 @@ use std::{collections::BTreeSet, rc::Rc, sync::Arc};
 const DRAW_NOTE: &str = msg("Draw Note");
 
 /// Width of the keyboard column.
-pub(crate) const KEYS_WIDTH: f32 = 44.0;
+pub(crate) const KEYS_WIDTH: f32 = 56.0;
 /// Height of the bar ruler.
 pub(crate) const RULER_HEIGHT: f32 = 20.0;
 /// Height of the velocity lane.
@@ -261,6 +261,28 @@ impl Geometry {
         (f32::from(MAX_PITCH) - row).clamp(0.0, f32::from(MAX_PITCH)) as u8
     }
 
+    /// The key of the piano-shaped keyboard under `(x, y)`: a black key where one is drawn
+    /// (the left part of its row), else the white key whose wider shape holds the point.
+    pub fn key_at(&self, x: f32, y: f32) -> u8 {
+        let row_pitch = self.pitch_at(y);
+        if is_black_key(row_pitch) && x < KEYS_WIDTH * BLACK_KEY_SHARE {
+            return row_pitch;
+        }
+        let octave = row_pitch / 12 * 12;
+        // Up from the bottom of the octave's C row, in sevenths of the octave.
+        let bottom = self.y_of(octave) + self.row;
+        let seventh = 12.0 * self.row / 7.0;
+        let index = ((bottom - y) / seventh).floor().clamp(0.0, 6.0) as usize;
+        (octave + WHITE_KEYS[index]).min(MAX_PITCH)
+    }
+
+    /// Where white key `index` (0 is C) of the octave from `octave` is: its top and height.
+    fn white_key(&self, octave: u8, index: usize) -> (f32, f32) {
+        let seventh = 12.0 * self.row / 7.0;
+        let bottom = self.y_of(octave) + self.row;
+        (bottom - (index + 1) as f32 * seventh, seventh)
+    }
+
     /// Largest vertical scroll: pitch 0 at the bottom of the grid.
     pub fn max_scroll_y(&self) -> f32 {
         (f32::from(MAX_PITCH + 1) * self.row - self.grid_height()).max(0.0)
@@ -278,6 +300,11 @@ impl Geometry {
         f32::from(velocity) / 127.0 * (VELOCITY_HEIGHT - VELOCITY_PAD)
     }
 }
+
+/// The white keys of an octave, as steps above its C.
+const WHITE_KEYS: [u8; 7] = [0, 2, 4, 5, 7, 9, 11];
+/// How much of the keyboard's width a black key takes.
+const BLACK_KEY_SHARE: f32 = 0.6;
 
 fn is_black_key(pitch: u8) -> bool {
     matches!(pitch % 12, 1 | 3 | 6 | 8 | 10)
@@ -384,11 +411,11 @@ impl Props for PianoProps {
         let edge_cursor = self.edge_cursor.clone();
         let help = if self.selection.is_empty() {
             tr(
-                "Notes: the clip's notes [Click] draw one [Drag] set its length [Drag a right end] change a length [Shift+drag] select [Right-click] delete",
+                "Notes: the clip's notes [Click] draw one [Drag] set its length [Drag a right end] change a length [Shift+drag] select [Right-click] delete [Scroll] pitches [Shift+scroll] time [Ctrl+scroll] zoom [Middle-drag] move the view",
             )
         } else {
             tr(
-                "Notes: some are selected [Click beside them] let them go [Drag] draw a new note [Shift+drag] select others",
+                "Notes: some are selected [Click beside them] let them go [Drag] draw a new note [Shift+drag] select others [Ctrl+scroll] zoom [Middle-drag] move the view",
             )
         };
         // Only the pointer resizes notes.
@@ -540,7 +567,7 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
     let ui_font = window.text_style().font();
     let mono = Font {
         family: theme::mono_font(),
-        ..ui_font
+        ..ui_font.clone()
     };
     let grid_area = rect(
         o,
@@ -599,13 +626,12 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                     ));
                 }
             }
-            // Time grid: bars strongest, beats, the grid step, then a faint finer layer.
+            // Time grid in three strengths: bars, beats, the grid step.
             for &(tick, mark) in &marks {
-                let x = g.x_of(tick).floor();
-                let color = Rgba {
-                    a: grid_alpha(mark),
-                    ..t.text
+                let Some(color) = grid_line_color(t, mark) else {
+                    continue;
                 };
+                let x = g.x_of(tick).floor();
                 window.paint_quad(fill(rect(o, x, RULER_HEIGHT, 1.0, g.grid_height()), color));
             }
 
@@ -642,42 +668,32 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                     scene.color
                 };
                 let body = widgets::mix_over(t.canvas, color, strength);
-                window.paint_quad(quad(
-                    rect(
-                        o,
-                        x0,
-                        g.y_of(note.pitch) + 1.0,
-                        (x1 - x0 - 1.0).max(2.0),
-                        g.row - 2.0,
-                    ),
-                    // Softened, not pill-shaped: a note's ends must read as its start and end.
-                    px(2.5),
-                    if selected {
-                        widgets::mix_over(color, t.text, 0.65)
-                    } else {
-                        body
-                    },
-                    px(1.0),
-                    if selected {
-                        t.text
-                    } else {
-                        widgets::mix_over(body, t.canvas, 0.35)
-                    },
-                    gpui::BorderStyle::default(),
-                ));
-                let label_room = x1 - x0;
-                // Its pitch, where the note is wide enough to hold it.
-                if label_room >= 30.0 && g.row >= 12.0 {
+                let fill_color = if selected {
+                    widgets::mix_over(color, t.text, 0.65)
+                } else {
+                    body
+                };
+                let bounds = rect(
+                    o,
+                    x0,
+                    g.y_of(note.pitch) + 1.0,
+                    (x1 - x0 - 1.0).max(2.0),
+                    g.row - 2.0,
+                );
+                paint_note(window, t, bounds, fill_color, selected);
+                // Its pitch, where the note is wide enough to hold it, in a colour that reads
+                // on it.
+                if x1 - x0 >= NOTE_LABEL_ROOM && g.row >= 12.0 {
                     paint_text(
                         window,
                         cx,
                         &crate::computer_keys::pitch_name_in(scene.scale, note.pitch),
-                        &mono,
+                        &ui_font,
                         crate::theme::FONT_SMALL,
-                        widgets::mix_over(t.canvas, scene.color, 0.15),
+                        t.ink_on(fill_color),
                         point(
-                            o.x + px(x0.max(KEYS_WIDTH) + 4.0),
-                            o.y + px(g.y_of(note.pitch) + 2.0),
+                            o.x + px(x0.max(KEYS_WIDTH) + 6.0),
+                            o.y + px(g.y_of(note.pitch) + 1.5),
                         ),
                         Align::Left,
                     );
@@ -758,83 +774,20 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
             }
         });
 
-        // Keyboard: white and black keys, with C labelled (C4 is middle C, MIDI 60).
+        // Keyboard: shaped as a piano's, in the theme's greys, with C named (C4 is middle C,
+        // MIDI 60): seven white keys to an octave, the black keys over them on their rows.
         let keys = rect(o, 0.0, RULER_HEIGHT, KEYS_WIDTH, g.grid_height());
         window.with_content_mask(Some(ContentMask { bounds: keys }), |window| {
-            let ivory = widgets::neutral(widgets::mix_over(t.panel, t.text, 0.82));
-            window.paint_quad(fill(keys, ivory));
-            for pitch in first_pitch..=last_pitch {
-                let y = g.y_of(pitch);
-                if is_black_key(pitch) {
-                    window.paint_quad(quad(
-                        rect(o, 0.0, y + 1.0, KEYS_WIDTH * 0.6, g.row - 2.0),
-                        gpui::Corners {
-                            top_left: px(0.0),
-                            bottom_left: px(0.0),
-                            top_right: px(3.0),
-                            bottom_right: px(3.0),
-                        },
-                        widgets::neutral(t.canvas),
-                        px(0.0),
-                        gpui::transparent_black(),
-                        gpui::BorderStyle::default(),
-                    ));
-                } else if matches!(pitch % 12, 4 | 11) {
-                    // E–F and B–C: the only places white keys meet without a black key.
-                    window.paint_quad(fill(
-                        rect(o, 0.0, y - 0.5, KEYS_WIDTH, 1.0),
-                        widgets::mix_over(ivory, t.canvas, 0.35),
-                    ));
-                }
-                if let Some(scale) = scene.scale
-                    && scale.contains(pitch)
-                {
-                    // The scale's keys get a mark at the keyboard's edge; the root's is longer.
-                    let (width, color) = if scale.is_root(pitch) {
-                        (7.0, t.accent)
-                    } else {
-                        (3.0, t.accent)
-                    };
-                    window.paint_quad(fill(
-                        rect(
-                            o,
-                            KEYS_WIDTH - width - 1.0,
-                            y + 2.0,
-                            width,
-                            (g.row - 4.0).max(1.0),
-                        ),
-                        color,
-                    ));
-                }
-                if scene.pressed & (1 << pitch) != 0 {
-                    // A pressed key lights up in the track colour.
-                    let width = if is_black_key(pitch) {
-                        KEYS_WIDTH * 0.62
-                    } else {
-                        KEYS_WIDTH - 1.0
-                    };
-                    window.paint_quad(fill(
-                        rect(o, 0.0, y, width, g.row - 1.0),
-                        widgets::mix_over(scene.color, t.text, 0.25),
-                    ));
-                }
-                if pitch % 12 == 0 {
-                    paint_text(
-                        window,
-                        cx,
-                        &format!("C{}", i32::from(pitch / 12) - 1),
-                        &mono,
-                        crate::theme::FONT_SMALL,
-                        t.canvas,
-                        point(o.x + px(KEYS_WIDTH - 20.0), o.y + px(y)),
-                        Align::Left,
-                    );
-                }
-            }
-            window.paint_quad(fill(
-                rect(o, KEYS_WIDTH - 1.0, RULER_HEIGHT, 1.0, g.grid_height()),
-                t.border,
-            ));
+            paint_keyboard(
+                window,
+                cx,
+                t,
+                &mono,
+                scene,
+                &g,
+                o,
+                (first_pitch, last_pitch),
+            );
         });
 
         // Ruler: bar numbers, counted from the clip's start.
@@ -877,8 +830,8 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
         paint_text(
             window,
             cx,
-            tr("VEL"),
-            &mono,
+            tr("Velocity"),
+            &ui_font,
             crate::theme::FONT_SMALL,
             t.text_muted,
             point(o.x + px(6.0), o.y + px(g.grid_bottom() + 4.0)),
@@ -887,10 +840,21 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
         window.with_content_mask(Some(ContentMask { bounds: lane_area }), |window| {
             // The time grid carries on under the stems, so a stem lines up with its note.
             for &(tick, mark) in &marks {
+                let Some(color) = lane_grid_color(t, mark) else {
+                    continue;
+                };
                 let x = g.x_of(tick).floor();
                 window.paint_quad(fill(
                     rect(o, x, g.grid_bottom() + 1.0, 1.0, VELOCITY_HEIGHT),
-                    lane_grid_color(t, mark),
+                    color,
+                ));
+            }
+            // Guides at velocity 64 and 127, so a bar's height can be read.
+            for velocity in [64, 127] {
+                let y = g.height - Geometry::stem_height(velocity);
+                window.paint_quad(fill(
+                    rect(o, KEYS_WIDTH, y.floor(), g.width - KEYS_WIDTH, 1.0),
+                    Rgba { a: 0.14, ..t.text },
                 ));
             }
             for note in scene.clip.notes.iter() {
@@ -904,26 +868,19 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                 } else {
                     scene.color
                 };
-                let h = Geometry::stem_height(note.velocity);
-                // A rounded stem with a round head, like a lollipop: its top is the velocity.
+                // A thin bar from the lane's foot: its top is the velocity.
+                let h = Geometry::stem_height(note.velocity).max(2.0);
                 window.paint_quad(quad(
-                    rect(o, x, g.height - h + 3.0, 2.0, h - 3.0),
-                    px(1.0),
+                    rect(o, x, g.height - h, VELOCITY_BAR, h),
+                    gpui::Corners {
+                        top_left: px(1.0),
+                        top_right: px(1.0),
+                        bottom_left: px(0.0),
+                        bottom_right: px(0.0),
+                    },
                     color,
                     px(0.0),
                     gpui::transparent_black(),
-                    gpui::BorderStyle::default(),
-                ));
-                window.paint_quad(quad(
-                    rect(o, x - 3.0, g.height - h - 3.0, 8.0, 8.0),
-                    px(4.0),
-                    if selected {
-                        color
-                    } else {
-                        widgets::mix_over(t.panel, color, 0.35)
-                    },
-                    px(1.5),
-                    color,
                     gpui::BorderStyle::default(),
                 ));
             }
@@ -1391,11 +1348,11 @@ impl Workspace {
                 self.locate(clip_start as f64 + tick, cx);
             }
             Area::Keys => {
-                self.audition(Some(g.pitch_at(y)));
+                self.audition(Some(g.key_at(x, y)));
                 self.drag = Some(Drag::Notes {
                     mode: NoteDrag::Audition,
                     anchor_tick: 0.0,
-                    anchor_pitch: g.pitch_at(y),
+                    anchor_pitch: g.key_at(x, y),
                     grab_start: 0,
                     grab_end: 0,
                     label: "",
@@ -1792,7 +1749,10 @@ impl Workspace {
         }
         if mode == NoteDrag::Audition {
             if let Some((bounds, g)) = self.piano_geometry() {
-                self.audition(Some(g.pitch_at(f32::from(position.y - bounds.origin.y))));
+                self.audition(Some(g.key_at(
+                    f32::from(position.x - bounds.origin.x),
+                    f32::from(position.y - bounds.origin.y),
+                )));
             }
             return;
         }
@@ -2031,26 +1991,189 @@ pub(crate) fn clip_meter(
     }
 }
 
-/// How strong a grid line is over the rows: translucent, so it reads the same over light
-/// and dark ones.
-fn grid_alpha(mark: crate::grid::Mark) -> f32 {
+/// How wide a velocity bar is.
+const VELOCITY_BAR: f32 = 3.0;
+
+/// The narrowest a note shows its name.
+const NOTE_LABEL_ROOM: f32 = 28.0;
+
+/// A note: rounded, in `color` (brighter for a louder note), with a darker edge on its left
+/// where it starts; a selected one has a ring in the text colour.
+fn paint_note(window: &mut Window, t: &Theme, bounds: Bounds<Pixels>, color: Rgba, selected: bool) {
+    let radius = px(3.0);
+    window.paint_quad(quad(
+        bounds,
+        radius,
+        color,
+        px(if selected { 1.0 } else { 0.0 }),
+        t.text,
+        gpui::BorderStyle::default(),
+    ));
+    // The start: a 3 px edge, darker, rounded with the note's left corners.
+    let edge = Bounds::new(
+        bounds.origin,
+        size(
+            px(3.0_f32.min(f32::from(bounds.size.width))),
+            bounds.size.height,
+        ),
+    );
+    let black = Rgba {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 1.0,
+    };
+    window.paint_quad(quad(
+        edge,
+        gpui::Corners {
+            top_left: radius,
+            bottom_left: radius,
+            top_right: px(0.0),
+            bottom_right: px(0.0),
+        },
+        widgets::mix_over(color, black, 0.35),
+        px(0.0),
+        gpui::transparent_black(),
+        gpui::BorderStyle::default(),
+    ));
+}
+
+/// The keyboard's greys: white keys, black keys, the line between two white keys, and C's
+/// name. Neutral, so a tinted theme does not tint the keys.
+fn key_colors(t: &Theme) -> (Rgba, Rgba, Rgba, Rgba) {
+    let light = t.mode == crate::theme::Mode::Light;
+    let white = widgets::neutral(widgets::mix_over(
+        t.panel,
+        t.text,
+        if light { 0.10 } else { 0.08 },
+    ));
+    let black = widgets::neutral(if light {
+        widgets::mix_over(t.panel, t.text, 0.45)
+    } else {
+        widgets::mix_over(
+            t.canvas,
+            Rgba {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 1.0,
+            },
+            0.35,
+        )
+    });
+    let edge = widgets::mix_over(white, t.canvas, if light { 0.25 } else { 0.55 });
+    (white, black, edge, t.text)
+}
+
+/// Paints the keyboard for the pitches in view: white keys a seventh of an octave tall,
+/// black keys over them, a pressed key in the track colour, scale marks, and C's names.
+#[allow(clippy::too_many_arguments)]
+fn paint_keyboard(
+    window: &mut Window,
+    cx: &mut App,
+    t: &Theme,
+    font: &Font,
+    scene: &Scene,
+    g: &Geometry,
+    o: Point<Pixels>,
+    (first_pitch, last_pitch): (u8, u8),
+) {
+    let (white, black, edge, label) = key_colors(t);
+    let pressed = |pitch: u8| scene.pressed & (1 << pitch) != 0;
+    let lit = widgets::mix_over(scene.color, t.text, 0.25);
+    for octave in (first_pitch / 12 * 12..=last_pitch).step_by(12) {
+        for (index, step) in WHITE_KEYS.iter().enumerate() {
+            let pitch = octave + step;
+            if pitch > MAX_PITCH {
+                break;
+            }
+            let (top, height) = g.white_key(octave, index);
+            window.paint_quad(fill(
+                rect(o, 0.0, top, KEYS_WIDTH, height),
+                if pressed(pitch) { lit } else { white },
+            ));
+            // The line under each white key.
+            window.paint_quad(fill(
+                rect(o, 0.0, top + height - 1.0, KEYS_WIDTH, 1.0),
+                edge,
+            ));
+            if pitch % 12 == 0 {
+                paint_text(
+                    window,
+                    cx,
+                    &format!("C{}", i32::from(pitch / 12) - 1),
+                    &Font {
+                        weight: gpui::FontWeight::SEMIBOLD,
+                        ..font.clone()
+                    },
+                    crate::theme::FONT_SMALL,
+                    label,
+                    point(o.x + px(KEYS_WIDTH - 22.0), o.y + px(top + height - 14.0)),
+                    Align::Left,
+                );
+            }
+        }
+    }
+    for pitch in first_pitch..=last_pitch {
+        let y = g.y_of(pitch);
+        if is_black_key(pitch) {
+            window.paint_quad(quad(
+                rect(o, 0.0, y + 1.0, KEYS_WIDTH * BLACK_KEY_SHARE, g.row - 2.0),
+                gpui::Corners {
+                    top_left: px(0.0),
+                    bottom_left: px(0.0),
+                    top_right: px(3.0),
+                    bottom_right: px(3.0),
+                },
+                if pressed(pitch) { lit } else { black },
+                px(0.0),
+                gpui::transparent_black(),
+                gpui::BorderStyle::default(),
+            ));
+        }
+        if let Some(scale) = scene.scale
+            && scale.contains(pitch)
+        {
+            // The scale's keys get a mark at the keyboard's edge; the root's is longer.
+            let width = if scale.is_root(pitch) { 7.0 } else { 3.0 };
+            window.paint_quad(fill(
+                rect(
+                    o,
+                    KEYS_WIDTH - width - 1.0,
+                    y + 2.0,
+                    width,
+                    (g.row - 4.0).max(1.0),
+                ),
+                t.accent,
+            ));
+        }
+    }
+    window.paint_quad(fill(
+        rect(o, KEYS_WIDTH - 1.0, RULER_HEIGHT, 1.0, g.grid_height()),
+        t.border,
+    ));
+}
+
+/// How strong a grid line is, in three steps: bars, beats, then the grid step. The finer
+/// layer the arrangement has is left out here, so the three read apart.
+fn line_strength(mark: crate::grid::Mark) -> Option<f32> {
     match mark {
-        crate::grid::Mark::Bar => 0.22,
-        crate::grid::Mark::Beat => 0.12,
-        crate::grid::Mark::Step => 0.07,
-        crate::grid::Mark::Fine => 0.035,
+        crate::grid::Mark::Bar => Some(0.34),
+        crate::grid::Mark::Beat => Some(0.17),
+        crate::grid::Mark::Step => Some(0.07),
+        crate::grid::Mark::Fine => None,
     }
 }
 
-/// A grid line's colour in the velocity lane.
-fn lane_grid_color(t: &Theme, mark: crate::grid::Mark) -> Rgba {
-    let amount = match mark {
-        crate::grid::Mark::Bar => 0.16,
-        crate::grid::Mark::Beat => 0.08,
-        crate::grid::Mark::Step => 0.045,
-        crate::grid::Mark::Fine => 0.022,
-    };
-    widgets::mix_over(t.panel, t.text, amount)
+/// A grid line over the rows: translucent text colour, so it reads the same over light and
+/// dark rows.
+fn grid_line_color(t: &Theme, mark: crate::grid::Mark) -> Option<Rgba> {
+    line_strength(mark).map(|a| Rgba { a, ..t.text })
+}
+
+/// A grid line's colour in the velocity lane, the same three strengths over its ground.
+fn lane_grid_color(t: &Theme, mark: crate::grid::Mark) -> Option<Rgba> {
+    line_strength(mark).map(|amount| widgets::mix_over(t.panel, t.text, amount))
 }
 
 /// A bar number on the ruler at `x`, with its tick.
@@ -2177,6 +2300,39 @@ mod tests {
         }
         assert_eq!(g.pitch_at(-10_000.0), MAX_PITCH, "clamped at the top");
         assert_eq!(g.pitch_at(10_000.0), 0, "clamped at the bottom");
+    }
+
+    #[test]
+    fn the_keyboard_plays_the_key_drawn_under_the_pointer() {
+        let g = geometry();
+        let middle = |pitch: u8| g.y_of(pitch) + g.row / 2.0;
+        // On a black key's row, its left part is the black key; further right, a white one.
+        assert_eq!(g.key_at(5.0, middle(61)), 61);
+        let right = g.key_at(KEYS_WIDTH - 2.0, middle(61));
+        assert!(right == 60 || right == 62, "{right}");
+        // White keys are a seventh of an octave each, C at the bottom, B at the top.
+        let (top, height) = g.white_key(60, 0);
+        assert_eq!(g.key_at(KEYS_WIDTH - 2.0, top + height / 2.0), 60);
+        let (top, height) = g.white_key(60, 6);
+        assert_eq!(g.key_at(KEYS_WIDTH - 2.0, top + height / 2.0), 71);
+        // On a white key's own row it is that key, wherever the pointer is.
+        assert_eq!(g.key_at(5.0, middle(64)), 64);
+    }
+
+    #[test]
+    fn leaving_the_finer_layer_out_keeps_snapping_on_the_step() {
+        use crate::grid::{GridMode, Mark};
+        let (beat, bar) = (TICKS_PER_QUARTER, 4 * TICKS_PER_QUARTER);
+        let view = Timeline::new(96.0, TICKS_PER_QUARTER);
+        let lines = crate::grid::lines(GridMode::Adaptive, &view, beat, bar, 14.0);
+        let fine = lines.fine.expect("a finer layer at this zoom");
+        // The finer layer is not drawn...
+        assert_eq!(line_strength(Mark::Fine), None);
+        assert!(line_strength(Mark::Step).is_some());
+        // ...and snapping goes by the step, as before, never by the finer lines.
+        let step = crate::grid::snap_step(GridMode::Adaptive, &view, beat, bar, 14.0);
+        assert_eq!(step, lines.step);
+        assert!(fine < step);
     }
 
     #[test]
