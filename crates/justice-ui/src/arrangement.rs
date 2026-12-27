@@ -1842,7 +1842,9 @@ fn track_header(
         .pr(px(4.0))
         .border_b_1()
         .border_color(t.border)
-        .bg(t.panel)
+        // No fill at rest: the column behind is the same panel (gpui.md rule 11). Nothing
+        // scrolls under a header: the foot stands below the list, and a dragged track is
+        // its own ghost.
         // Selected: a rounded, lighter card, faintly of its own colour, clear of the stripe
         // and the row's border.
         .when(selected, |header| {
@@ -1858,7 +1860,7 @@ fn track_header(
             )
         })
         .when(!selected, |header| {
-            header.bg(t.panel).hover(|style| style.bg(t.elevated))
+            header.hover(|style| style.bg(t.elevated))
         })
         .cursor_pointer()
         // The track's colour, a stripe down the whole row.
