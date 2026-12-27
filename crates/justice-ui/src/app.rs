@@ -1553,6 +1553,9 @@ pub struct Workspace {
     pub(crate) marker_menu_tick: u64,
     /// The faint "+" in the ruler's markers lane, at the x a click would add one.
     pub(crate) marker_plus: Option<f32>,
+    /// The audio clip under the pointer in the lanes, and the fade handle it is on (true: the
+    /// fade-in): its handles show only then.
+    pub(crate) fade_hover: Option<(justice_core::ClipId, Option<bool>)>,
     /// The browser's search text and category filter.
     pub(crate) browser_query: String,
     /// Whether the left panel shows the browser or the channel (`channel.rs`), the effect
@@ -1906,6 +1909,7 @@ impl Workspace {
             marker_flags: crate::song_markers::Flags::default(),
             marker_menu_tick: 0,
             marker_plus: None,
+            fade_hover: None,
             browser_query: String::new(),
             left_tab: crate::channel::LeftTab::default(),
             channel_open: None,
@@ -3255,6 +3259,7 @@ impl Workspace {
             self.marker_plus = None;
             cx.notify();
         }
+        self.track_fade_hover(event.position, cx);
         let Some(drag) = self.drag else { return };
         if event.pressed_button != Some(MouseButton::Left) {
             self.drag = None;
@@ -4277,6 +4282,7 @@ impl Render for Workspace {
                             &self.timeline_bounds,
                             self.edge_cursor.clone(),
                             matches!(self.drag, Some(Drag::Cursor)),
+                            self.fade_rings(t),
                         )
                         .absolute()
                         .inset_0(),

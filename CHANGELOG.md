@@ -175,6 +175,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- An audio clip's fade handles show only while the pointer is over the clip: small faint rings, solid on the one you point at or drag.
 - The pointer over the playhead's head is an open hand, closed while you drag it.
 - A marker's name field is as wide as the name, not a fixed wide box.
 - Waveforms keep their true shape and get finer as you zoom in: each column is read from the samples it spans, never a flat block, and its edges fall between pixels so the outline is smooth.

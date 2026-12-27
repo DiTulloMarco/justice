@@ -843,6 +843,8 @@ pub(crate) fn overlay(
     edge_cursor: crate::edge_cursor::EdgeCursor,
     // The playhead is being dragged by its head.
     grabbing: bool,
+    // The fade handles of the audio clip under the pointer.
+    rings: Option<crate::clips::FadeRings>,
 ) -> Canvas<(Vec<Hitbox>, Option<Hitbox>)> {
     let box_ink = t.text;
     let cell = bounds.0.clone();
@@ -914,6 +916,11 @@ pub(crate) fn overlay(
             let _ = resizing;
             let Some(bounds) = cell.get() else { return };
             let width = f32::from(bounds.size.width);
+            if let Some(rings) = &rings {
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    crate::clips::paint_fade_rings(window, bounds.origin, rings);
+                });
+            }
             if let Some((start, end)) = selection {
                 let x0 = timeline.tick_to_x(start).clamp(0.0, width);
                 let x1 = timeline.tick_to_x(end).clamp(0.0, width);
@@ -2764,7 +2771,7 @@ fn paint_fades(
     window: &mut Window,
     t: &Theme,
     audio: &justice_core::AudioClip,
-    track: &Track,
+    _track: &Track,
     timeline: &Timeline,
     origin_x: Pixels,
     top: Pixels,
@@ -2778,7 +2785,6 @@ fn paint_fades(
     let body_top = f32::from(top) + 4.0 + crate::clips::CLIP_TITLE;
     let body_height = f32::from(theme::TRACK_ROW_HEIGHT) - 9.0 - crate::clips::CLIP_TITLE;
     let shade = Rgba { a: 0.55, ..t.panel };
-    let (fade_in, fade_out) = crate::clips::fade_handles(audio, timeline, map);
     let (in_end, out_start) = crate::clips::fade_ends(audio, map);
     let (in_end, out_start) = (timeline.tick_to_x(in_end), timeline.tick_to_x(out_start));
     shade_fades(
@@ -2789,11 +2795,7 @@ fn paint_fades(
         (in_end, out_start),
         (body_top, body_height),
     );
-    let handle = widgets::mix_over(t.on_track(track), t.panel, 0.1);
-    for x in [fade_in, fade_out] {
-        let y = f32::from(top) + crate::clips::FADE_HANDLE_Y;
-        paint_fade_handle(window, t, origin_x + px(x), px(y), handle);
-    }
+    // The handles themselves show only under the pointer: the overlay draws them.
 }
 
 #[cfg(test)]

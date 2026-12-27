@@ -112,6 +112,68 @@ pub(crate) const CLIP_TITLE: f32 = 15.0;
 /// Below the clip's top, where the fade handles sit (just under its title strip).
 pub(crate) const FADE_HANDLE_Y: f32 = CLIP_TITLE + 5.0;
 
+/// The fade handles of the audio clip under the pointer, as the overlay draws them: x of
+/// each from the timeline's left (`None` where it is not shown), their y from its top, the
+/// colour, and the handle the pointer is on (true: the fade-in).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FadeRings {
+    pub fade_in: Option<f32>,
+    pub fade_out: Option<f32>,
+    pub y: f32,
+    pub color: gpui::Rgba,
+    pub on: Option<bool>,
+}
+
+/// Handles closer than this would touch: only the nearer one to the pointer shows.
+const RINGS_APART: f32 = 12.0;
+
+/// Which of a clip's two handles show, given where they are and the one the pointer is on.
+fn shown_rings(fade_in: f32, fade_out: f32, on: Option<bool>) -> (Option<f32>, Option<f32>) {
+    if fade_out - fade_in >= RINGS_APART {
+        return (Some(fade_in), Some(fade_out));
+    }
+    match on {
+        Some(true) => (Some(fade_in), None),
+        Some(false) => (None, Some(fade_out)),
+        None => (None, None),
+    }
+}
+
+/// A small ring at each shown handle, faint; solid on the one the pointer is on (or that is
+/// being dragged).
+pub(crate) fn paint_fade_rings(
+    window: &mut gpui::Window,
+    origin: gpui::Point<gpui::Pixels>,
+    rings: &FadeRings,
+) {
+    use gpui::{Bounds, point, px, size};
+    for (x, fade_in) in [(rings.fade_in, true), (rings.fade_out, false)] {
+        let Some(x) = x else { continue };
+        let centre = point(origin.x + px(x), origin.y + px(rings.y));
+        if rings.on == Some(fade_in) {
+            window.paint_quad(
+                gpui::fill(
+                    Bounds::new(centre - point(px(4.5), px(4.5)), size(px(9.0), px(9.0))),
+                    rings.color,
+                )
+                .corner_radii(px(4.5)),
+            );
+        } else {
+            window.paint_quad(gpui::quad(
+                Bounds::new(centre - point(px(4.0), px(4.0)), size(px(8.0), px(8.0))),
+                px(4.0),
+                gpui::transparent_black(),
+                px(1.5),
+                gpui::Rgba {
+                    a: 0.45,
+                    ..rings.color
+                },
+                gpui::BorderStyle::default(),
+            ));
+        }
+    }
+}
+
 /// The audio clip on `lane` whose fade handle `(x, y)` takes, and which (true: the fade-in);
 /// `y` is from the lane's top.
 pub(crate) fn fade_handle_at(
@@ -536,6 +598,99 @@ impl Workspace {
     /// Flattens an audio clip's volume line back to 0 dB (its menu).
     pub(crate) fn reset_volume_line(&mut self, id: ClipId, cx: &mut Context<'_, Self>) {
         self.set_volume_line(id, 0.0, Vec::new(), msg("Reset Volume"), cx);
+    }
+
+    /// Follows the pointer for [`FadeRings`]: the audio clip it is over in the lanes and the
+    /// handle it is on. A fade being dragged keeps its handle solid wherever the pointer goes.
+    pub(crate) fn track_fade_hover(
+        &mut self,
+        position: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let hover = if let Some(Drag::ClipFade { clip, fade_in, .. }) = self.drag {
+            Some((clip, Some(fade_in)))
+        } else if self.drag.is_some() {
+            None
+        } else {
+            self.audio_clip_under(position)
+        };
+        if hover != self.fade_hover {
+            self.fade_hover = hover;
+            cx.notify();
+        }
+    }
+
+    fn audio_clip_under(
+        &self,
+        position: gpui::Point<gpui::Pixels>,
+    ) -> Option<(ClipId, Option<bool>)> {
+        let bounds = self.timeline_bounds.0.get()?;
+        if !bounds.contains(&position) {
+            return None;
+        }
+        let lane = self.lane_under(position.y)?;
+        let x = f32::from(position.x - bounds.origin.x);
+        let y = f32::from(position.y - bounds.origin.y) - self.lanes_top() - self.rows().top(lane);
+        let row = f32::from(crate::theme::TRACK_ROW_HEIGHT);
+        if !(4.0..row - 5.0).contains(&y) {
+            return None;
+        }
+        let map = self.tempo_map();
+        let clip = self
+            .project
+            .tracks
+            .get(lane)?
+            .clips
+            .iter()
+            .find_map(|clip| {
+                let justice_core::Clip::Audio(audio) = clip else {
+                    return None;
+                };
+                let x0 = self.timeline.tick_to_x(audio.start_tick as f64);
+                let x1 = self
+                    .timeline
+                    .tick_to_x((audio.start_tick + audio.length_ticks) as f64);
+                (x0..=x1).contains(&x).then_some(audio.id)
+            })?;
+        let on = fade_handle_at(&self.project.tracks, lane, x, y, &self.timeline, &map)
+            .filter(|(id, _)| *id == clip)
+            .map(|(_, fade_in)| fade_in);
+        Some((clip, on))
+    }
+
+    /// The handles to draw for the clip under the pointer, if any.
+    pub(crate) fn fade_rings(&self, t: &crate::theme::Theme) -> Option<FadeRings> {
+        let (id, on) = self.fade_hover?;
+        let map = self.tempo_map();
+        let (lane, track, audio) =
+            self.project
+                .tracks
+                .iter()
+                .enumerate()
+                .find_map(|(lane, track)| {
+                    track.clips.iter().find_map(|clip| match clip {
+                        justice_core::Clip::Audio(audio) if audio.id == id => {
+                            Some((lane, track, audio))
+                        }
+                        _ => None,
+                    })
+                })?;
+        let x0 = self.timeline.tick_to_x(audio.start_tick as f64);
+        let x1 = self
+            .timeline
+            .tick_to_x((audio.start_tick + audio.length_ticks) as f64);
+        if x1 - x0 < 12.0 {
+            return None;
+        }
+        let (fade_in, fade_out) = fade_handles(audio, &self.timeline, &map);
+        let (fade_in, fade_out) = shown_rings(fade_in, fade_out, on);
+        Some(FadeRings {
+            fade_in,
+            fade_out,
+            y: self.lanes_top() + self.rows().top(lane) + FADE_HANDLE_Y,
+            color: crate::widgets::mix_over(t.on_track(track), t.panel, 0.1),
+            on,
+        })
     }
 
     /// A press on a lane: on a clip, select it and start moving or resizing it. Returns false
@@ -1679,6 +1834,19 @@ fn copy_name(name: &str, taken: &[String]) -> String {
         .map(|n| format!("{base} {n}"))
         .find(|candidate| !taken.iter().any(|name| name == candidate))
         .unwrap_or_else(|| format!("{name} copy"))
+}
+
+#[cfg(test)]
+mod fade_ring_tests {
+    use super::*;
+
+    #[test]
+    fn handles_too_close_show_only_the_one_pointed_at() {
+        assert_eq!(shown_rings(10.0, 40.0, None), (Some(10.0), Some(40.0)));
+        assert_eq!(shown_rings(10.0, 15.0, None), (None, None));
+        assert_eq!(shown_rings(10.0, 15.0, Some(false)), (None, Some(15.0)));
+        assert_eq!(shown_rings(10.0, 15.0, Some(true)), (Some(10.0), None));
+    }
 }
 
 #[cfg(test)]
