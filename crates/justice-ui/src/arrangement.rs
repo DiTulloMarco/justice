@@ -1818,8 +1818,7 @@ fn track_header(
     let group: SharedString = format!("track-header-{index}").into();
     let levels_shown = selected
         || held
-        || crate::automation::lane_of(track, justice_core::Param::TrackVolume(track.id))
-            .is_some();
+        || crate::automation::lane_of(track, justice_core::Param::TrackVolume(track.id)).is_some();
     // With takes the line is their toggle, reached by pointing at the header: the values
     // then wait beside it, invisible, rather than over it.
     let beside_takes = crate::take_lanes::most_takes(track) > 0;
