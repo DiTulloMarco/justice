@@ -37,6 +37,12 @@ pub fn decibels(db: f32) -> String {
     }
 }
 
+/// [`decibels`] without the unit, where there is no room for it.
+#[must_use]
+pub fn bare_decibels(db: f32) -> String {
+    decibels(db).trim_end_matches(" dB").to_owned()
+}
+
 /// Pan position as `C`, `25L` or `40R`.
 #[must_use]
 pub fn pan(pan: f32) -> String {
@@ -156,6 +162,8 @@ mod tests {
 
     #[test]
     fn decibels_and_pan() {
+        assert_eq!(bare_decibels(-18.0), "-18.0");
+        assert_eq!(bare_decibels(-120.0), "-inf");
         assert_eq!(decibels(0.0), "0.0 dB");
         assert_eq!(decibels(3.0), "+3.0 dB");
         assert_eq!(decibels(-6.04), "-6.0 dB");

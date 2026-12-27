@@ -54,19 +54,16 @@ pub(crate) fn tops(tracks: &[Arc<Track>], folded: &FoldedTakes, automation: bool
     }))
 }
 
-/// The line under a track's name: what it plays, or, with takes, how many and the switch
-/// that folds them.
-pub(crate) fn sound_line(
+/// Beside the name of a track with takes: how many, and the switch that folds them.
+pub(crate) fn toggle(
     t: &Theme,
     ws: &WorkspaceHandle,
     track: &Track,
-    sound: SharedString,
     folded: &FoldedTakes,
-    automation: bool,
-) -> AnyElement {
+) -> Option<AnyElement> {
     let takes = most_takes(track);
-    if takes == 0 || automation {
-        return widgets::line(sound).into_any_element();
+    if takes == 0 {
+        return None;
     }
     let id = track.id;
     let mark = if folded.contains(&id) {
@@ -75,33 +72,36 @@ pub(crate) fn sound_line(
         crate::icons::Icon::ChevronDown
     };
     let hover = t.accent;
-    div()
-        .id(("track-takes", id.get()))
-        .flex_1()
-        .min_w(px(0.0))
-        .cursor_pointer()
-        .text_size(crate::theme::FONT_TEXT)
-        .text_color(t.text)
-        .hover(move |style| style.text_color(hover))
-        .help(tr(
-            "Takes: this track's recordings under its clips [Click] show or hide them",
-        ))
-        .flex()
-        .items_center()
-        .gap(px(4.0))
-        .child(crate::icons::icon(mark, 11.0, t.text))
-        .child(tr_plural!("{n} take", "{n} takes", takes))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
-            cx.stop_propagation();
-            let folded = Arc::make_mut(&mut this.folded_takes);
-            if !folded.remove(&id) {
-                folded.insert(id);
-            }
-            this.scroll_tracks(0.0);
-            cx.notify();
-        }))
-        .into_any_element()
+    Some(
+        div()
+            .id(("track-takes", id.get()))
+            .flex_none()
+            .h(px(18.0))
+            .cursor_pointer()
+            .text_size(crate::theme::FONT_SMALL)
+            .text_color(t.text)
+            .hover(move |style| style.text_color(hover))
+            .hint(
+                tr("Takes: this track's recordings under its clips [Click] show or hide them"),
+                None,
+            )
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .child(crate::icons::icon(mark, 11.0, t.text))
+            .child(takes.to_string())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                let folded = Arc::make_mut(&mut this.folded_takes);
+                if !folded.remove(&id) {
+                    folded.insert(id);
+                }
+                this.scroll_tracks(0.0);
+                cx.notify();
+            }))
+            .into_any_element(),
+    )
 }
 
 /// What the bar says over the strips.

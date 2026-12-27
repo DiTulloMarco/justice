@@ -6187,12 +6187,6 @@ msgid_plural "{n} seconds ago"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/justice-ui/src/take_lanes.rs
-msgid "{n} take"
-msgid_plural "{n} takes"
-msgstr[0] ""
-msgstr[1] ""
-
 #: crates/justice-ui/src/tap.rs
 msgid "{n} tap"
 msgid_plural "{n} taps"

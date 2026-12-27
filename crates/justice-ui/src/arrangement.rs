@@ -108,6 +108,8 @@ impl PartialEq for MovingVolumes {
 
 /// Room for a header's volume, still or moving: the widest one fits.
 const VOLUME_WIDTH: f32 = 50.0;
+/// The same on an audio track, whose fourth button leaves less: the number without its unit.
+const BARE_VOLUME_WIDTH: f32 = 30.0;
 
 impl MovingVolumes {
     /// `volume` (the number to drag) with its text left for [`MovingVolumes::overlay`].
@@ -142,13 +144,18 @@ impl MovingVolumes {
                     let Some((bounds, clip)) = places.get(&track) else {
                         continue;
                     };
+                    let volume = if bounds.size.width < px(VOLUME_WIDTH) {
+                        format::bare_decibels(volume as f32)
+                    } else {
+                        format::decibels(volume as f32)
+                    };
                     window.with_content_mask(Some(ContentMask { bounds: *clip }), |window| {
                         let size = theme::FONT_SMALL;
                         let top = bounds.center().y - size * 1.25 / 2.0;
                         widgets::paint_text(
                             window,
                             cx,
-                            &format::decibels(volume as f32),
+                            &volume,
                             &font,
                             size,
                             color,
@@ -406,13 +413,20 @@ impl ArrangementProps {
                 .gap(px(6.0))
                 .child(track_name(t, ws, index, track, silenced(project, track)))
                 .children(automation_mark(t, index, track, &self.param_names))
+                .when(self.automation.is_none(), |line| {
+                    line.children(crate::take_lanes::toggle(t, ws, track, &self.folded_takes))
+                })
                 .into_any_element(),
         };
         let volume = justice_core::Param::TrackVolume(track.id);
-        let volume_text =
+        let volume_text = if track.kind == justice_core::TrackKind::Audio {
+            crate::controls::value_text(ws, project, volume, |v| format::bare_decibels(v as f32))
+                .w(px(BARE_VOLUME_WIDTH))
+        } else {
             crate::controls::value_text(ws, project, volume, |v| format::decibels(v as f32))
-                .flex_none()
-                .w(px(VOLUME_WIDTH));
+                .w(px(VOLUME_WIDTH))
+        }
+        .flex_none();
         let volume_text = if crate::automation::is_automated(project, volume) {
             self.moving_volumes.place(track.id, volume_text)
         } else {
@@ -444,14 +458,7 @@ impl ArrangementProps {
             silenced(project, track),
             height,
             name,
-            crate::take_lanes::sound_line(
-                t,
-                ws,
-                track,
-                sound_name(track, &self.presets),
-                &self.folded_takes,
-                self.automation.is_some(),
-            ),
+            widgets::line(sound_name(track, &self.presets)).into_any_element(),
             crate::monitoring::header_chips(index, track, t, ws),
             subtitle,
             [volume_text, pan_text],
@@ -1784,9 +1791,6 @@ fn track_header(
     let levels_shown = selected
         || held
         || crate::automation::lane_of(track, justice_core::Param::TrackVolume(track.id)).is_some();
-    // With takes the line is their toggle, reached by pointing at the header: the values
-    // then wait beside it, invisible, rather than over it.
-    let beside_takes = crate::take_lanes::most_takes(track) > 0;
 
     div()
         .id(("track-header", index))
@@ -1871,7 +1875,7 @@ fn track_header(
                         .text_size(crate::theme::FONT_SMALL)
                         .text_color(muted)
                         // The line has no room for the instrument's name beside the values.
-                        .when(!levels_shown || beside_takes, |line| {
+                        .when(!levels_shown, |line| {
                             line.child(div().flex().flex_1().min_w(px(0.0)).child(sound))
                         });
                     // Shown: in the name's place. Only pointed at: over
@@ -1880,13 +1884,6 @@ fn track_header(
                     // visibility, not layout).
                     let line = if levels_shown {
                         line.child(levels.flex())
-                    } else if beside_takes {
-                        line.child(
-                            levels
-                                .flex()
-                                .invisible()
-                                .group_hover(group, |style| style.visible()),
-                        )
                     } else {
                         line.child(
                             levels
