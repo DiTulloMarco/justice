@@ -900,9 +900,18 @@ impl Workspace {
                             .child(if name.is_empty() {
                                 tr("type a name").to_owned()
                             } else {
-                                format!("{name}/{name}.jstc")
+                                // Once: the folder and the document in it share the name.
+                                name.clone()
                             }),
                     )
+                    .when(!name.is_empty(), |preview| {
+                        preview.child(
+                            div()
+                                .text_size(crate::theme::FONT_SMALL)
+                                .text_color(t.text_muted)
+                                .child(tr("A folder with the song and its samples")),
+                        )
+                    })
                     .when(exists, |preview| {
                         preview.child(
                             div()

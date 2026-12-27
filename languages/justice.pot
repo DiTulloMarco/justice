@@ -79,6 +79,10 @@ msgstr ""
 msgid "A drum machine has at most {pads} pads: drop the sample on a pad to replace its sound."
 msgstr ""
 
+#: crates/justice-ui/src/save_panel.rs
+msgid "A folder with the song and its samples"
+msgstr ""
+
 #: crates/justice-ui/src/drum_pads.rs
 msgid "A kit replaces every pad's sound:"
 msgstr ""
