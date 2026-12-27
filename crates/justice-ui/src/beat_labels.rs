@@ -1,5 +1,5 @@
-//! Which bar and beat numbers a ruler has room for, shared by the drum editor's and the
-//! piano roll's rulers: a bar reads `2`, a beat of it `2.3`. Where they would touch, beats
+//! Which bar and beat numbers a ruler has room for, shared by the arrangement's, the drum
+//! editor's and the piano roll's rulers: a bar reads `2`, a beat of it `2.3`. Where they would touch, beats
 //! are left out evenly (the middle of a bar before its quarters), then whole bars (every
 //! 2nd, 4th …), so no label is cut or runs into another.
 
@@ -34,7 +34,7 @@ pub(crate) enum Anchor {
 }
 
 /// Space kept clear between two labels.
-const GAP: f32 = 6.0;
+pub(crate) const GAP: f32 = 6.0;
 /// The finest split of a bar into halves, quarters … that is ranked; beats off that (the 3rd
 /// beat of a 3/4 bar) are all of the last rank.
 const RANKS: u32 = 6;
@@ -49,6 +49,28 @@ fn rank(beat: u64, beats: u64) -> u32 {
     (1..=RANKS)
         .find(|k| (index << k).is_multiple_of(beats.max(1)))
         .unwrap_or(RANKS + 1)
+}
+
+/// The beats to number, counted from 1, in a bar of `beats`, each beat `beat_px` wide and a
+/// number needing `room`: all, else its half and quarters, else its half, else only the bar's
+/// first. For a ruler that scrolls: it depends on the zoom alone, never on what is in view.
+pub(crate) fn numbered(beats: u64, beat_px: f32, room: f32) -> Vec<u64> {
+    let kept = |most: u32| -> Vec<u64> {
+        (1..=beats.max(1))
+            .filter(|beat| rank(*beat, beats) <= most)
+            .collect()
+    };
+    (1..=RANKS + 1)
+        .rev()
+        .map(kept)
+        .find(|kept| {
+            // To the next one kept, the last to the next bar.
+            let next = kept.iter().skip(1).copied().chain([beats + 1]);
+            kept.iter()
+                .zip(next)
+                .all(|(beat, next)| (next - beat) as f32 * beat_px >= room)
+        })
+        .unwrap_or_else(|| vec![1])
 }
 
 fn text(place: &Place) -> String {
@@ -131,6 +153,19 @@ mod tests {
             ["1", "1.2", "1.3", "1.4", "2", "2.2", "2.3", "2.4"]
         );
         assert!(labels[0].bar && !labels[1].bar && labels[4].bar);
+    }
+
+    #[test]
+    fn a_scrolling_ruler_numbers_beats_by_zoom_alone() {
+        assert_eq!(numbered(4, 90.0, 36.0), [1, 2, 3, 4]);
+        assert_eq!(numbered(4, 36.0, 36.0), [1, 2, 3, 4]);
+        assert_eq!(numbered(4, 20.0, 36.0), [1, 3], "the middle stays longest");
+        assert_eq!(numbered(4, 10.0, 36.0), [1]);
+        assert_eq!(numbered(8, 20.0, 36.0), [1, 3, 5, 7]);
+        // No even half: all of them or none.
+        assert_eq!(numbered(3, 40.0, 36.0), [1, 2, 3]);
+        assert_eq!(numbered(3, 20.0, 36.0), [1]);
+        assert_eq!(numbered(1, 5.0, 36.0), [1]);
     }
 
     #[test]

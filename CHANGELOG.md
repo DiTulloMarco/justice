@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- The arrangement's ruler numbers the beats when there is room (1, 1.2, 1.3, 1.4), so the middle of a bar is easy to find; zoomed out, it counts bars as before.
 - The monitor button of an audio track shows only while the track is armed (or while monitoring is always on), before M, S and ●, which now stand at the same place on every track.
 - A double-click renames a track only on the name itself, not in the empty room beside it.
 - The help bar follows a click: when a button changes what it does, its text changes at once, not on the next move of the pointer.

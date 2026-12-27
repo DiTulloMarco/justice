@@ -2197,9 +2197,32 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
             .unwrap_or(1);
         let mut bar = map.bar_beat(first).bar;
         bar -= bar % label_every;
+        // Room for "12.3" (two digits at least, so the numbers shown do not change from
+        // bar 9 to bar 10).
+        let digits = (map.bar_beat(last_tick.max(0.0) as u64).bar + 1)
+            .to_string()
+            .len()
+            .max(2);
+        let room = (digits + 2) as f32 * 6.5 + 4.0 + crate::beat_labels::GAP;
         while map.bar_start(bar) as f64 <= last_tick {
-            let x = timeline.tick_to_x(map.bar_start(bar) as f64);
-            paint_bar_number(window, cx, t, &mono, (origin, lower_top, x), bar + 1);
+            let start = map.bar_start(bar);
+            let mut beats = Vec::new();
+            if label_every == 1 {
+                let length = map.bar_start(bar + 1) - start;
+                beats = crate::step_grid::beat_marks(map, start, length);
+                let count = beats.len() as u64;
+                let beat_px = length as f32 * timeline.px_per_tick / count.max(1) as f32;
+                let numbered = crate::beat_labels::numbered(count, beat_px, room);
+                beats.retain(|mark| mark.beat > 1 && numbered.contains(&mark.beat));
+            }
+            let x = timeline.tick_to_x(start as f64);
+            let at = (origin, lower_top, x);
+            paint_bar_number(window, cx, t, &mono, at, bar + 1, !beats.is_empty());
+            for mark in beats {
+                let x = timeline.tick_to_x((start + mark.tick) as f64);
+                let name = crate::beat_labels::name(bar + 1, mark.beat);
+                paint_beat_number(window, cx, t, &mono, (origin, lower_top, x), &name);
+            }
             bar += label_every;
         }
         match &scene.tempo_lane {
@@ -2240,9 +2263,11 @@ fn paint_bar_number(
     mono: &Font,
     (origin, lower_top, x): (Point<Pixels>, Pixels, f32),
     number: u64,
+    with_beats: bool,
 ) {
-    // Every 4th bar (1, 5, 9…) in the text colour, the others muted.
-    let ink = if (number - 1).is_multiple_of(4) {
+    // Every 4th bar (1, 5, 9…) in the text colour, the others muted; among beat numbers
+    // every bar, to stand out from them.
+    let ink = if with_beats || (number - 1).is_multiple_of(4) {
         t.text
     } else {
         t.text_muted
@@ -2264,6 +2289,38 @@ fn paint_bar_number(
         point(
             origin.x + px(x + 4.0),
             origin.y + px(crate::ruler::MARKER_LANE + 1.0),
+        ),
+        Align::Left,
+    );
+}
+
+/// A beat's number ("1.3") on the ruler at `x`: smaller and quieter than a bar's, with a
+/// shorter tick.
+fn paint_beat_number(
+    window: &mut Window,
+    cx: &mut App,
+    t: &Theme,
+    mono: &Font,
+    (origin, lower_top, x): (Point<Pixels>, Pixels, f32),
+    name: &str,
+) {
+    window.paint_quad(fill(
+        Bounds::new(
+            point(origin.x + px(x.floor()), lower_top - px(3.0)),
+            size(px(1.0), px(3.0)),
+        ),
+        t.text_muted,
+    ));
+    paint_text(
+        window,
+        cx,
+        name,
+        mono,
+        crate::theme::FONT_SMALL,
+        t.text_muted,
+        point(
+            origin.x + px(x + 4.0),
+            origin.y + px(crate::ruler::MARKER_LANE + 2.5),
         ),
         Align::Left,
     );
