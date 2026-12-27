@@ -3504,7 +3504,7 @@ impl Workspace {
     fn arrangement_tools(&self, t: &Theme) -> gpui::Div {
         let ws = &self.handle;
         let at = self.timeline.scroll_tick.max(0.0) as u64;
-        let map = self.project.tempo_map();
+        let map = self.transport.map();
         let (beat, bar) = (map.beat_length_at(at), map.bar_length_at(at));
         div()
             .flex()
