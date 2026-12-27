@@ -1195,6 +1195,14 @@ pub enum Drag {
     },
     /// Turning the Roll panel's knob: pointer y and repeats at the start.
     RollKnob { start_y: Pixels, start: u32 },
+    /// Turning a knob of the Fill Steps panel: pointer y and its value at the start.
+    FillKnob {
+        knob: crate::fill_panel::FillKnob,
+        start_y: Pixels,
+        start: u64,
+    },
+    /// Moving the Fill Steps panel by its title: where in the panel it was grabbed.
+    FillPanel { grab: Point<Pixels> },
     /// Resizing the bottom dock by its top edge.
     ResizeDock {
         /// Pointer y at the start.
@@ -1592,6 +1600,8 @@ pub struct Workspace {
     pub(crate) save_panel: Option<crate::save_panel::SavePanel>,
     /// The Roll panel, while open.
     pub(crate) roll: Option<crate::roll::RollPanel>,
+    /// The open Fill Steps panel of the drum editor.
+    pub(crate) fill: Option<crate::fill_panel::FillPanel>,
     pub(crate) preview_generation: u64,
     /// The last sample previewed, decoded: clicking it again restarts it at once.
     pub(crate) preview_cache: Option<(std::path::PathBuf, Arc<justice_engine::SampleBuffer>)>,
@@ -1817,6 +1827,9 @@ impl Workspace {
                         // Its highlighted Done.
                         this.close_roll_panel(cx);
                         cx.stop_propagation();
+                    } else if this.fill.is_some() && keystroke.key == "enter" {
+                        this.close_fill_panel(cx);
+                        cx.stop_propagation();
                     }
                 })
                 .ok();
@@ -1871,6 +1884,7 @@ impl Workspace {
             after_save: None,
             tap: crate::tap::TapTempo::default(),
             roll: None,
+            fill: None,
             save_panel: None,
             backups: None,
             undo_history_open: false,
@@ -2364,6 +2378,7 @@ impl Workspace {
         self.transport.project_changed(&self.project, position);
         self.collect_wanted_processing();
         self.end_stale_roll();
+        self.end_stale_fill();
         self.close_stale_editors();
         if self
             .selected_track
@@ -2746,6 +2761,7 @@ impl Workspace {
             }
             Command::Legato => self.edit_notes(crate::piano_roll::NoteEdit::Legato, cx),
             Command::RollNotes => self.open_roll_panel(cx),
+            Command::FillSteps => self.open_fill_panel(None, cx),
             Command::AddTrack => self.add_track(cx),
             Command::AddAudioTrack => self.add_audio_track(cx),
             Command::AddReturnTrack => self.add_return_track(cx),
@@ -2768,6 +2784,8 @@ impl Workspace {
                     self.close_plugin_manager(cx);
                 } else if self.roll.is_some() {
                     self.cancel_roll_panel(cx);
+                } else if self.fill.is_some() {
+                    self.cancel_fill_panel(cx);
                 } else if self.previewing.is_some() {
                     self.stop_preview(cx);
                 } else {
@@ -3119,6 +3137,12 @@ impl Workspace {
             ),
             entry(
                 "Edit",
+                tr("Fill Steps…").into(),
+                Command::FillSteps,
+                self.step_clip().is_some() && self.panels.is_visible(PanelId::Sequencer),
+            ),
+            entry(
+                "Edit",
                 tr("Clear Selection").into(),
                 Command::ClearSelection,
                 true,
@@ -3287,6 +3311,14 @@ impl Workspace {
             }
             Drag::DrawClip { .. } => self.drag_draw_clip(event, cx),
             Drag::RollKnob { start_y, start } => self.drag_roll_knob(start_y, start, event, cx),
+            Drag::FillKnob {
+                knob,
+                start_y,
+                start,
+            } => self.drag_fill_knob(knob, (start_y, start), event, cx),
+            Drag::FillPanel { grab } => {
+                self.move_fill_panel(event.position - grab, window.viewport_size(), cx);
+            }
             Drag::ClipBox { .. } => self.drag_clip_box(event, cx),
             Drag::ResizeDock {
                 start_y,
@@ -3637,6 +3669,7 @@ impl Workspace {
                 .selected_track
                 .filter(|&index| self.is_drum_track(index)),
             list: self.sequencer.list.clone(),
+            rows: self.sequencer.rows.clone(),
             velocities: self.sequencer.velocities.clone(),
             pressed: self
                 .step_clip()
@@ -4296,6 +4329,7 @@ impl Render for Workspace {
             .children(self.typed_value_view(t))
             .children(self.tap_panel_view(t, cx))
             .children(self.roll_panel_view(t, window, cx))
+            .children(self.fill_panel_view(t, window, cx))
             // Justice's resize cursor, over everything.
             .child(
                 crate::edge_cursor::overlay(

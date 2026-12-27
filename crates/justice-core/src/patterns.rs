@@ -19,27 +19,53 @@ fn sorted(mut notes: Vec<Note>) -> Vec<Note> {
     notes
 }
 
-/// A note on every `every`th step of a row, from the first, up to `length`; the row's other
-/// notes go. A step that has a note already keeps it (its velocity and length).
+/// How the Fill Steps panel sets a row: from the row as it was when the panel opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fill {
+    /// The row's own steps, moved round by this many steps (0 leaves them).
+    Keep { shift: u64 },
+    /// A step every `every` steps, the first on step `start` (counted from 1); the row's
+    /// other steps go.
+    Every { every: u64, start: u64 },
+}
+
+/// A row set as `fill` says, from `base`, its steps `step` ticks long, up to `length`. A
+/// step that keeps a note keeps it (its velocity and length); new ones get `velocity`.
+/// Notes hidden past the end stay as they are, and so do the other rows.
 #[must_use]
-pub fn fill_row(
-    notes: &[Note],
+pub fn fill_steps(
+    base: &[Note],
     pitch: u8,
     step: u64,
-    every: u64,
     length: u64,
+    fill: Fill,
     velocity: u8,
     mut alloc: impl FnMut() -> u64,
 ) -> Vec<Note> {
-    let (step, every) = (step.max(1), every.max(1));
-    let on = |tick: u64| tick < length && (tick / step).is_multiple_of(every);
-    let mut out: Vec<Note> = notes
+    let step = step.max(1);
+    let (every, start) = match fill {
+        Fill::Keep { shift } => {
+            return shift_row(base, pitch, step, length, i64::try_from(shift).unwrap_or(0));
+        }
+        Fill::Every { every, start } => {
+            let every = every.max(1);
+            (every, start.clamp(1, every))
+        }
+    };
+    let ticks: Vec<u64> = (0..)
+        .map(|k| (start - 1 + k * every) * step)
+        .take_while(|&tick| tick < length)
+        .collect();
+    let mut out: Vec<Note> = base
         .iter()
-        .filter(|note| note.pitch != pitch || (note.start_tick % step == 0 && on(note.start_tick)))
+        .filter(|note| {
+            note.pitch != pitch
+                || note.start_tick >= length
+                || ticks.binary_search(&note.start_tick).is_ok()
+        })
         .cloned()
         .collect();
-    let mut tick = 0;
-    while tick < length {
+    for &tick in &ticks {
         if !out
             .iter()
             .any(|note| note.pitch == pitch && note.start_tick == tick)
@@ -52,9 +78,22 @@ pub fn fill_row(
                 step.min(length - tick),
             ));
         }
-        tick += step * every;
     }
     sorted(out)
+}
+
+/// The steps a row plays, counted from 1: those its notes start in, up to `length`.
+#[must_use]
+pub fn row_steps(notes: &[Note], pitch: u8, step: u64, length: u64) -> Vec<u64> {
+    let step = step.max(1);
+    let mut steps: Vec<u64> = notes
+        .iter()
+        .filter(|note| note.pitch == pitch && note.start_tick < length)
+        .map(|note| note.start_tick / step + 1)
+        .collect();
+    steps.sort_unstable();
+    steps.dedup();
+    steps
 }
 
 /// A row moved by `steps` (left when negative), round within the clip's `length`: what
@@ -213,17 +252,101 @@ mod tests {
             .collect()
     }
 
+    fn every(base: &[Note], every: u64, start: u64, step: u64, length: u64) -> Vec<Note> {
+        fill_steps(
+            base,
+            36,
+            step,
+            length,
+            Fill::Every { every, start },
+            100,
+            ids(),
+        )
+    }
+
     #[test]
-    fn a_row_is_filled_every_second_or_fourth_step() {
+    fn kick_hats_and_snare_are_one_setting_each() {
+        let bar = 16 * S;
+        // A kick every 4 from the first, hats every 4 from the third, a snare on 2 and 4.
+        assert_eq!(
+            row_steps(&every(&[], 4, 1, S, bar), 36, S, bar),
+            [1, 5, 9, 13]
+        );
+        assert_eq!(
+            row_steps(&every(&[], 4, 3, S, bar), 36, S, bar),
+            [3, 7, 11, 15]
+        );
+        assert_eq!(row_steps(&every(&[], 8, 5, S, bar), 36, S, bar), [5, 13]);
+        // A start past Every is the last step of each group.
+        assert_eq!(
+            row_steps(&every(&[], 2, 9, S, 8 * S), 36, S, 8 * S),
+            [2, 4, 6, 8]
+        );
+    }
+
+    #[test]
+    fn steps_set_keep_their_notes_and_the_other_rows_stay() {
         let other = Note::new(NoteId::new(1), 38, 90, S, S);
-        let kept = Note::new(NoteId::new(2), 36, 50, 4 * S, S);
+        let kept = Note::new(NoteId::new(2), 36, 50, 4 * S, 2 * S);
         let stray = Note::new(NoteId::new(3), 36, 50, 3 * S, S);
-        let notes = [other.clone(), kept.clone(), stray];
-        let filled = fill_row(&notes, 36, S, 4, 16 * S, 100, ids());
-        assert_eq!(starts(&filled, 36), [0, 4 * S, 8 * S, 12 * S]);
-        assert!(filled.contains(&kept) && filled.contains(&other));
-        let filled = fill_row(&[], 36, S, 2, 8 * S, 100, ids());
-        assert_eq!(starts(&filled, 36), [0, 2 * S, 4 * S, 6 * S]);
+        let hidden = Note::new(NoteId::new(4), 36, 50, 20 * S, S);
+        let notes = [other.clone(), kept.clone(), stray, hidden.clone()];
+        let filled = every(&notes, 4, 1, S, 16 * S);
+        assert_eq!(starts(&filled, 36), [0, 4 * S, 8 * S, 12 * S, 20 * S]);
+        // Its velocity and length where it is still set.
+        assert!(filled.contains(&kept) && filled.contains(&other) && filled.contains(&hidden));
+        let new = filled.iter().find(|note| note.start_tick == 0).unwrap();
+        assert_eq!((new.velocity, new.duration_ticks), (100, S));
+    }
+
+    #[test]
+    fn every_that_does_not_divide_the_row_stops_at_its_end() {
+        let filled = every(&[], 3, 1, S, 16 * S);
+        assert_eq!(row_steps(&filled, 36, S, 16 * S), [1, 4, 7, 10, 13, 16]);
+        let filled = every(&[], 5, 4, S, 16 * S);
+        assert_eq!(row_steps(&filled, 36, S, 16 * S), [4, 9, 14]);
+    }
+
+    #[test]
+    fn triplet_steps_and_two_bars() {
+        // 1/8 triplets: 12 steps of 160 ticks in a bar.
+        let t = crate::TICKS_PER_QUARTER / 3;
+        let filled = every(&[], 3, 1, t, 12 * t);
+        assert_eq!(starts(&filled, 36), [0, 3 * t, 6 * t, 9 * t]);
+        let filled = every(&[], 8, 5, S, 32 * S);
+        assert_eq!(row_steps(&filled, 36, S, 32 * S), [5, 13, 21, 29]);
+    }
+
+    #[test]
+    fn notes_off_the_grid_go_with_every_and_move_with_keep() {
+        let off = Note::new(NoteId::new(1), 36, 70, S + 10, S);
+        assert_eq!(
+            starts(&every(std::slice::from_ref(&off), 4, 2, S, 16 * S), 36),
+            [S, 5 * S, 9 * S, 13 * S]
+        );
+        let moved = fill_steps(&[off], 36, S, 16 * S, Fill::Keep { shift: 2 }, 100, ids());
+        assert_eq!(starts(&moved, 36), [3 * S + 10]);
+    }
+
+    #[test]
+    fn keep_shifts_round_and_zero_changes_nothing() {
+        let notes = [
+            Note::new(NoteId::new(1), 36, 60, 0, S),
+            Note::new(NoteId::new(2), 36, 100, 14 * S, S),
+        ];
+        let keep = |shift| fill_steps(&notes, 36, S, 16 * S, Fill::Keep { shift }, 100, ids());
+        assert_eq!(keep(0), notes);
+        assert_eq!(starts(&keep(3), 36), [S, 3 * S]);
+        // Velocities travel with their notes.
+        let shifted = keep(3);
+        assert_eq!(
+            shifted
+                .iter()
+                .find(|n| n.start_tick == 3 * S)
+                .unwrap()
+                .velocity,
+            60
+        );
     }
 
     #[test]

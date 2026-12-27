@@ -44,7 +44,7 @@ use std::{
 };
 
 /// Width of the pads' column, left of the steps.
-const HEADER_WIDTH: f32 = 320.0;
+pub(crate) const HEADER_WIDTH: f32 = 320.0;
 /// Height of a pad's row, and the gap under it.
 const ROW_HEIGHT: f32 = 24.0;
 /// The most a pad's row grows to in a tall dock, its dots with it.
@@ -81,6 +81,22 @@ const FOLLOW_PAUSE: Duration = Duration::from_millis(1_500);
 /// How much a pad that is not heard keeps of its colours.
 const SILENT: f32 = 0.35;
 
+/// Where each pad's row was last drawn, by its place in the kit.
+#[derive(Clone, Default)]
+pub(crate) struct RowPlaces(pub Rc<std::cell::RefCell<Vec<Option<Bounds<Pixels>>>>>);
+
+impl PartialEq for RowPlaces {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl RowPlaces {
+    pub(crate) fn of(&self, pad: usize) -> Option<Bounds<Pixels>> {
+        self.0.borrow().get(pad).copied().flatten()
+    }
+}
+
 /// The drum editor's state: the clip it shows, and its gestures.
 #[derive(Default)]
 pub(crate) struct Sequencer {
@@ -100,6 +116,11 @@ pub(crate) struct Sequencer {
     pub scroll_x: f32,
     /// When the steps were last scrolled sideways by hand.
     pub scrolled_x: Option<Instant>,
+    /// Where each pad's row was last drawn, for the Fill Steps panel to stand beside the
+    /// row it comes to.
+    pub rows: RowPlaces,
+    /// Where the Fill Steps panel was dragged to.
+    pub fill_at: Option<gpui::Point<Pixels>>,
 }
 
 /// Props of the drum editor's region.
@@ -122,6 +143,7 @@ pub(crate) struct SequencerProps {
     pub velocities: BoundsCell,
     /// How far the steps are scrolled sideways.
     pub scroll_x: f32,
+    pub rows: RowPlaces,
 }
 
 impl Props for SequencerProps {
@@ -585,6 +607,16 @@ impl Editor<'_> {
                     ))
                     .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.double_pattern(cx))),
             )
+            .child(
+                tool(t, "fill-steps", tr("Fill"), false)
+                    .help(tr(
+                        "Fill: sets the chosen pad's row every so many steps, or shifts it round \
+                         [Click] open the Fill Steps panel",
+                    ))
+                    .on_click(
+                        ws.listener(|this, _: &ClickEvent, _, cx| this.toggle_fill_panel(cx)),
+                    ),
+            )
             .child(div().w(px(6.0)).flex_none())
             .child(caption(t, tr("Swing")))
             .child(
@@ -707,8 +739,25 @@ impl Editor<'_> {
         let (t, ws, index) = (self.t, self.ws, self.index);
         let accent = t.accent;
         let heard = self.drums.audible(pad);
+        let places = self.props.rows.0.clone();
         div()
             .id(("drum-row", pad))
+            .relative()
+            // Where the row is, for the Fill Steps panel: known before a click comes to it.
+            .child(
+                canvas(
+                    move |b, _, _| {
+                        let mut places = places.borrow_mut();
+                        if places.len() <= pad {
+                            places.resize(pad + 1, None);
+                        }
+                        places[pad] = Some(b);
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
             .flex()
             .flex_grow()
             .flex_shrink_0()

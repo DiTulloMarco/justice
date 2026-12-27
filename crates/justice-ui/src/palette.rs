@@ -180,6 +180,8 @@ pub enum Command {
     Legato,
     /// Split the selected notes into repeats (the Roll panel).
     RollNotes,
+    /// Set a drum pad's row every so many steps (the Fill Steps panel).
+    FillSteps,
 }
 
 /// Which list the sheet shows.

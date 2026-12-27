@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Fill Steps in the drum editor: a panel with two knobs sets a pad's row at once, heard and seen as you turn them. Every (Keep, or 1 to 32 steps) and Start make a kick on every beat (4 from 1), hats between them (4 from 3) or a snare on 2 and 4 (8 from 5); on Keep the second knob shifts the row's own steps round. Click another pad's name to go on with its row; each row is one undo step, Esc puts it back. Open it with the new Fill button, Fill Steps… in a pad's menu (in place of the three Fill every… entries) or the palette.
 - The browser, the arrangement and the dock are separate panels with rounded corners and small gaps between them, so the parts of the window are told apart at a glance. Drag the gap over the dock to resize it.
 - The logo at the start has no title bar where Hyprland's hyprbars plugin gives windows one; the installer adds the rule, for Lua configs and hyprland.conf alike.
 - A getting-started guide (docs/guide.md) for people new to music software: a first sound, a beat, a bass, recording, arranging, mixing, tempo changes, saving and exporting.

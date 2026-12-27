@@ -61,9 +61,16 @@ Press **Ctrl+M** again to give the keyboard back to the shortcuts.
 5. Scroll over a set step to make it louder or softer. Click a pad's name to see its
    velocities as bars below the pads, and drag across them to draw.
 6. The bar above the pads has **Step** (1/16, 1/32 or 1/8T), **Bars** (1, 2 or 4),
-   **Double** and **Swing**.
+   **Double**, **Fill** and **Swing**.
+7. **Fill** sets a whole row in one go. Click the kick's name, then **Fill**: turn
+   **Every** to 4 and the kick plays on every beat ("Steps 1, 5, 9, 13"). Without
+   closing the panel, click the closed hat's name: Every 4 and **Start** 3 put the hats
+   between the kicks. Then the snare: Every 8 from Start 5 puts it on beats 2 and 4.
+   Turning a knob back brings the row back; **Done** (or Enter) keeps it, **Esc** puts
+   the row back. With Every on **Keep**, the second knob is **Shift** and moves the row's
+   own steps round.
 
-Right-click a pad for more: fill or clear its row, rename it, or delete it.
+Right-click a pad for more: fill, shift or clear its row, rename it, or delete it.
 
 ## 5. A bass in the piano roll
 

@@ -64,8 +64,8 @@ pub(crate) enum DrumAction {
     Duplicate(usize),
     Delete(usize),
     ClearSample(usize),
-    /// A step on every `n`th step of the pad's row.
-    Fill(usize, u64),
+    /// Opens the Fill Steps panel on the pad's row.
+    FillSteps(usize),
     Shift(usize, i64),
     ClearRow(usize),
     Choke(usize, Option<u8>),
@@ -333,6 +333,8 @@ impl Workspace {
     }
 
     pub(crate) fn choose_pad(&mut self, pad: usize, cx: &mut Context<'_, Self>) {
+        // The Fill Steps panel follows: it moves to the pad's row.
+        self.move_fill_to(pad, cx);
         if self.sequencer.pad != pad {
             self.sequencer.pad = pad;
             cx.notify();
@@ -801,7 +803,14 @@ impl Workspace {
     pub(crate) fn run_drum_action(&mut self, action: DrumAction, cx: &mut Context<'_, Self>) {
         let step = self.sequencer.step.ticks();
         match action {
-            DrumAction::Step(size) => self.sequencer.step = size,
+            DrumAction::Step(size) => {
+                self.sequencer.step = size;
+                // The Fill Steps panel comes to its row again on the new grid, keeping what
+                // was done, so Start counts the steps the eye sees.
+                if let Some(pad) = self.fill.as_ref().map(|panel| panel.pad) {
+                    self.fill = self.fill_panel_on(pad);
+                }
+            }
             DrumAction::Kit(kit) => self.load_kit(kit, cx),
             DrumAction::LinkFolder => self.prompt_link_folder(cx),
             DrumAction::Rename(pad) => self.rename_pad(pad, cx),
@@ -812,19 +821,7 @@ impl Workspace {
                     self.clear_pad_sample(index, pad, cx);
                 }
             }
-            DrumAction::Fill(pad, every) => {
-                self.edit_row(pad, msg("Fill Steps"), cx, |clip, pitch, next| {
-                    patterns::fill_row(
-                        &clip.notes,
-                        pitch,
-                        step,
-                        every,
-                        clip.length_ticks,
-                        crate::step_grid::STEP_VELOCITY,
-                        next,
-                    )
-                });
-            }
+            DrumAction::FillSteps(pad) => self.open_fill_panel(Some(pad), cx),
             DrumAction::Shift(pad, by) => {
                 self.edit_row(pad, msg("Shift Steps"), cx, |clip, pitch, _| {
                     patterns::shift_row(&clip.notes, pitch, step, clip.length_ticks, by)
@@ -936,19 +933,7 @@ impl Workspace {
                         sampled,
                         DrumAction::ClearSample(pad),
                     ),
-                    command(tr("Fill every step"), true, true, DrumAction::Fill(pad, 1)),
-                    command(
-                        tr("Fill every 2nd step"),
-                        false,
-                        true,
-                        DrumAction::Fill(pad, 2),
-                    ),
-                    command(
-                        tr("Fill every 4th step"),
-                        false,
-                        true,
-                        DrumAction::Fill(pad, 4),
-                    ),
+                    command(tr("Fill Steps…"), true, true, DrumAction::FillSteps(pad)),
                     command(tr("Shift left"), false, true, DrumAction::Shift(pad, -1)),
                     command(tr("Shift right"), false, true, DrumAction::Shift(pad, 1)),
                     command(tr("Clear steps"), false, true, DrumAction::ClearRow(pad)),

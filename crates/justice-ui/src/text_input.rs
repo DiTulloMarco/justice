@@ -37,6 +37,8 @@ pub(crate) enum TextTarget {
     PadName(TrackId, usize),
     /// A value in the tempo lane (`Workspace::tempo_typing` says which).
     TempoValue,
+    /// A knob of the Fill Steps panel.
+    FillValue(crate::fill_panel::FillKnob),
 }
 
 /// A field being edited.
@@ -269,6 +271,11 @@ impl Workspace {
             TextTarget::PresetName(id) => {
                 if keep {
                     self.save_preset(id, &edit.text, cx);
+                }
+            }
+            TextTarget::FillValue(knob) => {
+                if keep {
+                    self.finish_fill_value(knob, &edit.text, cx);
                 }
             }
             TextTarget::TempoValue => {

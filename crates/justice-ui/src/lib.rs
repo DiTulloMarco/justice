@@ -24,6 +24,8 @@ mod effect_picker;
 mod effects;
 mod eq;
 mod export;
+mod fill_panel;
+mod floating;
 pub mod format;
 mod grid;
 mod help;

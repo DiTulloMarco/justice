@@ -8,8 +8,8 @@ use crate::{
     theme::{self, Theme},
 };
 use gpui::{
-    AnyElement, BoxShadow, Context, MouseButton, MouseMoveEvent, Pixels, Point, ScrollWheelEvent,
-    Size, Window, div, hsla, point, prelude::*, px,
+    AnyElement, Context, MouseButton, MouseMoveEvent, Pixels, Point, ScrollWheelEvent, Size,
+    Window, div, point, prelude::*, px,
 };
 use justice_core::{Coalesce, Note, NoteId, TICKS_PER_QUARTER, notes};
 use justice_i18n::{msg, tr, tr_format, tr_plural};
@@ -218,64 +218,20 @@ impl Workspace {
                 false,
             ));
         let button = |id: &'static str, label: &'static str, primary: bool| {
-            div()
-                .id(id)
-                .px(px(10.0))
-                .py(px(4.0))
-                .rounded(theme::RADIUS)
-                .border_1()
-                .border_color(if primary { t.accent } else { t.border })
-                .bg(t.control)
-                .text_size(crate::theme::FONT_TEXT)
-                .text_color(if primary { t.accent } else { t.text })
-                .cursor_pointer()
-                .child(label)
+            crate::floating::button(t, id, label, primary)
         };
-        let card = div()
-            .id("roll-panel")
-            .absolute()
-            .left(corner.x)
-            .top(corner.y)
-            .w(px(WIDTH))
-            .p(px(10.0))
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .bg(t.elevated)
-            .border_1()
-            .border_color(t.border)
-            .rounded(theme::RADIUS_LARGE)
-            .shadow(vec![BoxShadow {
-                color: hsla(0.0, 0.0, 0.0, 0.35),
-                offset: point(px(0.0), px(6.0)),
-                blur_radius: px(18.0),
-                spread_radius: px(0.0),
-            }])
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        let card = crate::floating::card(t, "roll-panel", corner, WIDTH)
             .child(
                 // The title moves the panel.
-                div()
-                    .id("roll-title")
-                    .flex()
-                    .items_center()
-                    .cursor(gpui::CursorStyle::OpenHand)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            this.drag = Some(Drag::RollPanel {
-                                grab: event.position - corner,
-                            });
-                        }),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(crate::theme::FONT_TEXT)
-                            .text_color(t.text)
-                            .child(tr("Roll")),
-                    )
-                    .child(crate::palette::keycap(t, "Esc")),
+                crate::floating::title(t, "roll-title", tr("Roll")).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.drag = Some(Drag::RollPanel {
+                            grab: event.position - corner,
+                        });
+                    }),
+                ),
             )
             .child(
                 div().flex().items_center().gap(px(12.0)).child(knob).child(
@@ -337,13 +293,8 @@ impl Workspace {
     }
 }
 
-/// `at`, moved as little as needed for a panel there to have its title within reach.
 fn kept_inside(at: Point<Pixels>, window: Size<Pixels>) -> Point<Pixels> {
-    let most = |room: Pixels, needed: f32| (room - px(needed)).max(px(0.0));
-    point(
-        at.x.max(px(0.0)).min(most(window.width, WIDTH)),
-        at.y.max(px(0.0)).min(most(window.height, 40.0)),
-    )
+    crate::floating::kept_inside(at, window, WIDTH)
 }
 
 /// A length in ticks as a note value: "1/32 each", "1/24 each" (a triplet), or ticks.
@@ -359,15 +310,6 @@ fn note_value(ticks: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_moved_panel_stays_within_reach() {
-        let window = gpui::size(px(1000.0), px(600.0));
-        let at = |x, y| kept_inside(point(px(x), px(y)), window);
-        assert_eq!(at(300.0, 200.0), point(px(300.0), px(200.0)));
-        assert_eq!(at(-50.0, -9.0), point(px(0.0), px(0.0)));
-        assert_eq!(at(5000.0, 5000.0), point(px(1000.0 - WIDTH), px(560.0)));
-    }
 
     #[test]
     fn repeats_read_as_note_values() {

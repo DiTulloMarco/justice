@@ -703,6 +703,10 @@ msgstr ""
 msgid "Click a take's lane to play it there, or drag across it to play it over that range. Click a take here to play it throughout."
 msgstr ""
 
+#: crates/justice-ui/src/fill_panel.rs
+msgid "Click another pad's name to fill its row too."
+msgstr ""
+
 #: crates/justice-ui/src/app.rs
 msgid "Click bar numbers"
 msgstr ""
@@ -1107,8 +1111,13 @@ msgstr ""
 msgid "Dock {panel}"
 msgstr ""
 
+#: crates/justice-ui/src/fill_panel.rs
 #: crates/justice-ui/src/roll.rs
 msgid "Done"
+msgstr ""
+
+#: crates/justice-ui/src/fill_panel.rs
+msgid "Done: keeps the rows as they are [Enter]"
 msgstr ""
 
 #: crates/justice-core/src/scale.rs
@@ -1498,6 +1507,14 @@ msgstr ""
 msgid "Equal"
 msgstr ""
 
+#: crates/justice-ui/src/fill_panel.rs
+msgid "Every"
+msgstr ""
+
+#: crates/justice-ui/src/fill_panel.rs
+msgid "Every: a step every so many steps; Keep leaves the row's own [Drag] or [Scroll] turn [Double-click] Keep [Double-click the number] type"
+msgstr ""
+
 #: crates/justice-ui/src/save_panel.rs
 msgid "Example: {example}"
 msgstr ""
@@ -1577,24 +1594,33 @@ msgstr ""
 msgid "Files"
 msgstr ""
 
-#: crates/justice-ui/src/drum_pads.rs
+#: crates/justice-ui/src/step_grid.rs
+msgid "Fill"
+msgstr ""
+
+#: crates/justice-ui/src/fill_panel.rs
 msgid "Fill Steps"
 msgstr ""
 
-#: crates/justice-ui/src/drum_pads.rs
-msgid "Fill every 2nd step"
+#: crates/justice-ui/src/fill_panel.rs
+msgid "Fill Steps · {pad}"
 msgstr ""
 
-#: crates/justice-ui/src/drum_pads.rs
-msgid "Fill every 4th step"
+#: crates/justice-ui/src/fill_panel.rs
+msgid "Fill Steps: [Drag] move the panel [Esc] put the row back and close"
 msgstr ""
 
+#: crates/justice-ui/src/app.rs
 #: crates/justice-ui/src/drum_pads.rs
-msgid "Fill every step"
+msgid "Fill Steps…"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Fill the Arrangement with the Editor"
+msgstr ""
+
+#: crates/justice-ui/src/step_grid.rs
+msgid "Fill: sets the chosen pad's row every so many steps, or shifts it round [Click] open the Fill Steps panel"
 msgstr ""
 
 #: crates/justice-ui/src/dock.rs
@@ -1932,6 +1958,10 @@ msgstr ""
 #: crates/justice-ui/src/dock.rs
 #: crates/justice-ui/src/topbar.rs
 msgid "KEYS"
+msgstr ""
+
+#: crates/justice-ui/src/fill_panel.rs
+msgid "Keep"
 msgstr ""
 
 #: crates/justice-ui/src/export.rs
@@ -2677,6 +2707,10 @@ msgstr ""
 msgid "No sound"
 msgstr ""
 
+#: crates/justice-ui/src/fill_panel.rs
+msgid "No steps"
+msgstr ""
+
 #: crates/justice-ui/src/audio_sheet.rs
 #: crates/justice-ui/src/drum_pads.rs
 #: crates/justice-ui/src/export.rs
@@ -2861,6 +2895,10 @@ msgstr ""
 
 #: crates/justice-ui/src/editor_height.rs
 msgid "Open a clip's editor in the dock first: double-click a clip."
+msgstr ""
+
+#: crates/justice-ui/src/fill_panel.rs
+msgid "Open a drum pattern first."
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -3436,6 +3474,7 @@ msgstr ""
 msgid "Rescan all"
 msgstr ""
 
+#: crates/justice-ui/src/fill_panel.rs
 #: crates/justice-ui/src/roll.rs
 #: crates/justice-ui/src/save_panel.rs
 msgid "Reset"
@@ -3449,6 +3488,10 @@ msgstr ""
 #: crates/justice-ui/src/audio_editor.rs
 #: crates/justice-ui/src/menu.rs
 msgid "Reset volume line"
+msgstr ""
+
+#: crates/justice-ui/src/fill_panel.rs
+msgid "Reset: puts this row back as it was"
 msgstr ""
 
 #: crates/justice-ui/src/clips.rs
@@ -4336,6 +4379,10 @@ msgstr ""
 msgid "Several takes play in this clip: slice at hits instead."
 msgstr ""
 
+#: crates/justice-ui/src/fill_panel.rs
+msgid "Shift"
+msgstr ""
+
 #: crates/justice-ui/src/drum_pads.rs
 msgid "Shift Steps"
 msgstr ""
@@ -4350,6 +4397,10 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Shift-drag, Ctrl-drag"
+msgstr ""
+
+#: crates/justice-ui/src/fill_panel.rs
+msgid "Shift: moves the row's steps round, what leaves one end coming in at the other [Drag] or [Scroll] turn [Double-click] no shift [Double-click the number] type"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -4547,6 +4598,7 @@ msgid "Starred: the browser lists it [Click] take the star away"
 msgstr ""
 
 #: crates/justice-ui/src/dock.rs
+#: crates/justice-ui/src/fill_panel.rs
 msgid "Start"
 msgstr ""
 
@@ -4564,6 +4616,10 @@ msgstr ""
 
 #: crates/justice-ui/src/projects.rs
 msgid "Start without saving"
+msgstr ""
+
+#: crates/justice-ui/src/fill_panel.rs
+msgid "Start: the step the first one falls on [Drag] or [Scroll] turn [Double-click] the first step [Double-click the number] type"
 msgstr ""
 
 #: crates/justice-ui/src/export.rs
@@ -4584,6 +4640,14 @@ msgstr ""
 
 #: crates/justice-ui/src/step_grid.rs
 msgid "Steps [Click] set or clear [Drag] several [Scroll] velocity [Right-click] fill or shift the row"
+msgstr ""
+
+#: crates/justice-ui/src/fill_panel.rs
+msgid "Steps {steps}"
+msgstr ""
+
+#: crates/justice-ui/src/fill_panel.rs
+msgid "Steps {steps} … {more} more"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -6276,6 +6340,7 @@ msgstr ""
 msgid "“{text}” is not a number"
 msgstr ""
 
+#: crates/justice-ui/src/fill_panel.rs
 #: crates/justice-ui/src/typed_value.rs
 msgid "“{text}” is not a value"
 msgstr ""
