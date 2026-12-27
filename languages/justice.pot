@@ -4646,11 +4646,11 @@ msgid "Steps [Click] set or clear [Drag] several [Scroll] velocity [Right-click]
 msgstr ""
 
 #: crates/justice-ui/src/fill_panel.rs
-msgid "Steps {steps}"
+msgid "Steps on {steps}"
 msgstr ""
 
 #: crates/justice-ui/src/fill_panel.rs
-msgid "Steps {steps} … {more} more"
+msgid "Steps on {steps} … {more} more"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -5905,6 +5905,10 @@ msgstr ""
 
 #: crates/justice-ui/src/clipboard.rs
 msgid "{count} not pasted: the track is gone, or plays other clips."
+msgstr ""
+
+#: crates/justice-ui/src/fill_panel.rs
+msgid "{count} steps"
 msgstr ""
 
 #: crates/justice-ui/src/audio_sheet.rs

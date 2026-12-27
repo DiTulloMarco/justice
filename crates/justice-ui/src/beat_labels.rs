@@ -52,10 +52,15 @@ fn rank(beat: u64, beats: u64) -> u32 {
 }
 
 fn text(place: &Place) -> String {
-    if place.beat == 1 {
-        place.bar.to_string()
+    name(place.bar, place.beat)
+}
+
+/// How a ruler names a counted beat: `2` for a bar's first, `2.3` for another.
+pub(crate) fn name(bar: u64, beat: u64) -> String {
+    if beat == 1 {
+        bar.to_string()
     } else {
-        format!("{}.{}", place.bar, place.beat)
+        format!("{bar}.{beat}")
     }
 }
 

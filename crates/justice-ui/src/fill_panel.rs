@@ -378,6 +378,12 @@ impl Workspace {
             .get(panel.pad)
             .map_or_else(String::new, |pad| pad.name.clone());
         let steps = patterns::row_steps(&clip.notes, panel.pitch, panel.step, clip.length_ticks);
+        let beats = {
+            let (start, length) = (clip.start_tick, clip.length_ticks.max(1));
+            let (map, offset) =
+                crate::piano_roll::clip_meter(&self.project, (start, start + length));
+            crate::step_grid::beat_marks(&map, offset, length)
+        };
         let typing = self.text_edit.as_ref().and_then(|edit| match edit.target {
             TextTarget::FillValue(knob) => Some((knob, edit.typed())),
             _ => None,
@@ -527,7 +533,7 @@ impl Workspace {
                     .text_color(t.text)
                     .whitespace_nowrap()
                     .overflow_hidden()
-                    .child(steps_line(&steps)),
+                    .child(steps_line(&steps, panel.step, &beats)),
             )
             .child(
                 div()
@@ -623,25 +629,39 @@ impl Workspace {
     }
 }
 
-/// The result: "Steps 5, 13", the first few and how many more when long, or "No steps".
-fn steps_line(steps: &[u64]) -> String {
+/// The result. When every step is on a beat, named as the ruler names it: "Steps on 1.2,
+/// 1.4", the first few and how many more when long; else how many: "4 steps"; or "No steps".
+fn steps_line(steps: &[u64], step: u64, beats: &[crate::step_grid::BeatMark]) -> String {
     if steps.is_empty() {
         return tr("No steps").to_owned();
     }
-    let named: Vec<String> = steps
+    let on_beats: Option<Vec<String>> = steps
+        .iter()
+        .map(|n| {
+            let tick = n.saturating_sub(1) * step;
+            beats
+                .iter()
+                .find(|mark| mark.tick == tick)
+                .map(|mark| crate::beat_labels::name(mark.bar, mark.beat))
+        })
+        .collect();
+    let Some(names) = on_beats else {
+        return tr_format!("{count} steps", count = steps.len());
+    };
+    let named = names
         .iter()
         .take(STEPS_NAMED)
-        .map(ToString::to_string)
-        .collect();
-    let named = named.join(", ");
-    if steps.len() > STEPS_NAMED {
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if names.len() > STEPS_NAMED {
         tr_format!(
-            "Steps {steps} … {more} more",
+            "Steps on {steps} … {more} more",
             steps = named,
-            more = steps.len() - STEPS_NAMED
+            more = names.len() - STEPS_NAMED
         )
     } else {
-        tr_format!("Steps {steps}", steps = named)
+        tr_format!("Steps on {steps}", steps = named)
     }
 }
 
@@ -699,10 +719,26 @@ mod tests {
     }
 
     #[test]
-    fn the_result_names_its_steps() {
-        assert_eq!(steps_line(&[5, 13]), "Steps 5, 13");
-        assert_eq!(steps_line(&[]), "No steps");
-        let many: Vec<u64> = (1..=16).collect();
-        assert_eq!(steps_line(&many), "Steps 1, 2, 3, 4, 5, 6, 7, 8 … 8 more");
+    fn the_result_names_steps_on_beats_as_the_ruler_does() {
+        let map = justice_core::TempoMap::from_changes(&[], &[]);
+        // Two bars of 4/4 in 16ths: a beat every 4 steps.
+        let beats = crate::step_grid::beat_marks(&map, 0, 2 * 3_840);
+        let line = |steps: &[u64]| steps_line(steps, 240, &beats);
+        assert_eq!(line(&[5, 13]), "Steps on 1.2, 1.4");
+        assert_eq!(line(&[1, 17]), "Steps on 1, 2");
+        assert_eq!(line(&[]), "No steps");
+        // One off the beat: only how many.
+        assert_eq!(line(&[5, 6, 13]), "3 steps");
+        let every_beat: Vec<u64> = (0..8).map(|i| i * 4 + 1).collect();
+        assert_eq!(
+            line(&every_beat),
+            "Steps on 1, 1.2, 1.3, 1.4, 2, 2.2, 2.3, 2.4"
+        );
+        let many: Vec<u64> = (0..10).map(|i| i * 4 + 1).collect();
+        let beats = crate::step_grid::beat_marks(&map, 0, 3 * 3_840);
+        assert_eq!(
+            steps_line(&many, 240, &beats),
+            "Steps on 1, 1.2, 1.3, 1.4, 2, 2.2, 2.3, 2.4 … 2 more"
+        );
     }
 }
