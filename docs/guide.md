@@ -92,8 +92,9 @@ The track's sound is in **Devices** (**F6**): turn the knobs on the synth's card
 
 1. Press **Ctrl+Shift+T** to add an audio track.
 2. Press **Ctrl+,** and choose your microphone as the input.
-3. On the track's header, press the round arm button (●). The headphones button decides
-   whether you hear yourself through the track: off, automatic (while armed) or always.
+3. On the track's header, press the round arm button (●). The headphones button that
+   then shows decides whether you hear yourself through the track: off, automatic (while
+   armed) or always.
 4. Press **Ctrl+R** to record, and **Ctrl+R** again to stop. The recording becomes a clip.
 
 **Takes:** to sing a part several times, select it on the ruler (part 7), turn the loop on

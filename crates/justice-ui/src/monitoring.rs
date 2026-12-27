@@ -140,8 +140,14 @@ pub(crate) fn arm_chip(
         }))
 }
 
-/// A track header's buttons in one row: mute, solo, arm (●), and for an audio track its
-/// monitor.
+/// Whether a track's header shows the monitor button: while it is armed, and while the
+/// monitor is always on, which is heard armed or not and must not go unseen.
+fn shows_monitor(track: &Track) -> bool {
+    track.kind == TrackKind::Audio && (track.armed || track.monitor == Monitor::On)
+}
+
+/// A track header's buttons in one row: mute, solo and arm (●), at the same place on every
+/// track, and before them an audio track's monitor when it shows.
 pub(crate) fn header_chips(index: usize, track: &Track, t: &Theme, ws: &WorkspaceHandle) -> Div {
     let mute_solo = crate::dock::mute_solo(index, track, t, ws);
     if track.kind == TrackKind::Bus {
@@ -150,20 +156,22 @@ pub(crate) fn header_chips(index: usize, track: &Track, t: &Theme, ws: &Workspac
     let armed = track.armed;
     let monitored = track.clone();
     let arm = arm_chip(("arm", index), track, t, ws);
-    // One row: M, S, arm, and on an audio track the monitor.
-    let row = div().flex().gap(px(3.0)).child(mute_solo).child(arm);
-    if track.kind == TrackKind::Instrument {
-        return row;
-    }
-    row.child(
-        monitor_button(index, track.monitor, armed, t)
-            .help(monitor_text(track.monitor))
-            .cursor_pointer()
-            .on_click(ws.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.cycle_monitor(&monitored, cx);
-            })),
-    )
+    div()
+        .flex()
+        .gap(px(3.0))
+        .when(shows_monitor(track), |row| {
+            row.child(
+                monitor_button(index, track.monitor, armed, t)
+                    .help(monitor_text(track.monitor))
+                    .cursor_pointer()
+                    .on_click(ws.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.cycle_monitor(&monitored, cx);
+                    })),
+            )
+        })
+        .child(mute_solo)
+        .child(arm)
 }
 
 /// The monitor's square button, a headphones icon: outlined while off, softly lit with a
@@ -201,6 +209,21 @@ fn monitor_button(index: usize, monitor: Monitor, armed: bool, t: &Theme) -> gpu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_monitor_button_shows_while_armed_or_always_on() {
+        let mut track = Track::new(TrackId::new(1), "Voice", TrackKind::Audio);
+        track.monitor = Monitor::Auto;
+        assert!(!shows_monitor(&track));
+        track.armed = true;
+        assert!(shows_monitor(&track));
+        track.armed = false;
+        track.monitor = Monitor::On;
+        assert!(shows_monitor(&track), "heard, so seen");
+        track.kind = TrackKind::Instrument;
+        track.armed = true;
+        assert!(!shows_monitor(&track));
+    }
 
     #[test]
     fn built_in_devices_are_told_from_plugged_in_ones() {
