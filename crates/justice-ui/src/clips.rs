@@ -1512,12 +1512,18 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Esc: clears the note selection if the piano roll has one, else the clip selection.
+    /// Esc: drops the time range, unless the piano roll has the keys and notes are selected;
+    /// then the note selection, then the clip selection. A range that loops stays as the loop.
     pub(crate) fn clear_selection(&mut self, cx: &mut Context<'_, Self>) {
         if self.menu.take().is_some() {
             // Escape closes an open menu first.
         } else if self.midi.learning.take().is_some() {
             self.notify_user(tr("MIDI Learn cancelled."), cx);
+        } else if self.range_active
+            && self.selection.is_some()
+            && !(self.notes_have_keys() && self.has_selected_notes())
+        {
+            self.leave_range();
         } else if self.has_selected_notes() {
             self.piano.selection = Arc::default();
         } else if !self.clips.selection.is_empty() {
