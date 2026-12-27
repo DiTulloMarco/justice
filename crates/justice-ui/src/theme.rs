@@ -744,6 +744,8 @@ pub const PADDING: Pixels = px(10.0);
 pub const RADIUS_SMALL: Pixels = px(4.0);
 pub const RADIUS: Pixels = px(6.0);
 pub const RADIUS_LARGE: Pixels = px(9.0);
+/// The window's canvas between two regions, and around them.
+pub const REGION_GAP: Pixels = px(6.0);
 /// Height of the top transport bar.
 pub const TOP_BAR_HEIGHT: Pixels = px(44.0);
 /// Height of the status bar.

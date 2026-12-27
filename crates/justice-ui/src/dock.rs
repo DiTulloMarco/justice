@@ -27,9 +27,6 @@ use gpui::{
 use justice_core::{Coalesce, Edit, Instrument, Param, Project, SynthParam, Track, TrackId};
 use justice_i18n::{tr, tr_format, tr_plural};
 
-/// The space between two regions of the same shade that meet.
-const REGION_GAP: gpui::Pixels = px(5.0);
-
 impl Workspace {
     /// A panel's content, independent of where it is shown.
     ///
@@ -251,12 +248,13 @@ impl Workspace {
             .flex()
             .flex_col()
             .flex_none()
-            .w(theme::BROWSER_WIDTH)
+            .relative()
+            .w(theme::BROWSER_WIDTH + theme::REGION_GAP)
             .bg(t.panel)
-            // The arrangement's surface shows above and below: the top bar and the dock are
-            // the browser's own shade, and would read as one panel with it.
-            .border_t(REGION_GAP)
-            .border_b(REGION_GAP)
+            // The gap to the regions around it (the arrangement brings the one between them).
+            .border_t(theme::REGION_GAP)
+            .border_b(theme::REGION_GAP)
+            .border_l(theme::REGION_GAP)
             .border_color(t.canvas)
             .overflow_hidden()
             .child(
@@ -272,6 +270,7 @@ impl Workspace {
                     .child(self.panel_controls(PanelId::Browser, t, cx)),
             )
             .child(self.panel_content(PanelId::Browser, t, cx.entity_id()))
+            .child(region::corners(t))
     }
 
     /// The bottom dock: every open, docked bottom panel as a tab.
@@ -311,8 +310,13 @@ impl Workspace {
                 .flex_col()
                 .flex_none()
                 .relative()
-                .h(px(self.dock_height()))
+                .h(px(self.dock_height()) + theme::REGION_GAP)
                 .bg(t.panel)
+                // The gap above belongs to the regions there.
+                .border_l(theme::REGION_GAP)
+                .border_r(theme::REGION_GAP)
+                .border_b(theme::REGION_GAP)
+                .border_color(t.canvas)
                 .child(
                     div()
                         .flex()
@@ -358,16 +362,17 @@ impl Workspace {
                         .overflow_hidden()
                         .child(self.panel_content(active, t, cx.entity_id())),
                 )
-                // The top edge resizes the dock: a thin strip with the row-resize cursor.
+                .child(region::corners(t))
+                // The gap above resizes the dock: a thin strip with the row-resize cursor.
                 .map(|dock| {
                     dock.child(
                         div()
                             .id("dock-resize")
                             .absolute()
-                            .top(px(-3.0))
+                            .top(-theme::REGION_GAP)
                             .left_0()
                             .right_0()
-                            .h(px(6.0))
+                            .h(theme::REGION_GAP + px(2.0))
                             .cursor(gpui::CursorStyle::ResizeRow)
                             .on_mouse_down(
                                 MouseButton::Left,

@@ -41,6 +41,8 @@ pub(crate) fn filled_height(window: f32) -> f32 {
     window
         - f32::from(theme::TOP_BAR_HEIGHT)
         - f32::from(theme::STATUS_BAR_HEIGHT)
+        // Above and below the arrangement, and under the dock.
+        - 3.0 * f32::from(theme::REGION_GAP)
         - crate::minimap::HEIGHT
         - f32::from(theme::RULER_HEIGHT)
         - 1.0
@@ -103,8 +105,10 @@ mod tests {
     #[test]
     fn filling_leaves_the_ruler_and_the_transport() {
         let filled = filled_height(700.0);
-        let above = 700.0 - f32::from(theme::STATUS_BAR_HEIGHT) - filled;
+        let gap = f32::from(theme::REGION_GAP);
+        let above = 700.0 - f32::from(theme::STATUS_BAR_HEIGHT) - gap - filled;
         let ruler_foot = f32::from(theme::TOP_BAR_HEIGHT)
+            + 2.0 * gap
             + crate::minimap::HEIGHT
             + f32::from(theme::RULER_HEIGHT);
         assert!(

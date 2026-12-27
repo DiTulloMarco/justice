@@ -260,7 +260,7 @@ impl Props for TopBarProps {
             .items_center()
             .size_full()
             .px(theme::PADDING)
-            .bg(t.panel)
+            .bg(t.canvas)
             .gap(px(fit.gap))
             .child(self.left_section(t, ws, fit))
             .children(self.transport_section(t, ws, clock, fit))

@@ -15,8 +15,8 @@ use crate::{
     theme::{self, Theme},
 };
 use gpui::{
-    AnyElement, AnyView, App, AppContext, Context, Entity, IntoElement, Render, StyleRefinement,
-    WeakEntity, Window,
+    AnyElement, AnyView, App, AppContext, Bounds, ContentMask, Context, Entity, IntoElement,
+    Render, StyleRefinement, Styled, WeakEntity, Window, canvas, point, quad, size,
 };
 use justice_core::Project;
 use std::sync::Arc;
@@ -80,6 +80,44 @@ pub(crate) fn update_region<P: Props>(region: &Entity<Region<P>>, props: P, cx: 
 /// The element that draws a region from its cache. `style` sizes it inside its parent.
 pub(crate) fn cached<V: Render>(view: &Entity<V>, style: StyleRefinement) -> AnyElement {
     AnyView::from(view.clone()).cached(style).into_any_element()
+}
+
+/// Rounds the corners of the region it is the last child of, by painting the window's canvas
+/// over them: a content mask cuts rectangles only. Four small quads, each masked to its
+/// corner, so nothing between them is shaded (`docs/gpui.md` rule 11).
+pub(crate) fn corners(t: &Theme) -> impl IntoElement {
+    let ground = t.canvas;
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            let radius = theme::RADIUS_LARGE;
+            // Thick enough to cover the square corner, which lies 0.41 radius off the arc.
+            let ring = radius * 0.6;
+            let (right, bottom) = (bounds.right() - radius, bounds.bottom() - radius);
+            for corner in [
+                bounds.origin,
+                point(right, bounds.top()),
+                point(bounds.left(), bottom),
+                point(right, bottom),
+            ] {
+                let mask = ContentMask {
+                    bounds: Bounds::new(corner, size(radius, radius)),
+                };
+                window.with_content_mask(Some(mask), |window| {
+                    window.paint_quad(quad(
+                        bounds.dilate(ring),
+                        radius + ring,
+                        gpui::transparent_black(),
+                        ring,
+                        ground,
+                        gpui::BorderStyle::default(),
+                    ));
+                });
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 /// A way back to the workspace for listeners inside regions.

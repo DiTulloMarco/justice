@@ -168,13 +168,13 @@ pub(crate) fn paint(
     for (index, take) in audio.takes.iter().enumerate() {
         let y = top + px(index as f32 * STRIP - 3.0);
         let strip = Bounds::from_corners(point(left, y), point(right, y + px(STRIP - 2.0)));
-        window.paint_quad(fill(strip, widgets::mix_over(t.canvas, color, 0.10)));
+        window.paint_quad(fill(strip, widgets::mix_over(t.panel, color, 0.10)));
         // Lit where it plays.
         for &(from, to, _) in segments.iter().filter(|segment| segment.2 == index) {
             let at = |tick: u64| left + px((tick as f64 / ticks_per_px) as f32);
             window.paint_quad(fill(
                 Bounds::from_corners(point(at(from), strip.top()), point(at(to), strip.bottom())),
-                widgets::mix_over(t.canvas, color, 0.42),
+                widgets::mix_over(t.panel, color, 0.42),
             ));
         }
         if let Some(peaks) = waveforms.get(&take.source) {
@@ -193,7 +193,7 @@ pub(crate) fn paint(
             });
         }
         // Dimmed where it does not.
-        let shade = Rgba { a: 0.5, ..t.canvas };
+        let shade = Rgba { a: 0.5, ..t.panel };
         for &(from, to, playing) in &segments {
             if playing != index {
                 let at = |tick: u64| left + px((tick as f64 / ticks_per_px) as f32);

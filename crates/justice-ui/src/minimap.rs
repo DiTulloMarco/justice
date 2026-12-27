@@ -107,7 +107,8 @@ pub(crate) fn strip(
     ws: &crate::region::WorkspaceHandle,
 ) -> impl IntoElement {
     let (area, painted) = (area.0.clone(), cell.0.clone());
-    let background = t.canvas;
+    // The arrangement's top strip: a step lighter, or its edge would sink into the gap.
+    let background = t.elevated;
     let frame_ink = t.text;
     let head = t.record;
     div()

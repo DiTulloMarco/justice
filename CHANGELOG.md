@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- The browser, the arrangement and the dock are separate panels with rounded corners and small gaps between them, so the parts of the window are told apart at a glance. Drag the gap over the dock to resize it.
 - A getting-started guide (docs/guide.md) for people new to music software: a first sound, a beat, a bass, recording, arranging, mixing, tempo changes, saving and exporting.
 - The dock keeps one height for Devices and the editors, so switching between them moves nothing; the piano roll's black-key rows are clearly darker; a project that is not there any more is said to be missing instead of offered a repair.
 - The piano roll offers New Clip for an instrument track without clips: an empty two-bar clip at the start marker's bar, opened at once.

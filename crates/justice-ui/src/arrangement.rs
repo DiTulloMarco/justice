@@ -1910,7 +1910,7 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
     };
 
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
-        window.paint_quad(fill(bounds, t.canvas));
+        window.paint_quad(fill(bounds, t.panel));
 
         // Only the rows on screen are painted: lanes, then their clips. The foot (the returns
         // and the master's lane) stays in view, and the tracks stop above it.
@@ -1927,15 +1927,15 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
             let (top, row) = (lane_top(index), px(rows.row_height(index)));
             let lane = Bounds::new(point(origin.x, top), size(bounds.size.width, row));
             let shade = if scene.selected == Some(index) {
-                widgets::mix_over(t.canvas, t.accent, 0.07)
+                widgets::mix_over(t.panel, t.accent, 0.07)
             } else if index % 2 == 1 {
-                widgets::mix_over(t.canvas, t.text, 0.015)
+                widgets::mix_over(t.panel, t.text, 0.015)
             } else {
-                t.canvas
+                t.panel
             };
-            // The canvas is already this colour: painting it again costs a full lane of
+            // The lanes' ground is already this colour: painting it again costs a full lane of
             // fill rate on every frame (docs/gpui.md rule 6).
-            if shade != t.canvas {
+            if shade != t.panel {
                 window.paint_quad(fill(lane, shade));
             }
             window.paint_quad(fill(
@@ -2283,7 +2283,7 @@ fn paint_clip(
     let title_height = px(15.0);
     let radius = theme::RADIUS;
 
-    // A calm body: the track colour faint over the canvas (a little stronger while
+    // A calm body: the track colour faint over the lane (a little stronger while
     // selected), a 1 px border in the colour, and the content (notes, waveform) in the full
     // colour. Selected: a 2 px ring just outside the clip, in the text colour.
     if selected {
@@ -2297,7 +2297,7 @@ fn paint_clip(
         ));
     }
     let body_color = if muted {
-        t.canvas
+        t.panel
     } else {
         clip_body(t, color, selected)
     };
@@ -2472,10 +2472,10 @@ fn preview_y(pitch: u8, (low, high): (u8, u8), room: f32) -> f32 {
     f32::from(high - pitch) / f32::from(high - low) * room
 }
 
-/// A clip's body: its track colour at about a fifth over the canvas, a little more while
+/// A clip's body: its track colour at about a fifth over the lane, a little more while
 /// selected.
 fn clip_body(t: &Theme, color: Rgba, selected: bool) -> Rgba {
-    widgets::mix_over(t.canvas, color, if selected { 0.30 } else { 0.20 })
+    widgets::mix_over(t.panel, color, if selected { 0.30 } else { 0.20 })
 }
 
 /// A clip's name on its body: the track colour, lifted only until it reads (4.5:1), so it
@@ -2657,10 +2657,7 @@ fn paint_fades(
     }
     let body_top = f32::from(top) + 4.0 + 15.0;
     let body_height = f32::from(theme::TRACK_ROW_HEIGHT) - 9.0 - 15.0;
-    let shade = Rgba {
-        a: 0.55,
-        ..t.canvas
-    };
+    let shade = Rgba { a: 0.55, ..t.panel };
     let (fade_in, fade_out) = crate::clips::fade_handles(audio, timeline, map);
     let (in_end, out_start) = crate::clips::fade_ends(audio, map);
     let (in_end, out_start) = (timeline.tick_to_x(in_end), timeline.tick_to_x(out_start));

@@ -4128,7 +4128,7 @@ impl Render for Workspace {
             .flex_col()
             .size_full()
             // No background: the top bar, panels and timeline tile the window and paint their
-            // own, so every pixel is filled once. A root fill under them would double the fill
+            // own, the gaps between them as borders, so every pixel is filled once. A root fill under them would double the fill
             // rate the GPU spends on every frame (docs/gpui.md rule 6).
             .text_color(t.text)
             .text_sm()
@@ -4154,11 +4154,14 @@ impl Render for Workspace {
                             .when(browser_docked, |row| row.child(self.docked_browser(t, cx)))
                             .child(
                                 div()
+                                    .relative()
                                     .flex()
                                     .flex_1()
                                     .min_w(px(0.0))
                                     .h_full()
                                     .flex_col()
+                                    .border(theme::REGION_GAP)
+                                    .border_color(t.canvas)
                                     .capture_any_mouse_down(
                                         self.pane_listener(Pane::Arrangement, cx),
                                     )
@@ -4169,7 +4172,8 @@ impl Render for Workspace {
                                             .flex_1()
                                             .min_w(px(0.0))
                                             .min_h(px(0.0)),
-                                    )),
+                                    ))
+                                    .child(region::corners(t)),
                             ),
                     )
                     // Over the cached arrangement, under the dock and floating panels.

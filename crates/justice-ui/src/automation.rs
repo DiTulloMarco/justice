@@ -281,10 +281,7 @@ pub(crate) fn paint_lanes(
         // Dim the clips under the line.
         window.paint_quad(fill(
             Bounds::new(point(origin_x, px(top)), size(px(width), px(row - 1.0))),
-            Rgba {
-                a: 0.55,
-                ..t.canvas
-            },
+            Rgba { a: 0.55, ..t.panel },
         ));
         let line = if lane.is_some() {
             widgets::mix_over(color, t.text, 0.35)

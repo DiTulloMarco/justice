@@ -105,7 +105,7 @@ Before the window was split into cached regions, it was one view: about 350 elem
 ### 11. Paint every pixel once
 
 - GPUI redraws the whole window on every frame. On an integrated GPU at 3440 × 1440, each full-window layer costs about 1 ms of GPU time, and the compositor needs its share of the same 6.9 ms at 144 Hz.
-- The root has no background: the regions tile the window and paint their own. Do not fill an area with the colour its parent already has (the timeline skips lanes that are the canvas colour).
+- The root has no background: the regions tile the window and paint their own, with the gaps between them as their borders and their round corners painted over (`region::corners`). Do not fill an area with the colour its parent already has (the timeline skips lanes that are the panel colour).
 - A quad with rounded corners or a border runs GPUI's slower shader over its whole area. Keep full-size backgrounds square and plain.
 
 ### 12. Small, static UI is fine as `div`s
