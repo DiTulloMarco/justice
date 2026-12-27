@@ -168,6 +168,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- The arrangement's tools and grid have a row of their own across its top, above the overview; a filled editor and the dock's largest height leave room for it and a whole track.
 - The browser's section headings are quiet small capitals with their count; "All plug-ins ›" and "+ Link folder" are now a quiet "All ›" and "+ Folder" at the heading's right.
 - Clips have a solid title strip in their track's colour with the name in a dark or light ink that reads on it, over a body of the colour at 30%; notes and waveforms stay in the full colour. Selected clips keep their ring, muted ones stay grey and hatched.
 - Track headers are calmer: the name, the instrument smaller below it, and M, S and arm centred in one row. Volume and pan show on hover and on the selected track (still dragged, scrolled or typed in, and in the header's menu); an automated volume always shows. The selected header is a rounded, lighter card.

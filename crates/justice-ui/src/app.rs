@@ -182,7 +182,7 @@ actions!(
 const CONTEXT: &str = "Workspace";
 
 /// Room the bottom dock leaves above it for the top bar and some arrangement.
-const DOCK_MIN_ABOVE: f32 = 200.0;
+const DOCK_MIN_ABOVE: f32 = crate::editor_height::MIN_ABOVE;
 
 /// Key bindings. Panel keys follow FL Studio (F6, F9, Alt+F8); the rest follow Ableton.
 fn key_bindings() -> Vec<KeyBinding> {
@@ -3467,6 +3467,39 @@ impl Workspace {
         }
     }
 
+    /// The arrangement's own row of tools, over its overview: Select, Split, Mute and the
+    /// Automation view in one segmented control, then the grid.
+    fn arrangement_tools(&self, t: &Theme) -> gpui::Div {
+        let ws = &self.handle;
+        let at = self.timeline.scroll_tick.max(0.0) as u64;
+        let map = self.project.tempo_map();
+        let (beat, bar) = (map.beat_length_at(at), map.bar_length_at(at));
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.0))
+            .h(theme::TOOLS_ROW_HEIGHT)
+            .px(theme::PADDING)
+            .bg(t.elevated)
+            .rounded_t(theme::RADIUS_LARGE)
+            .child(
+                crate::tools::picker(t, ws, "arrangement", self.tool, Workspace::set_tool).child(
+                    arrangement::automation_button(t, ws, self.shown_lanes().is_some()),
+                ),
+            )
+            .child(arrangement::grid_button(
+                t,
+                ws,
+                "arrangement-grid",
+                crate::grid::label(self.arrangement_grid, &self.timeline, beat, bar, 12.0),
+                self.arrangement_grid,
+                self.snap,
+                crate::menu::MenuKind::ArrangementGrid,
+                self.menu.map(|menu| menu.kind) == Some(crate::menu::MenuKind::ArrangementGrid),
+            ))
+    }
+
     fn arrangement_props(&self) -> ArrangementProps {
         ArrangementProps {
             edge_cursor: self.edge_cursor.clone(),
@@ -4174,6 +4207,7 @@ impl Render for Workspace {
                                     .capture_any_mouse_down(
                                         self.pane_listener(Pane::Arrangement, cx),
                                     )
+                                    .child(self.arrangement_tools(t))
                                     .child(self.arrangement_minimap(t, position))
                                     .child(region::cached(
                                         &regions.arrangement,

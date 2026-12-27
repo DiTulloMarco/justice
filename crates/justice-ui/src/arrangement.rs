@@ -302,10 +302,6 @@ impl ArrangementProps {
             rows.top(visible.start)
         };
         let project = &self.project;
-        // The grid's step where the view begins.
-        let at = self.timeline.scroll_tick.max(0.0) as u64;
-        let map = project.tempo_map();
-        let (beat, bar) = (map.beat_length_at(at), map.bar_length_at(at));
         let add_track = visible.end >= rows.tracks;
         // The foot: the returns, the master's lane (automation view), and the button that
         // adds a return. It stays put, or follows the tracks when it is too tall for that.
@@ -346,38 +342,7 @@ impl ArrangementProps {
                     .border_b_1()
                     .border_color(t.border)
                     .text_size(crate::theme::FONT_TEXT)
-                    .text_color(t.text_muted)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.0))
-                            // Select, Split, Mute and Automation in one segmented control.
-                            .child(
-                                crate::tools::picker(
-                                    t,
-                                    ws,
-                                    "arrangement",
-                                    self.tool,
-                                    Workspace::set_tool,
-                                )
-                                .child(automation_button(
-                                    t,
-                                    ws,
-                                    self.automation.is_some(),
-                                )),
-                            ),
-                    )
-                    .child(grid_button(
-                        t,
-                        ws,
-                        "arrangement-grid",
-                        crate::grid::label(self.grid, &self.timeline, beat, bar, 12.0),
-                        self.grid,
-                        self.snap,
-                        MenuKind::ArrangementGrid,
-                        self.open_menu == Some(MenuKind::ArrangementGrid),
-                    )),
+                    .text_color(t.text_muted),
             )
             .when(self.tempo_lane.is_some(), |column| {
                 column.child(crate::tempo_lane::header(t))
@@ -2561,7 +2526,7 @@ fn with_alpha(color: Rgba, alpha: f32) -> Rgba {
 }
 
 /// The automation view's button in the arrangement header, lit while the view is on.
-fn automation_button(t: &Theme, ws: &WorkspaceHandle, on: bool) -> impl IntoElement {
+pub(crate) fn automation_button(t: &Theme, ws: &WorkspaceHandle, on: bool) -> impl IntoElement {
     let hover = t.control;
     div()
         .id("automation-view")

@@ -795,6 +795,8 @@ pub const TOP_BAR_HEIGHT: Pixels = px(44.0);
 pub const STATUS_BAR_HEIGHT: Pixels = px(24.0);
 /// Height of a panel title strip (ruler, dock tabs, browser header).
 pub const STRIP_HEIGHT: Pixels = px(28.0);
+/// Height of the arrangement's tools row, above its overview: the tools and the grid.
+pub const TOOLS_ROW_HEIGHT: Pixels = px(34.0);
 /// Height of the arrangement's ruler: its markers' lane, bar strip and lower strip
 /// (`crate::ruler`).
 pub const RULER_HEIGHT: Pixels = px(40.0);

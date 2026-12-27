@@ -13,8 +13,9 @@ use justice_i18n::tr;
 
 /// The share of the window an editor opens with, the first time.
 pub(crate) const OPENING_SHARE: f32 = 0.6;
-/// The least room left above a docked panel (the top bar, the ruler, a track or two).
-pub(crate) const MIN_ABOVE: f32 = 200.0;
+/// The least room left above a docked panel: the top bar, the gaps, the arrangement's tools
+/// row, overview and ruler, and one whole track row.
+pub(crate) const MIN_ABOVE: f32 = 260.0;
 
 /// Whether a dock tab is a clip editor, which opens at its own height and can fill.
 pub(crate) fn is_editor(tab: PanelId) -> bool {
@@ -35,7 +36,7 @@ pub(crate) fn opening_height(saved: Option<f32>, window: f32, least: f32) -> f32
     })
 }
 
-/// A filled editor's height: everything under the arrangement's overview and its whole
+/// A filled editor's height: everything under the arrangement's tools row, overview and whole
 /// ruler, over the status bar, so the song's position and the transport stay in view.
 pub(crate) fn filled_height(window: f32) -> f32 {
     window
@@ -43,6 +44,7 @@ pub(crate) fn filled_height(window: f32) -> f32 {
         - f32::from(theme::STATUS_BAR_HEIGHT)
         // Above and below the arrangement, and under the dock.
         - 3.0 * f32::from(theme::REGION_GAP)
+        - f32::from(theme::TOOLS_ROW_HEIGHT)
         - crate::minimap::HEIGHT
         - f32::from(theme::RULER_HEIGHT)
         - 1.0
@@ -109,6 +111,7 @@ mod tests {
         let above = 700.0 - f32::from(theme::STATUS_BAR_HEIGHT) - gap - filled;
         let ruler_foot = f32::from(theme::TOP_BAR_HEIGHT)
             + 2.0 * gap
+            + f32::from(theme::TOOLS_ROW_HEIGHT)
             + crate::minimap::HEIGHT
             + f32::from(theme::RULER_HEIGHT);
         assert!(
@@ -120,7 +123,7 @@ mod tests {
 
     #[test]
     fn a_stored_height_is_shown_within_the_window_but_kept() {
-        assert_eq!(shown_height(900.0, 700.0, 282.0), 500.0);
+        assert_eq!(shown_height(900.0, 700.0, 282.0), 700.0 - MIN_ABOVE);
         assert_eq!(shown_height(400.0, 1_400.0, 282.0), 400.0);
     }
 
