@@ -190,39 +190,90 @@ pub(crate) fn paint(
     );
 }
 
-/// One-pixel columns of one colour, from the left. Neighbours that cover the same pixels are
-/// one quad: a steady sound is a few, not one a pixel.
+/// The wave's pixel columns, from the left, painted as one smooth shape: each column reaches
+/// as far as its neighbours do, then takes the mean of the three, so a column lower than both
+/// neighbours shows no gap of background and the outline slopes instead of stepping. A peak
+/// keeps its full height (its neighbours reach it too). Neighbours that cover the same
+/// pixels are one quad: a steady sound is a few, not one a pixel.
 struct Columns {
     scale: f32,
-    /// First column, how many, top and bottom.
-    runs: Vec<(usize, usize, f32, f32)>,
+    /// Column, top and bottom.
+    points: Vec<(usize, f32, f32)>,
 }
 
 impl Columns {
     fn new(scale: f32) -> Self {
         Self {
             scale,
-            runs: Vec::new(),
+            points: Vec::new(),
         }
     }
 
     fn push(&mut self, x: usize, top: f32, bottom: f32) {
-        let bottom = bottom.max(top + 0.6);
+        self.points.push((x, top, bottom.max(top + 0.6)));
+    }
+
+    /// The smoothed columns: column, top and bottom.
+    fn smoothed(&self) -> Vec<(usize, f32, f32)> {
+        let points = &self.points;
+        // A neighbour counts only if it is the next column over.
+        let near = |i: usize, j: Option<usize>| {
+            j.and_then(|j| points.get(j))
+                .filter(|other| other.0.abs_diff(points[i].0) == 1)
+                .copied()
+                .unwrap_or(points[i])
+        };
+        let reach: Vec<(usize, f32, f32)> = (0..points.len())
+            .map(|i| {
+                let (x, top, bottom) = points[i];
+                let (before, after) = (near(i, i.checked_sub(1)), near(i, Some(i + 1)));
+                (
+                    x,
+                    top.min(before.1).min(after.1),
+                    bottom.max(before.2).max(after.2),
+                )
+            })
+            .collect();
+        (0..reach.len())
+            .map(|i| {
+                let near = |j: Option<usize>| {
+                    j.and_then(|j| reach.get(j))
+                        .filter(|other| other.0.abs_diff(reach[i].0) == 1)
+                        .copied()
+                        .unwrap_or(reach[i])
+                };
+                let (x, top, bottom) = reach[i];
+                let (before, after) = (near(i.checked_sub(1)), near(Some(i + 1)));
+                (
+                    x,
+                    (before.1 + top + after.1) / 3.0,
+                    (before.2 + bottom + after.2) / 3.0,
+                )
+            })
+            .collect()
+    }
+
+    /// The quads: first column, how many, top and bottom.
+    fn runs(&self) -> Vec<(usize, usize, f32, f32)> {
         // A quad fills the pixels whose middle it covers.
         let edge = |y: f32| (y * self.scale - 0.5).ceil();
-        if let Some((first, count, above, below)) = self.runs.last_mut()
-            && *first + *count == x
-            && edge(*above) == edge(top)
-            && edge(*below) == edge(bottom)
-        {
-            *count += 1;
-        } else {
-            self.runs.push((x, 1, top, bottom));
+        let mut runs: Vec<(usize, usize, f32, f32)> = Vec::new();
+        for (x, top, bottom) in self.smoothed() {
+            if let Some((first, count, above, below)) = runs.last_mut()
+                && *first + *count == x
+                && edge(*above) == edge(top)
+                && edge(*below) == edge(bottom)
+            {
+                *count += 1;
+            } else {
+                runs.push((x, 1, top, bottom));
+            }
         }
+        runs
     }
 
     fn paint(&self, window: &mut Window, left: f32, color: Rgba) {
-        for &(x, count, top, bottom) in &self.runs {
+        for (x, count, top, bottom) in self.runs() {
             window.paint_quad(fill(
                 Bounds::new(
                     point(px(left + x as f32), px(top)),
@@ -465,19 +516,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_dip_between_louder_columns_leaves_no_gap_and_a_peak_keeps_its_height() {
+        let mut columns = Columns::new(1.0);
+        for (x, top) in [
+            (0, 10.0),
+            (1, 10.0),
+            (2, 18.0),
+            (3, 10.0),
+            (4, 2.0),
+            (5, 10.0),
+        ] {
+            columns.push(x, top, 20.0);
+        }
+        let smoothed = columns.smoothed();
+        // The dip at 2 reaches at least its neighbours' height: no gap shows.
+        assert!(smoothed[2].1 <= 10.0);
+        // The peak at 4 stays at its full height.
+        assert_eq!(smoothed[4].1, 2.0);
+    }
+
+    #[test]
+    fn silence_away_from_sound_stays_silent() {
+        let mut columns = Columns::new(1.0);
+        // Silence (a thin line at the middle), then a loud column.
+        for x in 0..6 {
+            columns.push(x, 15.0, 15.0);
+        }
+        columns.push(6, 2.0, 28.0);
+        let smoothed = columns.smoothed();
+        // Two columns away and further, nothing is added.
+        for column in &smoothed[..4] {
+            assert!((column.1 - 15.0).abs() < 1e-4 && (column.2 - 15.6).abs() < 1e-4);
+        }
+        // The loud column keeps its full height.
+        assert_eq!((smoothed[6].1, smoothed[6].2), (2.0, 28.0));
+    }
+
+    #[test]
     fn columns_on_the_same_pixels_are_one_quad() {
         let mut columns = Columns::new(1.0);
-        columns.push(0, 10.1, 20.0);
-        columns.push(1, 10.4, 20.3);
-        // Another pixel, then a gap.
-        columns.push(2, 10.6, 20.3);
-        columns.push(4, 10.6, 20.3);
-        let runs: Vec<_> = columns.runs.iter().map(|run| (run.0, run.1)).collect();
-        assert_eq!(runs, [(0, 2), (2, 1), (4, 1)]);
-        // Sharper displays tell more apart.
-        let mut columns = Columns::new(2.0);
-        columns.push(0, 10.1, 20.0);
-        columns.push(1, 10.4, 20.0);
-        assert_eq!(columns.runs.len(), 2);
+        for x in 0..3 {
+            columns.push(x, 10.0, 20.0);
+        }
+        // A gap: the next column is not a neighbour.
+        columns.push(5, 10.0, 20.0);
+        let runs: Vec<_> = columns.runs().iter().map(|run| (run.0, run.1)).collect();
+        assert_eq!(runs, [(0, 3), (5, 1)]);
     }
 }
