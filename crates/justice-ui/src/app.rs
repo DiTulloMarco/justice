@@ -4276,6 +4276,7 @@ impl Render for Workspace {
                             self.lanes_top(),
                             &self.timeline_bounds,
                             self.edge_cursor.clone(),
+                            matches!(self.drag, Some(Drag::Cursor)),
                         )
                         .absolute()
                         .inset_0(),

@@ -841,7 +841,9 @@ pub(crate) fn overlay(
     lanes_top: f32,
     bounds: &BoundsCell,
     edge_cursor: crate::edge_cursor::EdgeCursor,
-) -> Canvas<Vec<Hitbox>> {
+    // The playhead is being dragged by its head.
+    grabbing: bool,
+) -> Canvas<(Vec<Hitbox>, Option<Hitbox>)> {
     let box_ink = t.text;
     let cell = bounds.0.clone();
     let prepaint_cell = bounds.0.clone();
@@ -853,13 +855,34 @@ pub(crate) fn overlay(
         // The selection's edges can be dragged: a thin hitbox over each shows the resize
         // cursor. They do not block the timeline's own mouse handling underneath.
         move |_, window, _| {
-            let (Some(bounds), Some((start, end))) =
-                (prepaint_cell.get(), selection.filter(|_| active))
-            else {
-                return Vec::new();
+            let Some(bounds) = prepaint_cell.get() else {
+                return (Vec::new(), None);
             };
             let width = f32::from(bounds.size.width);
-            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            // The playhead's head shows a hand: it can be grabbed and moved. While it is,
+            // the hand stays closed over the whole timeline.
+            let head = {
+                let x = timeline.tick_to_x(tick);
+                let (w, h) = crate::icons::PLAYHEAD_SIZE;
+                let area = if grabbing {
+                    Some(bounds)
+                } else {
+                    (0.0..=width).contains(&x).then(|| {
+                        Bounds::new(
+                            point(
+                                bounds.origin.x + px(x.floor() - w / 2.0),
+                                bounds.origin.y + theme::RULER_HEIGHT - px(h),
+                            ),
+                            size(px(w + 1.0), px(h)),
+                        )
+                    })
+                };
+                area.map(|area| window.insert_hitbox(area, HitboxBehavior::Normal))
+            };
+            let Some((start, end)) = selection.filter(|_| active) else {
+                return (Vec::new(), head);
+            };
+            let edges = window.with_content_mask(Some(ContentMask { bounds }), |window| {
                 [start, end]
                     .into_iter()
                     .map(|tick| timeline.tick_to_x(tick))
@@ -874,9 +897,18 @@ pub(crate) fn overlay(
                         )
                     })
                     .collect()
-            })
+            });
+            (edges, head)
         },
-        move |_, edges, window, cx| {
+        move |_, (edges, head), window, cx| {
+            if let Some(head) = &head {
+                let hand = if grabbing {
+                    gpui::CursorStyle::ClosedHand
+                } else {
+                    gpui::CursorStyle::OpenHand
+                };
+                window.set_cursor_style(hand, head);
+            }
             // Justice's resize cursor shows over them, and while one is dragged.
             edge_cursor.claim("selection", &edges, window);
             let _ = resizing;
