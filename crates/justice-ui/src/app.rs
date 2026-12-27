@@ -3474,6 +3474,10 @@ impl Workspace {
             tool: self.tool,
             automation: self.shown_lanes(),
             param_names: self.plugin_params.names.clone(),
+            held_param: match self.drag {
+                Some(Drag::Param { param, .. }) => Some(param),
+                _ => None,
+            },
             project: self.project_ref(self.revisions.arrangement),
             timeline: self.timeline,
             track_scroll: self.track_scroll,

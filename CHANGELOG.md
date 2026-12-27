@@ -169,6 +169,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - Clips have a solid title strip in their track's colour with the name in a dark or light ink that reads on it, over a body of the colour at 30%; notes and waveforms stay in the full colour. Selected clips keep their ring, muted ones stay grey and hatched.
+- Track headers are calmer: the name, the instrument smaller below it, and M, S and arm centred in one row. Volume and pan show on hover and on the selected track (still dragged, scrolled or typed in, and in the header's menu); an automated volume always shows. The selected header is a rounded, lighter card.
 - The piano roll's keyboard is shaped like a piano, in the theme's greys instead of bright white, with each C named.
 - The piano roll's bar, beat and step lines are three clear strengths, in the notes and the velocity lane alike.
 - Piano roll notes are rounded, brighter when louder, with a darker edge where they start and their name in the interface's font.

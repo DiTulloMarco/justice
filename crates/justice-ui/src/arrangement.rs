@@ -74,6 +74,9 @@ pub(crate) struct ArrangementProps {
     pub automation: Option<Arc<Vec<justice_core::Param>>>,
     /// Hosted plug-ins' parameter names, for their lanes.
     pub param_names: Arc<std::collections::HashMap<justice_core::Param, String>>,
+    /// The parameter being dragged, if any: a header keeps its volume and pan shown while
+    /// one of them is, after the pointer leaves it.
+    pub held_param: Option<justice_core::Param>,
 }
 
 /// Bounds shared between a canvas and whoever needs them after paint. Always equal as props:
@@ -172,7 +175,7 @@ impl Workspace {
                 let lane = crate::automation::lane_of(track, param)?;
                 // A selected header is washed with its colour: the grey is raised for it.
                 let color = if self.selected_track == Some(index) {
-                    t.muted_on(widgets::mix_over(t.panel, t.track_color(track), 0.22))
+                    t.muted_on(selected_header(t, t.track_color(track)))
                 } else {
                     t.text_muted
                 };
@@ -488,6 +491,11 @@ impl ArrangementProps {
             subtitle,
             [volume_text, pan_text],
             crate::meters::header_meter(t, &self.meters, index).into_any_element(),
+            matches!(
+                self.held_param,
+                Some(justice_core::Param::TrackVolume(id) | justice_core::Param::TrackPan(id))
+                    if id == track.id
+            ),
         )
         .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
             // Picking a track sets clips and notes aside:
@@ -1794,16 +1802,27 @@ fn track_header(
     subtitle: Option<AnyElement>,
     [volume, pan]: [Div; 2],
     meter: AnyElement,
+    held: bool,
 ) -> gpui::Stateful<Div> {
     let color = t.track_color(track);
     let full = height >= f32::from(theme::TRACK_ROW_HEIGHT);
-    // The wash is strongest at the left, where the texts start.
-    let wash = widgets::mix_over(t.panel, color, 0.22);
+    let card = selected_header(t, color);
     let muted = if selected {
-        t.muted_on(wash)
+        t.muted_on(card)
     } else {
         t.text_muted
     };
+    // Volume and pan rest out of sight: they show on hover and on the selected track. An
+    // automated volume always shows, since it moves while playing (`moving_volumes_overlay`
+    // paints it where this line leaves room).
+    let group: SharedString = format!("track-header-{index}").into();
+    let levels_shown = selected
+        || held
+        || crate::automation::lane_of(track, justice_core::Param::TrackVolume(track.id))
+            .is_some();
+    // With takes the line is their toggle, reached by pointing at the header: the values
+    // then wait beside it, invisible, rather than over it.
+    let beside_takes = crate::take_lanes::most_takes(track) > 0;
 
     div()
         .id(("track-header", index))
@@ -1817,18 +1836,26 @@ fn track_header(
         .h(px(height))
         // The takes' strips stand under the header's own content.
         .pb(px((height - f32::from(theme::TRACK_ROW_HEIGHT)).max(0.0)))
+        .group(group.clone())
         .gap(px(8.0))
         .pl(px(12.0))
         .pr(px(4.0))
         .border_b_1()
         .border_color(t.border)
-        // Selected: washed with its own colour, a gradient from the colour tab.
+        .bg(t.panel)
+        // Selected: a rounded, lighter card, faintly of its own colour, clear of the stripe
+        // and the row's border.
         .when(selected, |header| {
-            header.bg(gpui::linear_gradient(
-                90.0,
-                gpui::linear_color_stop(wash, 0.0),
-                gpui::linear_color_stop(widgets::mix_over(t.panel, color, 0.06), 1.0),
-            ))
+            header.child(
+                div()
+                    .absolute()
+                    .left(px(6.0))
+                    .right(px(2.0))
+                    .top(px(2.0))
+                    .bottom(px(3.0))
+                    .rounded(theme::RADIUS)
+                    .bg(card),
+            )
         })
         .when(!selected, |header| {
             header.bg(t.panel).hover(|style| style.bg(t.elevated))
@@ -1859,38 +1886,65 @@ fn track_header(
                 .child(name)
                 // A half-height row has room for the name alone.
                 .when(full, |column| {
-                    let line = || {
-                        div()
-                            .flex()
-                            .items_center()
-                            .w_full()
-                            .h(px(15.0))
-                            .text_size(crate::theme::FONT_TEXT)
-                            .text_color(muted)
-                    };
-                    column
-                        .child(match subtitle {
-                            Some(subtitle) => div().flex().child(subtitle),
-                            None => line().child(sound),
-                        })
-                        // Volume and pan on one line: "-8.0 dB · 20L".
-                        .child(
-                            line()
-                                .gap(px(5.0))
-                                .child(volume)
-                                .child(div().flex_none().child("·"))
-                                .child(pan),
+                    // The instrument, muted and small, and beside it, when shown, the
+                    // volume and pan with their gestures: "-8.0 dB · 20L".
+                    let levels = div()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(5.0))
+                        .child(volume)
+                        .child(div().flex_none().child("·"))
+                        .child(pan);
+                    let line = div()
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .w_full()
+                        .h(px(15.0))
+                        .text_size(crate::theme::FONT_SMALL)
+                        .text_color(muted)
+                        .child(div().flex().flex_1().min_w(px(0.0)).child(sound));
+                    // Shown: in the flow, the name shortening first. Only pointed at: over
+                    // the instrument's name, on the header's hover ground, so at rest the
+                    // name keeps its whole width (gpui's group hover can change only
+                    // visibility, not layout).
+                    let line = if levels_shown {
+                        line.child(levels.flex())
+                    } else if beside_takes {
+                        line.child(
+                            levels
+                                .flex()
+                                .invisible()
+                                .group_hover(group, |style| style.visible()),
                         )
+                    } else {
+                        line.child(
+                            levels
+                                .flex()
+                                .absolute()
+                                .inset_0()
+                                .bg(t.elevated)
+                                .invisible()
+                                .group_hover(group, |style| style.visible()),
+                        )
+                    };
+                    column.child(match subtitle {
+                        // The automation view keeps its parameter chip.
+                        Some(subtitle) => div().flex().child(subtitle),
+                        None => line,
+                    })
                 }),
         )
-        // M, S, arm (and the monitor) in one row at the top right.
-        .child(
-            div()
-                .flex_none()
-                .when(full, |chips| chips.h_full().pt(px(7.0)))
-                .child(chips),
-        )
+        // M, S, arm (and the monitor) in one row, centred.
+        .child(div().flex_none().child(chips))
         .child(div().flex_none().h_full().py(px(3.0)).child(meter))
+}
+
+/// A selected track header: a card lighter than the headers' panel, faintly of the track's
+/// colour.
+pub(crate) fn selected_header(t: &Theme, color: Rgba) -> Rgba {
+    widgets::mix_over(t.elevated, color, 0.10)
 }
 
 fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {

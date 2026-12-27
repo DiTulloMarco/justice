@@ -29,7 +29,7 @@ pub(crate) const STRIP: f32 = 26.0;
 pub(crate) type FoldedTakes = Arc<BTreeSet<TrackId>>;
 
 /// The most takes a clip of the track has; 0 when none has a choice.
-fn most_takes(track: &Track) -> usize {
+pub(crate) fn most_takes(track: &Track) -> usize {
     track
         .clips
         .iter()
