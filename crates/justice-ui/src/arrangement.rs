@@ -1887,7 +1887,7 @@ fn track_header(
                 .child(name)
                 // A half-height row has room for the name alone.
                 .when(full, |column| {
-                    // The instrument, muted and small, and beside it, when shown, the
+                    // The instrument, muted and small; in its place, when shown, the
                     // volume and pan with their gestures: "-8.0 dB · 20L".
                     let levels = div()
                         .flex_none()
@@ -1905,8 +1905,11 @@ fn track_header(
                         .h(px(15.0))
                         .text_size(crate::theme::FONT_SMALL)
                         .text_color(muted)
-                        .child(div().flex().flex_1().min_w(px(0.0)).child(sound));
-                    // Shown: in the flow, the name shortening first. Only pointed at: over
+                        // The line has no room for the instrument's name beside the values.
+                        .when(!levels_shown || beside_takes, |line| {
+                            line.child(div().flex().flex_1().min_w(px(0.0)).child(sound))
+                        });
+                    // Shown: in the name's place. Only pointed at: over
                     // the instrument's name, on the header's hover ground, so at rest the
                     // name keeps its whole width (gpui's group hover can change only
                     // visibility, not layout).
