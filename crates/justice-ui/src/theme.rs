@@ -729,10 +729,12 @@ pub fn mono_font() -> SharedString {
     .clone()
 }
 
-/// The three text sizes: numbers and labels in tight places, everything else, and titles.
+/// The text sizes: numbers and labels in tight places, everything else, and titles; the
+/// top bar's position, the one display read from across the room, is larger still.
 pub const FONT_SMALL: Pixels = px(10.0);
 pub const FONT_TEXT: Pixels = px(12.0);
 pub const FONT_LARGE: Pixels = px(15.0);
+pub const FONT_DISPLAY: Pixels = px(20.0);
 /// Standard horizontal gap.
 pub const GAP: Pixels = px(8.0);
 /// Standard panel padding.

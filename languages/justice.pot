@@ -447,6 +447,10 @@ msgstr ""
 msgid "BP"
 msgstr ""
 
+#: crates/justice-ui/src/topbar.rs
+msgid "BPM"
+msgstr ""
+
 #: crates/justice-ui/src/dock.rs
 msgid "Back to its height (Ctrl+Shift+F)"
 msgstr ""
@@ -5287,16 +5291,11 @@ msgstr ""
 msgid "bar {bar}"
 msgstr ""
 
-#: crates/justice-ui/src/topbar.rs
-msgid "bars"
-msgstr ""
-
 #: crates/justice-ui/src/backups.rs
 msgid "before a save"
 msgstr ""
 
 #: crates/justice-ui/src/tap.rs
-#: crates/justice-ui/src/topbar.rs
 msgid "bpm"
 msgstr ""
 
@@ -5787,10 +5786,6 @@ msgstr ""
 #: crates/justice-ui/src/plugin_cards.rs
 #: crates/justice-ui/src/user_presets.rs
 msgid "there is no settings folder"
-msgstr ""
-
-#: crates/justice-ui/src/topbar.rs
-msgid "time"
 msgstr ""
 
 #: crates/justice-ui/src/save_panel.rs

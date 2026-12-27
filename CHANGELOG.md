@@ -171,6 +171,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Piano roll notes are rounded, brighter when louder, with a darker edge where they start and their name in the interface's font.
 - The piano roll's velocity lane shows thin bars on guides at 64 and 127.
 - The piano roll's tools and grid sit beside the editor instead of in the dock's header, its overview strip is gone, and a middle-drag moves its view.
+- The top bar reads left to right without boxes: Stop, a filled Play and a red Record, the position large with the other format beside it, Loop, Punch and the metronome as toggles, the tempo, metre and key; the panel buttons in two groups and a quiet CPU load at the right edge.
 - Waveforms are one solid shape, mirrored, with no lighter loudness layer and no line along the middle, in clips, the audio editor and the browser. The slice tool's cursor over a clip is only the dashed cut line, and the tools' cursors are their buttons' pictures.
 - The drum editor uses a tall dock for larger rows and steps instead of a large empty velocity lane, and the beat numbers stand over their steps.
 - A new clip is two bars wherever it is made (a double-click in a lane, New Clip, New Pattern), shorter only where the next clip begins.

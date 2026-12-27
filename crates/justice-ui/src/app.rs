@@ -3405,7 +3405,7 @@ impl Workspace {
         });
         let shown = self.clock_props(self.transport.position());
         TopBarProps {
-            clock_text: (shown.time.chars().count(), shown.caption),
+            clock_text: (shown.time.chars().count(), shown.other.chars().count()),
             // The example song goes by the J alone.
             name: match self.project.name.as_str() {
                 "Justice Demo" => SharedString::default(),

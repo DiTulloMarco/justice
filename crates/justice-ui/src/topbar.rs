@@ -32,20 +32,18 @@ const DENOMINATORS: [u8; 6] = [1, 2, 4, 8, 16, 32];
 /// Scroll ticks on the same field closer together than this are one undo step.
 const WHEEL_GESTURE: Duration = Duration::from_millis(700);
 /// Width of the left and right sections, so the transport stays centred.
-const SIDE_WIDTH: f32 = 330.0;
-
-/// What the top bar keeps at a window width. As the window narrows, in this order: the
-/// transport stops being centred (the sides shrink to their content), the spacing
-/// tightens, the CPU meter goes, then the Drum editor and Audio clip buttons (their
-/// panels open from a clip, F8 and the palette), then the Punch button while it is off (it
-/// stays in the command palette), and last the keyboard chip keeps only its icon (its
-/// range in the help bar) while the name may shrink away. The name shortens with "…" all
-/// along. Stop, Play, Record, Loop, the
-/// metronome, tempo, metre, key and time always stay.
+/// What the top bar keeps at a window width. Everything reads left to right from the
+/// name, the panel buttons at the right edge; the room left over is between the two. As
+/// the window narrows, in this order: the spacing between the groups tightens, the CPU
+/// load goes, then the Drum editor and Audio clip buttons (their panels open from a clip,
+/// F8 and the palette), then the Punch button while it is off (it stays in the command
+/// palette), and last the keyboard chip keeps only its icon (its range in the help bar)
+/// while the name may shrink away. The name shortens with "…" all along. Stop, Play,
+/// Record, the position, Loop, the metronome, tempo, metre and key always stay.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Fit {
-    centred: bool,
-    /// Between the transport's parts.
+    /// Between the groups: the name, the transport, the position, the modes, the tempo,
+    /// the metre and the key.
     gap: f32,
     cpu: bool,
     /// All six panel buttons, else the first four.
@@ -60,64 +58,59 @@ const NAME_MIN: f32 = 86.0;
 /// The keyboard chip, when it shows.
 const KEYS_CHIP: f32 = 120.0;
 const KEYS_ICON: f32 = 30.0;
-const CPU_METER: f32 = 56.0;
-const PANEL_BUTTON: f32 = 30.0;
-const PUNCH: f32 = 28.0;
+/// "CPU 100%" in the small size.
+const CPU_WORD: f32 = 52.0;
+const PANEL_BUTTON: f32 = 28.0;
+/// Between the two groups of panel buttons: the side panel and the editors.
+const PANEL_GROUP_GAP: f32 = 8.0;
+/// Stop is a plain button, Play and Record round ones a little larger.
+const STOP: f32 = 28.0;
+const ROUND: f32 = 30.0;
+/// A mode toggle: Loop, Punch, the metronome.
+const MODE: f32 = 26.0;
+/// Within a group.
+const TIGHT: f32 = 4.0;
 
 impl Fit {
     /// Every step, from the roomiest.
-    const STEPS: [Self; 7] = [
+    const STEPS: [Self; 6] = [
         Self {
-            centred: true,
-            gap: 10.0,
+            gap: 22.0,
             cpu: true,
             all_panels: true,
             punch: true,
             compact: false,
         },
         Self {
-            centred: false,
-            gap: 10.0,
+            gap: 12.0,
             cpu: true,
             all_panels: true,
             punch: true,
             compact: false,
         },
         Self {
-            centred: false,
-            gap: 6.0,
-            cpu: true,
-            all_panels: true,
-            punch: true,
-            compact: false,
-        },
-        Self {
-            centred: false,
-            gap: 6.0,
+            gap: 12.0,
             cpu: false,
             all_panels: true,
             punch: true,
             compact: false,
         },
         Self {
-            centred: false,
-            gap: 6.0,
+            gap: 12.0,
             cpu: false,
             all_panels: false,
             punch: true,
             compact: false,
         },
         Self {
-            centred: false,
-            gap: 6.0,
+            gap: 12.0,
             cpu: false,
             all_panels: false,
             punch: false,
             compact: false,
         },
         Self {
-            centred: false,
-            gap: 6.0,
+            gap: 12.0,
             cpu: false,
             all_panels: false,
             punch: false,
@@ -135,27 +128,30 @@ impl Fit {
         30.0 + 10.0 + name + if keys { 10.0 + chip } else { 0.0 }
     }
 
-    /// The panel buttons and the CPU meter.
+    /// The panel buttons and the CPU load.
     fn right(self) -> f32 {
         let buttons = if self.all_panels { 6.0 } else { 4.0 };
-        buttons * PANEL_BUTTON + 6.0 + if self.cpu { 12.0 + CPU_METER } else { 0.0 }
+        buttons * PANEL_BUTTON
+            + (buttons - 2.0) * 2.0
+            + PANEL_GROUP_GAP
+            + if self.cpu { 12.0 + CPU_WORD } else { 0.0 }
     }
 
-    /// The transport: six buttons, tempo, metre, key and the time, with
-    /// nine gaps and its frame.
+    /// From Stop to the key: the transport, the position, the modes, the tempo with its
+    /// unit, the metre and the key, with a gap before each group.
     fn transport(self, clock: f32) -> f32 {
-        let buttons = 5.0 * 28.0 + 4.0 * 2.0 + if self.punch { PUNCH + 2.0 } else { 0.0 };
-        buttons + 4.0 + 92.0 + 60.0 + 56.0 + clock + 8.0 + 9.0 * self.gap
+        let buttons = STOP + 2.0 * ROUND + 2.0 * TIGHT;
+        let modes = if self.punch { 3.0 } else { 2.0 };
+        let modes = modes * MODE + (modes - 1.0) * TIGHT;
+        buttons + clock + modes + 100.0 + 60.0 + 56.0 + 6.0 * self.gap
     }
 
     fn needs(self, clock: f32, keys: bool) -> f32 {
-        let (left, right) = (self.left(keys), self.right());
-        let sides = if self.centred {
-            2.0 * SIDE_WIDTH.max(left).max(right)
-        } else {
-            left + right
-        };
-        2.0 * f32::from(theme::PADDING) + sides + self.transport(clock) + 16.0
+        2.0 * f32::from(theme::PADDING)
+            + self.left(keys)
+            + self.right()
+            + self.transport(clock)
+            + 16.0
     }
 
     /// The roomiest step that fits `width`; the last one when none does.
@@ -167,27 +163,33 @@ impl Fit {
     }
 }
 
-/// How wide the time display has to be for `letters` characters and its caption: the text,
-/// the gap between the two and the room at the sides.
-fn clock_width(window: &Window, letters: usize, caption: &'static str) -> gpui::Pixels {
-    let measure = |text: String, font: gpui::Font, size: f32| {
+/// Between the position and its other format, and at the display's sides.
+const CLOCK_GAP: f32 = 10.0;
+const CLOCK_PAD: f32 = 8.0;
+
+/// How wide the time display has to be for its two texts of `letters` characters: the
+/// position large, the other format small, the gap between them and the room at the sides.
+fn clock_width(window: &Window, letters: (usize, usize)) -> gpui::Pixels {
+    let measure = |letters: usize, size: gpui::Pixels| {
+        let text = "0".repeat(letters);
         let run = gpui::TextRun {
             len: text.len(),
-            font,
+            font: gpui::font(theme::mono_font()),
             color: gpui::black(),
             background_color: None,
             underline: None,
             strikethrough: None,
         };
-        let line = window
+        // Every character of the mono font is as wide as a zero.
+        window
             .text_system()
-            .shape_line(text.into(), px(size), &[run], None);
-        line.width
+            .shape_line(text.into(), size, &[run], None)
+            .width
     };
-    // Every character of the mono font is as wide as a zero.
-    let time = measure("0".repeat(letters), gpui::font(theme::mono_font()), 15.0);
-    let caption = measure(caption.to_owned(), window.text_style().font(), 10.0);
-    (time + caption + px(4.0 + 2.0 * 8.0 + 1.0)).ceil()
+    (measure(letters.0, theme::FONT_DISPLAY)
+        + measure(letters.1, theme::FONT_TEXT)
+        + px(CLOCK_GAP + 2.0 * CLOCK_PAD + 1.0))
+    .ceil()
 }
 
 /// Props of the top bar region.
@@ -234,8 +236,8 @@ pub(crate) struct TopBarProps {
     pub cpu: Option<u32>,
     /// The time display, a region of its own: it changes on every frame during playback.
     pub clock: Entity<Region<ClockProps>>,
-    /// How long its text is, and its caption: it is as wide as they need.
-    pub clock_text: (usize, &'static str),
+    /// How long its two texts are: it is as wide as they need.
+    pub clock_text: (usize, usize),
 }
 
 impl Props for TopBarProps {
@@ -246,31 +248,31 @@ impl Props for TopBarProps {
         window: &mut Window,
         _: &mut App,
     ) -> AnyElement {
-        let (letters, caption) = self.clock_text;
-        let clock = clock_width(window, letters, caption);
+        let clock = clock_width(window, self.clock_text);
         let fit = Fit::at(
             f32::from(window.viewport_size().width),
             f32::from(clock),
             self.keyboard.is_some(),
         );
+        // Read left to right, no boxes: the groups part by space alone.
         div()
             .flex()
             .items_center()
-            .justify_between()
             .size_full()
             .px(theme::PADDING)
             .bg(t.panel)
-            .gap(px(8.0))
+            .gap(px(fit.gap))
             .child(self.left_section(t, ws, fit))
-            .child(self.transport_section(t, ws, clock, fit))
+            .children(self.transport_section(t, ws, clock, fit))
+            .child(div().flex_1())
             .child(self.panel_section(t, ws, fit))
             .into_any_element()
     }
 }
 
 impl TopBarProps {
-    /// Balances the panel section so the transport stays centred. The project's name and
-    /// unsaved state are beside the settings; the command palette is Ctrl+P.
+    /// The project's name and unsaved state are beside the settings; the command palette
+    /// is Ctrl+P.
     ///
     /// While the computer keyboard plays notes, a chip says so, with its range and velocity.
     /// The scale, as small as it can be: its root and mode ("A min"), each opening its own
@@ -337,14 +339,9 @@ impl TopBarProps {
             .flex()
             .items_center()
             .gap(px(10.0))
-            .map(|left| {
-                if fit.centred {
-                    left.w(px(SIDE_WIDTH))
-                } else {
-                    // Takes what the others leave, its name shortening.
-                    left.flex_1().min_w(px(0.0))
-                }
-            })
+            // As wide as it needs, shortening its name when the window is narrow.
+            .flex_shrink()
+            .min_w(px(0.0))
             .child(
                 // Settings and the shortcuts table, in a menu.
                 div()
@@ -352,15 +349,10 @@ impl TopBarProps {
                     .flex()
                     .items_center()
                     .justify_center()
+                    .flex_none()
                     .size(px(30.0))
                     .rounded(theme::RADIUS)
-                    .border_1()
-                    .border_color(if open { t.accent } else { t.border })
-                    .bg(if open {
-                        widgets::menu_open(t)
-                    } else {
-                        t.canvas
-                    })
+                    .when(open, |button| button.bg(widgets::menu_open(t)))
                     .cursor_pointer()
                     .when(!open, |button| button.hover(move |style| style.bg(hover)))
                     .child(icons::icon(
@@ -436,275 +428,281 @@ impl TopBarProps {
             }))
     }
 
+    /// From Stop to the key, each group a child of the bar so the bar's gap parts them:
+    /// Stop, Play (always filled, the main action) and Record (always red); the position;
+    /// the modes (Loop, Punch, the metronome), tinted while on; the tempo; the metre; the
+    /// key.
     fn transport_section(
         &self,
         t: &Theme,
         ws: &WorkspaceHandle,
         clock: gpui::Pixels,
         fit: Fit,
-    ) -> Div {
-        let divider = || div().w(px(1.0)).h(px(18.0)).bg(t.border);
-        // `lit` is the colour of an engaged button: accent for play, record red for record.
-        let transport_button =
-            |id: &'static str,
-             glyph: Icon,
-             lit: Option<gpui::Rgba>,
-             (tip, command): (&'static str, Command)| {
+    ) -> Vec<AnyElement> {
+        let row = |gap: f32| div().flex().flex_none().items_center().gap(px(gap));
+        // A round transport button: `fill` is its background, `ink` its glyph.
+        let round = |id: &'static str,
+                     glyph: Icon,
+                     fill: Option<gpui::Rgba>,
+                     ink: gpui::Rgba,
+                     (tip, command): (&'static str, Command)| {
+            let hover = fill.map_or(t.control, |fill| widgets::mix_over(fill, t.text, 0.12));
+            div()
+                .id(id)
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(ROUND))
+                .rounded_full()
+                .when_some(fill, |button, fill| button.bg(fill))
+                .hover(move |style| style.bg(hover))
+                .cursor_pointer()
+                .child(icons::icon(glyph, 14.0, ink))
+                .hint(tip, Some(command))
+        };
+        // A mode toggle: tinted with its colour while on.
+        let mode = |id: &'static str,
+                    glyph: Icon,
+                    on: Option<gpui::Rgba>,
+                    (tip, command): (&'static str, Command)| {
+            let tint = on.map(|color| widgets::mix_over(t.panel, color, 0.22));
+            div()
+                .id(id)
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(MODE))
+                .rounded(theme::RADIUS)
+                .when_some(tint, |button, tint| button.bg(tint))
+                .hover(move |style| style.bg(tint.unwrap_or(t.control)))
+                .cursor_pointer()
+                .child(icons::icon(glyph, 14.0, on.unwrap_or(t.text_muted)))
+                .hint(tip, Some(command))
+        };
+
+        let transport = row(TIGHT)
+            .child(
                 div()
-                    .id(id)
+                    .id("stop")
                     .flex()
+                    .flex_none()
                     .items_center()
                     .justify_center()
-                    .size(px(28.0))
+                    .size(px(STOP))
                     .rounded(theme::RADIUS)
-                    .bg(lit.map_or(t.canvas, |color| widgets::mix_over(t.canvas, color, 0.22)))
                     .hover(|style| style.bg(t.control))
                     .cursor_pointer()
-                    .child(crate::icons::icon(glyph, 14.0, lit.unwrap_or(t.text_muted)))
-                    .hint(tip, Some(command))
-            };
+                    .child(icons::icon(Icon::Stop, 13.0, t.text_muted))
+                    .hint(
+                        tr("Stop: a second click goes back to the start"),
+                        Some(Command::ReturnToStart),
+                    )
+                    .on_click(ws.listener(|this, _, window, cx| {
+                        let command = if this.transport.is_playing() {
+                            Command::PlayStop
+                        } else {
+                            Command::ReturnToStart
+                        };
+                        this.run_command(command, window, cx);
+                    })),
+            )
+            .child(
+                // Filled at rest too: it is the bar's main action. Playing, the position
+                // turns the accent colour.
+                round(
+                    "play",
+                    Icon::Play,
+                    Some(t.accent),
+                    t.ink_on(t.accent),
+                    (
+                        tr("Play: from the start marker; again to stop"),
+                        Command::PlayStop,
+                    ),
+                )
+                .on_click(ws.listener(|this, _, window, cx| {
+                    this.run_command(Command::PlayStop, window, cx);
+                })),
+            )
+            .child(
+                // Always red; armed, it fills.
+                round(
+                    "record",
+                    Icon::Record,
+                    self.record_armed.then_some(t.recording),
+                    if self.record_armed {
+                        t.ink_on(t.recording)
+                    } else {
+                        t.recording
+                    },
+                    (
+                        tr("Record: onto the armed (●) tracks; again to stop"),
+                        Command::ToggleRecord,
+                    ),
+                )
+                .on_click(ws.listener(|this, _, window, cx| {
+                    this.run_command(Command::ToggleRecord, window, cx);
+                })),
+            );
 
-        // One display unit, like a hardware transport: buttons, tempo, metre and position.
+        let position = region::cached(
+            &self.clock,
+            // A cached region is sized by its parent, never by its content.
+            StyleRefinement::default().flex_none().w(clock).h(px(32.0)),
+        );
+
+        let modes = row(TIGHT)
+            .child(
+                mode(
+                    "loop",
+                    Icon::Loop,
+                    self.looping.then_some(t.accent),
+                    (
+                        if self.loop_takes {
+                            tr("Loop: the selected time or clips, else the whole song; \
+                             recording round it makes a take each pass [Right-click] \
+                             loop recording")
+                        } else {
+                            tr("Loop: the selected time or clips, else the whole song; \
+                             recording plays straight on past it [Right-click] loop \
+                             recording")
+                        },
+                        Command::ToggleLoop,
+                    ),
+                )
+                .relative()
+                // Loop Recording on: a small mark in its corner.
+                .when(self.loop_takes, |button| {
+                    button.child(
+                        div()
+                            .absolute()
+                            .right(px(3.0))
+                            .bottom(px(3.0))
+                            .size(px(4.0))
+                            .rounded_full()
+                            .bg(t.recording),
+                    )
+                })
+                .on_click(ws.listener(|this, _, window, cx| {
+                    this.run_command(Command::ToggleLoop, window, cx);
+                }))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    ws.listener(|this, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.open_menu_at(crate::menu::MenuKind::Loop, event.position, window, cx);
+                    }),
+                ),
+            )
+            // On, it always shows: it limits what gets recorded.
+            .when(fit.punch || self.punch, |modes| {
+                modes.child(
+                    mode(
+                        "punch",
+                        Icon::Punch,
+                        self.punch.then_some(t.recording),
+                        (
+                            tr("Punch: record only inside the loop range"),
+                            Command::TogglePunch,
+                        ),
+                    )
+                    .on_click(ws.listener(|this, _, window, cx| {
+                        this.run_command(Command::TogglePunch, window, cx);
+                    })),
+                )
+            })
+            .child(
+                mode(
+                    "metronome",
+                    Icon::Metronome,
+                    self.metronome.then_some(t.accent),
+                    (
+                        tr("Metronome: a click on every beat while playing"),
+                        Command::ToggleMetronome,
+                    ),
+                )
+                .on_click(ws.listener(|this, _, window, cx| {
+                    this.run_command(Command::ToggleMetronome, window, cx);
+                })),
+            );
+
+        let tempo = div()
+            .flex()
+            .flex_none()
+            .items_baseline()
+            .gap(px(4.0))
+            .child(
+                self.value_field(t, Field::Tempo, self.tempo.clone(), ws)
+                    .w(px(70.0)),
+            )
+            .child(div().relative().child(unit(t, tr("BPM"))).child(
+                tap_dot(t, self.tapping).on_click(ws.listener(
+                    |this, event: &ClickEvent, _, cx| {
+                        this.toggle_tap_panel(event.position(), cx);
+                    },
+                )),
+            ));
+
+        let metre = row(0.0)
+            .child(self.value_field(t, Field::Numerator, self.numerator.to_string().into(), ws))
+            .child(div().text_color(t.text_muted).child("/"))
+            .child(self.value_field(
+                t,
+                Field::Denominator,
+                self.denominator.to_string().into(),
+                ws,
+            ));
+
+        vec![
+            transport.into_any_element(),
+            position.into_any_element(),
+            modes.into_any_element(),
+            tempo.into_any_element(),
+            metre.into_any_element(),
+            self.scale_picker(t, ws).flex_none().into_any_element(),
+        ]
+    }
+
+    fn panel_section(&self, t: &Theme, ws: &WorkspaceHandle, fit: Fit) -> Div {
+        let button = |id: PanelId, visible: bool| {
+            let icon = match id {
+                PanelId::Browser => Icon::Browser,
+                PanelId::Devices => Icon::Devices,
+                PanelId::Mixer => Icon::Mixer,
+                PanelId::PianoRoll => Icon::Piano,
+                PanelId::Sequencer => Icon::Sequencer,
+                PanelId::AudioClip => Icon::Wave,
+            };
+            panel_button(t, id, icon, visible).on_click(ws.listener(move |this, _, window, cx| {
+                this.run_command(Command::TogglePanel(id), window, cx);
+            }))
+        };
+        let shown = PanelId::ALL
+            .into_iter()
+            .zip(self.visible)
+            .filter(|(id, _)| {
+                fit.all_panels || !matches!(id, PanelId::Sequencer | PanelId::AudioClip)
+            });
+        // The side panel and Devices, then the bottom editors, apart.
+        let (side, editors): (Vec<_>, Vec<_>) =
+            shown.partition(|(id, _)| matches!(id, PanelId::Browser | PanelId::Devices));
+        let group = |panels: Vec<(PanelId, bool)>| {
+            div()
+                .flex()
+                .gap(px(2.0))
+                .children(panels.into_iter().map(|(id, visible)| button(id, visible)))
+        };
         div()
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(fit.gap))
-            .h(px(34.0))
-            .pl(px(3.0))
-            .pr(px(3.0))
-            .rounded(theme::RADIUS_LARGE)
-            .bg(t.canvas)
-            .border_1()
-            .border_color(t.border)
-            .child(
-                div()
-                    .flex()
-                    .gap(px(2.0))
-                    .child(
-                        transport_button(
-                            "stop",
-                            Icon::Stop,
-                            None,
-                            (
-                                tr("Stop: a second click goes back to the start"),
-                                Command::ReturnToStart,
-                            ),
-                        )
-                        .on_click(ws.listener(|this, _, window, cx| {
-                            let command = if this.transport.is_playing() {
-                                Command::PlayStop
-                            } else {
-                                Command::ReturnToStart
-                            };
-                            this.run_command(command, window, cx);
-                        })),
-                    )
-                    .child(
-                        transport_button(
-                            "play",
-                            Icon::Play,
-                            self.playing.then_some(t.accent),
-                            (
-                                tr("Play: from the start marker; again to stop"),
-                                Command::PlayStop,
-                            ),
-                        )
-                        .on_click(ws.listener(|this, _, window, cx| {
-                            this.run_command(Command::PlayStop, window, cx);
-                        })),
-                    )
-                    .child(
-                        transport_button(
-                            "record",
-                            Icon::Record,
-                            self.record_armed.then_some(t.recording),
-                            (
-                                tr("Record: onto the armed (●) tracks; again to stop"),
-                                Command::ToggleRecord,
-                            ),
-                        )
-                        .on_click(ws.listener(|this, _, window, cx| {
-                            this.run_command(Command::ToggleRecord, window, cx);
-                        })),
-                    )
-                    // On, it always shows: it limits what gets recorded.
-                    .when(fit.punch || self.punch, |buttons| {
-                        buttons.child(
-                            transport_button(
-                                "punch",
-                                Icon::Punch,
-                                self.punch.then_some(t.recording),
-                                (
-                                    tr("Punch: record only inside the loop range"),
-                                    Command::TogglePunch,
-                                ),
-                            )
-                            .on_click(ws.listener(
-                                |this, _, window, cx| {
-                                    this.run_command(Command::TogglePunch, window, cx);
-                                },
-                            )),
-                        )
-                    })
-                    .child(
-                        transport_button(
-                            "loop",
-                            Icon::Loop,
-                            self.looping.then_some(t.accent),
-                            (
-                                if self.loop_takes {
-                                    tr("Loop: the selected time or clips, else the whole song; \
-                                     recording round it makes a take each pass [Right-click] \
-                                     loop recording")
-                                } else {
-                                    tr("Loop: the selected time or clips, else the whole song; \
-                                     recording plays straight on past it [Right-click] loop \
-                                     recording")
-                                },
-                                Command::ToggleLoop,
-                            ),
-                        )
-                        .relative()
-                        // Loop Recording on: a small mark in its corner.
-                        .when(self.loop_takes, |button| {
-                            button.child(
-                                div()
-                                    .absolute()
-                                    .right(px(4.0))
-                                    .bottom(px(4.0))
-                                    .size(px(4.0))
-                                    .rounded_full()
-                                    .bg(t.recording),
-                            )
-                        })
-                        .on_click(ws.listener(|this, _, window, cx| {
-                            this.run_command(Command::ToggleLoop, window, cx);
-                        }))
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            ws.listener(|this, event: &MouseDownEvent, window, cx| {
-                                cx.stop_propagation();
-                                this.open_menu_at(
-                                    crate::menu::MenuKind::Loop,
-                                    event.position,
-                                    window,
-                                    cx,
-                                );
-                            }),
-                        ),
-                    )
-                    .child(
-                        transport_button(
-                            "metronome",
-                            Icon::Metronome,
-                            self.metronome.then_some(t.accent),
-                            (
-                                tr("Metronome: a click on every beat while playing"),
-                                Command::ToggleMetronome,
-                            ),
-                        )
-                        .on_click(ws.listener(|this, _, window, cx| {
-                            this.run_command(Command::ToggleMetronome, window, cx);
-                        })),
-                    ),
-            )
-            .child(divider())
-            .child(
-                div()
-                    .flex()
-                    .items_baseline()
-                    .gap(px(4.0))
-                    .child(
-                        self.value_field(t, Field::Tempo, self.tempo.clone(), ws)
-                            .w(px(70.0)),
-                    )
-                    .child(div().relative().child(unit(t, tr("bpm"))).child(
-                        tap_dot(t, self.tapping).on_click(ws.listener(
-                            |this, event: &ClickEvent, _, cx| {
-                                this.toggle_tap_panel(event.position(), cx);
-                            },
-                        )),
-                    )),
-            )
-            .child(divider())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .child(self.value_field(
-                        t,
-                        Field::Numerator,
-                        self.numerator.to_string().into(),
-                        ws,
-                    ))
-                    .child(div().text_color(t.text_disabled).child("/"))
-                    .child(self.value_field(
-                        t,
-                        Field::Denominator,
-                        self.denominator.to_string().into(),
-                        ws,
-                    )),
-            )
-            .child(divider())
-            .child(self.scale_picker(t, ws))
-            .child(divider())
-            .child(region::cached(
-                &self.clock,
-                // A cached region is sized by its parent, never by its content.
-                StyleRefinement::default().flex_none().w(clock).h(px(28.0)),
-            ))
-    }
-
-    fn panel_section(&self, t: &Theme, ws: &WorkspaceHandle, fit: Fit) -> Div {
-        div()
-            .flex()
-            .items_center()
-            .justify_end()
-            .gap(px(12.0))
-            .map(|right| {
-                if fit.centred {
-                    right.w(px(SIDE_WIDTH))
-                } else {
-                    right.flex_none()
-                }
+            .gap(px(PANEL_GROUP_GAP))
+            .child(group(side))
+            .child(group(editors))
+            .when(fit.cpu, |right| {
+                right.child(div().ml(px(4.0)).child(cpu_load(t, self.cpu)))
             })
-            .child(
-                // Segmented group, styled like the transport display.
-                div()
-                    .flex()
-                    .gap(px(2.0))
-                    .p(px(2.0))
-                    .rounded(theme::RADIUS_LARGE)
-                    .bg(t.canvas)
-                    .border_1()
-                    .border_color(t.border)
-                    .children(
-                        PanelId::ALL
-                            .into_iter()
-                            .zip(self.visible)
-                            .filter(|(id, _)| {
-                                fit.all_panels
-                                    || !matches!(id, PanelId::Sequencer | PanelId::AudioClip)
-                            })
-                            .map(|(id, visible)| {
-                                let icon = match id {
-                                    PanelId::Browser => Icon::Browser,
-                                    PanelId::Devices => Icon::Devices,
-                                    PanelId::Mixer => Icon::Mixer,
-                                    PanelId::PianoRoll => Icon::Piano,
-                                    PanelId::Sequencer => Icon::Sequencer,
-                                    PanelId::AudioClip => Icon::Wave,
-                                };
-                                panel_button(t, id, icon, visible).on_click(ws.listener(
-                                    move |this, _, window, cx| {
-                                        this.run_command(Command::TogglePanel(id), window, cx);
-                                    },
-                                ))
-                            }),
-                    ),
-            )
-            .when(fit.cpu, |right| right.child(cpu_meter(t, self.cpu)))
     }
 
     /// A field's help in a song with one tempo and signature.
@@ -838,27 +836,25 @@ impl TopBarProps {
 /// Props of the time display.
 #[derive(Clone, PartialEq)]
 pub(crate) struct ClockProps {
+    /// The position in the chosen format, large.
     pub time: SharedString,
-    pub caption: &'static str,
+    /// The same position in the other format, small beside it.
+    pub other: SharedString,
     pub playing: bool,
 }
 
 impl ClockProps {
     /// The display for a playhead position.
     pub(crate) fn at(position: f64, format: TimeFormat, map: &TempoMap, playing: bool) -> Self {
-        let (time, caption) = match format {
-            TimeFormat::Bars => (
-                format::bar_beat_sixteenth(position.max(0.0) as u64, map),
-                msg("bars"),
-            ),
-            TimeFormat::Clock => (
-                format::clock(map.tick_to_seconds(position.max(0.0))),
-                msg("time"),
-            ),
+        let bars = format::bar_beat_sixteenth(position.max(0.0) as u64, map);
+        let clock = format::clock(map.tick_to_seconds(position.max(0.0)));
+        let (time, other) = match format {
+            TimeFormat::Bars => (bars, clock),
+            TimeFormat::Clock => (clock, bars),
         };
         Self {
             time: time.into(),
-            caption,
+            other: other.into(),
             playing,
         }
     }
@@ -872,32 +868,28 @@ impl Props for ClockProps {
                 "Position: where playback is. Click to switch between bars and time",
             ))
             .flex()
-            .items_center()
+            .items_baseline()
+            .gap(px(CLOCK_GAP))
             .size_full()
-            .px(px(8.0))
+            .px(px(CLOCK_PAD))
             .rounded(theme::RADIUS)
             .cursor_pointer()
-            .hover(|style| style.bg(t.panel))
+            .hover(|style| style.bg(t.control))
             .on_click(ws.listener(|this, _, window, cx| {
                 this.run_command(Command::ToggleTimeFormat, window, cx);
             }))
-            // As the tempo and its "bpm": the number, then its unit on the same baseline.
+            .font_family(theme::mono_font())
             .child(
                 div()
-                    .flex()
-                    .items_baseline()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .h(px(26.0))
-                            .text_size(crate::theme::FONT_LARGE)
-                            .font_family(theme::mono_font())
-                            .text_color(if self.playing { t.accent } else { t.text })
-                            .child(self.time.clone()),
-                    )
-                    .child(unit(t, tr(self.caption))),
+                    .text_size(theme::FONT_DISPLAY)
+                    .text_color(if self.playing { t.accent } else { t.text })
+                    .child(self.time.clone()),
+            )
+            .child(
+                div()
+                    .text_size(theme::FONT_TEXT)
+                    .text_color(t.text_muted)
+                    .child(self.other.clone()),
             )
             .into_any_element()
     }
@@ -1296,7 +1288,7 @@ fn field_step(field: Field, fine: bool) -> f64 {
 }
 
 fn panel_button(t: &Theme, id: PanelId, icon: Icon, visible: bool) -> Stateful<Div> {
-    let tint = widgets::mix_over(t.canvas, t.accent, 0.2);
+    let tint = widgets::mix_over(t.panel, t.accent, 0.22);
     div()
         .id(SharedString::from(format!("panel-{}", id.title())))
         .flex()
@@ -1304,7 +1296,7 @@ fn panel_button(t: &Theme, id: PanelId, icon: Icon, visible: bool) -> Stateful<D
         .justify_center()
         .size(px(28.0))
         .rounded(theme::RADIUS)
-        .bg(if visible { tint } else { t.canvas })
+        .when(visible, |button| button.bg(tint))
         .cursor_pointer()
         .hover(move |style| style.bg(if visible { tint } else { t.control }))
         .child(icons::icon(
@@ -1315,50 +1307,32 @@ fn panel_button(t: &Theme, id: PanelId, icon: Icon, visible: bool) -> Stateful<D
         .hint(tr(id.title()), Some(Command::TogglePanel(id)))
 }
 
-fn cpu_meter(t: &Theme, percent: Option<u32>) -> Div {
-    let load = percent.unwrap_or(0) as f32;
-    let color = if load >= 85.0 {
+/// "CPU 4%", quiet; amber from 60%, red from 85%, the number then the warning.
+fn cpu_load(t: &Theme, percent: Option<u32>) -> Div {
+    let load = percent.unwrap_or(0);
+    let color = if load >= 85 {
         t.meter_clip
-    } else if load >= 60.0 {
+    } else if load >= 60 {
         t.meter_warn
     } else {
-        t.meter_ok
+        t.text_muted
     };
     div()
         .flex()
-        .flex_col()
-        .gap(px(3.0))
-        .w(px(56.0))
+        .flex_none()
+        .justify_end()
+        .gap(px(4.0))
+        .w(px(CPU_WORD))
+        .text_size(crate::theme::FONT_SMALL)
+        .text_color(color)
         .help(tr(
             "CPU: how much of the computer Justice uses. Near 100% the sound may break up",
         ))
+        .child(tr("CPU"))
         .child(
             div()
-                .flex()
-                .justify_between()
-                .text_size(crate::theme::FONT_SMALL)
-                .text_color(t.text_muted)
-                .child(tr("CPU"))
-                .child(
-                    div()
-                        .font_family(theme::mono_font())
-                        .text_color(t.text)
-                        .child(percent.map_or("--".to_owned(), |p| format!("{p}%"))),
-                ),
-        )
-        .child(
-            div()
-                .h(px(4.0))
-                .w_full()
-                .rounded(px(2.0))
-                .overflow_hidden()
-                .bg(t.canvas)
-                .child(
-                    div()
-                        .h_full()
-                        .w(gpui::relative((load / 100.0).clamp(0.0, 1.0)))
-                        .bg(color),
-                ),
+                .font_family(theme::mono_font())
+                .child(percent.map_or("--".to_owned(), |p| format!("{p}%"))),
         )
 }
 
@@ -1426,7 +1400,7 @@ mod tests {
         // At 800 px everything kept fits.
         let narrow = Fit::at(800.0, clock, false);
         assert!(narrow.needs(clock, false) <= 800.0, "{narrow:?}");
-        assert!(!narrow.centred && !narrow.cpu);
+        assert!(!narrow.cpu);
         // With the keyboard chip too, at worst the last step.
         let keys = Fit::at(800.0, clock, true);
         assert!(keys.needs(clock, true) <= 800.0, "{keys:?}");
