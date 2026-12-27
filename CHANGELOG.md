@@ -178,7 +178,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - An audio clip's fade handles show only while the pointer is over the clip: small faint rings, solid on the one you point at or drag.
 - The pointer over the playhead's head is an open hand, closed while you drag it.
 - A marker's name field is as wide as the name, not a fixed wide box.
-- Waveforms keep their true shape and get finer as you zoom in: each column is read from the samples it spans, never a flat block, and its edges fall between pixels so the outline is smooth.
+- Waveforms keep their true shape and get finer as you zoom in, also in files over 90 seconds: zoomed in, each column is read from the samples it spans, never a flat block, and its edges fall between pixels so the outline is smooth. A stereo sound on one side keeps its size when you zoom in. The file is kept in memory once, shared with playback.
+- Slicing at transients listens to both channels of a stereo file, not to their mix: a hit on one side is found. New slices of a stereo file can fall a little differently than before; slices already made stay where they are.
 - The arrangement's tools and grid have a row of their own across its top, above the overview; a filled editor and the dock's largest height leave room for it and a whole track.
 - The browser's section headings are quiet small capitals with their count; "All plug-ins ›" and "+ Link folder" are now a quiet "All ›" and "+ Folder" at the heading's right.
 - Clips have a solid title strip in their track's colour with the name in a dark or light ink that reads on it, over a body of the colour at 30%; notes and waveforms stay in the full colour. Selected clips keep their ring, muted ones stay grey and hatched.

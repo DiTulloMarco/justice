@@ -118,7 +118,16 @@ impl Workspace {
         let mut map: HashMap<_, _> = self.waveforms.0.as_ref().clone();
         for source in missing {
             let path = self.resolve_sample(&source);
-            let peaks = Peaks::load(&path, rate).map(Arc::new);
+            // The engine's copy when it has one (read once, one copy in memory).
+            let shared = self
+                .transport
+                .audio_mut()
+                .and_then(|audio| audio.engine.sample(&source, rate));
+            let peaks = match shared {
+                Some(buffer) => Some(Peaks::from_buffer(buffer, rate)),
+                None => Peaks::load(&path, rate),
+            }
+            .map(Arc::new);
             // A file that is not there (yet) is tried again on the next change, so a
             // sample that turns up later still gets its waveform.
             if peaks.is_some() || path.is_file() {
@@ -193,8 +202,9 @@ impl Workspace {
             jobs.into_iter()
                 .map(|(sample, source, path)| {
                     let decoded = justice_engine::load_sample(&path, rate).ok().map(|buffer| {
-                        let peaks = Peaks::from_buffer(&buffer, rate);
-                        (Arc::new(buffer), Arc::new(peaks))
+                        let buffer = Arc::new(buffer);
+                        let peaks = Peaks::from_buffer(Arc::clone(&buffer), rate);
+                        (buffer, Arc::new(peaks))
                     });
                     (sample, source, decoded)
                 })

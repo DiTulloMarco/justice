@@ -689,8 +689,9 @@ impl Workspace {
             justice_engine::load_sample(&path, project_rate)
                 .ok()
                 .map(|buffer| {
-                    let peaks = Peaks::from_buffer(&buffer, project_rate);
-                    (Arc::new(buffer), Arc::new(peaks))
+                    let buffer = Arc::new(buffer);
+                    let peaks = Peaks::from_buffer(Arc::clone(&buffer), project_rate);
+                    (buffer, Arc::new(peaks))
                 })
         });
         self.takes_placing += 1;

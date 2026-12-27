@@ -8,87 +8,115 @@ use std::sync::Arc;
 
 /// Frames per min/max pair.
 pub(crate) const BIN: usize = 256;
-/// Frames per pair of the finer level, for zoomed-in views.
-const FINE: usize = 16;
-/// Files up to this many frames keep their samples (mono), so the deepest zoom draws the
-/// wave itself: 90 seconds at 48 kHz, 17 MB.
-const KEEP_SAMPLES: usize = 48_000 * 90;
 /// Below this many frames a pixel, the wave is drawn as a line through its samples.
 const LINE_BELOW: f64 = 3.0;
 
-/// A file's waveform overview.
+/// A file's waveform: its samples, shared with the engine that plays them (one copy in
+/// memory), and an overview of them for wide views.
 #[derive(Debug)]
 pub(crate) struct Peaks {
     /// Rate the file was read at: frames are counted at it.
     pub rate: u32,
     /// Frames in the file.
     pub frames: usize,
-    /// Lowest and highest sample of each [`BIN`] frames.
+    /// Lowest and highest sample of each [`BIN`] frames, over both channels.
     pub bins: Vec<(f32, f32)>,
     /// The loudest sample, so quiet files still show their shape.
     pub peak: f32,
-    /// Lowest and highest sample of each [`FINE`] frames.
+    /// Lowest and highest sample of each [`FINE`] frames, over both channels: from 16 to
+    /// 256 frames a pixel, so a column never reads hundreds of samples.
     fine: Vec<(f32, f32)>,
-    /// The samples, both channels averaged, for files up to [`KEEP_SAMPLES`] frames.
-    samples: Option<Arc<[f32]>>,
+    /// The file, both channels: under 16 frames a pixel, each column is read from it.
+    buffer: Arc<justice_engine::SampleBuffer>,
 }
 
+/// Frames per pair of the finer level.
+const FINE: usize = 16;
+
 impl Peaks {
-    /// Reads a file and reduces it.
-    /// The level envelope (loudest sample of each run of frames) and the run's length,
-    /// for finding transients.
+    /// The level envelope (loudest sample of each run of frames, either channel) and the
+    /// run's length, for finding transients.
     pub(crate) fn envelope(&self) -> (Vec<f32>, usize) {
         let levels = self.fine.iter().map(|(lo, hi)| (-lo).max(*hi)).collect();
         (levels, FINE)
     }
 
+    /// Reads a file and reduces it, for a file the engine cannot lend.
     pub(crate) fn load(path: &Path, rate: u32) -> Option<Self> {
         let buffer = justice_engine::load_sample(path, rate).ok()?;
-        Some(Self::from_buffer(&buffer, rate))
+        Some(Self::from_buffer(Arc::new(buffer), rate))
     }
 
-    /// Reduces a decoded sample: each bin spans both channels of a stereo file.
-    pub(crate) fn from_buffer(buffer: &justice_engine::SampleBuffer, rate: u32) -> Self {
-        let range = |frames: &[f32]| {
-            frames
+    /// Reduces a decoded sample, keeping it: each bin spans both channels of a stereo file.
+    pub(crate) fn from_buffer(buffer: Arc<justice_engine::SampleBuffer>, rate: u32) -> Self {
+        let frames = buffer.len();
+        let mut peaks = Self {
+            rate,
+            frames,
+            bins: Vec::new(),
+            peak: 0.0,
+            fine: Vec::new(),
+            buffer,
+        };
+        peaks.fine = (0..frames.div_ceil(FINE))
+            .map(|run| peaks.range(run * FINE, (run + 1) * FINE))
+            .collect();
+        let per = BIN / FINE;
+        peaks.bins = peaks
+            .fine
+            .chunks(per)
+            .map(|runs| {
+                runs.iter()
+                    .fold((0.0_f32, 0.0_f32), |(l, h), (a, b)| (l.min(*a), h.max(*b)))
+            })
+            .collect();
+        peaks.peak = peaks
+            .bins
+            .iter()
+            .fold(0.0_f32, |p, (lo, hi)| p.max(-lo).max(*hi));
+        peaks
+    }
+
+    /// The lowest and highest sample of frames `from..to`, over both channels; (0, 0) past
+    /// the end.
+    fn range(&self, from: usize, to: usize) -> (f32, f32) {
+        let fold = |channel: &[f32]| {
+            let to = to.min(channel.len());
+            channel
+                .get(from.min(to)..to)
+                .unwrap_or_default()
                 .iter()
                 .fold((0.0_f32, 0.0_f32), |(lo, hi), s| (lo.min(*s), hi.max(*s)))
         };
-        let bins: Vec<(f32, f32)> = buffer
-            .left
-            .chunks(BIN)
-            .enumerate()
-            .map(|(index, chunk)| {
-                let (lo, hi) = range(chunk);
-                if buffer.is_stereo() {
-                    let start = index * BIN;
-                    let (rlo, rhi) = range(&buffer.right[start..start + chunk.len()]);
-                    (lo.min(rlo), hi.max(rhi))
-                } else {
-                    (lo, hi)
-                }
-            })
-            .collect();
-        let peak = bins.iter().fold(0.0_f32, |p, (lo, hi)| p.max(-lo).max(*hi));
-        let mono: Vec<f32> = if buffer.is_stereo() {
-            buffer
-                .left
-                .iter()
-                .zip(&buffer.right)
-                .map(|(l, r)| (l + r) * 0.5)
-                .collect()
+        let (lo, hi) = fold(&self.buffer.left);
+        if self.buffer.is_stereo() {
+            let (rlo, rhi) = fold(&self.buffer.right);
+            (lo.min(rlo), hi.max(rhi))
         } else {
-            buffer.left.clone()
-        };
-        let fine = mono.chunks(FINE).map(range).collect();
-        Self {
-            rate,
-            frames: buffer.len(),
-            bins,
-            peak,
-            fine,
-            samples: (mono.len() <= KEEP_SAMPLES).then(|| Arc::from(mono)),
+            (lo, hi)
         }
+    }
+
+    /// The sample at a fractional `frame`, between its neighbours, on each channel (the
+    /// right one equal to the left for a mono file); `None` past the end.
+    fn at(&self, frame: f64) -> Option<(f32, f32)> {
+        if frame < 0.0 {
+            return None;
+        }
+        let index = frame.floor() as usize;
+        let t = (frame - index as f64) as f32;
+        let read = |channel: &[f32]| -> Option<f32> {
+            let a = *channel.get(index)?;
+            let b = channel.get(index + 1).copied().unwrap_or(a);
+            Some(a + (b - a) * t)
+        };
+        let left = read(&self.buffer.left)?;
+        let right = if self.buffer.is_stereo() {
+            read(&self.buffer.right)?
+        } else {
+            left
+        };
+        Some((left, right))
     }
 
     /// Length in seconds.
@@ -390,55 +418,38 @@ fn paint_columns(
     let origin = f32::from(bounds.origin.x);
     let mut wave = Columns::new(window.scale_factor());
 
-    // Deep zoom: the wave itself, a line from sample to sample.
-    if frames_per_px < LINE_BELOW
-        && let Some(samples) = &peaks.samples
-    {
-        let at = |frame: f64| -> Option<f32> {
-            if frame < 0.0 {
-                return None;
-            }
-            let index = frame.floor() as usize;
-            let a = *samples.get(index)?;
-            let b = samples.get(index + 1).copied().unwrap_or(a);
-            let t = (frame - index as f64) as f32;
-            Some(a + (b - a) * t)
-        };
-        let mut last: Option<f32> = None;
+    // Deep zoom: the wave itself, a line from sample to sample, over both channels (a
+    // stereo file's two lines as one shape, as wide as the columns either side of it).
+    if frames_per_px < LINE_BELOW {
+        let mut last: Option<(f32, f32)> = None;
         for x in left..right {
-            let Some(value) = at(first_frame + x as f64 * frames_per_px) else {
+            let Some((l, r)) = peaks.at(first_frame + x as f64 * frames_per_px) else {
                 break;
             };
-            let now = y(value, gain(x as f32));
+            let g = gain(x as f32);
+            let (now_top, now_bottom) = (y(l.max(r), g), y(l.min(r), g));
             let (top, bottom) = match last {
-                Some(previous) => (previous.min(now), previous.max(now)),
-                None => (now, now),
+                Some((above, below)) => (above.min(now_top), below.max(now_bottom)),
+                None => (now_top, now_bottom),
             };
             wave.push(x, top - 0.8, bottom + 0.8);
-            last = Some(now);
+            last = Some((now_top, now_bottom));
         }
         wave.paint(window, origin, colors.ink);
         return;
     }
 
-    // Zoomed in past the fine level: each column straight from the samples it spans, with
-    // the next one so neighbours join; never a level's flat block over several pixels.
-    if frames_per_px < FINE as f64
-        && let Some(samples) = &peaks.samples
-    {
+    // Zoomed in past the finer level: each column straight from the samples it spans, both
+    // channels, with the next frame so neighbours join; never a block over several pixels.
+    if frames_per_px < FINE as f64 {
         for x in left..right {
             let from = first_frame + x as f64 * frames_per_px;
-            if from >= samples.len() as f64 {
+            if from >= peaks.frames as f64 {
                 break;
             }
             let first = from.floor().max(0.0) as usize;
-            let last = ((from + frames_per_px).ceil() as usize + 1).min(samples.len());
-            let Some(slice) = samples.get(first..last.max(first + 1)) else {
-                break;
-            };
-            let (lo, hi) = slice
-                .iter()
-                .fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(*v), h.max(*v)));
+            let last = (from + frames_per_px).ceil() as usize + 1;
+            let (lo, hi) = peaks.range(first, last.max(first + 1));
             let g = gain(x as f32);
             wave.push(x, y(hi, g), y(lo, g));
         }
@@ -446,7 +457,7 @@ fn paint_columns(
         return;
     }
 
-    // The finer level once a pixel holds less than a coarse bin.
+    // The finer level once a pixel holds less than a coarse bin: whole bins per column.
     let (bins, per_bin) = if frames_per_px < BIN as f64 {
         (&peaks.fine, FINE)
     } else {
@@ -458,27 +469,14 @@ fn paint_columns(
         if from >= peaks.frames as f64 {
             break;
         }
-        let (lo, hi) = if frames_per_px < per_bin as f64 {
-            // A bin wider than a pixel (a long file, without its samples): from bin to bin
-            // in a slope, not a flat block.
-            let at = ((from + to) / 2.0 / per_bin as f64 - 0.5).max(0.0);
-            let index = at.floor() as usize;
-            let Some(&(a_lo, a_hi)) = bins.get(index) else {
-                break;
-            };
-            let (b_lo, b_hi) = bins.get(index + 1).copied().unwrap_or((a_lo, a_hi));
-            let t = (at - index as f64) as f32;
-            (a_lo + (b_lo - a_lo) * t, a_hi + (b_hi - a_hi) * t)
-        } else {
-            let first = (from / per_bin as f64).floor().max(0.0) as usize;
-            let last = ((to / per_bin as f64).ceil() as usize).clamp(first + 1, bins.len());
-            let Some(slice) = bins.get(first..last) else {
-                break;
-            };
-            slice.iter().fold((f32::MAX, f32::MIN), |(l, h), (a, b)| {
-                (l.min(*a), h.max(*b))
-            })
+        let first = (from / per_bin as f64).floor().max(0.0) as usize;
+        let last = ((to / per_bin as f64).ceil() as usize).clamp(first + 1, bins.len());
+        let Some(slice) = bins.get(first..last) else {
+            break;
         };
+        let (lo, hi) = slice.iter().fold((f32::MAX, f32::MIN), |(l, h), (a, b)| {
+            (l.min(*a), h.max(*b))
+        });
         let g = gain(x as f32);
         wave.push(x, y(hi, g), y(lo, g));
     }
@@ -547,6 +545,37 @@ pub(crate) fn paint_thumbnail(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn stereo(left: Vec<f32>, right: Vec<f32>) -> Peaks {
+        Peaks::from_buffer(
+            Arc::new(justice_engine::SampleBuffer { left, right }),
+            48_000,
+        )
+    }
+
+    #[test]
+    fn a_sound_on_one_side_is_as_tall_zoomed_in_as_out() {
+        // Loud on the right only.
+        let frames = BIN * 4;
+        let peaks = stereo(vec![0.0; frames], vec![0.8; frames]);
+        // Zoomed out: from the overviews; zoomed in: from the samples. All see the right.
+        assert_eq!(peaks.bins[1], (0.0, 0.8));
+        assert_eq!(peaks.fine[3], (0.0, 0.8));
+        assert_eq!(peaks.range(BIN + 3, BIN + 9), (0.0, 0.8));
+        // The line under 3 frames a pixel reads both channels too.
+        assert_eq!(peaks.at(10.5), Some((0.0, 0.8)));
+    }
+
+    #[test]
+    fn a_long_file_is_read_from_its_samples() {
+        // Over 90 seconds: the samples are there to the last frame.
+        let frames = 48_000 * 100;
+        let mut left = vec![0.0; frames];
+        left[frames - 5] = 0.5;
+        let peaks = stereo(left, Vec::new());
+        assert_eq!(peaks.range(frames - 8, frames - 2), (0.0, 0.5));
+        assert_eq!(peaks.at((frames - 5) as f64), Some((0.5, 0.5)));
+    }
 
     #[test]
     fn columns_on_the_same_pixels_are_one_quad_and_edges_fall_between_pixels() {

@@ -1217,6 +1217,14 @@ impl EngineHandle {
 
     /// Hands the engine a sample the UI already decoded (for a waveform), so it is not
     /// decoded again. Ignored unless it is at the engine's rate.
+    /// The sample at `sample`, decoded at `rate`, read once and shared with what plays it;
+    /// `None` when it does not load or the engine runs at another rate.
+    pub fn sample(&mut self, sample: &str, rate: u32) -> Option<Arc<SampleBuffer>> {
+        (rate == self.samples.rate())
+            .then(|| self.samples.get(sample))
+            .flatten()
+    }
+
     pub fn share_sample(&mut self, sample: &str, buffer: Arc<SampleBuffer>, rate: u32) {
         if rate == self.samples.rate() {
             self.samples.insert(sample, buffer);
