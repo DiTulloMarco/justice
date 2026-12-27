@@ -190,11 +190,9 @@ pub(crate) fn paint(
     );
 }
 
-/// The wave's pixel columns, from the left, painted as one smooth shape: each column reaches
-/// as far as its neighbours do, then takes the mean of the three, so a column lower than both
-/// neighbours shows no gap of background and the outline slopes instead of stepping. A peak
-/// keeps its full height (its neighbours reach it too). Neighbours that cover the same
-/// pixels are one quad: a steady sound is a few, not one a pixel.
+/// The wave's pixel columns, from the left, each its true range: the pixels it covers fully at
+/// full strength and the one above and below as strong as the part covered, so the outline
+/// is smooth without moving anything. Neighbours alike are one quad.
 struct Columns {
     scale: f32,
     /// Column, top and bottom.
@@ -213,73 +211,70 @@ impl Columns {
         self.points.push((x, top, bottom.max(top + 0.6)));
     }
 
-    /// The smoothed columns: column, top and bottom.
-    fn smoothed(&self) -> Vec<(usize, f32, f32)> {
-        let points = &self.points;
-        // A neighbour counts only if it is the next column over.
-        let near = |i: usize, j: Option<usize>| {
-            j.and_then(|j| points.get(j))
-                .filter(|other| other.0.abs_diff(points[i].0) == 1)
-                .copied()
-                .unwrap_or(points[i])
-        };
-        let reach: Vec<(usize, f32, f32)> = (0..points.len())
-            .map(|i| {
-                let (x, top, bottom) = points[i];
-                let (before, after) = (near(i, i.checked_sub(1)), near(i, Some(i + 1)));
-                (
-                    x,
-                    top.min(before.1).min(after.1),
-                    bottom.max(before.2).max(after.2),
-                )
-            })
-            .collect();
-        (0..reach.len())
-            .map(|i| {
-                let near = |j: Option<usize>| {
-                    j.and_then(|j| reach.get(j))
-                        .filter(|other| other.0.abs_diff(reach[i].0) == 1)
-                        .copied()
-                        .unwrap_or(reach[i])
-                };
-                let (x, top, bottom) = reach[i];
-                let (before, after) = (near(i.checked_sub(1)), near(Some(i + 1)));
-                (
-                    x,
-                    (before.1 + top + after.1) / 3.0,
-                    (before.2 + bottom + after.2) / 3.0,
-                )
-            })
-            .collect()
-    }
-
-    /// The quads: first column, how many, top and bottom.
-    fn runs(&self) -> Vec<(usize, usize, f32, f32)> {
-        // A quad fills the pixels whose middle it covers.
-        let edge = |y: f32| (y * self.scale - 0.5).ceil();
-        let mut runs: Vec<(usize, usize, f32, f32)> = Vec::new();
-        for (x, top, bottom) in self.smoothed() {
-            if let Some((first, count, above, below)) = runs.last_mut()
-                && *first + *count == x
-                && edge(*above) == edge(top)
-                && edge(*below) == edge(bottom)
-            {
-                *count += 1;
+    /// The quads, in device pixels: first column, how many, top row, rows, and strength.
+    /// Each column is the whole pixels it covers, at full strength, and a pixel above and
+    /// below as strong as the part of it the outline covers: its edge falls between pixels,
+    /// so a slope does not step. Neighbours alike are one quad.
+    fn runs(&self) -> Vec<(usize, usize, f32, f32, f32)> {
+        // Edge strengths in eighths: finer is not seen, and alike neighbours merge.
+        let eighths = |part: f32| (part * 8.0).round() / 8.0;
+        let mut runs: Vec<(usize, usize, f32, f32, f32)> = Vec::new();
+        let push = |runs: &mut Vec<(usize, usize, f32, f32, f32)>,
+                    x: usize,
+                    row: f32,
+                    rows: f32,
+                    strength: f32| {
+            if rows <= 0.0 || strength <= 0.0 {
+                return;
+            }
+            // Runs of the same column interleave (body, top edge, bottom edge): look back
+            // for the one this column continues.
+            if let Some(run) = runs.iter_mut().rev().take(3).find(|run| {
+                run.0 + run.1 == x && run.2 == row && run.3 == rows && run.4 == strength
+            }) {
+                run.1 += 1;
             } else {
-                runs.push((x, 1, top, bottom));
+                runs.push((x, 1, row, rows, strength));
+            }
+        };
+        for &(x, top, bottom) in &self.points {
+            let (top, bottom) = (top * self.scale, bottom * self.scale);
+            let (inner_top, inner_bottom) = (top.ceil(), bottom.floor());
+            if inner_bottom > inner_top {
+                push(&mut runs, x, inner_top, inner_bottom - inner_top, 1.0);
+                push(&mut runs, x, inner_top - 1.0, 1.0, eighths(inner_top - top));
+                push(
+                    &mut runs,
+                    x,
+                    inner_bottom,
+                    1.0,
+                    eighths(bottom - inner_bottom),
+                );
+            } else {
+                // Thinner than a pixel: one pixel, as strong as the line is thick.
+                push(
+                    &mut runs,
+                    x,
+                    top.floor(),
+                    1.0,
+                    eighths((bottom - top).max(0.5)),
+                );
             }
         }
         runs
     }
 
     fn paint(&self, window: &mut Window, left: f32, color: Rgba) {
-        for (x, count, top, bottom) in self.runs() {
+        for (x, count, row, rows, strength) in self.runs() {
             window.paint_quad(fill(
                 Bounds::new(
-                    point(px(left + x as f32), px(top)),
-                    size(px(count as f32), px(bottom - top)),
+                    point(px(left + x as f32), px(row / self.scale)),
+                    size(px(count as f32), px(rows / self.scale)),
                 ),
-                color,
+                Rgba {
+                    a: color.a * strength,
+                    ..color
+                },
             ));
         }
     }
@@ -426,6 +421,31 @@ fn paint_columns(
         return;
     }
 
+    // Zoomed in past the fine level: each column straight from the samples it spans, with
+    // the next one so neighbours join; never a level's flat block over several pixels.
+    if frames_per_px < FINE as f64
+        && let Some(samples) = &peaks.samples
+    {
+        for x in left..right {
+            let from = first_frame + x as f64 * frames_per_px;
+            if from >= samples.len() as f64 {
+                break;
+            }
+            let first = from.floor().max(0.0) as usize;
+            let last = ((from + frames_per_px).ceil() as usize + 1).min(samples.len());
+            let Some(slice) = samples.get(first..last.max(first + 1)) else {
+                break;
+            };
+            let (lo, hi) = slice
+                .iter()
+                .fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(*v), h.max(*v)));
+            let g = gain(x as f32);
+            wave.push(x, y(hi, g), y(lo, g));
+        }
+        wave.paint(window, origin, colors.ink);
+        return;
+    }
+
     // The finer level once a pixel holds less than a coarse bin.
     let (bins, per_bin) = if frames_per_px < BIN as f64 {
         (&peaks.fine, FINE)
@@ -438,14 +458,27 @@ fn paint_columns(
         if from >= peaks.frames as f64 {
             break;
         }
-        let first = (from / per_bin as f64).floor().max(0.0) as usize;
-        let last = ((to / per_bin as f64).ceil() as usize).clamp(first + 1, bins.len());
-        let Some(slice) = bins.get(first..last) else {
-            break;
+        let (lo, hi) = if frames_per_px < per_bin as f64 {
+            // A bin wider than a pixel (a long file, without its samples): from bin to bin
+            // in a slope, not a flat block.
+            let at = ((from + to) / 2.0 / per_bin as f64 - 0.5).max(0.0);
+            let index = at.floor() as usize;
+            let Some(&(a_lo, a_hi)) = bins.get(index) else {
+                break;
+            };
+            let (b_lo, b_hi) = bins.get(index + 1).copied().unwrap_or((a_lo, a_hi));
+            let t = (at - index as f64) as f32;
+            (a_lo + (b_lo - a_lo) * t, a_hi + (b_hi - a_hi) * t)
+        } else {
+            let first = (from / per_bin as f64).floor().max(0.0) as usize;
+            let last = ((to / per_bin as f64).ceil() as usize).clamp(first + 1, bins.len());
+            let Some(slice) = bins.get(first..last) else {
+                break;
+            };
+            slice.iter().fold((f32::MAX, f32::MIN), |(l, h), (a, b)| {
+                (l.min(*a), h.max(*b))
+            })
         };
-        let (lo, hi) = slice.iter().fold((f32::MAX, f32::MIN), |(l, h), (a, b)| {
-            (l.min(*a), h.max(*b))
-        });
         let g = gain(x as f32);
         wave.push(x, y(hi, g), y(lo, g));
     }
@@ -516,51 +549,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_dip_between_louder_columns_leaves_no_gap_and_a_peak_keeps_its_height() {
-        let mut columns = Columns::new(1.0);
-        for (x, top) in [
-            (0, 10.0),
-            (1, 10.0),
-            (2, 18.0),
-            (3, 10.0),
-            (4, 2.0),
-            (5, 10.0),
-        ] {
-            columns.push(x, top, 20.0);
-        }
-        let smoothed = columns.smoothed();
-        // The dip at 2 reaches at least its neighbours' height: no gap shows.
-        assert!(smoothed[2].1 <= 10.0);
-        // The peak at 4 stays at its full height.
-        assert_eq!(smoothed[4].1, 2.0);
-    }
-
-    #[test]
-    fn silence_away_from_sound_stays_silent() {
-        let mut columns = Columns::new(1.0);
-        // Silence (a thin line at the middle), then a loud column.
-        for x in 0..6 {
-            columns.push(x, 15.0, 15.0);
-        }
-        columns.push(6, 2.0, 28.0);
-        let smoothed = columns.smoothed();
-        // Two columns away and further, nothing is added.
-        for column in &smoothed[..4] {
-            assert!((column.1 - 15.0).abs() < 1e-4 && (column.2 - 15.6).abs() < 1e-4);
-        }
-        // The loud column keeps its full height.
-        assert_eq!((smoothed[6].1, smoothed[6].2), (2.0, 28.0));
-    }
-
-    #[test]
-    fn columns_on_the_same_pixels_are_one_quad() {
+    fn columns_on_the_same_pixels_are_one_quad_and_edges_fall_between_pixels() {
         let mut columns = Columns::new(1.0);
         for x in 0..3 {
-            columns.push(x, 10.0, 20.0);
+            columns.push(x, 10.25, 20.0);
         }
         // A gap: the next column is not a neighbour.
-        columns.push(5, 10.0, 20.0);
-        let runs: Vec<_> = columns.runs().iter().map(|run| (run.0, run.1)).collect();
-        assert_eq!(runs, [(0, 3), (5, 1)]);
+        columns.push(5, 10.25, 20.0);
+        let runs = columns.runs();
+        // The body, whole pixels 11..20, three columns long, then the one apart.
+        assert!(runs.contains(&(0, 3, 11.0, 9.0, 1.0)));
+        assert!(runs.contains(&(5, 1, 11.0, 9.0, 1.0)));
+        // Row 10, three quarters covered, at three quarters' strength.
+        assert!(runs.contains(&(0, 3, 10.0, 1.0, 0.75)));
     }
 }

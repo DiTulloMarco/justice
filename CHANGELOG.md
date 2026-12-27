@@ -177,7 +177,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The pointer over the playhead's head is an open hand, closed while you drag it.
 - A marker's name field is as wide as the name, not a fixed wide box.
-- Waveforms are one smooth shape: no thin gaps between columns and no steps on their slopes. Peaks keep their full height.
+- Waveforms keep their true shape and get finer as you zoom in: each column is read from the samples it spans, never a flat block, and its edges fall between pixels so the outline is smooth.
 - The arrangement's tools and grid have a row of their own across its top, above the overview; a filled editor and the dock's largest height leave room for it and a whole track.
 - The browser's section headings are quiet small capitals with their count; "All plug-ins ›" and "+ Link folder" are now a quiet "All ›" and "+ Folder" at the heading's right.
 - Clips have a solid title strip in their track's colour with the name in a dark or light ink that reads on it, over a body of the colour at 30%; notes and waveforms stay in the full colour. Selected clips keep their ring, muted ones stay grey and hatched.
