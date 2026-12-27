@@ -5907,10 +5907,6 @@ msgstr ""
 msgid "{count} not pasted: the track is gone, or plays other clips."
 msgstr ""
 
-#: crates/justice-ui/src/fill_panel.rs
-msgid "{count} steps"
-msgstr ""
-
 #: crates/justice-ui/src/audio_sheet.rs
 msgid "{db} dB"
 msgstr ""
@@ -6191,6 +6187,12 @@ msgstr[1] ""
 #: crates/justice-ui/src/recovery.rs
 msgid "{n} second ago"
 msgid_plural "{n} seconds ago"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/justice-ui/src/fill_panel.rs
+msgid "{n} step"
+msgid_plural "{n} steps"
 msgstr[0] ""
 msgstr[1] ""
 

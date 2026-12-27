@@ -20,7 +20,7 @@ use justice_core::{
     Note,
     patterns::{self, Fill},
 };
-use justice_i18n::{msg, tr, tr_format};
+use justice_i18n::{msg, tr, tr_format, tr_plural};
 use std::sync::Arc;
 
 /// The most steps Every can space the steps by.
@@ -646,7 +646,7 @@ fn steps_line(steps: &[u64], step: u64, beats: &[crate::step_grid::BeatMark]) ->
         })
         .collect();
     let Some(names) = on_beats else {
-        return tr_format!("{count} steps", count = steps.len());
+        return tr_plural!("{n} step", "{n} steps", steps.len());
     };
     let named = names
         .iter()
@@ -729,6 +729,7 @@ mod tests {
         assert_eq!(line(&[]), "No steps");
         // One off the beat: only how many.
         assert_eq!(line(&[5, 6, 13]), "3 steps");
+        assert_eq!(line(&[2]), "1 step");
         let every_beat: Vec<u64> = (0..8).map(|i| i * 4 + 1).collect();
         assert_eq!(
             line(&every_beat),
