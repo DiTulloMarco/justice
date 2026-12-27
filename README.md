@@ -63,7 +63,7 @@ off `cursor.hide_on_key_press` and `input.touchpad.disable_while_typing`, so the
 pointer and touchpad keep working while the computer keyboard plays notes; the
 configured values come back when focus moves on. The file also has the rules for
 Justice's windows: plug-in editors float, and the logo at the start stands without a
-frame. With a `hyprland.conf` the installer adds only those rules (`justice.conf` and a
+frame or a title bar. With a `hyprland.conf` the installer adds only those rules (`justice.conf` and a
 `source` line), takes them back if Hyprland reports an error, and says which two settings
 to turn off.
 

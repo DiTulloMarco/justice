@@ -110,6 +110,14 @@ add_rules() {
       taken=1
       break
     fi
+    # A Hyprland that minds the title bar plugin's rule gets the file without it.
+    if grep -q '^# hyprlang noerror true$' "$target"; then
+      sed -i '/^# Nor the title bar/,/^# hyprlang noerror false$/d' "$target"
+      if [[ "$(errors_now)" == "$before" ]]; then
+        taken=1
+        break
+      fi
+    fi
   done
   if [[ -z "$taken" ]]; then
     if [[ -n "$backup" ]]; then
