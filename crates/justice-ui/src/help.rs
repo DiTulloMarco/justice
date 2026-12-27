@@ -11,8 +11,8 @@ use crate::region::{Props, WorkspaceHandle};
 use crate::theme::Theme;
 use crate::widgets;
 use gpui::{
-    AnyElement, App, Hitbox, HitboxBehavior, IntoElement, MouseMoveEvent, ParentElement, Pixels,
-    SharedString, StatefulInteractiveElement, Styled, Window, canvas, div,
+    AnyElement, App, Bounds, Hitbox, HitboxBehavior, IntoElement, MouseMoveEvent, ParentElement,
+    Pixels, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div,
     prelude::FluentBuilder as _, px,
 };
 use justice_core::{DrumParam, EffectParam, Param, PianoParam, SamplerParam, SynthParam};
@@ -28,13 +28,37 @@ const LETTER: f32 = 6.4;
 
 thread_local! {
     /// The smallest area offered so far on this pointer move, and its text.
-    static OFFERED: RefCell<Option<(f32, SharedString)>> = const { RefCell::new(None) };
+    static OFFERED: RefCell<Option<Offer>> = const { RefCell::new(None) };
+    /// The area whose text the bar shows, and the text.
+    static SHOWN: RefCell<Option<(Bounds<Pixels>, SharedString)>> = const { RefCell::new(None) };
+    /// The workspace, for an area whose text changes under a resting pointer.
+    static BAR: RefCell<Option<WorkspaceHandle>> = const { RefCell::new(None) };
+}
+
+/// An area's size, its text and its place.
+type Offer = (f32, SharedString, Bounds<Pixels>);
+
+/// Whether the area at `place`, painted with `text`, is the one the bar shows with another
+/// text: a click on a button changed what it does. Then `text` is the one shown.
+fn reworded(
+    shown: &mut Option<(Bounds<Pixels>, SharedString)>,
+    place: Bounds<Pixels>,
+    text: &SharedString,
+) -> bool {
+    match shown {
+        Some((at, old)) if *at == place && old != text => {
+            *old = text.clone();
+            true
+        }
+        _ => false,
+    }
 }
 
 /// Takes `text` for an area if none smaller has offered on this move.
-fn offer(offered: &mut Option<(f32, SharedString)>, size: f32, text: &SharedString) {
-    if offered.as_ref().is_none_or(|(least, _)| size < *least) {
-        *offered = Some((size, text.clone()));
+fn offer(offered: &mut Option<Offer>, place: Bounds<Pixels>, text: &SharedString) {
+    let size = f32::from(place.size.width) * f32::from(place.size.height);
+    if offered.as_ref().is_none_or(|(least, ..)| size < *least) {
+        *offered = Some((size, text.clone(), place));
     }
 }
 
@@ -43,11 +67,16 @@ fn area(text: impl Into<SharedString>) -> impl IntoElement {
     let text = text.into();
     canvas(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-        move |bounds, hitbox, window, _| {
-            let size = f32::from(bounds.size.width) * f32::from(bounds.size.height);
+        move |bounds, hitbox, window, cx| {
+            if SHOWN.with_borrow_mut(|shown| reworded(shown, bounds, &text))
+                && let Some(ws) = BAR.with_borrow(Clone::clone)
+            {
+                let text = text.clone();
+                ws.after_frame(cx, move |this, cx| this.show_help(text, cx));
+            }
             window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, _| {
                 if phase.bubble() && hitbox.is_hovered(window) {
-                    OFFERED.with_borrow_mut(|offered| offer(offered, size, &text));
+                    OFFERED.with_borrow_mut(|offered| offer(offered, bounds, &text));
                 }
             });
         },
@@ -66,8 +95,7 @@ pub(crate) fn over(places: Vec<Hitbox>, text: &'static str, window: &mut Window)
         if phase.bubble()
             && let Some(place) = places.iter().find(|place| place.is_hovered(window))
         {
-            let size = f32::from(place.bounds.size.width) * f32::from(place.bounds.size.height);
-            OFFERED.with_borrow_mut(|offered| offer(offered, size, &text));
+            OFFERED.with_borrow_mut(|offered| offer(offered, place.bounds, &text));
         }
     });
 }
@@ -139,16 +167,20 @@ pub(crate) fn listener(ws: &WorkspaceHandle) -> impl IntoElement {
     let show = ws.listener(|this: &mut Workspace, text: &SharedString, _, cx| {
         this.show_help(text.clone(), cx);
     });
+    let bar = ws.clone();
     canvas(
         |_, _, _| {},
         move |_, (), window, _| {
+            BAR.set(Some(bar));
             window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
                 if phase.capture() {
                     OFFERED.with_borrow_mut(|offered| *offered = None);
                 } else {
-                    let text = OFFERED
-                        .with_borrow_mut(Option::take)
-                        .map_or_else(SharedString::default, |(_, text)| text);
+                    let offered = OFFERED.with_borrow_mut(Option::take);
+                    let text = offered
+                        .as_ref()
+                        .map_or_else(SharedString::default, |(_, text, _)| text.clone());
+                    SHOWN.set(offered.map(|(_, text, place)| (place, text)));
                     show(&text, window, cx);
                 }
             });
@@ -457,10 +489,33 @@ mod tests {
     #[test]
     fn the_smallest_area_under_the_pointer_wins() {
         let mut offered = None;
-        for (size, text) in [(900.0, "panel"), (20.0, "button"), (400.0, "row")] {
-            offer(&mut offered, size, &text.into());
+        for (side, text) in [(30.0, "panel"), (5.0, "button"), (20.0, "row")] {
+            offer(&mut offered, square(side), &text.into());
         }
-        assert_eq!(offered.map(|(_, text)| text), Some("button".into()));
+        assert_eq!(offered.map(|(_, text, _)| text), Some("button".into()));
+    }
+
+    fn square(side: f32) -> Bounds<Pixels> {
+        Bounds::new(
+            gpui::point(px(0.0), px(0.0)),
+            gpui::size(px(side), px(side)),
+        )
+    }
+
+    #[test]
+    fn only_the_control_the_bar_shows_can_change_its_text() {
+        let mut shown = Some((square(20.0), "off".into()));
+        assert!(!reworded(&mut shown, square(20.0), &"off".into()), "same");
+        assert!(
+            !reworded(&mut shown, square(30.0), &"row".into()),
+            "another"
+        );
+        assert!(reworded(&mut shown, square(20.0), &"on".into()));
+        assert!(
+            !reworded(&mut shown, square(20.0), &"on".into()),
+            "told once"
+        );
+        assert!(!reworded(&mut None, square(20.0), &"on".into()));
     }
 
     #[test]
