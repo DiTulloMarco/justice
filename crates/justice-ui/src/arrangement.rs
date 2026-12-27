@@ -1666,7 +1666,8 @@ pub(crate) fn silenced(project: &Project, track: &Track) -> bool {
     track.mute || (!track.solo && project.tracks.iter().any(|other| other.solo))
 }
 
-/// A track's name: double-click it (or press F2) to rename the track.
+/// A track's name, as wide as its text: double-click it (or press F2) to rename the track.
+/// The empty room after it is the header's.
 fn track_name(
     t: &Theme,
     ws: &WorkspaceHandle,
@@ -1679,11 +1680,25 @@ fn track_name(
         .text_size(crate::theme::FONT_TEXT)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(if dimmed { t.text_muted } else { t.text })
-        .flex()
-        .flex_1()
+        .relative()
         .min_w(px(0.0))
         .h(px(18.0))
-        .child(widgets::line(track.name.clone()))
+        .overflow_hidden()
+        // Unseen: it gives the element the text's width; `line` draws it, shortened if need be.
+        .child(
+            div()
+                .invisible()
+                .whitespace_nowrap()
+                .pr(px(2.0))
+                .child(track.name.clone()),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .child(widgets::line(track.name.clone())),
+        )
         .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
             if event.click_count() >= 2 {
                 cx.stop_propagation();
