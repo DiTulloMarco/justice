@@ -21,6 +21,10 @@ hl.window_rule({
   float = true, center = true, border_size = 0, no_blur = true, no_shadow = true,
   opacity = "1.0 override 1.0 override",
 })
+-- Nor the title bar that the hyprbars plugin (Omarchy's title bars) gives floating windows.
+if hl.plugin and hl.plugin.hyprbars then
+  hl.window_rule({ match = { class = "^justice-splash$" }, ["hyprbars:no_bar"] = true })
+end
 
 local settings = {
   { path = "cursor.hide_on_key_press", set = function(on) hl.config({ cursor = { hide_on_key_press = on } }) end },
