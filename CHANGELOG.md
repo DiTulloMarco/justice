@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- The monitor button of an audio track shows only while the track is armed (or while monitoring is always on), before M, S and ●, which now stand at the same place on every track.
+- A double-click renames a track only on the name itself, not in the empty room beside it.
+- The help bar follows a click: when a button changes what it does, its text changes at once, not on the next move of the pointer.
+- A piano button in the top bar, beside the metronome, plays the selected track from the computer keyboard (Ctrl+M). It is always there, so the bar no longer changes shape when it goes on.
+- Esc drops a time range at once, also while clips are selected or the song loops (the loop stays).
 - Fill Steps in the drum editor: a panel with two knobs sets a pad's row at once, heard and seen as you turn them. Every (Keep, or 1 to 32 steps) and Start make a kick on every beat (4 from 1), hats between them (4 from 3) or a snare on 2 and 4 (8 from 5); on Keep the second knob shifts the row's own steps round. Click another pad's name to go on with its row; each row is one undo step, Esc puts it back. Open it with the new Fill button, Fill Steps… in a pad's menu (in place of the three Fill every… entries) or the palette.
 - The browser, the arrangement and the dock are separate panels with rounded corners and small gaps between them, so the parts of the window are told apart at a glance. Drag the gap over the dock to resize it.
 - The logo at the start has no title bar where Hyprland's hyprbars plugin gives windows one; the installer adds the rule, for Lua configs and hyprland.conf alike.

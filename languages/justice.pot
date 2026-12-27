@@ -814,6 +814,10 @@ msgstr ""
 msgid "Computer keyboard: plays notes ({label})"
 msgstr ""
 
+#: crates/justice-ui/src/topbar.rs
+msgid "Computer keyboard: plays the selected track with the letter keys"
+msgstr ""
+
 #: crates/justice-ui/src/audio_sheet.rs
 msgid "Connected again · switching to it…"
 msgstr ""
@@ -1956,7 +1960,6 @@ msgid "Justice opens no input"
 msgstr ""
 
 #: crates/justice-ui/src/dock.rs
-#: crates/justice-ui/src/topbar.rs
 msgid "KEYS"
 msgstr ""
 
