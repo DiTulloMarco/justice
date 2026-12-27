@@ -181,9 +181,6 @@ actions!(
 
 const CONTEXT: &str = "Workspace";
 
-/// Room the bottom dock leaves above it for the top bar and some arrangement.
-const DOCK_MIN_ABOVE: f32 = crate::editor_height::MIN_ABOVE;
-
 /// Key bindings. Panel keys follow FL Studio (F6, F9, Alt+F8); the rest follow Ableton.
 fn key_bindings() -> Vec<KeyBinding> {
     let mut bindings = vec![
@@ -2174,7 +2171,12 @@ impl Workspace {
             .unwrap_or(0.0)
             .max(least);
         if self.viewport_height > 0.0 {
-            crate::editor_height::shown_height(stored, self.viewport_height, least)
+            crate::editor_height::shown_height(
+                stored,
+                self.viewport_height,
+                least,
+                crate::editor_height::min_above(self.tempo_lane),
+            )
         } else {
             stored
         }
@@ -3325,7 +3327,9 @@ impl Workspace {
                 start_height,
             } => {
                 let min = f32::from(theme::DOCK_HEIGHT);
-                let max = f32::from(window.viewport_size().height) - DOCK_MIN_ABOVE;
+                // Room above for the top bar and a whole track, under the tempo lane too.
+                let max = f32::from(window.viewport_size().height)
+                    - crate::editor_height::min_above(self.tempo_lane);
                 let height =
                     (start_height - f32::from(event.position.y - start_y)).clamp(min, max.max(min));
                 self.dock_heights.insert(DOCK_HEIGHT_KEY, height);
