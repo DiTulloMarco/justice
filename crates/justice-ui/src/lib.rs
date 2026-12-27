@@ -8,6 +8,7 @@ mod audio_sheet;
 mod audio_tracks;
 mod automation;
 mod backups;
+mod beat_labels;
 mod browser;
 mod channel;
 mod clipboard;

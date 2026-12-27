@@ -243,15 +243,17 @@ fn counted_beat(numerator: u8, denominator: u8, per_beat: u64) -> u64 {
 /// Where a counted beat begins in a pattern: ticks from its start, the bar counted from the
 /// one it starts in, and the beat of that bar, both from 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct BeatMark {
-    tick: u64,
-    bar: u64,
-    beat: u64,
+pub(crate) struct BeatMark {
+    pub tick: u64,
+    pub bar: u64,
+    pub beat: u64,
+    /// How many counted beats its bar has.
+    pub beats: u64,
 }
 
 /// The counted beats in `length` ticks from tick `offset` of `map`, each bar in its own
 /// signature.
-fn beat_marks(map: &justice_core::TempoMap, offset: u64, length: u64) -> Vec<BeatMark> {
+pub(crate) fn beat_marks(map: &justice_core::TempoMap, offset: u64, length: u64) -> Vec<BeatMark> {
     let first = map.bar_beat(offset).bar;
     let end = offset + length;
     let mut marks = Vec::new();
@@ -269,19 +271,24 @@ fn beat_marks(map: &justice_core::TempoMap, offset: u64, length: u64) -> Vec<Bea
         )
         .max(1);
         let ticks = signature.ticks_per_bar().max(1);
-        for beat in 0..ticks.div_ceil(per_beat) {
+        let beats = ticks.div_ceil(per_beat);
+        for beat in 0..beats {
             let at = start + beat * per_beat;
             if (offset..end).contains(&at) {
                 marks.push(BeatMark {
                     tick: at - offset,
                     bar: bar - first + 1,
                     beat: beat + 1,
+                    beats,
                 });
             }
         }
         bar += 1;
     }
 }
+
+/// The width of a character of the ruler's labels, with room to spare.
+const LABEL_CHAR: f32 = 6.5;
 
 /// Number of steps of `step` ticks a clip shows, at least one.
 fn step_count(length: u64, step: u64) -> usize {
@@ -669,17 +676,6 @@ impl Editor<'_> {
         // The grid ends with its last whole step, which may be past the clip's end.
         let step = self.props.step.ticks();
         let shown = step_count(length, step) as u64 * step;
-        let marks: Vec<_> = marks
-            .iter()
-            .map(|mark| {
-                let label = if mark.beat == 1 {
-                    mark.bar.to_string()
-                } else {
-                    format!("·{}", mark.beat)
-                };
-                (mark.tick, label, mark.beat == 1)
-            })
-            .collect();
         let cell = self.props.bounds.0.clone();
         // Where a tick is over the steps, as they are scrolled; shared out before the
         // steps have been laid out.
@@ -696,6 +692,22 @@ impl Editor<'_> {
             Some(view) => gpui::DefiniteLength::from(px(step_width(view, steps))),
             None => relative(1.0 / steps as f32),
         };
+        // As many labels as there is room for; none before the steps are laid out.
+        let width = view.map_or(0.0, |view| step_width(view, steps));
+        let places: Vec<_> = marks
+            .iter()
+            .map(|mark| crate::beat_labels::Place {
+                x: (mark.tick as f32 / step as f32 + 0.5) * width,
+                bar: mark.bar,
+                beat: mark.beat,
+                beats: mark.beats,
+            })
+            .collect();
+        let marks: Vec<_> =
+            crate::beat_labels::fit(&places, LABEL_CHAR, crate::beat_labels::Anchor::Centre)
+                .into_iter()
+                .map(|label| (marks[label.index].tick, label.text, label.bar))
+                .collect();
         let ws = self.ws;
         div()
             .flex()

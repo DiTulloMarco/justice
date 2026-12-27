@@ -798,21 +798,24 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                 bounds: rect(o, KEYS_WIDTH, 0.0, g.width - KEYS_WIDTH, RULER_HEIGHT),
             }),
             |window| {
-                // Every so many bars, as far apart as the bars where the view begins allow.
-                let at = (first_tick + offset).max(0.0) as u64;
-                let (beat, bar) = (map.beat_length_at(at).max(1), map.bar_length_at(at).max(1));
-                let every = scene.view.grid_step(beat, bar, 40.0).max(bar) / bar;
-                let first_bar = map.bar_beat(offset as u64).bar;
-                let mut number = map.bar_beat(at).bar.saturating_sub(first_bar);
-                number -= number % every;
-                loop {
-                    let tick = map.bar_start(first_bar + number) as f64 - offset;
-                    if tick > last_tick {
-                        break;
-                    }
-                    let x = g.x_of(tick).floor();
-                    paint_bar_number(window, cx, t, &mono, (o, x), number + 1);
-                    number += every;
+                // Bars and beats, counted from the clip's start, as many as there is
+                // room for (the drum editor's ruler counts the same way).
+                let end = (last_tick.max(0.0).ceil() as u64).saturating_add(1);
+                let beats = crate::step_grid::beat_marks(map, offset as u64, end.max(1));
+                let places: Vec<_> = beats
+                    .iter()
+                    .filter(|mark| mark.tick as f64 >= first_tick - 960.0)
+                    .map(|mark| crate::beat_labels::Place {
+                        x: g.x_of(mark.tick as f64).floor(),
+                        bar: mark.bar,
+                        beat: mark.beat,
+                        beats: mark.beats,
+                    })
+                    .collect();
+                let anchor = crate::beat_labels::Anchor::After(3);
+                for label in crate::beat_labels::fit(&places, 6.5, anchor) {
+                    let x = places[label.index].x;
+                    paint_ruler_label(window, cx, t, &mono, (o, x), &label.text, label.bar);
                 }
             },
         );
@@ -2192,23 +2195,29 @@ fn lane_grid_color(t: &Theme, mark: crate::grid::Mark) -> Option<Rgba> {
     line_strength(mark).map(|amount| widgets::mix_over(t.panel, t.text, amount))
 }
 
-/// A bar number on the ruler at `x`, with its tick.
-fn paint_bar_number(
+/// A bar or beat number on the ruler at `x`, with its tick: a bar's taller and brighter.
+fn paint_ruler_label(
     window: &mut Window,
     cx: &mut App,
     t: &Theme,
     mono: &Font,
     (o, x): (Point<Pixels>, f32),
-    number: u64,
+    text: &str,
+    bar: bool,
 ) {
-    window.paint_quad(fill(rect(o, x, 8.0, 1.0, RULER_HEIGHT - 8.0), t.text_muted));
+    let (top, ink) = if bar {
+        (8.0, t.text)
+    } else {
+        (14.0, t.text_muted)
+    };
+    window.paint_quad(fill(rect(o, x, top, 1.0, RULER_HEIGHT - top), t.text_muted));
     paint_text(
         window,
         cx,
-        &format!("{number}"),
+        text,
         mono,
         crate::theme::FONT_SMALL,
-        t.text_muted,
+        ink,
         point(o.x + px(x + 3.0), o.y + px(3.0)),
         Align::Left,
     );
