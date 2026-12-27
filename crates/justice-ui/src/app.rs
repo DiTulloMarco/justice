@@ -2650,7 +2650,12 @@ impl Workspace {
                     cx,
                 );
             }
-            Command::TogglePanel(id) => self.panels.toggle(id),
+            Command::TogglePanel(id) => {
+                self.panels.toggle(id);
+                if id == PanelId::PianoRoll {
+                    self.piano_opened();
+                }
+            }
             Command::TogglePlacement(id) => self.panels.toggle_placement(id),
             Command::ZoomIn | Command::ZoomOut => {
                 let factor = if command == Command::ZoomIn {

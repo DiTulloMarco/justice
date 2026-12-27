@@ -1927,13 +1927,29 @@ impl Workspace {
             marquee: self.piano.marquee,
             pressed: self.pressed_pitches(),
             bounds: self.piano.bounds.clone(),
-            without_clip: self.selected_track.filter(|&index| {
-                self.project.tracks.get(index).is_some_and(|track| {
-                    track.kind == justice_core::TrackKind::Instrument
-                        && track.instrument.as_ref().and_then(|i| i.drums()).is_none()
-                        && track.clips.is_empty()
-                })
-            }),
+            without_clip: self.track_without_clip(),
+        }
+    }
+
+    /// The selected track, when it is an instrument's (not drums) and has no clip yet.
+    fn track_without_clip(&self) -> Option<usize> {
+        self.selected_track.filter(|&index| {
+            self.project.tracks.get(index).is_some_and(|track| {
+                track.kind == justice_core::TrackKind::Instrument
+                    && track.instrument.as_ref().and_then(|i| i.drums()).is_none()
+                    && track.clips.is_empty()
+            })
+        })
+    }
+
+    /// The piano roll was opened by itself (F7, its button), not on a clip: with a track
+    /// selected that has none, it offers the first one instead of another track's clip.
+    pub(crate) fn piano_opened(&mut self) {
+        if self.panels.is_visible(crate::panels::PanelId::PianoRoll)
+            && self.track_without_clip().is_some()
+        {
+            self.piano.target = None;
+            self.piano.selection = Arc::default();
         }
     }
 
