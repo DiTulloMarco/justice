@@ -968,6 +968,19 @@ impl Revisions {
     }
 }
 
+impl Drag {
+    /// The button that holds it: a drag ends once that one is up.
+    pub(crate) fn button(&self) -> MouseButton {
+        match self {
+            Self::Audio {
+                what: crate::audio_editor::AudioDrag::Pan { .. },
+                ..
+            } => MouseButton::Middle,
+            _ => MouseButton::Left,
+        }
+    }
+}
+
 /// What the pointer is dragging.
 #[derive(Clone, Copy, Debug)]
 pub enum Drag {
@@ -3261,7 +3274,7 @@ impl Workspace {
         }
         self.track_fade_hover(event.position, cx);
         let Some(drag) = self.drag else { return };
-        if event.pressed_button != Some(MouseButton::Left) {
+        if event.pressed_button != Some(drag.button()) {
             self.drag = None;
             return;
         }

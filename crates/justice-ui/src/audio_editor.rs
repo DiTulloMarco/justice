@@ -1901,6 +1901,23 @@ mod tests {
     }
 
     #[test]
+    fn moving_along_a_file_is_held_by_the_middle_button() {
+        let held = |what| {
+            Drag::Audio {
+                what,
+                committed: false,
+            }
+            .button()
+        };
+        let pan = AudioDrag::Pan {
+            from_x: 0.0,
+            from_start: 0.0,
+        };
+        assert_eq!(held(pan), MouseButton::Middle);
+        assert_eq!(Drag::Cursor.button(), MouseButton::Left);
+    }
+
+    #[test]
     fn lanes_map_ticks_and_rows() {
         let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(420.0), px(300.0)));
         let lanes = Lanes::new(bounds, 4_000);
