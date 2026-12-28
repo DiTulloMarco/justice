@@ -74,6 +74,13 @@ pub(crate) struct ClipView {
 /// The most pixels a sample can take when zoomed in.
 const MOST_PX_PER_FRAME: f64 = 24.0;
 
+/// The frames shown after a wheel turn of `dy` pixels over `span` of them, `width` pixels
+/// wide: never more than the file, which may be shorter than the closest zoom.
+fn zoomed_span(span: f64, dy: f32, width: f32, frames: f64) -> f64 {
+    let least = (f64::from(width) / MOST_PX_PER_FRAME).min(frames);
+    (span * f64::from((-dy * 0.01).exp())).clamp(least, frames)
+}
+
 /// The frames shown, (first, how many), of a file of `frames` for `clip`.
 fn shown(view: Option<ClipView>, clip: ClipId, frames: usize) -> (f64, f64) {
     let whole = frames.max(1) as f64;
@@ -1290,7 +1297,6 @@ impl Workspace {
         }
     }
 
-    /// A press on the editor's waveform: a marker, a volume point, or the volume line.
     /// The editor's geometry for `audio`, zoomed as it is shown.
     fn audio_geometry(&self, bounds: Bounds<Pixels>, audio: &AudioClip, peaks: &Peaks) -> Geometry {
         Geometry::shown(
@@ -1329,8 +1335,7 @@ impl Workspace {
         let delta = event.delta.pixel_delta(window.line_height());
         let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
         let (start, span) = if event.modifiers.control {
-            let least = f64::from(g.width) / MOST_PX_PER_FRAME;
-            let span = (g.span * f64::from((-dy * 0.01).exp())).clamp(least, g.frames);
+            let span = zoomed_span(g.span, dy, g.width, g.frames);
             // The frame under the pointer stays under it.
             let anchor = g.frame_at(f32::from(event.position.x));
             let at = f64::from((f32::from(event.position.x) - g.left) / g.width);
@@ -1367,6 +1372,7 @@ impl Workspace {
         cx.notify();
     }
 
+    /// A press on the editor's waveform: a marker, a volume point, or the volume line.
     fn press_audio_editor(&mut self, event: &MouseDownEvent, cx: &mut Context<'_, Self>) {
         if let Some((audio, _)) = self
             .audio_editor
@@ -1386,7 +1392,8 @@ impl Workspace {
         let g = self.audio_geometry(bounds, &audio, &peaks);
         let fpt = FileTime::of(&self.project, &audio);
         let (x, y) = (f32::from(event.position.x), f32::from(event.position.y));
-        if x < g.left || x > g.left + g.width {
+        // The padding counts: the markers at the file's ends are grabbed from both sides.
+        if x < g.left - PAD || x > g.left + g.width + PAD {
             return;
         }
         let start = audio.offset_frames as f64;
@@ -1881,6 +1888,16 @@ mod tests {
         assert!((fade_in - 210.0).abs() < 0.1 && (fade_out - 610.0).abs() < 0.1);
         // Stretched to twice its length, a millisecond is half as much of the file.
         assert!((g.fades(&clip, 24.0, part).0 - 160.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn zooming_stops_at_the_file_and_at_the_samples() {
+        // A file shorter than the closest zoom stays whole.
+        assert_eq!(zoomed_span(40.0, 100.0, 1_900.0, 40.0), 40.0);
+        assert_eq!(zoomed_span(40.0, -100.0, 1_900.0, 40.0), 40.0);
+        assert_eq!(zoomed_span(48_000.0, -100.0, 960.0, 48_000.0), 48_000.0);
+        assert_eq!(zoomed_span(50.0, 1_000.0, 960.0, 48_000.0), 40.0);
+        assert!(zoomed_span(48_000.0, 20.0, 960.0, 48_000.0) < 48_000.0);
     }
 
     #[test]
