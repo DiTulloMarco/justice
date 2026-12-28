@@ -1598,7 +1598,7 @@ impl Workspace {
                         })
                     }
                     AudioDrag::End => {
-                        let new_end = frame.clamp(start + shortest, g.frames);
+                        let new_end = frame.min(g.frames).max(start + shortest);
                         self.edit_audio_clip(audio.id, msg("Clip End"), coalesce, cx, |a| {
                             a.length_ticks = fpt.ticks(new_end - start).round().max(1.0) as u64;
                         })

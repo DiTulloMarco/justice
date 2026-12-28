@@ -73,20 +73,24 @@ pub(crate) fn clip_start_at(
 }
 
 /// Where an audio clip's fade handles are, as x on the timeline: the fade-in's after its
-/// start, the fade-out's before its end, each at least a few pixels in.
+/// start, the fade-out's before its end, each at least a few pixels in. `None` on a clip too
+/// narrow for them: none show there, so none can be grabbed.
 pub(crate) fn fade_handles(
     clip: &justice_core::AudioClip,
     timeline: &crate::timeline::Timeline,
     map: &justice_core::TempoMap,
-) -> (f32, f32) {
+) -> Option<(f32, f32)> {
     let x0 = timeline.tick_to_x(clip.start_tick as f64);
     let x1 = timeline.tick_to_x((clip.start_tick + clip.length_ticks) as f64);
+    if x1 - x0 < HANDLES_FROM {
+        return None;
+    }
     let (fade_in, fade_out) = fade_ends(clip, map);
     let (fade_in, fade_out) = (timeline.tick_to_x(fade_in), timeline.tick_to_x(fade_out));
-    (
+    Some((
         fade_in.clamp(x0 + FADE_INSET, x1),
         fade_out.clamp(x0, x1 - FADE_INSET),
-    )
+    ))
 }
 
 /// Where an audio clip's fades end, in ticks: its fades are in milliseconds, so through the
@@ -105,6 +109,8 @@ pub(crate) fn fade_ends(
     )
 }
 
+/// The narrowest clip, in pixels, that has fade handles.
+const HANDLES_FROM: f32 = 12.0;
 /// How far in from the clip's edges a fade handle sits when its fade is off.
 pub(crate) const FADE_INSET: f32 = 5.0;
 /// How tall a clip's title strip is; drawing and hit-testing both measure from it.
@@ -191,7 +197,7 @@ pub(crate) fn fade_handle_at(
         let justice_core::Clip::Audio(audio) = clip else {
             return None;
         };
-        let (fade_in, fade_out) = fade_handles(audio, timeline, map);
+        let (fade_in, fade_out) = fade_handles(audio, timeline, map)?;
         if (x - fade_in).abs() <= 5.0 {
             Some((audio.id, true))
         } else if (x - fade_out).abs() <= 5.0 {
@@ -675,14 +681,7 @@ impl Workspace {
                         _ => None,
                     })
                 })?;
-        let x0 = self.timeline.tick_to_x(audio.start_tick as f64);
-        let x1 = self
-            .timeline
-            .tick_to_x((audio.start_tick + audio.length_ticks) as f64);
-        if x1 - x0 < 12.0 {
-            return None;
-        }
-        let (fade_in, fade_out) = fade_handles(audio, &self.timeline, &map);
+        let (fade_in, fade_out) = fade_handles(audio, &self.timeline, &map)?;
         let (fade_in, fade_out) = shown_rings(fade_in, fade_out, on);
         Some(FadeRings {
             fade_in,
@@ -1942,6 +1941,39 @@ mod tests {
         assert!(flag_on_selection(&tracks, Some(one), &also, two, false, true).is_none());
         let alone = std::collections::BTreeSet::new();
         assert!(flag_on_selection(&tracks, Some(one), &alone, one, false, true).is_none());
+    }
+
+    #[test]
+    fn a_clip_too_narrow_for_fade_handles_has_none() {
+        let map = justice_core::TempoMap::from_changes(&[], &[]);
+        let audio = |id, start, length| {
+            justice_core::AudioClip::new(ClipId::new(id), "Hit", start, length, "a.wav")
+        };
+        // Zoomed far out: the first clip is under a pixel wide, the second a hundred.
+        let timeline = crate::timeline::Timeline {
+            px_per_tick: 0.01,
+            scroll_tick: 0.0,
+        };
+        let (short, long) = (audio(1, 0, 60), audio(2, 9_600, 10_000));
+        assert_eq!(fade_handles(&short, &timeline, &map), None);
+        assert!(fade_handles(&long, &timeline, &map).is_some());
+        let mut track = justice_core::Track::new(
+            justice_core::TrackId::new(1),
+            "Hits",
+            justice_core::TrackKind::Audio,
+        );
+        track.clips = vec![
+            justice_core::Clip::Audio(short),
+            justice_core::Clip::Audio(long),
+        ];
+        let tracks = [Arc::new(track)];
+        let at = |tick: f64, inset: f32| {
+            let x = timeline.tick_to_x(tick) + inset;
+            fade_handle_at(&tracks, 0, x, FADE_HANDLE_Y, &timeline, &map)
+        };
+        // Over the short one nothing is grabbed; the long one's is, also past the short one.
+        assert_eq!(at(0.0, 0.0), None);
+        assert_eq!(at(9_600.0, FADE_INSET), Some((ClipId::new(2), true)));
     }
 
     #[test]
