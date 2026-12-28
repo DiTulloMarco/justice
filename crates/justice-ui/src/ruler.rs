@@ -99,6 +99,15 @@ pub(crate) fn strips() -> impl IntoElement {
         ))
 }
 
+/// Whether `(x, y)` on the ruler is on the head of the playhead at `playhead` (timeline x),
+/// where its hand shows.
+fn on_head(x: f32, y: f32, playhead: f32) -> bool {
+    let (width, height) = crate::icons::PLAYHEAD_SIZE;
+    let foot = f32::from(theme::RULER_HEIGHT);
+    let left = playhead.floor() - width / 2.0;
+    (left..=left + width + 1.0).contains(&x) && (foot - height..foot).contains(&y)
+}
+
 impl Workspace {
     /// A left press on the ruler, at `x` in the timeline and `y` from its top. True when the
     /// ruler took it.
@@ -110,9 +119,14 @@ impl Workspace {
         free: bool,
         cx: &mut Context<'_, Self>,
     ) -> bool {
-        let Some(strip) = strip_at(y) else {
+        let Some(mut strip) = strip_at(y) else {
             return false;
         };
+        // The playhead's head reaches up into the bars: all of it moves the playhead, as its
+        // hand says.
+        if on_head(x, y, self.timeline.tick_to_x(self.transport.position())) {
+            strip = Strip::Lower;
+        }
         match strip {
             Strip::Markers => {
                 // Flags first; empty space adds a marker (a second click does nothing more).
@@ -249,6 +263,18 @@ mod tests {
         assert_eq!(bar_around(3_839.9, &four_four), (0.0, 3_840.0));
         assert_eq!(bar_around(3_840.0, &four_four), (3_840.0, 7_680.0));
         assert_eq!(bar_around(-5.0, &four_four), (0.0, 3_840.0));
+    }
+
+    #[test]
+    fn the_whole_head_of_the_playhead_takes_a_press() {
+        let foot = f32::from(theme::RULER_HEIGHT);
+        // Its upper part lies over the bars' strip.
+        assert_eq!(strip_at(foot - 12.0), Some(Strip::Bars));
+        assert!(on_head(300.0, foot - 12.0, 300.0));
+        assert!(on_head(304.0, foot - 1.0, 300.0));
+        // Above it and beside it the bars are the bars'.
+        assert!(!on_head(300.0, foot - 14.0, 300.0));
+        assert!(!on_head(310.0, foot - 12.0, 300.0));
     }
 
     #[test]
