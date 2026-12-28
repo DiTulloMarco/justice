@@ -30,8 +30,10 @@ const PIXELS_PER_STEP: f32 = 8.0;
 const WIDTH: f32 = 248.0;
 /// About how tall the panel is, to place it under or over its row.
 const HEIGHT: f32 = 190.0;
-/// The most steps the result line names before it says how many more.
-const STEPS_NAMED: usize = 8;
+/// The result line's room: the card's width less its padding (10 each side) and border.
+const LINE_WIDTH: f32 = WIDTH - 22.0;
+/// A safe width for one character of the small mono font (10 px; about 6 px drawn).
+const LINE_CHAR: f32 = 6.4;
 /// The height of a knob's number at its foot: a double-click there types a value.
 const NUMBER_FOOT: f32 = 14.0;
 
@@ -533,7 +535,7 @@ impl Workspace {
                     .text_color(t.text)
                     .whitespace_nowrap()
                     .overflow_hidden()
-                    .child(steps_line(&steps, panel.step, &beats)),
+                    .child(steps_line(&steps, panel.step, &beats, line_chars())),
             )
             .child(
                 div()
@@ -629,12 +631,24 @@ impl Workspace {
     }
 }
 
-/// The result. When every step is on a beat, named as the ruler names it: "Steps on 1.2,
-/// 1.4", the first few and how many more when long; else how many: "4 steps"; or "No steps".
-fn steps_line(steps: &[u64], step: u64, beats: &[crate::step_grid::BeatMark]) -> String {
+/// How many characters of the result line fit its room.
+fn line_chars() -> usize {
+    (LINE_WIDTH / LINE_CHAR) as usize
+}
+
+/// The result, never longer than `room` characters. When every step is on a beat, named as
+/// the ruler names it: "Steps on 1.2, 1.4", or as many as fit and how many more; when not even
+/// two fit, or a step is off the beat, how many: "4 steps"; or "No steps".
+fn steps_line(
+    steps: &[u64],
+    step: u64,
+    beats: &[crate::step_grid::BeatMark],
+    room: usize,
+) -> String {
     if steps.is_empty() {
         return tr("No steps").to_owned();
     }
+    let count = || tr_plural!("{n} step", "{n} steps", steps.len());
     let on_beats: Option<Vec<String>> = steps
         .iter()
         .map(|n| {
@@ -646,23 +660,24 @@ fn steps_line(steps: &[u64], step: u64, beats: &[crate::step_grid::BeatMark]) ->
         })
         .collect();
     let Some(names) = on_beats else {
-        return tr_plural!("{n} step", "{n} steps", steps.len());
+        return count();
     };
-    let named = names
-        .iter()
-        .take(STEPS_NAMED)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(", ");
-    if names.len() > STEPS_NAMED {
-        tr_format!(
-            "Steps on {steps} … {more} more",
-            steps = named,
-            more = names.len() - STEPS_NAMED
-        )
-    } else {
-        tr_format!("Steps on {steps}", steps = named)
+    let fits = |text: &String| text.chars().count() <= room;
+    let all = tr_format!("Steps on {steps}", steps = names.join(", "));
+    if fits(&all) {
+        return all;
     }
+    (2..names.len())
+        .rev()
+        .map(|named| {
+            tr_format!(
+                "Steps on {steps} … {more} more",
+                steps = names[..named].join(", "),
+                more = names.len() - named
+            )
+        })
+        .find(fits)
+        .unwrap_or_else(count)
 }
 
 #[cfg(test)]
@@ -723,23 +738,36 @@ mod tests {
         let map = justice_core::TempoMap::from_changes(&[], &[]);
         // Two bars of 4/4 in 16ths: a beat every 4 steps.
         let beats = crate::step_grid::beat_marks(&map, 0, 2 * 3_840);
-        let line = |steps: &[u64]| steps_line(steps, 240, &beats);
+        let line = |steps: &[u64]| steps_line(steps, 240, &beats, line_chars());
         assert_eq!(line(&[5, 13]), "Steps on 1.2, 1.4");
         assert_eq!(line(&[1, 17]), "Steps on 1, 2");
         assert_eq!(line(&[]), "No steps");
         // One off the beat: only how many.
         assert_eq!(line(&[5, 6, 13]), "3 steps");
         assert_eq!(line(&[2]), "1 step");
-        let every_beat: Vec<u64> = (0..8).map(|i| i * 4 + 1).collect();
-        assert_eq!(
-            line(&every_beat),
-            "Steps on 1, 1.2, 1.3, 1.4, 2, 2.2, 2.3, 2.4"
-        );
-        let many: Vec<u64> = (0..10).map(|i| i * 4 + 1).collect();
-        let beats = crate::step_grid::beat_marks(&map, 0, 3 * 3_840);
-        assert_eq!(
-            steps_line(&many, 240, &beats),
-            "Steps on 1, 1.2, 1.3, 1.4, 2, 2.2, 2.3, 2.4 … 2 more"
-        );
+    }
+
+    #[test]
+    fn the_result_names_only_as_many_beats_as_fit_its_line() {
+        let map = justice_core::TempoMap::from_changes(&[], &[]);
+        let beats = crate::step_grid::beat_marks(&map, 0, 4 * 3_840);
+        let every_beat = |n: u64| (0..n).map(|i| i * 4 + 1).collect::<Vec<u64>>();
+        let line = |n: u64, room: usize| steps_line(&every_beat(n), 240, &beats, room);
+        let room = line_chars();
+        assert_eq!(line(4, room), "Steps on 1, 1.2, 1.3, 1.4");
+        // The user's kick, every 4 over two bars: at least the first four.
+        assert_eq!(line(8, room), "Steps on 1, 1.2, 1.3, 1.4 … 4 more");
+        assert_eq!(line(16, room), "Steps on 1, 1.2, 1.3, 1.4 … 12 more");
+        for n in [4, 8, 16] {
+            assert!(line(n, room).chars().count() <= room);
+        }
+        // A translation half as long again: fewer names, then only the count.
+        let longer = room * 2 / 3;
+        assert_eq!(line(8, longer), "8 steps");
+        assert_eq!(line(8, longer + 1), "Steps on 1, 1.2 … 6 more");
+        assert_eq!(line(16, 20), "16 steps");
+        for n in [4, 8, 16] {
+            assert!(line(n, longer).chars().count() <= longer);
+        }
     }
 }
