@@ -725,22 +725,23 @@ fn wave_canvas(
                     a: if flat { 0.45 } else { 0.95 },
                     ..t.text
                 };
-                let mut last: Option<f32> = None;
                 let from = x0.max(g.left - 1.0).floor() as i32;
                 let to = x1.min(g.left + g.width + 1.0).ceil() as i32;
-                for column in from..to {
+                let runs = level_runs(from..to, |column| {
                     let frame = g.frame_at(column as f32 + 0.5) - start;
-                    let y = g.level_y(audio.level_db_at(fpt.ticks(frame).max(0.0)));
-                    let (low, high) = last.map_or((y, y), |p| (p.min(y), p.max(y)));
-                    window.paint_quad(fill(
-                        Bounds::new(
-                            point(px(column as f32), px(low - 0.75)),
-                            size(px(1.0), px(high - low + 1.5)),
-                        ),
-                        line,
-                    ));
-                    last = Some(y);
-                }
+                    g.level_y(audio.level_db_at(fpt.ticks(frame).max(0.0)))
+                });
+                window.paint_layer(column, |window| {
+                    for (x, count, high, low) in runs {
+                        window.paint_quad(fill(
+                            Bounds::new(
+                                point(px(x as f32), px(high - 0.75)),
+                                size(px(count as f32), px(low - high + 1.5)),
+                            ),
+                            line,
+                        ));
+                    }
+                });
                 for point_at in &audio.gain_points {
                     let x = g.x_of(start + fpt.frames(point_at.tick as f64));
                     let y = g.level_y(point_at.db + audio.gain_db);
@@ -813,6 +814,26 @@ fn paint_wave(
             crate::waveform::paint_channel(window, half, peaks, at, channel, colors, &gain);
         }
     }
+}
+
+/// The volume line over pixel `columns`, `y_at` its height in each: (first column, how many,
+/// top, bottom), each column joined to the one before it. A level stretch is one run.
+fn level_runs(
+    columns: std::ops::Range<i32>,
+    y_at: impl Fn(i32) -> f32,
+) -> Vec<(i32, i32, f32, f32)> {
+    let mut runs: Vec<(i32, i32, f32, f32)> = Vec::new();
+    let mut last: Option<f32> = None;
+    for column in columns {
+        let y = y_at(column);
+        let (high, low) = last.map_or((y, y), |before| (before.min(y), before.max(y)));
+        match runs.last_mut() {
+            Some(run) if (run.2, run.3) == (high, low) => run.1 += 1,
+            _ => runs.push((column, 1, high, low)),
+        }
+        last = Some(y);
+    }
+    runs
 }
 
 /// Where the shown part lies in the file, zoomed in: a thin bar along the foot.
@@ -1336,6 +1357,10 @@ impl Workspace {
         let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
         let (start, span) = if event.modifiers.control {
             let span = zoomed_span(g.span, dy, g.width, g.frames);
+            // As far in or out as it goes: nothing to draw again.
+            if span == g.span {
+                return;
+            }
             // The frame under the pointer stays under it.
             let anchor = g.frame_at(f32::from(event.position.x));
             let at = f64::from((f32::from(event.position.x) - g.left) / g.width);
@@ -1343,12 +1368,16 @@ impl Workspace {
         } else {
             (g.start - f64::from(dx + dy) * g.frames_per_px(), g.span)
         };
-        self.audio_editor.view = (span < g.frames).then(|| ClipView {
+        let view = (span < g.frames).then(|| ClipView {
             clip: audio.id,
             start: start.clamp(0.0, g.frames - span),
             span,
         });
-        cx.notify();
+        // The whole file, or its end: a turn of the wheel that moves nothing costs nothing.
+        if shown(view, audio.id, peaks.frames) != (g.start, g.span) {
+            self.audio_editor.view = view;
+            cx.notify();
+        }
     }
 
     /// A middle-button press: drag the zoomed-in file along.
@@ -1915,6 +1944,17 @@ mod tests {
         };
         assert_eq!(held(pan), MouseButton::Middle);
         assert_eq!(Drag::Cursor.button(), MouseButton::Left);
+    }
+
+    #[test]
+    fn a_level_volume_line_is_one_piece() {
+        assert_eq!(level_runs(10..3_410, |_| 40.0), [(10, 3_400, 40.0, 40.0)]);
+        // A step joins its two heights in the column where it falls.
+        assert_eq!(
+            level_runs(0..6, |x| if x < 3 { 40.0 } else { 20.0 }),
+            [(0, 3, 40.0, 40.0), (3, 1, 20.0, 40.0), (4, 2, 20.0, 20.0)]
+        );
+        assert!(level_runs(5..5, |_| 40.0).is_empty());
     }
 
     #[test]
