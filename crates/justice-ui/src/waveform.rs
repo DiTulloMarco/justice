@@ -9,7 +9,41 @@ use std::sync::Arc;
 /// Frames per min/max pair.
 pub(crate) const BIN: usize = 256;
 /// Below this many frames a pixel, the wave is drawn as a line through its samples.
-const LINE_BELOW: f64 = 3.0;
+pub(crate) const LINE_BELOW: f64 = 3.0;
+/// From this many pixels a sample, each sample is marked with a dot on the line.
+const DOTS_FROM: f64 = 8.0;
+
+/// Which of a file's channels a waveform shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Channel {
+    /// Both as one shape (a mono file's only one).
+    Both,
+    Left,
+    Right,
+}
+
+/// One channel's min/max pairs, per [`FINE`] and per [`BIN`] frames.
+#[derive(Debug, Default)]
+struct Levels {
+    fine: Vec<(f32, f32)>,
+    bins: Vec<(f32, f32)>,
+}
+
+impl Levels {
+    fn of(peaks: &Peaks, channel: Channel) -> Self {
+        let fine: Vec<(f32, f32)> = (0..peaks.frames.div_ceil(FINE))
+            .map(|run| peaks.range(run * FINE, (run + 1) * FINE, channel))
+            .collect();
+        let bins = fine
+            .chunks(BIN / FINE)
+            .map(|runs| {
+                runs.iter()
+                    .fold((0.0_f32, 0.0_f32), |(l, h), (a, b)| (l.min(*a), h.max(*b)))
+            })
+            .collect();
+        Self { fine, bins }
+    }
+}
 
 /// A file's waveform: its samples, shared with the engine that plays them (one copy in
 /// memory), and an overview of them for wide views.
@@ -28,6 +62,9 @@ pub(crate) struct Peaks {
     fine: Vec<(f32, f32)>,
     /// The file, both channels: under 16 frames a pixel, each column is read from it.
     buffer: Arc<justice_engine::SampleBuffer>,
+    /// A stereo file's channels' own levels (left, right), for an editor that shows them
+    /// apart.
+    sides: Option<Box<[Levels; 2]>>,
 }
 
 /// Frames per pair of the finer level.
@@ -57,19 +94,17 @@ impl Peaks {
             peak: 0.0,
             fine: Vec::new(),
             buffer,
+            sides: None,
         };
-        peaks.fine = (0..frames.div_ceil(FINE))
-            .map(|run| peaks.range(run * FINE, (run + 1) * FINE))
-            .collect();
-        let per = BIN / FINE;
-        peaks.bins = peaks
-            .fine
-            .chunks(per)
-            .map(|runs| {
-                runs.iter()
-                    .fold((0.0_f32, 0.0_f32), |(l, h), (a, b)| (l.min(*a), h.max(*b)))
-            })
-            .collect();
+        let both = Levels::of(&peaks, Channel::Both);
+        if peaks.buffer.is_stereo() {
+            peaks.sides = Some(Box::new([
+                Levels::of(&peaks, Channel::Left),
+                Levels::of(&peaks, Channel::Right),
+            ]));
+        }
+        peaks.fine = both.fine;
+        peaks.bins = both.bins;
         peaks.peak = peaks
             .bins
             .iter()
@@ -77,9 +112,13 @@ impl Peaks {
         peaks
     }
 
-    /// The lowest and highest sample of frames `from..to`, over both channels; (0, 0) past
-    /// the end.
-    fn range(&self, from: usize, to: usize) -> (f32, f32) {
+    /// Whether the file has two channels.
+    pub(crate) fn is_stereo(&self) -> bool {
+        self.buffer.is_stereo()
+    }
+
+    /// The lowest and highest sample of frames `from..to` on `channel`; (0, 0) past the end.
+    fn range(&self, from: usize, to: usize, channel: Channel) -> (f32, f32) {
         let fold = |channel: &[f32]| {
             let to = to.min(channel.len());
             channel
@@ -88,13 +127,37 @@ impl Peaks {
                 .iter()
                 .fold((0.0_f32, 0.0_f32), |(lo, hi), s| (lo.min(*s), hi.max(*s)))
         };
-        let (lo, hi) = fold(&self.buffer.left);
-        if self.buffer.is_stereo() {
-            let (rlo, rhi) = fold(&self.buffer.right);
-            (lo.min(rlo), hi.max(rhi))
-        } else {
-            (lo, hi)
+        if !self.buffer.is_stereo() {
+            return fold(&self.buffer.left);
         }
+        match channel {
+            Channel::Left => fold(&self.buffer.left),
+            Channel::Right => fold(&self.buffer.right),
+            Channel::Both => {
+                let (lo, hi) = fold(&self.buffer.left);
+                let (rlo, rhi) = fold(&self.buffer.right);
+                (lo.min(rlo), hi.max(rhi))
+            }
+        }
+    }
+
+    /// One channel's sample at whole frame `index`, `None` past the end.
+    fn sample(&self, index: usize, channel: Channel) -> Option<f32> {
+        let side = match channel {
+            Channel::Right if self.buffer.is_stereo() => &self.buffer.right,
+            _ => &self.buffer.left,
+        };
+        side.get(index).copied()
+    }
+
+    /// The pairs for a zoom level on `channel`: the coarse ones or the fine ones.
+    fn levels(&self, coarse: bool, channel: Channel) -> &[(f32, f32)] {
+        let side = match (channel, &self.sides) {
+            (Channel::Left, Some(sides)) => &sides[0],
+            (Channel::Right, Some(sides)) => &sides[1],
+            _ => return if coarse { &self.bins } else { &self.fine },
+        };
+        if coarse { &side.bins } else { &side.fine }
     }
 
     /// The sample at a fractional `frame`, between its neighbours, on each channel (the
@@ -319,18 +382,122 @@ pub(crate) fn paint_with_gain(
     colors: WaveColors,
     gain: &dyn Fn(f32) -> f32,
 ) {
+    paint_channel(
+        window,
+        bounds,
+        peaks,
+        (first_frame, frames_per_px),
+        Channel::Both,
+        colors,
+        gain,
+    );
+}
+
+/// [`paint_with_gain`] for one `channel` of the file.
+pub(crate) fn paint_channel(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    peaks: &Peaks,
+    (first_frame, frames_per_px): (f64, f64),
+    channel: Channel,
+    colors: WaveColors,
+    gain: &dyn Fn(f32) -> f32,
+) {
     // One layer: GPUI orders it as a whole, not column by column, every frame it is shown.
     window.paint_layer(bounds, |window| {
         paint_columns(
             window,
             bounds,
             peaks,
-            first_frame,
-            frames_per_px,
+            (first_frame, frames_per_px),
+            channel,
             colors,
             gain,
         );
     });
+}
+
+/// The wave as a smooth line through `channel`'s samples, for a zoom under
+/// [`LINE_BELOW`] frames a pixel: a curve through every sample (Catmull-Rom, so it
+/// passes exactly through each), and a dot on each once they are [`DOTS_FROM`] pixels
+/// apart, to show which points are real.
+pub(crate) fn paint_trace(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    peaks: &Peaks,
+    (first_frame, frames_per_px): (f64, f64),
+    channel: Channel,
+    colors: WaveColors,
+    gain: &dyn Fn(f32) -> f32,
+) {
+    let height = f32::from(bounds.size.height);
+    let width = f32::from(bounds.size.width);
+    if height < 2.0 || width < 1.0 || frames_per_px <= 0.0 {
+        return;
+    }
+    let scale = 0.95 / peaks.peak.max(1e-4);
+    let half = height / 2.0 - 1.0;
+    // A fraction of the height, from the top, for a level at x pixels in.
+    let fraction = |level: f32, x: f32| {
+        (height / 2.0 - (level * gain(x) * scale).clamp(-1.0, 1.0) * half) / height
+    };
+    let at = |frame: f64| -> Option<f32> {
+        let index = frame.floor();
+        if index < 0.0 {
+            return None;
+        }
+        let i = index as usize;
+        let p1 = peaks.sample(i, channel)?;
+        let p0 = i
+            .checked_sub(1)
+            .and_then(|i| peaks.sample(i, channel))
+            .unwrap_or(p1);
+        let p2 = peaks.sample(i + 1, channel).unwrap_or(p1);
+        let p3 = peaks.sample(i + 2, channel).unwrap_or(p2);
+        Some(catmull_rom(p0, p1, p2, p3, (frame - index) as f32))
+    };
+    let last = (peaks.frames.max(1) - 1) as f64;
+    let ys = crate::curve::sample(window, bounds, |f| {
+        let x = f * width;
+        let frame = (first_frame + f64::from(x) * frames_per_px).min(last);
+        fraction(at(frame).unwrap_or(0.0), x)
+    });
+    window.paint_layer(bounds, |window| {
+        crate::curve::line(window, bounds, &ys, 1.5, colors.ink);
+        if 1.0 / frames_per_px < DOTS_FROM {
+            return;
+        }
+        let (left, top) = (f32::from(bounds.left()), f32::from(bounds.top()));
+        let first = first_frame.ceil().max(0.0) as usize;
+        let shown = (f64::from(width) * frames_per_px).ceil() as usize + 1;
+        for index in first..(first + shown).min(peaks.frames) {
+            let x = ((index as f64 - first_frame) / frames_per_px) as f32;
+            let Some(level) = peaks.sample(index, channel) else {
+                break;
+            };
+            let y = top + fraction(level, x) * height;
+            window.paint_quad(
+                fill(
+                    Bounds::new(
+                        point(px(left + x - 2.0), px(y - 2.0)),
+                        size(px(4.0), px(4.0)),
+                    ),
+                    colors.ink,
+                )
+                .corner_radii(px(2.0)),
+            );
+        }
+    });
+}
+
+/// The Catmull-Rom curve between `p1` and `p2` at `t` (0 to 1), shaped by their neighbours.
+fn catmull_rom(p0: f32, p1: f32, p2: f32, p3: f32, t: f32) -> f32 {
+    let t2 = t * t;
+    let t3 = t2 * t;
+    0.5 * (2.0 * p1
+        + (p2 - p0) * t
+        + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
+        + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t3)
 }
 
 /// A clip's file in `bounds`, whose left edge is the clip's start: `first_frame` of the file
@@ -399,8 +566,8 @@ fn paint_columns(
     window: &mut Window,
     bounds: Bounds<Pixels>,
     peaks: &Peaks,
-    first_frame: f64,
-    frames_per_px: f64,
+    (first_frame, frames_per_px): (f64, f64),
+    channel: Channel,
     colors: WaveColors,
     gain: &dyn Fn(f32) -> f32,
 ) {
@@ -426,6 +593,11 @@ fn paint_columns(
             let Some((l, r)) = peaks.at(first_frame + x as f64 * frames_per_px) else {
                 break;
             };
+            let (l, r) = match channel {
+                Channel::Both => (l, r),
+                Channel::Left => (l, l),
+                Channel::Right => (r, r),
+            };
             let g = gain(x as f32);
             let (now_top, now_bottom) = (y(l.max(r), g), y(l.min(r), g));
             let (top, bottom) = match last {
@@ -449,7 +621,7 @@ fn paint_columns(
             }
             let first = from.floor().max(0.0) as usize;
             let last = (from + frames_per_px).ceil() as usize + 1;
-            let (lo, hi) = peaks.range(first, last.max(first + 1));
+            let (lo, hi) = peaks.range(first, last.max(first + 1), channel);
             let g = gain(x as f32);
             wave.push(x, y(hi, g), y(lo, g));
         }
@@ -459,9 +631,9 @@ fn paint_columns(
 
     // The finer level once a pixel holds less than a coarse bin: whole bins per column.
     let (bins, per_bin) = if frames_per_px < BIN as f64 {
-        (&peaks.fine, FINE)
+        (peaks.levels(false, channel), FINE)
     } else {
-        (&peaks.bins, BIN)
+        (peaks.levels(true, channel), BIN)
     };
     for x in left..right {
         let from = first_frame + x as f64 * frames_per_px;
@@ -561,9 +733,33 @@ mod tests {
         // Zoomed out: from the overviews; zoomed in: from the samples. All see the right.
         assert_eq!(peaks.bins[1], (0.0, 0.8));
         assert_eq!(peaks.fine[3], (0.0, 0.8));
-        assert_eq!(peaks.range(BIN + 3, BIN + 9), (0.0, 0.8));
+        assert_eq!(peaks.range(BIN + 3, BIN + 9, Channel::Both), (0.0, 0.8));
         // The line under 3 frames a pixel reads both channels too.
         assert_eq!(peaks.at(10.5), Some((0.0, 0.8)));
+    }
+
+    #[test]
+    fn each_channel_keeps_its_own_levels() {
+        let frames = BIN * 4;
+        let peaks = stereo(vec![0.0; frames], vec![0.8; frames]);
+        assert_eq!(peaks.levels(true, Channel::Left)[1], (0.0, 0.0));
+        assert_eq!(peaks.levels(false, Channel::Right)[3], (0.0, 0.8));
+        assert_eq!(peaks.levels(true, Channel::Both)[1], (0.0, 0.8));
+        assert_eq!(peaks.range(5, 9, Channel::Left), (0.0, 0.0));
+        // A mono file has one: each side is it.
+        let mono = stereo(vec![0.5; frames], Vec::new());
+        assert_eq!(mono.levels(true, Channel::Right)[0], (0.0, 0.5));
+        assert_eq!(mono.sample(3, Channel::Right), Some(0.5));
+    }
+
+    #[test]
+    fn the_smooth_line_passes_through_every_sample() {
+        let (p0, p1, p2, p3) = (0.1, -0.4, 0.7, 0.9);
+        assert!((catmull_rom(p0, p1, p2, p3, 0.0) - p1).abs() < 1e-6);
+        assert!((catmull_rom(p0, p1, p2, p3, 1.0) - p2).abs() < 1e-6);
+        // Between, it bends rather than running straight.
+        let middle = catmull_rom(p0, p1, p2, p3, 0.5);
+        assert!((middle - (p1 + p2) / 2.0).abs() > 0.01);
     }
 
     #[test]
@@ -573,7 +769,10 @@ mod tests {
         let mut left = vec![0.0; frames];
         left[frames - 5] = 0.5;
         let peaks = stereo(left, Vec::new());
-        assert_eq!(peaks.range(frames - 8, frames - 2), (0.0, 0.5));
+        assert_eq!(
+            peaks.range(frames - 8, frames - 2, Channel::Both),
+            (0.0, 0.5)
+        );
         assert_eq!(peaks.at((frames - 5) as f64), Some((0.5, 0.5)));
     }
 

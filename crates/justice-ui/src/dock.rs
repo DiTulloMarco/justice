@@ -99,6 +99,7 @@ impl Workspace {
                     frames,
                     fpt,
                     &self.audio_editor.bounds,
+                    self.audio_editor_shown(frames.unwrap_or(1)),
                 );
                 div()
                     .relative()

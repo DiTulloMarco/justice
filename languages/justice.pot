@@ -386,7 +386,7 @@ msgid "Audio Settings"
 msgstr ""
 
 #: crates/justice-ui/src/audio_editor.rs
-msgid "Audio clip: markers for its start and end, squares for its fades, the line for its volume [Drag] move one [Double-click] remove a point"
+msgid "Audio clip: markers for its start and end, squares for its fades, the line for its volume [Drag] move one [Double-click] remove a point [Ctrl+Scroll] zoom [Scroll] move along"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -4432,6 +4432,10 @@ msgstr ""
 
 #: crates/justice-ui/src/hosted.rs
 msgid "Show the first parameters"
+msgstr ""
+
+#: crates/justice-ui/src/audio_editor.rs
+msgid "Show whole file"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs

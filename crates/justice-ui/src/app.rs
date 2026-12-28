@@ -3691,6 +3691,7 @@ impl Workspace {
             target: self.audio_editor.target,
             waveforms: self.waveforms.clone(),
             bounds: self.audio_editor.bounds.clone(),
+            view: self.audio_editor.view,
         };
 
         match &self.regions {
