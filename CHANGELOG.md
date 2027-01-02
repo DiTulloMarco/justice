@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- Group tracks: Ctrl+G, or a track's right-click menu, puts the selected tracks into a group they play through on their way to the master, with its own effects, sends, volume, mute and solo. Groups go into groups. In the mixer a group's strip follows its members, and a chip at every strip's foot says where it plays and changes it; a track dragged onto a group joins it, dragged out it leaves.
+- Group tracks: Ctrl+G, or a track's right-click menu, puts the selected tracks into a group they play through on their way to the master, with its own effects, sends, volume, mute and solo. Groups go into groups. In the arrangement a group stands above its members, which are set in under it; its arrow folds them away, and its lane sums up their clips. In the mixer a group's strip follows its members, and a chip at every strip's foot says where it plays and changes it; a track dragged onto a group joins it, dragged out it leaves.
 - The master takes effects: a click on its strip selects it, and the Devices panel shows its chain, ahead of its volume and the limiter. The limiter's ceiling can be set (-12 to 0 dB) and automated.
 - A "+" under the effects on every mixer strip adds one there.
 - Automation lanes open under their track, as many as you want, and no longer over its clips, which stay in sight and in use. The curve button on a track's header opens and closes them; each lane has a list to choose its parameter and a ×, which closes it and leaves its automation playing. The point you press shows its value in its unit. Returns have lanes too, and the master has one. Alt+A opens the lanes of every track that has automation, or closes them all.

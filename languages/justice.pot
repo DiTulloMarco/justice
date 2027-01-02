@@ -1848,6 +1848,10 @@ msgstr ""
 msgid "Group {n}"
 msgstr ""
 
+#: crates/justice-ui/src/arrangement.rs
+msgid "Group: [Click] show or hide the tracks inside it"
+msgstr ""
+
 #: crates/justice-ui/src/app.rs
 msgid "Grow or shrink the selection"
 msgstr ""
@@ -5757,6 +5761,10 @@ msgstr ""
 msgid "i/o error at {path}: {error}"
 msgstr ""
 
+#: crates/justice-ui/src/arrangement.rs
+msgid "in {group}"
+msgstr ""
+
 #: crates/justice-project/src/error.rs
 msgid "invalid project JSON: {error}"
 msgstr ""
@@ -6394,6 +6402,7 @@ msgid_plural "{n} taps"
 msgstr[0] ""
 msgstr[1] ""
 
+#: crates/justice-ui/src/arrangement.rs
 #: crates/justice-ui/src/backups.rs
 msgid "{n} track"
 msgid_plural "{n} tracks"
@@ -6492,6 +6501,10 @@ msgstr ""
 
 #: crates/justice-ui/src/roll.rs
 msgid "{ticks} ticks each"
+msgstr ""
+
+#: crates/justice-ui/src/arrangement.rs
+msgid "{tracks} · output {output}"
 msgstr ""
 
 #: crates/justice-ui/src/plugin_manager.rs

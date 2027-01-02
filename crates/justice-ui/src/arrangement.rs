@@ -51,6 +51,8 @@ pub(crate) struct ArrangementProps {
     pub marker_flags: crate::song_markers::Flags,
     /// Tracks whose takes are folded away.
     pub folded_takes: crate::take_lanes::FoldedTakes,
+    /// The groups whose members are not shown.
+    pub folded_groups: crate::take_lanes::FoldedTakes,
     /// The stretch of a take being dragged out.
     pub take_pick: Option<crate::take_lanes::TakePick>,
     /// The user's presets, which name a track's sound.
@@ -246,6 +248,7 @@ impl ArrangementProps {
         let rooms = crate::rows::rooms(
             &self.project.tracks,
             &self.folded_takes,
+            &self.folded_groups,
             &self.lanes,
             self.master_lane.is_some(),
         );
@@ -509,6 +512,7 @@ impl ArrangementProps {
                 .flex()
                 .items_center()
                 .gap(px(6.0))
+                .children(group_fold(t, ws, track, &self.folded_groups))
                 .child(track_name(t, ws, index, track, silenced(project, track)))
                 .children(crate::take_lanes::toggle(t, ws, track, &self.folded_takes))
                 .into_any_element(),
@@ -531,7 +535,9 @@ impl ArrangementProps {
             .as_ref()
             .filter(|(param, _)| *param == volume || *param == pan)
             .map(|(_, value)| value.clone());
-        let sound = turned.unwrap_or_else(|| sound_name(track, &self.presets));
+        let sound = turned
+            .or_else(|| place_in_groups(project, track))
+            .unwrap_or_else(|| sound_name(track, &self.presets));
         let bus = track.kind == TrackKind::Bus;
         let controls = div()
             .flex()
@@ -550,6 +556,7 @@ impl ArrangementProps {
             self.selected == Some(index) || self.also_selected.contains(&track.id),
             silenced(project, track),
             height,
+            indent(project, track),
             name,
             widgets::line(sound).into_any_element(),
             crate::monitoring::header_chips(index, track, t, ws),
@@ -1438,6 +1445,7 @@ impl Workspace {
         let rooms = crate::rows::rooms(
             &self.project.tracks,
             &self.folded_takes,
+            &self.folded_groups,
             &self.automation.open,
             self.automation.master,
         );
@@ -2059,6 +2067,150 @@ pub(crate) fn sound_name(
     }
 }
 
+/// How far the header of a track inside groups is set in.
+fn indent(project: &Project, track: &Track) -> f32 {
+    [0.0, 18.0, 28.0, 38.0][justice_core::groups::groups_of(project, track).len().min(3)]
+}
+
+/// Under the name, in a song with groups: what a group holds and where it plays, the group a
+/// track is in, or that it plays into the master. None without groups: the sound's name.
+fn place_in_groups(project: &Project, track: &Track) -> Option<SharedString> {
+    let is_group = |track: &Track| track.kind == TrackKind::Group;
+    if track.kind == TrackKind::Bus || !project.tracks.iter().any(|track| is_group(track)) {
+        return None;
+    }
+    let outer = justice_core::groups::group_of(project, track);
+    Some(if is_group(track) {
+        let count = project
+            .tracks
+            .iter()
+            .filter(|inner| inner.output == Some(track.id))
+            .count();
+        let tracks = tr_plural!("{n} track", "{n} tracks", count);
+        let output = outer.map_or_else(|| tr("Master").to_owned(), |outer| outer.name.clone());
+        tr_format!(
+            "{tracks} · output {output}",
+            tracks = tracks,
+            output = output
+        )
+        .into()
+    } else if let Some(outer) = outer {
+        tr_format!("in {group}", group = outer.name).into()
+    } else {
+        format!("→ {}", tr("Master")).into()
+    })
+}
+
+/// The arrow before a group's name: folds its members away, or shows them.
+fn group_fold(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    track: &Track,
+    folded: &crate::take_lanes::FoldedTakes,
+) -> Option<AnyElement> {
+    if track.kind != TrackKind::Group {
+        return None;
+    }
+    let id = track.id;
+    let mark = if folded.contains(&id) {
+        crate::icons::Icon::ChevronRight
+    } else {
+        crate::icons::Icon::ChevronDown
+    };
+    Some(
+        div()
+            .id(("group-fold", id.get()))
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(18.0))
+            .cursor_pointer()
+            .hint(tr("Group: [Click] show or hide the tracks inside it"), None)
+            .child(crate::icons::icon(mark, 12.0, t.text))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                let folded = Arc::make_mut(&mut this.folded_groups);
+                if !folded.remove(&id) {
+                    folded.insert(id);
+                }
+                this.scroll_tracks(0.0);
+                cx.notify();
+            }))
+            .into_any_element(),
+    )
+}
+
+/// What a group's members play, in its own lane: their clips as thin bars in their colours,
+/// one track under the other, on a band from the first to the last.
+#[allow(clippy::too_many_arguments)]
+fn paint_group(
+    window: &mut Window,
+    t: &Theme,
+    project: &Project,
+    group: &Track,
+    timeline: &Timeline,
+    origin_x: Pixels,
+    top: Pixels,
+    width: f32,
+) {
+    let inner: Vec<&Arc<Track>> = project
+        .tracks
+        .iter()
+        .filter(|track| {
+            !track.clips.is_empty() && justice_core::groups::is_inside(project, track, group.id)
+        })
+        .collect();
+    let clips = || inner.iter().flat_map(|track| &track.clips);
+    let (Some(start), Some(end)) = (
+        clips().map(Clip::start_tick).min(),
+        clips().map(Clip::end_tick).max(),
+    ) else {
+        return;
+    };
+    let mut bar = |from: u64, to: u64, y: f32, height: f32, color: Rgba, radius: f32| {
+        let x0 = (timeline.tick_to_x(from as f64) + 1.0).max(-8.0);
+        let x1 = (timeline.tick_to_x(to as f64) - 1.0).min(width + 8.0);
+        if x1 > x0 {
+            window.paint_quad(
+                fill(
+                    Bounds::new(
+                        point(origin_x + px(x0), top + px(y)),
+                        size(px(x1 - x0), px(height)),
+                    ),
+                    color,
+                )
+                .corner_radii(px(radius)),
+            );
+        }
+    };
+    let quiet = silenced(project, group);
+    let band = widgets::mix_over(
+        t.panel,
+        t.track_color(group),
+        if quiet { 0.1 } else { 0.22 },
+    );
+    let height = f32::from(theme::TRACK_ROW_HEIGHT) - 9.0;
+    bar(start, end, 4.0, height, band, 4.0);
+    // Past a dozen tracks the bars share their places.
+    let places = inner.len().min(12);
+    let step = (height - 8.0) / places as f32;
+    let thick = (step - 1.0).clamp(2.0, 8.0);
+    let first = 4.0 + (height - step.min(thick + 2.0) * places as f32) / 2.0;
+    for (at, track) in inner.iter().enumerate() {
+        let strength = if quiet || silenced(project, track) {
+            0.35
+        } else {
+            0.85
+        };
+        let color = widgets::mix_over(band, t.track_color(track), strength);
+        let y = first + (at % places) as f32 * step.min(thick + 2.0);
+        for clip in &track.clips {
+            bar(clip.start_tick(), clip.end_tick(), y, thick, color, 1.0);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn track_header(
     t: &Theme,
@@ -2067,6 +2219,7 @@ fn track_header(
     selected: bool,
     silenced: bool,
     height: f32,
+    indent: f32,
     name: AnyElement,
     sound: AnyElement,
     chips: Div,
@@ -2094,7 +2247,7 @@ fn track_header(
         // The takes' strips stand under the header's own content.
         .pb(px((height - f32::from(theme::TRACK_ROW_HEIGHT)).max(0.0)))
         .gap(px(8.0))
-        .pl(px(12.0))
+        .pl(px(12.0 + indent))
         .pr(px(4.0))
         .border_b_1()
         .border_color(t.border)
@@ -2107,7 +2260,7 @@ fn track_header(
             header.child(
                 div()
                     .absolute()
-                    .left(px(6.0))
+                    .left(px(6.0 + indent))
                     .right(px(2.0))
                     .top(px(2.0))
                     .bottom(px(3.0))
@@ -2123,7 +2276,7 @@ fn track_header(
         .child(
             div()
                 .absolute()
-                .left_0()
+                .left(px(indent))
                 .top_0()
                 .bottom_0()
                 .w(px(4.0))
@@ -2336,6 +2489,19 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                         continue;
                     }
                     let top = lane_top(index);
+                    if track.kind == TrackKind::Group {
+                        paint_group(
+                            window,
+                            t,
+                            &scene.project,
+                            track,
+                            &timeline,
+                            origin.x,
+                            top,
+                            width,
+                        );
+                        continue;
+                    }
                     let has_strips = rows.room(index).takes > 0.0;
                     for clip in &track.clips {
                         let x0 = timeline.tick_to_x(clip.start_tick() as f64);

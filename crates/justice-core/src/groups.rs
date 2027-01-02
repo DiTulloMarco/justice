@@ -161,6 +161,22 @@ fn topmost(tracks: &[Arc<Track>], ids: &BTreeSet<TrackId>) -> Vec<usize> {
         .collect()
 }
 
+/// Which of `tracks` are inside one of the groups in `folded`, directly or through others.
+#[must_use]
+pub fn inside_any(tracks: &[Arc<Track>], folded: &BTreeSet<TrackId>) -> Vec<bool> {
+    if folded.is_empty() {
+        return vec![false; tracks.len()];
+    }
+    let parents = parents(tracks);
+    (0..tracks.len())
+        .map(|at| {
+            std::iter::successors(parents[at], |&at| parents[at])
+                .take(tracks.len())
+                .any(|outer| folded.contains(&tracks[outer].id))
+        })
+        .collect()
+}
+
 /// Makes the tracks in `ids` play into group `to`, or the master, each after the members it
 /// has. A group goes with its members; one that would end up inside itself stays.
 #[must_use]
