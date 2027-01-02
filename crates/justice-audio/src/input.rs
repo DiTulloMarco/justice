@@ -71,15 +71,17 @@ impl InputLevel {
 pub struct RunningInput {
     /// The device recorded from.
     pub device: InputDeviceInfo,
-    /// Its channels taken.
+    /// Its channels the settings choose: what the meter shows.
     pub channels: InputChannels,
+    /// How many of its channels are open, from the first.
+    pub open: u16,
     /// Its rate, the output's.
     pub sample_rate: u32,
     /// Frames it delivers at a time, when the device took a fixed size.
     pub buffer_frames: Option<u32>,
     /// From the sound arriving at the device to its callback, as the device reports it.
     pub latency: Arc<crate::device::MeasuredLatency>,
-    /// The recorded samples, interleaved `channels.width()` to a frame, for the engine to
+    /// The recorded samples, interleaved `open` to a frame, for the engine to
     /// take. Until something reads it, it fills and further frames are dropped (and
     /// counted in [`InputLevel::dropped`]).
     pub samples: Option<rtrb::Consumer<f32>>,
@@ -113,12 +115,14 @@ impl std::fmt::Debug for RunningInput {
 }
 
 /// What the input callback does with one block of the device's interleaved samples: the
-/// chosen channels go into `ring`, frame by frame, and their peaks into `level`. A frame
+/// first `open` channels go into `ring`, frame by frame, and the peaks of the chosen ones,
+/// `channels`, into `level`. A frame
 /// the ring has no room for is dropped whole. Real-time safe: no allocation, no locks.
 pub(crate) fn deliver(
     data: &[f32],
     device_channels: usize,
     channels: InputChannels,
+    open: usize,
     ring: &mut rtrb::Producer<f32>,
     level: &InputLevel,
 ) {
@@ -135,11 +139,11 @@ pub(crate) fn deliver(
                 level.note(1, sample);
             }
         }
-        if ring.slots() < width {
+        if ring.slots() < open {
             dropped += 1;
             continue;
         }
-        for &sample in &frame[..width] {
+        for &sample in &samples[..open.min(samples.len())] {
             // Room was checked above, and only this thread pushes.
             let _ = ring.push(sample);
         }
@@ -154,33 +158,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_chosen_channels_reach_the_ring_and_a_full_ring_drops_whole_frames() {
-        let (mut producer, mut consumer) = rtrb::RingBuffer::new(5);
+    fn the_open_channels_reach_the_ring_and_a_full_ring_drops_whole_frames() {
+        let (mut producer, mut consumer) = rtrb::RingBuffer::new(9);
         let level = InputLevel::default();
-        // Four channels, three frames: take 3/4.
+        // Four channels, three frames: all open, 3/4 chosen.
         let data = [
             0.0, 0.1, 0.2, 0.3, //
             1.0, 1.1, -1.2, 1.3, //
             2.0, 2.1, 2.2, 2.3,
         ];
-        deliver(&data, 4, InputChannels::Stereo(2), &mut producer, &level);
+        deliver(&data, 4, InputChannels::Stereo(2), 4, &mut producer, &level);
         let mut got = Vec::new();
         while let Ok(sample) = consumer.pop() {
             got.push(sample);
         }
-        // Room for two frames of two: the third is dropped, not split.
-        assert_eq!(got, [0.2, 0.3, -1.2, 1.3]);
+        // Room for two frames of four: the third is dropped, not split.
+        assert_eq!(got, data[..8]);
         assert_eq!(level.dropped(), 1);
         // The meter shows what the device hears, dropped frames included.
         assert_eq!(level.take_peaks(), [2.2, 2.3]);
         assert_eq!(level.take_peaks(), [0.0, 0.0], "read peaks reset");
 
-        deliver(&data, 4, InputChannels::Mono(1), &mut producer, &level);
+        deliver(&data, 4, InputChannels::Mono(1), 2, &mut producer, &level);
         let mut got = Vec::new();
         while let Ok(sample) = consumer.pop() {
             got.push(sample);
         }
-        assert_eq!(got, [0.1, 1.1, 2.1]);
+        assert_eq!(got, [0.0, 0.1, 1.0, 1.1, 2.0, 2.1]);
         assert_eq!(level.take_peaks(), [2.1, 2.1], "mono reads on both");
     }
 }

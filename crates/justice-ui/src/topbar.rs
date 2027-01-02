@@ -172,6 +172,13 @@ impl Fit {
             .find(|fit| fit.needs(clock) <= width)
             .unwrap_or(Self::STEPS[Self::STEPS.len() - 1])
     }
+
+    /// Whether the bar keeps all it shows when the time display grows from `usual` to `wide`.
+    /// Never in a bar too narrow for its names: there the buttons before it would move.
+    fn keeps_all(width: f32, usual: f32, wide: f32) -> bool {
+        let fit = Self::at(width, wide);
+        fit.names && fit == Self::at(width, usual) && fit.needs(wide) <= width
+    }
 }
 
 /// Between the position and its other format, and at the display's sides.
@@ -201,6 +208,36 @@ fn clock_width(window: &Window, letters: (usize, usize)) -> gpui::Pixels {
         + measure(letters.1, theme::FONT_TEXT)
         + px(CLOCK_GAP + 2.0 * CLOCK_PAD + 1.0))
     .ceil()
+}
+
+/// The longest countdown, "−1.12".
+const COUNTDOWN: usize = 5;
+
+/// How wide the time display is with `words` beside the countdown, where the window has room
+/// for them: nothing else in the bar may have to go. `letters` are those of the usual display.
+fn count_width(
+    window: &Window,
+    letters: (usize, usize),
+    words: &SharedString,
+) -> Option<gpui::Pixels> {
+    let run = gpui::TextRun {
+        len: words.len(),
+        font: window.text_style().font(),
+        color: gpui::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let words = window
+        .text_system()
+        .shape_line(words.clone(), theme::FONT_TEXT, &[run], None)
+        .width;
+    let usual = clock_width(window, letters);
+    let wide = (clock_width(window, (COUNTDOWN, 0)) + words)
+        .ceil()
+        .max(usual);
+    let window = f32::from(window.viewport_size().width);
+    Fit::keeps_all(window, f32::from(usual), f32::from(wide)).then_some(wide)
 }
 
 /// Props of the top bar region.
@@ -251,6 +288,8 @@ pub(crate) struct TopBarProps {
     pub clock: Entity<Region<ClockProps>>,
     /// How long its two texts are: it is as wide as they need.
     pub clock_text: (usize, usize),
+    /// What it says beside a count-in, where there is room.
+    pub count_words: Option<SharedString>,
 }
 
 impl Props for TopBarProps {
@@ -261,7 +300,11 @@ impl Props for TopBarProps {
         window: &mut Window,
         _: &mut App,
     ) -> AnyElement {
-        let clock = clock_width(window, self.clock_text);
+        let clock = self
+            .count_words
+            .as_ref()
+            .and_then(|words| count_width(window, self.clock_text, words))
+            .unwrap_or_else(|| clock_width(window, self.clock_text));
         let fit = Fit::at(f32::from(window.viewport_size().width), f32::from(clock));
         // Read left to right, no boxes: the groups part by space alone.
         div()
@@ -415,11 +458,7 @@ impl TopBarProps {
     ) -> Vec<AnyElement> {
         let row = |gap: f32| div().flex().flex_none().items_center().gap(px(gap));
         // A round transport button: `fill` is its background, `ink` its glyph.
-        let round = |id: &'static str,
-                     glyph: Icon,
-                     fill: Option<gpui::Rgba>,
-                     ink: gpui::Rgba,
-                     (tip, command): (&'static str, Command)| {
+        let round = |id: &'static str, glyph: Icon, fill: Option<gpui::Rgba>, ink: gpui::Rgba| {
             let hover = fill.map_or(t.control, |fill| widgets::mix_over(fill, t.text, 0.12));
             div()
                 .id(id)
@@ -433,7 +472,6 @@ impl TopBarProps {
                 .hover(move |style| style.bg(hover))
                 .cursor_pointer()
                 .child(icons::icon(glyph, 14.0, ink))
-                .hint(tip, Some(command))
         };
         // A mode toggle: tinted with its colour while on.
         let mode = |id: &'static str,
@@ -485,19 +523,14 @@ impl TopBarProps {
             .child(
                 // Filled at rest too: it is the bar's main action. Playing, the position
                 // turns the accent colour.
-                round(
-                    "play",
-                    Icon::Play,
-                    Some(t.accent),
-                    t.ink_on(t.accent),
-                    (
+                round("play", Icon::Play, Some(t.accent), t.ink_on(t.accent))
+                    .hint(
                         tr("Play: from the start marker; again to stop"),
-                        Command::PlayStop,
-                    ),
-                )
-                .on_click(ws.listener(|this, _, window, cx| {
-                    this.run_command(Command::PlayStop, window, cx);
-                })),
+                        Some(Command::PlayStop),
+                    )
+                    .on_click(ws.listener(|this, _, window, cx| {
+                        this.run_command(Command::PlayStop, window, cx);
+                    })),
             )
             .child(
                 // Always red; armed, it fills.
@@ -510,14 +543,33 @@ impl TopBarProps {
                     } else {
                         t.recording
                     },
-                    (
-                        tr("Record: onto the armed (●) tracks; again to stop"),
-                        Command::ToggleRecord,
-                    ),
                 )
+                // Without a tooltip while it records: it would lie over the count beside it.
+                .map(|button| {
+                    let text = tr(
+                        "Record: onto the armed (●) tracks; again to stop [Right-click] count in",
+                    );
+                    if self.record_armed {
+                        button.help(crate::help::with_keys(text, Command::ToggleRecord))
+                    } else {
+                        button.hint(text, Some(Command::ToggleRecord))
+                    }
+                })
                 .on_click(ws.listener(|this, _, window, cx| {
                     this.run_command(Command::ToggleRecord, window, cx);
-                })),
+                }))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    ws.listener(|this, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.open_menu_at(
+                            crate::menu::MenuKind::Record,
+                            event.position,
+                            window,
+                            cx,
+                        );
+                    }),
+                ),
             );
 
         let position = region::cached(
@@ -888,9 +940,35 @@ pub(crate) struct ClockProps {
     /// The same position in the other format, small beside it.
     pub other: SharedString,
     pub playing: bool,
+    /// Counting in before a recording: it is red, and says the bars to go and the beat.
+    pub counting: bool,
+    /// Said instead of `other` where there is room, with the letters of the usual display.
+    pub words: Option<(SharedString, (usize, usize))>,
 }
 
 impl ClockProps {
+    /// The display while it counts in: "−1.3" on the third beat of the last bar,
+    /// and beside it the place where the recording starts. `usual` is the display otherwise.
+    pub(crate) fn counted(count: crate::app::Counting, map: &TempoMap, usual: &Self) -> Self {
+        let (bars, beat) = (count.bars, count.beat);
+        let place = format::bar_beat(count.start.max(0.0) as u64, map);
+        Self {
+            time: format!("\u{2212}{bars}.{beat}").into(),
+            words: Some((
+                tr_format!("recording starts at {place}", place = place).into(),
+                usual.letters(),
+            )),
+            other: place.into(),
+            playing: true,
+            counting: true,
+        }
+    }
+
+    /// How long the two texts are.
+    pub(crate) fn letters(&self) -> (usize, usize) {
+        (self.time.chars().count(), self.other.chars().count())
+    }
+
     /// The display for a playhead position.
     pub(crate) fn at(position: f64, format: TimeFormat, map: &TempoMap, playing: bool) -> Self {
         let bars = format::bar_beat_sixteenth(position.max(0.0) as u64, map);
@@ -903,12 +981,24 @@ impl ClockProps {
             time: time.into(),
             other: other.into(),
             playing,
+            counting: false,
+            words: None,
         }
     }
 }
 
 impl Props for ClockProps {
-    fn render(&self, t: &Theme, ws: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
+    fn render(
+        &self,
+        t: &Theme,
+        ws: &WorkspaceHandle,
+        window: &mut Window,
+        _: &mut App,
+    ) -> AnyElement {
+        let words = self.words.as_ref().and_then(|(words, letters)| {
+            count_width(window, *letters, words)
+                .map(|_| (words.clone(), window.text_style().font()))
+        });
         div()
             .id("time-display")
             .help(tr(
@@ -929,14 +1019,24 @@ impl Props for ClockProps {
             .child(
                 div()
                     .text_size(theme::FONT_DISPLAY)
-                    .text_color(if self.playing { t.accent } else { t.text })
+                    .text_color(if self.counting {
+                        t.recording
+                    } else if self.playing {
+                        t.accent
+                    } else {
+                        t.text
+                    })
                     .child(self.time.clone()),
             )
             .child(
                 div()
                     .text_size(theme::FONT_TEXT)
                     .text_color(t.text_muted)
-                    .child(self.other.clone()),
+                    .whitespace_nowrap()
+                    .map(|small| match words {
+                        Some((words, font)) => small.font(font).child(words),
+                        None => small.child(self.other.clone()),
+                    }),
             )
             .into_any_element()
     }
@@ -1458,6 +1558,20 @@ mod tests {
         for width in (600..2000).step_by(10) {
             assert!(step(width + 10) <= step(width), "at {width} px");
         }
+    }
+
+    #[test]
+    fn a_count_in_says_more_only_where_nothing_has_to_go() {
+        let (usual, wide) = (147.0, 215.0);
+        assert!(Fit::keeps_all(1910.0, usual, wide));
+        assert!(!Fit::keeps_all(700.0, usual, wide));
+        // Room for the words, but the names are gone already.
+        let bare = Fit::STEPS[6].needs(wide) + 1.0;
+        assert_eq!(Fit::at(bare, usual), Fit::at(bare, wide));
+        assert!(!Fit::keeps_all(bare, usual, wide));
+        let edge = Fit::STEPS[0].needs(wide);
+        assert!(Fit::keeps_all(edge, usual, wide));
+        assert!(!Fit::keeps_all(edge - 1.0, usual, wide));
     }
 
     #[test]

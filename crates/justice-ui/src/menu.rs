@@ -66,12 +66,20 @@ pub(crate) enum MenuKind {
     DrumChoke(usize),
     /// The loop button's (right-click): loop, and Loop Recording.
     Loop,
+    /// The record button's (right-click): the count-in.
+    Record,
     /// A compressor's sidechain: Off, or the track it listens to.
     Sidechain(justice_core::TrackId, justice_core::EffectId),
     /// Where a track plays: the master or a group.
     Output(justice_core::TrackId),
     /// The groups a track can go into.
     AddToGroup(justice_core::TrackId),
+    /// What an audio track hears and records.
+    TrackInput(justice_core::TrackId),
+    /// The keyboard that plays an instrument track.
+    TrackKeyboard(justice_core::TrackId),
+    /// The MIDI channel that plays an instrument track.
+    TrackMidiChannel(justice_core::TrackId),
 }
 
 /// An open menu, anchored in window coordinates at its top-left corner.
@@ -99,6 +107,8 @@ pub(crate) enum MenuAction {
     BounceClips,
     /// Automation goes along with clips, or stays.
     AutomationFollows,
+    /// Bars counted before a recording starts.
+    CountIn(u32),
     Grid(MenuKind, GridMode),
     ToggleSnap,
     LoadPreset(usize),
@@ -146,6 +156,12 @@ pub(crate) enum MenuAction {
     ),
     /// A track plays into this group, or the master (`None`).
     Output(justice_core::TrackId, Option<justice_core::TrackId>),
+    /// An audio track hears and records this.
+    TrackInput(justice_core::TrackId, justice_core::TrackInput),
+    /// An instrument track is played from this keyboard of those listed, or from any.
+    TrackKeyboard(justice_core::TrackId, Option<usize>),
+    /// An instrument track is played from this MIDI channel, or from any.
+    TrackMidiChannel(justice_core::TrackId, Option<u8>),
     /// Opens another menu in this one's place.
     Open(MenuKind),
     /// An audio clip's volume back to 0 dB.
@@ -1357,6 +1373,9 @@ impl Workspace {
             | MenuKind::DrumPad(_)
             | MenuKind::DrumChoke(_) => self.drum_menu(kind),
             MenuKind::Sidechain(track, effect) => self.sidechain_menu((track, effect)),
+            MenuKind::TrackInput(track) => self.track_input_menu(track),
+            MenuKind::TrackKeyboard(track) => self.track_keyboard_menu(track),
+            MenuKind::TrackMidiChannel(track) => self.track_midi_channel_menu(track),
             MenuKind::Output(track) | MenuKind::AddToGroup(track) => {
                 let current = self
                     .project
@@ -1395,6 +1414,23 @@ impl Workspace {
                 action: MenuAction::AutomationFollows,
                 swatch: None,
             }],
+            MenuKind::Record => [
+                (0, tr("No count-in")),
+                (1, tr("Count in 1 bar")),
+                (2, tr("Count in 2 bars")),
+            ]
+            .into_iter()
+            .map(|(bars, label)| MenuItem {
+                label: label.into(),
+                hint: None,
+                checked: self.app_settings.count_in == bars,
+                separated: false,
+                enabled: true,
+                command: false,
+                action: MenuAction::CountIn(bars),
+                swatch: None,
+            })
+            .collect(),
             MenuKind::Loop => {
                 use crate::palette::Command;
                 let item = |label: &'static str, checked, command| MenuItem {
@@ -1603,6 +1639,10 @@ impl Workspace {
                 *follows = !*follows;
                 self.app_settings.save();
             }
+            MenuAction::CountIn(bars) => {
+                self.app_settings.count_in = bars;
+                self.app_settings.save();
+            }
             MenuAction::Submenu(_) => {}
             MenuAction::PianoLane(shown) => self.show_piano_lane(shown, cx),
             MenuAction::CrossfadeCurve(clip, curve) => self.set_crossfade_curve(clip, curve, cx),
@@ -1675,6 +1715,11 @@ impl Workspace {
                 self.set_sidechain((track, effect), source, cx);
             }
             MenuAction::Output(track, to) => self.set_track_output(track, to, cx),
+            MenuAction::TrackInput(track, input) => self.set_track_input(track, input, cx),
+            MenuAction::TrackKeyboard(track, place) => self.set_track_keyboard(track, place, cx),
+            MenuAction::TrackMidiChannel(track, channel) => {
+                self.change_track_midi(track, |from| from.channel = channel, cx);
+            }
             MenuAction::Open(_) => {}
             MenuAction::ForgetMidi(param) => self.forget_midi(param, cx),
             MenuAction::ShowAutomation(param) => self.show_automation(param, cx),

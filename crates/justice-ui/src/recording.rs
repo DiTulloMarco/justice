@@ -1,10 +1,11 @@
-//! Recording: the record button captures the audio input into a new audio clip on every
-//! armed audio track.
+//! Recording: the record button captures into a new audio clip on every armed audio track
+//! what that track's input hears.
 //!
 //! The audio thread copies the input, block by block while playing, into a ring
 //! ([`justice_engine::Recorder`]); a writer thread empties it into a WAV file (32-bit
 //! float, the output's rate) and flushes its header every second, so a crash leaves a
-//! playable file. When the take ends, the file is read back and placed where the take was
+//! playable file. Tracks that share an input share its file; each other input has its own
+//! ring, writer and file, all in step. When the take ends, the file is read back and placed where the take was
 //! heard: the engine's playhead at its first block, less the time the sound took to reach
 //! the speakers and to come back through the input (measured by loopback for this setup,
 //! else estimated from the buffers), plus the input's recording offset. The devices' own
@@ -26,7 +27,7 @@ use crate::theme::{self, Theme};
 use crate::waveform::Peaks;
 use gpui::{Bounds, ContentMask, Context, Rgba, Window, canvas, point, prelude::*, px, size};
 use justice_core::{
-    AudioClip, AudioTake, Clip, ClipId, Coalesce, Edit, TrackId, TrackKind, arrange,
+    AudioClip, AudioTake, Clip, ClipId, Coalesce, Edit, TrackId, TrackInput, TrackKind, arrange,
 };
 use justice_i18n::{msg, tr, tr_format};
 use std::collections::BTreeSet;
@@ -115,11 +116,11 @@ fn pass_frame(lead: f64, length: f64, played: f64, written: f64) -> f64 {
     lead + passes * length
 }
 
-/// A take being recorded.
-pub(crate) struct Take {
+/// The recording of one input in a take.
+struct TakeFile {
     /// What it sounds like so far.
     peaks: Arc<Mutex<LivePeaks>>,
-    /// The armed tracks it records onto.
+    /// The armed tracks it goes onto: those that share the input.
     tracks: Vec<TrackId>,
     /// The file, and the path the clips store for it.
     path: PathBuf,
@@ -128,9 +129,37 @@ pub(crate) struct Take {
     name: String,
     /// The writer thread: the frames it wrote, or why it stopped.
     writer: Option<JoinHandle<Result<u64, String>>>,
-    /// Tells the writer the take is over (it also sees the audio thread let go).
+}
+
+/// A file read back: its sound, and the peaks it is drawn with.
+type ReadBack = (Arc<justice_engine::SampleBuffer>, Arc<Peaks>);
+
+/// The armed tracks by the input they record, in the order of the tracks. `own` is the input
+/// of a track that chose none; a track without any input records nothing.
+fn by_input(
+    armed: Vec<(TrackId, String, Option<TrackInput>)>,
+    own: Option<TrackInput>,
+) -> Vec<(TrackInput, Vec<(TrackId, String)>)> {
+    let mut inputs: Vec<(TrackInput, Vec<(TrackId, String)>)> = Vec::new();
+    for (id, name, input) in armed {
+        let Some(input) = input.or(own).filter(|input| *input != TrackInput::Off) else {
+            continue;
+        };
+        match inputs.iter_mut().find(|(other, _)| *other == input) {
+            Some((_, tracks)) => tracks.push((id, name)),
+            None => inputs.push((input, vec![(id, name)])),
+        }
+    }
+    inputs
+}
+
+/// A take being recorded.
+pub(crate) struct Take {
+    /// One for each input its tracks record, all in step: the same frames, one by one.
+    files: Vec<TakeFile>,
+    /// Tells the writers the take is over (it also sees the audio thread let go).
     stop: Arc<AtomicBool>,
-    /// Ended: waiting for the writer.
+    /// Ended: waiting for the writers.
     ending: bool,
     /// The loop it records pass after pass over, ticks; `None` records straight on.
     looped: Option<(f64, f64)>,
@@ -142,6 +171,19 @@ pub(crate) struct Take {
     /// How it was timed, taken down when its engine closed before the file was finished
     /// (the output was unplugged, or another one chosen).
     timed: Option<Timed>,
+    /// What is wrong with one of its files, told last so that no other message covers it.
+    trouble: Option<String>,
+}
+
+impl Take {
+    /// Its files, as a message names them.
+    fn paths(&self) -> String {
+        let paths = self
+            .files
+            .iter()
+            .map(|file| file.path.display().to_string());
+        paths.collect::<Vec<_>>().join(", ")
+    }
 }
 
 /// What only the engine that recorded a take knows: needed to place it.
@@ -362,24 +404,81 @@ fn write_take(
     Ok(samples / width.max(1) as u64)
 }
 
+/// Begins the file of `input` in `folder`, named after the first of its `tracks`, with the
+/// thread that writes it; or says why it cannot. Returns the ring the audio thread fills too.
+fn start_file(
+    folder: &Path,
+    in_project: bool,
+    rate: u32,
+    input: TrackInput,
+    tracks: &[(TrackId, String)],
+    stop: &Arc<AtomicBool>,
+) -> Result<(TakeFile, rtrb::Producer<f32>), String> {
+    let width = input.width();
+    let name = take_name(folder, tracks.first().map_or("", |(_, name)| name));
+    let path = folder.join(format!("{name}.wav"));
+    let source = if in_project {
+        format!("samples/recordings/{name}.wav")
+    } else {
+        path.display().to_string()
+    };
+    let spec = hound::WavSpec {
+        channels: width as u16,
+        sample_rate: rate,
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
+    let wav = hound::WavWriter::create(&path, spec).map_err(|error| {
+        tr_format!(
+            "Could not record into {file}: {error}",
+            file = path.display(),
+            error = error
+        )
+    })?;
+    let (producer, consumer) = rtrb::RingBuffer::new(rate as usize * RING_SECONDS * width);
+    let peaks = Arc::new(Mutex::new(LivePeaks::default()));
+    let (writer_stop, writer_peaks) = (Arc::clone(stop), Arc::clone(&peaks));
+    let writer = std::thread::Builder::new()
+        .name("justice-recorder".to_owned())
+        .spawn(move || write_take(consumer, wav, &writer_stop, width, &writer_peaks))
+        .map_err(|error| {
+            std::fs::remove_file(&path).ok();
+            tr_format!("Could not record: {error}", error = error)
+        })?;
+    let file = TakeFile {
+        peaks,
+        tracks: tracks.iter().map(|(id, _)| *id).collect(),
+        path,
+        source,
+        name,
+        writer: Some(writer),
+    };
+    Ok((file, producer))
+}
+
 impl Workspace {
     /// The record button: starts a take on the armed tracks (starting playback when
     /// stopped), or ends the one recording, playback carrying on. Audio tracks record the
     /// input, instrument tracks the notes played on them.
     pub(crate) fn toggle_recording(&mut self, cx: &mut Context<'_, Self>) {
         if self.take.is_some() || self.note_take.is_some() {
+            // Still counting: there is no song playing to carry on with.
+            let counting = self.transport.counting().is_some();
             self.end_take(cx);
+            if counting {
+                self.toggle_playback();
+            }
             return;
         }
         if !self.output_is_here(cx) {
             return;
         }
-        let armed: Vec<(TrackId, String)> = self
+        let armed: Vec<(TrackId, String, Option<TrackInput>)> = self
             .project
             .tracks
             .iter()
             .filter(|track| track.kind == TrackKind::Audio && track.armed)
-            .map(|track| (track.id, track.name.clone()))
+            .map(|track| (track.id, track.name.clone(), track.input))
             .collect();
         let players = self.armed_for_notes();
         if armed.is_empty() && players.is_empty() {
@@ -389,54 +488,85 @@ impl Workspace {
             );
             return;
         }
-        if !armed.is_empty() && !self.start_audio_take(&armed, cx) {
+        // Armed tracks set to "No input" have nothing to record.
+        let listening = armed
+            .iter()
+            .any(|(_, _, input)| *input != Some(TrackInput::Off));
+        if !listening && players.is_empty() {
+            self.notify_user(
+                tr("The armed track has no input. Choose one in the Channel panel."),
+                cx,
+            );
             return;
         }
-        // A bar to play along to before punching in.
+        if listening && !self.start_audio_take(armed, cx) {
+            return;
+        }
+        // The bars counted in; before punching in they are the song's, with clicks over them,
+        // and without a count-in there is a bar to play along to.
+        let bars = self.app_settings.count_in.min(2);
         let looped = self.transport.loop_range.is_some() && self.looping && self.loop_takes;
         let lead_in = self
             .project
             .punch
             .filter(|_| !looped && !self.transport.is_playing())
-            .map(|(from, _)| {
-                let bar = self.transport.map().bar_length_at(from.saturating_sub(1));
-                (from as f64 - bar as f64).max(0.0)
-            });
+            .map(|(from, _)| (from, self.transport.before_punch(from, bars.max(1))));
         if !players.is_empty() {
             let position = self.transport.position();
-            self.begin_note_take(players, lead_in.unwrap_or(position), cx);
+            self.begin_note_take(players, lead_in.map_or(position, |(_, from)| from), cx);
         }
         self.record_armed = true;
-        if let Some(from) = lead_in {
+        let counted = bars > 0 && !self.transport.is_playing();
+        if let Some((punch, from)) = lead_in {
             self.audition(None);
-            self.transport.play_from(from);
+            if bars > 0 {
+                self.transport.play_to_punch(punch, bars);
+            } else {
+                self.transport.play_from(from);
+            }
         } else if !self.transport.is_playing() {
-            self.toggle_playback();
+            self.audition(None);
+            self.transport
+                .play_counted(self.transport.marker_tick, bars);
+        }
+        if counted {
+            self.note_take_counts(self.transport.count_seconds());
         }
         cx.notify();
     }
 
-    /// Starts recording the input for the armed audio tracks; says why when it cannot.
+    /// Starts recording the armed audio tracks, each its input; says why when it cannot.
     fn start_audio_take(
         &mut self,
-        armed: &[(TrackId, String)],
+        armed: Vec<(TrackId, String, Option<TrackInput>)>,
         cx: &mut Context<'_, Self>,
     ) -> bool {
-        let Some(first) = armed.first() else {
-            return false;
-        };
+        // A track's input may have been chosen just now: its channels must be open.
+        self.poll_track_inputs();
+        let inputs = by_input(armed, self.own_input());
         let Some(audio) = self.transport.audio() else {
             self.notify_user(tr("No audio output, so nothing can be recorded."), cx);
             return false;
         };
-        let Some(input) = audio.input.as_ref() else {
+        let Some(input) = audio.input.as_ref().filter(|_| !inputs.is_empty()) else {
             self.notify_user(
                 tr("Choose an input in Settings → Audio (Ctrl+,) to record."),
                 cx,
             );
             return false;
         };
-        let width = input.channels.width();
+        // It would record silence.
+        let missing = inputs.iter().find(|(from, _)| from.needs() > input.open);
+        if let Some((from, tracks)) = missing {
+            let text = tr_format!(
+                "{track} records {input}, which the audio input does not have. Choose another \
+                 in the Channel panel.",
+                track = tracks[0].1,
+                input = crate::track_input::name(*from)
+            );
+            self.notify_user(text, cx);
+            return false;
+        }
         let rate = audio.stream.config.sample_rate.get();
         let (folder, in_project) = match &self.store {
             Some(store) => (store.root().join("samples").join("recordings"), true),
@@ -452,55 +582,33 @@ impl Workspace {
             self.notify_user(tr_format!("Could not record: {error}", error = error), cx);
             return false;
         }
-        let name = take_name(&folder, &first.1);
-        let path = folder.join(format!("{name}.wav"));
-        let source = if in_project {
-            format!("samples/recordings/{name}.wav")
-        } else {
-            path.display().to_string()
-        };
-        let spec = hound::WavSpec {
-            channels: width as u16,
-            sample_rate: rate,
-            bits_per_sample: 32,
-            sample_format: hound::SampleFormat::Float,
-        };
-        let wav = match hound::WavWriter::create(&path, spec) {
-            Ok(wav) => wav,
-            Err(error) => {
-                self.notify_user(
-                    tr_format!(
-                        "Could not record into {file}: {error}",
-                        file = path.display(),
-                        error = error
-                    ),
-                    cx,
-                );
-                return false;
-            }
-        };
-        let (producer, consumer) = rtrb::RingBuffer::new(rate as usize * RING_SECONDS * width);
         let stop = Arc::new(AtomicBool::new(false));
-        let writer_stop = stop.clone();
-        let peaks = Arc::new(Mutex::new(LivePeaks::default()));
-        let writer_peaks = peaks.clone();
-        let writer = std::thread::Builder::new()
-            .name("justice-recorder".to_owned())
-            .spawn(move || write_take(consumer, wav, &writer_stop, width, &writer_peaks));
-        let writer = match writer {
-            Ok(writer) => writer,
-            Err(error) => {
-                self.notify_user(tr_format!("Could not record: {error}", error = error), cx);
-                return false;
+        let mut files: Vec<TakeFile> = Vec::new();
+        let mut lanes = Vec::new();
+        for (input, tracks) in inputs {
+            match start_file(&folder, in_project, rate, input, &tracks, &stop) {
+                Ok((file, ring)) => {
+                    files.push(file);
+                    lanes.push((ring, Some(input), input.width()));
+                }
+                Err(error) => {
+                    // The files already begun are empty; without their rings their writers end.
+                    drop(lanes);
+                    for file in files {
+                        std::fs::remove_file(&file.path).ok();
+                    }
+                    self.notify_user(error, cx);
+                    return false;
+                }
             }
-        };
+        }
         let looped = self
             .transport
             .loop_range
             .filter(|_| self.looping && self.loop_takes);
         let punch = self.project.punch;
         if let Some(audio) = self.transport.audio_mut() {
-            let recorder = justice_engine::Recorder::new(producer, width);
+            let recorder = justice_engine::Recorder::onto(lanes);
             let recorder = if looped.is_some() {
                 recorder.looping()
             } else {
@@ -509,18 +617,14 @@ impl Workspace {
             audio.engine.record(Some(recorder));
         }
         self.take = Some(Take {
-            peaks,
-            tracks: armed.iter().map(|(id, _)| *id).collect(),
-            path,
-            source,
-            name,
-            writer: Some(writer),
+            files,
             stop,
             ending: false,
             looped,
             punch,
             notes_placed: None,
             timed: None,
+            trouble: None,
         });
         true
     }
@@ -558,7 +662,11 @@ impl Workspace {
         let Some(take) = self.take.as_ref() else {
             return;
         };
-        if !take.ending && !self.transport.is_playing() {
+        let is_finished =
+            |file: &TakeFile| file.writer.as_ref().is_none_or(JoinHandle::is_finished);
+        // A file that cannot be written ends the take: its full ring would stop the others.
+        let broken = take.files.iter().any(is_finished);
+        if !take.ending && (broken || !self.transport.is_playing()) {
             self.end_take(cx);
         }
         if let Some(audio) = self.transport.audio_mut() {
@@ -568,8 +676,7 @@ impl Workspace {
         let finished = self
             .take
             .as_ref()
-            .and_then(|take| take.writer.as_ref())
-            .is_some_and(JoinHandle::is_finished);
+            .is_some_and(|take| take.files.iter().all(is_finished));
         if !finished {
             return;
         }
@@ -578,13 +685,13 @@ impl Workspace {
         };
         self.record_armed = false;
         let written = take
-            .writer
-            .take()
-            .map_or(Err("no writer".to_owned()), |writer| {
-                writer
-                    .join()
-                    .unwrap_or_else(|_| Err("the writer stopped".to_owned()))
-            });
+            .files
+            .iter_mut()
+            .map(|file| {
+                let writer = file.writer.take().ok_or("no writer")?;
+                writer.join().map_err(|_| "the writer stopped")?
+            })
+            .collect();
         self.finish_take(take, written, cx);
     }
 
@@ -631,34 +738,48 @@ impl Workspace {
     fn finish_take(
         &mut self,
         mut take: Take,
-        written: Result<u64, String>,
+        written: Vec<Result<u64, String>>,
         cx: &mut Context<'_, Self>,
     ) {
-        let frames = match written {
-            Ok(frames) => frames,
-            Err(error) => {
-                self.notify_user(
-                    tr_format!(
+        let mut frames = 0;
+        let mut whole = Vec::new();
+        for (file, written) in take.files.into_iter().zip(written) {
+            match written {
+                Ok(count) => {
+                    frames = frames.max(count);
+                    whole.push(file);
+                }
+                Err(error) => {
+                    take.trouble = Some(tr_format!(
                         "Recording stopped: {error}. What was recorded is in {file}.",
                         error = error,
-                        file = take.path.display()
-                    ),
-                    cx,
-                );
-                return;
+                        file = file.path.display()
+                    ));
+                }
             }
-        };
+        }
+        take.files = whole;
+        if take.files.is_empty() {
+            self.tell_trouble(take.trouble, cx);
+            return;
+        }
         let Some(timed) = take.timed.take().or_else(|| self.time_take()) else {
             self.notify_user(
                 tr_format!(
                     "The take could not be placed in the song. It is in {file}.",
-                    file = take.path.display()
+                    file = take.paths()
                 ),
                 cx,
             );
             return;
         };
         let (Some(timing), true) = (timed.timing, frames > 0) else {
+            if frames == 0 {
+                // Stopped while it counted in: nothing is in the file.
+                for file in &take.files {
+                    std::fs::remove_file(&file.path).ok();
+                }
+            }
             self.notify_user(tr("Nothing was recorded."), cx);
             return;
         };
@@ -684,15 +805,14 @@ impl Workspace {
         }
         let landing = landing(&timing);
         let project_rate = self.project.sample_rate.get();
-        let path = take.path.clone();
+        let paths: Vec<PathBuf> = take.files.iter().map(|file| file.path.clone()).collect();
         let reading = cx.background_executor().spawn(async move {
-            justice_engine::load_sample(&path, project_rate)
-                .ok()
-                .map(|buffer| {
-                    let buffer = Arc::new(buffer);
-                    let peaks = Peaks::from_buffer(Arc::clone(&buffer), project_rate);
-                    (buffer, Arc::new(peaks))
-                })
+            let read = |path: PathBuf| {
+                let buffer = Arc::new(justice_engine::load_sample(&path, project_rate).ok()?);
+                let peaks = Peaks::from_buffer(Arc::clone(&buffer), project_rate);
+                Some((buffer, Arc::new(peaks)))
+            };
+            paths.into_iter().map(read).collect()
         });
         self.takes_placing += 1;
         cx.spawn(async move |this, cx| {
@@ -706,36 +826,51 @@ impl Workspace {
         .detach();
     }
 
+    /// Says what went wrong with a file of a take, long enough to read where it is.
+    fn tell_trouble(&mut self, trouble: Option<String>, cx: &mut Context<'_, Self>) {
+        if let Some(trouble) = trouble {
+            self.notify_user_for(trouble, Duration::from_secs(8), cx);
+        }
+    }
+
     /// The take on each of its tracks, where it lands, as one undo step: a take of the
     /// clip it was recorded over, when one covers it, else a new clip (replacing what it
     /// was recorded over, as a recorder does). Where the take began before the song, its
     /// start is cut.
     fn place_take(
         &mut self,
-        take: Take,
+        mut take: Take,
         landing: Landing,
-        read: Option<(Arc<justice_engine::SampleBuffer>, Arc<Peaks>)>,
+        read: Vec<Option<ReadBack>>,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some((buffer, peaks)) = read else {
-            self.notify_user(
-                tr_format!(
-                    "The take in {file} could not be read back.",
-                    file = take.path.display()
-                ),
-                cx,
-            );
+        let mut files = Vec::new();
+        for (file, read) in take.files.iter().zip(read) {
+            match read {
+                Some((buffer, peaks)) => files.push((file, buffer, peaks)),
+                None => {
+                    take.trouble = Some(tr_format!(
+                        "The take in {file} could not be read back.",
+                        file = file.path.display()
+                    ));
+                }
+            }
+        }
+        // They are in step, so as long as each other.
+        let Some(duration) = files.first().map(|(_, _, peaks)| peaks.seconds()) else {
+            self.tell_trouble(take.trouble, cx);
             return;
         };
         let rate = self.project.sample_rate.get();
         if let Some(audio) = self.transport.audio_mut() {
-            audio
-                .engine
-                .share_sample(&take.source, Arc::clone(&buffer), rate);
+            for (file, buffer, _) in &files {
+                audio
+                    .engine
+                    .share_sample(&file.source, Arc::clone(buffer), rate);
+            }
         }
         let map = self.tempo_map();
         let secs = |tick: f64| map.tick_to_seconds(tick);
-        let duration = peaks.seconds();
         let land = landing.start_seconds;
         // The span the clip covers, seconds: the loop, else what was recorded from the
         // song's start; either cut to the punch range.
@@ -767,12 +902,17 @@ impl Workspace {
         let (span_from, span_to) = (to_ticks(span.0), to_ticks(span.1).max(to_ticks(span.0) + 1));
         let frames = |seconds: f64| (seconds * f64::from(rate)).round() as i64;
         let mut waveforms = self.waveforms.0.as_ref().clone();
-        waveforms.insert(take.source.clone(), Some(Arc::clone(&peaks)));
+        for (file, _, peaks) in &files {
+            waveforms.insert(file.source.clone(), Some(Arc::clone(peaks)));
+        }
         let mut tracks = self.project.tracks.clone();
         let mut placed = BTreeSet::new();
         let mut passes_placed = 0;
         let mut over_pitched = false;
-        for id in &take.tracks {
+        let onto = files
+            .iter()
+            .flat_map(|(file, ..)| file.tracks.iter().map(move |id| (*file, id)));
+        for (file, id) in onto {
             let Some(index) = tracks.iter().position(|track| track.id == *id) else {
                 continue;
             };
@@ -799,7 +939,7 @@ impl Workspace {
                 .next()
                 .is_some_and(|plain| plain && under.all(|plain| plain))
             {
-                let name = clip_name(&take.name, &tracks[index].name);
+                let name = clip_name(&file.name, &tracks[index].name);
                 let mut next = self.project.next_id;
                 let (after, clips) = arrange::record_over(
                     &tracks,
@@ -814,7 +954,7 @@ impl Workspace {
                         takes
                             .map(|(n, at)| {
                                 let name = format!("Take {}", n + 1);
-                                AudioTake::at(name, &take.source, frames(at + into))
+                                AudioTake::at(name, &file.source, frames(at + into))
                             })
                             .collect()
                     },
@@ -838,9 +978,9 @@ impl Workspace {
                 Clip::Midi(_) => false,
             });
             let clip_id = ClipId::new(self.alloc_id());
-            let name = clip_name(&take.name, &tracks[index].name);
+            let name = clip_name(&file.name, &tracks[index].name);
             let mut clip =
-                AudioClip::new(clip_id, &name, span_from, span_to - span_from, &take.source);
+                AudioClip::new(clip_id, &name, span_from, span_to - span_from, &file.source);
             // Played to this tempo: it stays on its beats at another. Played through a tempo
             // change, its file is in seconds, and keeps its speed to stay in time.
             clip.follow_tempo = !map
@@ -853,7 +993,7 @@ impl Workspace {
                     .iter()
                     .enumerate()
                     .map(|(n, at)| {
-                        AudioTake::at(format!("Take {}", n + 1), &take.source, frames(*at))
+                        AudioTake::at(format!("Take {}", n + 1), &file.source, frames(*at))
                     })
                     .collect();
                 clip.comp_range(0, span_to - span_from, plays);
@@ -866,7 +1006,7 @@ impl Workspace {
             self.notify_user(
                 tr_format!(
                     "Nothing of the take could be placed; it is in {file}.",
-                    file = take.path.display()
+                    file = take.paths()
                 ),
                 cx,
             );
@@ -890,7 +1030,9 @@ impl Workspace {
         if self.set_tracks(tracks, label, coalesce, cx) && !self.range_active {
             self.clips.selection = Arc::new(placed);
         }
-        if over_pitched {
+        if take.trouble.is_some() {
+            self.tell_trouble(take.trouble, cx);
+        } else if over_pitched {
             self.notify_user(
                 tr(
                     "The clip there has its pitch changed, so the take replaced that part instead \
@@ -1004,11 +1146,10 @@ impl Workspace {
                 let mut start = map.frame_to_tick_exact(record_start as f64, at_rate);
                 let mut first_frame = 0.0;
                 if let Some((from, to)) = take.looped {
-                    let written = take
-                        .peaks
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .frames();
+                    let written = take.files.first().map_or(0.0, |file| {
+                        let peaks = file.peaks.lock();
+                        peaks.unwrap_or_else(PoisonError::into_inner).frames()
+                    });
                     let lead = frame_of(to) - record_start as f64;
                     // Round again: the pass from the loop's start. (Past the recording's own
                     // start, only the length of the file tells.)
@@ -1022,32 +1163,38 @@ impl Workspace {
                         start = from;
                     }
                 }
-                let wave = Wave {
-                    peaks: take.peaks.clone(),
-                    start,
-                    first_frame,
-                    map: Arc::clone(&map),
-                    rate: at_rate,
-                };
                 let mut range = (start, playhead);
                 if let Some((from, to)) = take.punch.map(|(f, t)| (f as f64, t as f64)) {
                     range = (range.0.max(from), range.1.min(to));
                 }
-                let rows: Vec<usize> = take
-                    .tracks
-                    .iter()
-                    .filter_map(|id| self.project.tracks.iter().position(|track| track.id == *id))
-                    .collect();
-                Some((rows, range, wave))
+                // Each file's sound, over the tracks it goes to.
+                let mut rows = Vec::new();
+                let mut waves = Vec::new();
+                for file in &take.files {
+                    let on: Vec<usize> = file
+                        .tracks
+                        .iter()
+                        .filter_map(|id| self.project.tracks.iter().position(|t| t.id == *id))
+                        .collect();
+                    let places: Vec<(f32, f32)> = on
+                        .iter()
+                        .map(|&row| (self.rows().top(row), self.rows().room(row).lanes_from()))
+                        .collect();
+                    let wave = Wave {
+                        peaks: file.peaks.clone(),
+                        start,
+                        first_frame,
+                        map: Arc::clone(&map),
+                        rate: at_rate,
+                    };
+                    waves.push((places, wave));
+                    rows.extend(on);
+                }
+                Some((rows, range, waves))
             });
-        let waves: Vec<(f32, f32)> = band
-            .iter()
-            .flat_map(|(rows, ..)| rows)
-            .map(|&row| (self.rows().top(row), self.rows().room(row).lanes_from()))
-            .collect();
-        let (band, wave) = match band {
-            Some((rows, range, wave)) => (Some((rows, range)), Some(wave)),
-            None => (None, None),
+        let (band, waves) = match band {
+            Some((rows, range, waves)) => (Some((rows, range)), waves),
+            None => (None, Vec::new()),
         };
         // Played notes: the same band, on the tracks they go to.
         let notes = self.note_take.as_ref().map(|take| {
@@ -1098,9 +1245,9 @@ impl Workspace {
                     }
                     if let Some((_, range)) = &band {
                         paint_take(window, &bounds, timeline, &places, view, *range, color);
-                        if let Some(wave) = &wave {
+                        for (rows, wave) in &waves {
                             let inks = [ink, clipped];
-                            paint_wave(window, &bounds, timeline, &waves, view, *range, wave, inks);
+                            paint_wave(window, &bounds, timeline, rows, view, *range, wave, inks);
                         }
                     }
                 },
@@ -1407,6 +1554,31 @@ mod tests {
         assert_eq!(take_name(&folder, "A/B"), "A B take 1");
         assert_eq!(take_name(&folder, "  "), "Take take 1");
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn tracks_that_share_an_input_share_its_file() {
+        use TrackInput::{Mono, Off, Stereo};
+        let track = |n: u64, input| (TrackId::new(n), format!("T{n}"), input);
+        let ids = |own| {
+            let armed = vec![
+                track(1, Some(Mono(1))),
+                track(2, None),
+                track(3, Some(Off)),
+                track(4, Some(Mono(1))),
+                track(5, Some(Stereo(0))),
+            ];
+            by_input(armed, own)
+                .into_iter()
+                .map(|(input, on)| (input, on.iter().map(|(id, _)| id.get()).collect::<Vec<_>>()))
+                .collect::<Vec<_>>()
+        };
+        // The second track follows the settings, which the fifth chose itself.
+        assert_eq!(
+            ids(Some(Stereo(0))),
+            [(Mono(1), vec![1, 4]), (Stereo(0), vec![2, 5])]
+        );
+        assert_eq!(ids(None), [(Mono(1), vec![1, 4]), (Stereo(0), vec![5])]);
     }
 
     #[test]

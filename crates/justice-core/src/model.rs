@@ -2041,6 +2041,12 @@ pub struct Track {
     /// Whether the audio input is heard through this track (an audio track's).
     #[serde(default, skip_serializing_if = "Monitor::is_off")]
     pub monitor: Monitor,
+    /// What an audio track hears and records; none for the input chosen in the settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<TrackInput>,
+    /// The keyboard and the channel an instrument track is played from.
+    #[serde(default, skip_serializing_if = "MidiFrom::is_any")]
+    pub midi_from: MidiFrom,
     /// Armed for recording. Saved with the project, but not an edit: undo never disarms a
     /// track mid-take.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -2049,6 +2055,69 @@ pub struct Track {
     /// it follows from the id, as in projects from before colours could be chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<u8>,
+}
+
+/// The MIDI keyboard and the channel that play an instrument track.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MidiFrom {
+    /// The keyboard, by name; any when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyboard: Option<String>,
+    /// The MIDI channel, from 0 to 15; any when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<u8>,
+}
+
+impl MidiFrom {
+    /// Whether any keyboard plays it, on any channel.
+    #[must_use]
+    pub const fn is_any(&self) -> bool {
+        self.keyboard.is_none() && self.channel.is_none()
+    }
+
+    /// Whether what `keyboard` sends on `channel` plays it.
+    #[must_use]
+    pub fn hears(&self, keyboard: &str, channel: u8) -> bool {
+        self.keyboard.as_deref().is_none_or(|own| own == keyboard)
+            && self.channel.is_none_or(|own| own == channel)
+    }
+}
+
+/// What an audio track hears and records of the input device. Channels count from 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TrackInput {
+    /// Nothing.
+    Off,
+    /// One channel.
+    Mono(u16),
+    /// Two neighbouring channels, by the first one.
+    Stereo(u16),
+}
+
+impl TrackInput {
+    /// The most channels of a device a track can choose from.
+    pub const MOST: u16 = 64;
+
+    /// How many of the device's channels must be open for it.
+    #[must_use]
+    pub const fn needs(self) -> u16 {
+        match self {
+            Self::Off => 0,
+            Self::Mono(first) => first.saturating_add(1),
+            Self::Stereo(first) => first.saturating_add(2),
+        }
+    }
+
+    /// Samples to a frame of what it records: 1 or 2; 0 when off.
+    #[must_use]
+    pub const fn width(self) -> usize {
+        match self {
+            Self::Off => 0,
+            Self::Mono(_) => 1,
+            Self::Stereo(_) => 2,
+        }
+    }
 }
 
 /// How many track colours the interface has.
@@ -2161,6 +2230,8 @@ impl Track {
             output: None,
             frozen: None,
             monitor,
+            input: None,
+            midi_from: MidiFrom::default(),
             armed: false,
             color: None,
         }
@@ -2514,6 +2585,34 @@ pub struct DeviceSlot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_track_chooses_its_keyboard_and_channel() {
+        let mut track = Track::new(TrackId::new(1), "Bass", TrackKind::Instrument);
+        let plain = serde_json::to_string(&track).expect("saved");
+        assert!(!plain.contains("midi"), "{plain}");
+        assert!(track.midi_from.hears("Keys", 3));
+        track.midi_from.channel = Some(3);
+        assert!(track.midi_from.hears("Keys", 3) && !track.midi_from.hears("Keys", 4));
+        track.midi_from.keyboard = Some("Keys".to_owned());
+        assert!(track.midi_from.hears("Keys", 3) && !track.midi_from.hears("Pads", 3));
+        let saved = serde_json::to_string(&track).expect("saved");
+        let read: Track = serde_json::from_str(&saved).expect("read");
+        assert_eq!(read.midi_from, track.midi_from, "{saved}");
+    }
+
+    #[test]
+    fn a_track_without_an_input_of_its_own_is_saved_as_before() {
+        let mut track = Track::new(TrackId::new(1), "Voice", TrackKind::Audio);
+        let plain = serde_json::to_string(&track).expect("saved");
+        assert!(!plain.contains("input"), "{plain}");
+        for input in [TrackInput::Off, TrackInput::Mono(3), TrackInput::Stereo(2)] {
+            track.input = Some(input);
+            let saved = serde_json::to_string(&track).expect("saved");
+            let read: Track = serde_json::from_str(&saved).expect("read");
+            assert_eq!(read.input, Some(input), "{saved}");
+        }
+    }
 
     #[test]
     fn a_crossfade_is_saved_only_when_there_is_one() {

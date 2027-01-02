@@ -52,6 +52,8 @@ pub(crate) struct AppSettings {
     pub name_template: String,
     /// The metronome clicks while playing.
     pub metronome: bool,
+    /// Bars counted before a recording starts: 0, 1 or 2.
+    pub count_in: u32,
     /// Automation goes along when clips move or are copied.
     pub automation_follows: bool,
     /// The interface's language, such as "it"; `None` follows the system.
@@ -97,6 +99,7 @@ impl Default for AppSettings {
             save_folder: None,
             name_template: crate::save_panel::DEFAULT_TEMPLATE.to_owned(),
             metronome: false,
+            count_in: 0,
             automation_follows: true,
             language: None,
         }

@@ -294,11 +294,16 @@ msgid "Added {name}, with a Reverb: send to it"
 msgstr ""
 
 #: crates/justice-ui/src/browser.rs
+#: crates/justice-ui/src/track_input.rs
 msgid "All"
 msgstr ""
 
 #: crates/justice-ui/src/menu.rs
 msgid "All commands…"
+msgstr ""
+
+#: crates/justice-ui/src/track_input.rs
+msgid "All keyboards"
 msgstr ""
 
 #: crates/justice-ui/src/eq.rs
@@ -689,7 +694,12 @@ msgid "Change…"
 msgstr ""
 
 #: crates/justice-ui/src/channel.rs
+#: crates/justice-ui/src/track_input.rs
 msgid "Channel"
+msgstr ""
+
+#: crates/justice-ui/src/track_input.rs
+msgid "Channel: the MIDI channel that plays this track [Click] choose one"
 msgstr ""
 
 #: crates/justice-ui/src/step_grid.rs
@@ -978,6 +988,14 @@ msgstr ""
 
 #: crates/justice-ui/src/plugin_manager.rs
 msgid "Couldn't be loaded"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Count in 1 bar"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Count in 2 bars"
 msgstr ""
 
 #: crates/justice-ui/src/plugin_manager.rs
@@ -2021,7 +2039,7 @@ msgid "Group {n}"
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
-msgid "Group: [Click] show or hide the tracks inside it"
+msgid "Group: plays into {output} [Click] select [Double-click] its devices [Double-click the name] rename [Drag] move [Right-click] more"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -2117,6 +2135,26 @@ msgid_plural "Imported {name}: {n} tracks."
 msgstr[0] ""
 msgstr[1] ""
 
+#: crates/justice-ui/src/track_input.rs
+msgid "In {channel}"
+msgstr ""
+
+#: crates/justice-ui/src/track_input.rs
+msgid "In {channel} mono"
+msgstr ""
+
+#: crates/justice-ui/src/track_input.rs
+msgid "In {left} + {right}"
+msgstr ""
+
+#: crates/justice-ui/src/track_input.rs
+msgid "In {left} + {right} stereo"
+msgstr ""
+
+#: crates/justice-ui/src/track_input.rs
+msgid "Input"
+msgstr ""
+
 #: crates/justice-ui/src/audio_sheet.rs
 msgid "Input channels"
 msgstr ""
@@ -2151,6 +2189,10 @@ msgstr ""
 
 #: crates/justice-ui/src/audio_sheet.rs
 msgid "Input {name} is not connected; the input is off. Playback carries on."
+msgstr ""
+
+#: crates/justice-ui/src/track_input.rs
+msgid "Input: what this track hears and records [Click] choose its channels"
 msgstr ""
 
 #: crates/justice-ui/src/settings.rs
@@ -2566,6 +2608,14 @@ msgstr ""
 
 #: crates/justice-ui/src/browser.rs
 msgid "MIDI file: notes to add to the song, each part on a track of its own [Double-click] add it at the playhead [Drag] onto the timeline"
+msgstr ""
+
+#: crates/justice-ui/src/track_input.rs
+msgid "MIDI from"
+msgstr ""
+
+#: crates/justice-ui/src/track_input.rs
+msgid "MIDI from: the keyboard that plays this track while it is selected, or armed (●) [Click] choose one"
 msgstr ""
 
 #: crates/justice-ui/src/midi.rs
@@ -2991,6 +3041,10 @@ msgstr ""
 msgid "No colour"
 msgstr ""
 
+#: crates/justice-ui/src/menu.rs
+msgid "No count-in"
+msgstr ""
+
 #: crates/justice-ui/src/effect_picker.rs
 msgid "No effect fits. Esc closes the list."
 msgstr ""
@@ -3005,6 +3059,10 @@ msgstr ""
 
 #: crates/justice-ui/src/slicing.rs
 msgid "No hits found inside the clip to cut at."
+msgstr ""
+
+#: crates/justice-ui/src/track_input.rs
+msgid "No input"
 msgstr ""
 
 #: crates/justice-ui/src/latency_check.rs
@@ -3728,7 +3786,7 @@ msgid "Record on the armed tracks / stop recording"
 msgstr ""
 
 #: crates/justice-ui/src/topbar.rs
-msgid "Record: onto the armed (●) tracks; again to stop"
+msgid "Record: onto the armed (●) tracks; again to stop [Right-click] count in"
 msgstr ""
 
 #: crates/justice-ui/src/audio_sheet.rs
@@ -4573,12 +4631,20 @@ msgstr ""
 msgid "Set Highest Key"
 msgstr ""
 
+#: crates/justice-core/src/edit.rs
+msgid "Set Input"
+msgstr ""
+
 #: crates/justice-core/src/param.rs
 msgid "Set Limiter Ceiling"
 msgstr ""
 
 #: crates/justice-core/src/param.rs
 msgid "Set Lowest Key"
+msgstr ""
+
+#: crates/justice-core/src/edit.rs
+msgid "Set MIDI Input"
 msgstr ""
 
 #: crates/justice-core/src/param.rs
@@ -4860,6 +4926,10 @@ msgstr ""
 
 #: crates/justice-ui/src/hosted.rs
 msgid "Show editor"
+msgstr ""
+
+#: crates/justice-ui/src/arrangement.rs
+msgid "Show or hide the tracks inside"
 msgstr ""
 
 #: crates/justice-ui/src/hosted.rs
@@ -5290,6 +5360,10 @@ msgstr ""
 
 #: crates/justice-ui/src/topbar.rs
 msgid "Tempo: beats per minute [Drag] adjust [Shift] 0.01 steps [Scroll] step [Double-click] type"
+msgstr ""
+
+#: crates/justice-ui/src/recording.rs
+msgid "The armed track has no input. Choose one in the Channel panel."
 msgstr ""
 
 #: crates/justice-ui/src/slicing.rs
@@ -6299,6 +6373,10 @@ msgstr ""
 msgid "project name cannot be used as a file name: {name}"
 msgstr ""
 
+#: crates/justice-ui/src/topbar.rs
+msgid "recording starts at {place}"
+msgstr ""
+
 #: crates/justice-ui/src/help.rs
 msgid "removes what is above this frequency, such as hiss"
 msgstr ""
@@ -6448,10 +6526,6 @@ msgstr ""
 msgid "your computer's language"
 msgstr ""
 
-#: crates/justice-ui/src/dock.rs
-msgid "{count} fx"
-msgstr ""
-
 #: crates/justice-ui/src/clipboard.rs
 msgid "{count} not pasted: the track is gone, or plays other clips."
 msgstr ""
@@ -6555,6 +6629,10 @@ msgstr ""
 #: crates/justice-ui/src/arrangement.rs
 #: crates/justice-ui/src/sample_files.rs
 msgid "{names} and {more} more"
+msgstr ""
+
+#: crates/justice-ui/src/track_input.rs
+msgid "{name} (not connected)"
 msgstr ""
 
 #: crates/justice-ui/src/midi_files.rs
@@ -6874,10 +6952,6 @@ msgstr ""
 msgid "{ticks} ticks each"
 msgstr ""
 
-#: crates/justice-ui/src/arrangement.rs
-msgid "{tracks} · output {output}"
-msgstr ""
-
 #: crates/justice-ui/src/plugin_manager.rs
 msgid "{track} (effect {number})"
 msgstr ""
@@ -6904,6 +6978,10 @@ msgstr ""
 
 #: crates/justice-ui/src/freezing.rs
 msgid "{track} is frozen: right-click its header and choose Unfreeze to edit it."
+msgstr ""
+
+#: crates/justice-ui/src/recording.rs
+msgid "{track} records {input}, which the audio input does not have. Choose another in the Channel panel."
 msgstr ""
 
 #: crates/justice-ui/src/freezing.rs
