@@ -39,6 +39,8 @@ pub(crate) enum MenuKind {
     App,
     /// The recent projects, beside the App menu.
     Recent,
+    /// The templates a song can start from, beside the App menu.
+    Templates,
     /// Right-click on notes: the note tools.
     NoteContext,
     /// The chooser of the piano roll's strip: velocity or a controller lane.
@@ -68,7 +70,7 @@ pub(crate) enum MenuKind {
     Loop,
     /// The record button's (right-click): the count-in.
     Record,
-    /// A compressor's sidechain: Off, or the track it listens to.
+    /// A compressor's or a plug-in's sidechain: Off, or the track it listens to.
     Sidechain(justice_core::TrackId, justice_core::EffectId),
     /// Where a track plays: the master or a group.
     Output(justice_core::TrackId),
@@ -184,6 +186,10 @@ pub(crate) enum MenuAction {
     SetScale(Option<justice_core::scale::Scale>),
     /// The `n`th recent project (other than the open one).
     OpenRecent(usize),
+    /// A new song from the `n`th template.
+    OpenTemplate(usize),
+    /// The templates' folder, in the file manager.
+    ManageTemplates,
     /// Open an unsaved session's automatic backup (by its place in the list).
     OpenUnsaved(usize),
     /// Show a submenu beside the menu: the recent projects, a chord…
@@ -704,6 +710,33 @@ impl Workspace {
             | MenuKind::NoteArpeggio => self.note_context_items(kind),
             // Drawn by its own view (recent_submenu), not as items.
             MenuKind::Recent => Vec::new(),
+            MenuKind::Templates => {
+                let item = |label: SharedString, separated, action| MenuItem {
+                    swatch: None,
+                    label,
+                    hint: None,
+                    checked: false,
+                    separated,
+                    enabled: true,
+                    command: true,
+                    action,
+                };
+                let templates = crate::templates::templates();
+                let count = templates.len();
+                templates
+                    .iter()
+                    .enumerate()
+                    .map(|(index, template)| {
+                        let name = crate::templates::name_of(template);
+                        item(name.into(), false, MenuAction::OpenTemplate(index))
+                    })
+                    .chain(std::iter::once(item(
+                        tr("Manage templates…").into(),
+                        count > 0,
+                        MenuAction::ManageTemplates,
+                    )))
+                    .collect()
+            }
             MenuKind::PianoLane => {
                 use justice_core::controls::Control;
                 let clip = self.piano_clip().map(|(_, clip)| clip);
@@ -1267,8 +1300,19 @@ impl Workspace {
                 };
                 let recent =
                     !self.recent_projects().is_empty() || !self.unsaved_sessions().is_empty();
+                let templates = !crate::templates::templates().is_empty();
                 let mut items = vec![
                     item(tr("New project"), "Ctrl+N", false, Command::NewProject),
+                    MenuItem {
+                        swatch: None,
+                        label: tr("New from template").into(),
+                        hint: (!templates).then(|| tr("none").into()),
+                        checked: false,
+                        separated: false,
+                        enabled: templates,
+                        command: true,
+                        action: MenuAction::Submenu(MenuKind::Templates),
+                    },
                     item(tr("Open project…"), "Ctrl+O", false, Command::OpenProject),
                     MenuItem {
                         swatch: None,
@@ -1282,6 +1326,7 @@ impl Workspace {
                     },
                     item(tr("Save"), "Ctrl+S", true, Command::Save),
                     item(tr("Save as…"), "Ctrl+Shift+S", false, Command::SaveAs),
+                    item(tr("Save as template…"), "", false, Command::SaveAsTemplate),
                     item(tr("Import MIDI file…"), "", false, Command::ImportMidi),
                     item(tr("Export song as MIDI…"), "", false, Command::ExportMidi),
                     item(tr("Export…"), "Ctrl+Shift+R", false, Command::Export),
@@ -1631,6 +1676,8 @@ impl Workspace {
             // focus, and the click must not land on it.
             MenuAction::OpenRecent(index) => self.open_recent(index, cx),
             MenuAction::OpenUnsaved(index) => self.open_unsaved(index, cx),
+            MenuAction::OpenTemplate(index) => self.open_template(index, cx),
+            MenuAction::ManageTemplates => self.manage_templates(cx),
             MenuAction::Freeze(index) => self.toggle_freeze(index, cx),
             MenuAction::BounceTrack(index) => self.bounce_track(index, cx),
             MenuAction::BounceClips => self.bounce_selected_clips(cx),

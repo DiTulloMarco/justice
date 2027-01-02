@@ -138,7 +138,13 @@ pub(crate) fn render(template: &str, inputs: &[(String, String)], values: &Value
         .filter(|part| !part.is_empty() && !part.chars().all(|c| c == '-'))
         .collect();
     let name = parts.join(" - ");
-    name.trim_matches(|c: char| c == '.' || c.is_whitespace())
+    file_name(&name)
+}
+
+/// `text` as a file or folder can be called.
+pub(crate) fn file_name(text: &str) -> String {
+    clean(text)
+        .trim_matches(|c: char| c == '.' || c.is_whitespace())
         .to_owned()
 }
 
@@ -547,6 +553,7 @@ impl Workspace {
             match target {
                 TextTarget::SaveInput(index) => self.edit_save_input(index, cx),
                 TextTarget::NameTemplate => self.edit_name_template(cx),
+                TextTarget::TemplateName => self.edit_template_name(cx),
                 TextTarget::ExportName => self.edit_export_name(cx),
                 TextTarget::LanguageSearch => self.open_language_list(cx),
                 _ => return,
@@ -963,7 +970,12 @@ impl Workspace {
 }
 
 /// A panel button; `primary` is lit in the accent.
-fn button(t: &Theme, id: &'static str, label: &'static str, primary: bool) -> gpui::Stateful<Div> {
+pub(crate) fn button(
+    t: &Theme,
+    id: &'static str,
+    label: &'static str,
+    primary: bool,
+) -> gpui::Stateful<Div> {
     div()
         .id(id)
         .flex_none()

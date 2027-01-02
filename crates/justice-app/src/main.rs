@@ -121,6 +121,9 @@ enum Command {
         /// Start on a new, empty project instead of the demo arrangement.
         #[arg(long, conflicts_with = "project")]
         new: bool,
+        /// Start a new project from this template (a project folder).
+        #[arg(long, conflicts_with_all = ["project", "new", "unsaved"])]
+        template: Option<PathBuf>,
         /// Open this automatic backup of an unsaved session, as unsaved changes.
         #[arg(long, conflicts_with_all = ["project", "new"])]
         unsaved: Option<PathBuf>,
@@ -200,9 +203,10 @@ fn main() -> Result<()> {
             project,
             recover,
             new,
+            template,
             unsaved,
             safe,
-        } => ui(project, recover, new, unsaved, safe),
+        } => ui(project, recover, new, template, unsaved, safe),
     }
 }
 
@@ -665,6 +669,7 @@ fn ui(
     project: Option<PathBuf>,
     recover: Option<PathBuf>,
     new: bool,
+    template: Option<PathBuf>,
     unsaved: Option<PathBuf>,
     safe: bool,
 ) -> Result<()> {
@@ -673,6 +678,12 @@ fn ui(
         let project = justice_project::unsaved::read(&backup)
             .with_context(|| format!("could not read the backup {}", backup.display()))?;
         justice_ui::run(project, None, true, Some(backup), None, safe);
+        return Ok(());
+    }
+    if let Some(template) = template {
+        let project = justice_ui::new_from_template(&template)
+            .with_context(|| format!("could not open the template {}", template.display()))?;
+        justice_ui::run(project, None, false, None, None, safe);
         return Ok(());
     }
     let mut broken = None;

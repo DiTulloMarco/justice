@@ -1816,6 +1816,8 @@ pub struct Workspace {
     pub(crate) field_tick: Cell<Option<u64>>,
     /// The save panel, while open.
     pub(crate) save_panel: Option<crate::save_panel::SavePanel>,
+    /// The open "Save as template" sheet.
+    pub(crate) template_panel: Option<crate::templates::TemplatePanel>,
     /// The panel open beside an editor: Roll, Fill Steps.
     pub(crate) side: Option<crate::side_panel::SidePanel>,
     pub(crate) preview_generation: u64,
@@ -2104,6 +2106,7 @@ impl Workspace {
             tap: crate::tap::TapTempo::default(),
             side: None,
             save_panel: None,
+            template_panel: None,
             backups: None,
             undo_history_open: false,
             tempo_before: None,
@@ -2984,6 +2987,7 @@ impl Workspace {
             Command::ExportMidi => self.export_song_midi(cx),
             Command::OpenProject => self.prompt_open_project(cx),
             Command::NewProject => self.request_new_project(cx),
+            Command::SaveAsTemplate => self.open_template_panel(cx),
             Command::Backups => self.open_backups(cx),
             Command::UndoHistory => self.open_undo_history(cx),
             Command::LoopsFollowTempo => self.loops_follow_tempo(cx),
@@ -3071,6 +3075,8 @@ impl Workspace {
                     cx.notify();
                 } else if self.tap.is_open() {
                     self.close_tap_panel(cx);
+                } else if self.template_panel.is_some() {
+                    self.close_template_panel(cx);
                 } else if self.save_panel.is_some() {
                     self.close_save_panel(cx);
                 } else if self.backups.is_some() {
@@ -4714,6 +4720,7 @@ impl Render for Workspace {
             .children(self.backups_view(t, cx))
             .children(self.undo_history_view(t, cx))
             .children(self.save_panel_view(t, cx))
+            .children(self.template_panel_view(t, cx))
             .children(self.open_question_view(t, cx))
             .children(self.menu_view(t, cx))
             .children(self.effect_picker_view(t, cx))
