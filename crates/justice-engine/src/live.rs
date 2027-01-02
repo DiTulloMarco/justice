@@ -2631,6 +2631,7 @@ mod tests {
             muted: false,
             takes: Vec::new(),
             comp: Vec::new(),
+            crossfade: Default::default(),
         }));
         project.tracks = vec![track.into()];
         project.next_id = 902;
@@ -2707,6 +2708,7 @@ mod tests {
             muted: false,
             takes: Vec::new(),
             comp: Vec::new(),
+            crossfade: Default::default(),
         }));
         project.tracks = vec![track.into()];
         project.next_id = 902;

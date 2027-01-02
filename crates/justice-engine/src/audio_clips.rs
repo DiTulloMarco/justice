@@ -39,6 +39,10 @@ pub struct AudioRegion {
     /// on the boundary: 0 at the clip's own edges.
     pub crossfade_in: u64,
     pub crossfade_out: u64,
+    /// Whether those crossfades are straight lines instead of equal power (a clip's own
+    /// crossfade, [`justice_core::FadeCurve::Linear`]).
+    pub linear_in: bool,
+    pub linear_out: bool,
 }
 
 /// How long a comp crossfades from one take to the next, in seconds, centred on the
@@ -116,6 +120,8 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
     let mut regions = Vec::new();
     // Whether each is from a clip with takes.
     let mut from_takes = Vec::new();
+    // For a clip's first region: its crossfade from the clip before (frames, linear).
+    let mut crossfades: Vec<Option<(u64, bool)>> = Vec::new();
     for clip in track.clips.iter().filter_map(|clip| match clip {
         Clip::Audio(clip) if !clip.muted => Some(clip),
         _ => None,
@@ -274,8 +280,47 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
                 clip_from: region_from,
                 crossfade_in,
                 crossfade_out: if cut { 0 } else { 2 * tail },
+                linear_in: false,
+                linear_out: false,
+            });
+            crossfades.push(if region_from == 0 && clip.crossfade.ms > 0.0 {
+                Some((
+                    ms(clip.crossfade.ms),
+                    clip.crossfade.curve == justice_core::FadeCurve::Linear,
+                ))
+            } else {
+                None
             });
         }
+    }
+    // A clip's crossfade: the clip that stops where it starts plays on under it, its file
+    // going on, fading out as this one fades in. Inside the crossfade it replaces both clips'
+    // own fades there (the earlier one's fade-out, this one's fade-in). Without one (0, every
+    // song saved before crossfades) nothing changes.
+    for index in 1..regions.len() {
+        let Some((frames, linear)) = crossfades[index] else {
+            continue;
+        };
+        let (before, after) = regions.split_at_mut(index);
+        let (Some(a), Some(b)) = (before.last_mut(), after.first_mut()) else {
+            continue;
+        };
+        if a.end != b.start || b.crossfade_in != 0 || a.crossfade_out != 0 {
+            continue;
+        }
+        let played = a.offset + (a.end - a.start);
+        let left = ((a.buffer.len() as f64 * a.draw_out) as u64).saturating_sub(played);
+        let fade = frames.min(b.end - b.start).min(left);
+        if fade == 0 {
+            continue;
+        }
+        a.end += fade;
+        a.fade_out = 0;
+        a.crossfade_out = fade;
+        a.linear_out = linear;
+        b.fade_in = 0;
+        b.crossfade_in = fade;
+        b.linear_in = linear;
     }
     // A clip that carries on where the one before it stops (a clip cut in two) plays on:
     // the short fades against clicks would dip there.
@@ -326,23 +371,30 @@ pub fn render_add(regions: &[AudioRegion], start: u64, left: &mut [f32], right: 
 }
 
 /// Whether `before` at one frame and `after` at another are in the same place of the same
-/// files, so going from one to the other makes no jump.
+/// files, with the same crossfades, so going from one to the other makes no jump.
 pub fn carries_on(before: (&[AudioRegion], u64), after: (&[AudioRegion], u64)) -> bool {
-    fn sounding((regions, frame): (&[AudioRegion], u64)) -> impl Iterator<Item = (usize, f64)> {
+    type Sounding = (usize, f64, (u64, u64, bool, bool));
+    fn sounding((regions, frame): (&[AudioRegion], u64)) -> impl Iterator<Item = Sounding> {
         regions
             .iter()
             .filter(move |region| (region.start..region.end).contains(&frame))
             .map(move |region| {
                 let at = (frame - region.start + region.offset) as f64 / region.draw_out;
-                (Arc::as_ptr(&region.buffer) as usize, at)
+                let fades = (
+                    region.crossfade_in,
+                    region.crossfade_out,
+                    region.linear_in,
+                    region.linear_out,
+                );
+                (Arc::as_ptr(&region.buffer) as usize, at, fades)
             })
     }
     let (mut before, mut after) = (sounding(before), sounding(after));
     loop {
         match (before.next(), after.next()) {
             (None, None) => return true,
-            (Some((file, at)), Some((next_file, next_at)))
-                if file == next_file && (at - next_at).abs() < 1.0 => {}
+            (Some((file, at, fades)), Some((next_file, next_at, next_fades)))
+                if file == next_file && (at - next_at).abs() < 1.0 && fades == next_fades => {}
             _ => return false,
         }
     }
@@ -458,14 +510,23 @@ pub fn render_add_where(
             }
             // Equal power across a comp boundary: sin in, cos out, their squares summing
             // to one at every frame of the crossfade.
+            // A linear crossfade: straight lines summing to one.
             if into_clip < region.crossfade_in {
                 let through = (into_clip as f32 + 0.5) / region.crossfade_in as f32;
-                gain *= (through * std::f32::consts::FRAC_PI_2).sin();
+                gain *= if region.linear_in {
+                    through
+                } else {
+                    (through * std::f32::consts::FRAC_PI_2).sin()
+                };
             }
             if remaining <= region.crossfade_out {
                 let through = (region.crossfade_out - remaining) as f32 + 0.5;
                 let through = through / region.crossfade_out as f32;
-                gain *= (through * std::f32::consts::FRAC_PI_2).cos();
+                gain *= if region.linear_out {
+                    1.0 - through
+                } else {
+                    (through * std::f32::consts::FRAC_PI_2).cos()
+                };
             }
             let index = (frame - start) as usize;
             left[index] += value_l * gain;
@@ -816,6 +877,8 @@ mod tests {
             clip_from: 0,
             crossfade_in: 0,
             crossfade_out: 0,
+            linear_in: false,
+            linear_out: false,
         };
         let (mut left, mut right) = (vec![0.0; 300], vec![0.0; 300]);
         render_add(std::slice::from_ref(&region), 0, &mut left, &mut right);
@@ -849,6 +912,8 @@ mod tests {
             clip_from: 0,
             crossfade_in: 0,
             crossfade_out: 0,
+            linear_in: false,
+            linear_out: false,
         };
         let (mut left, mut right) = (vec![0.0; 64], vec![0.0; 64]);
         render_add(std::slice::from_ref(&region), 96, &mut left, &mut right);
@@ -899,5 +964,105 @@ mod tests {
         render_add(&regions, 0, &mut left, &mut right);
         // Frame 6001 of the stretched clip is halfway between the file's 3000 and 3001.
         assert!((left[6_001] - 3_000.5 / 48_000.0).abs() < 1.0e-5);
+    }
+    /// Two clips end to end at 48 kHz and 120 bpm (a tick is 25 frames): "a" plays 1.0 over
+    /// ticks 0..480 (frames 0..12 000), "b" plays 0.5 from there to tick 960.
+    fn end_to_end(
+        edit: impl FnOnce(&mut AudioClip, &mut AudioClip),
+    ) -> (Vec<AudioRegion>, Vec<f32>) {
+        let mut project = Project::new(
+            "Cross",
+            SampleRate::new(48_000).expect("rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        let mut a = AudioClip::new(ClipId::new(2), "A", 0, 480, "a.wav");
+        let mut b = AudioClip::new(ClipId::new(3), "B", 480, 480, "b.wav");
+        edit(&mut a, &mut b);
+        let mut track = Track::new(TrackId::new(1), "Voice", TrackKind::Audio);
+        track.clips.push(Clip::Audio(a));
+        track.clips.push(Clip::Audio(b));
+        project.tracks.push(Arc::new(track));
+        let mut samples = SampleCache::new(48_000);
+        let frames = 48_000;
+        samples.insert(
+            "a.wav",
+            Arc::new(SampleBuffer::stereo(vec![1.0; frames], vec![1.0; frames])),
+        );
+        samples.insert(
+            "b.wav",
+            Arc::new(SampleBuffer::stereo(vec![0.5; frames], vec![0.5; frames])),
+        );
+        let regions = regions(&project.tracks[0], &project, &mut samples);
+        let (mut left, mut right) = (vec![0.0; 24_000], vec![0.0; 24_000]);
+        render_add(&regions, 0, &mut left, &mut right);
+        (regions, left)
+    }
+
+    fn crossfade(ms: f32, curve: justice_core::FadeCurve) -> justice_core::Crossfade {
+        justice_core::Crossfade { ms, curve }
+    }
+
+    #[test]
+    fn without_a_crossfade_the_clip_before_stops_where_the_next_starts() {
+        let (regions, out) = end_to_end(|_, _| {});
+        assert_eq!(regions[0].end, 12_000);
+        assert_eq!(regions[1].crossfade_in, 0);
+        assert!((out[12_240] - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn an_equal_power_crossfade_plays_the_clip_before_on_under_the_next() {
+        use justice_core::FadeCurve;
+        let (regions, out) =
+            end_to_end(|_, b| b.crossfade = crossfade(10.0, FadeCurve::EqualPower));
+        assert_eq!(regions[0].end, 12_480);
+        assert_eq!(
+            (regions[0].crossfade_out, regions[1].crossfade_in),
+            (480, 480)
+        );
+        // Half way: both at cos(π/4) = sin(π/4).
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        assert!((out[12_240] - half * 1.5).abs() < 0.01, "{}", out[12_240]);
+        assert!(
+            (out[12_600] - 0.5).abs() < 1e-6,
+            "after it only the next clip"
+        );
+        assert!(
+            (out[11_000] - 1.0).abs() < 1e-6,
+            "before it only the clip before"
+        );
+    }
+
+    #[test]
+    fn a_linear_crossfade_runs_straight() {
+        use justice_core::FadeCurve;
+        let (regions, out) = end_to_end(|_, b| b.crossfade = crossfade(10.0, FadeCurve::Linear));
+        assert!(regions[0].linear_out && regions[1].linear_in);
+        assert!((out[12_240] - 0.75).abs() < 0.01, "{}", out[12_240]);
+    }
+
+    #[test]
+    fn inside_a_crossfade_it_wins_over_the_clips_own_fades() {
+        use justice_core::FadeCurve;
+        let (regions, _) = end_to_end(|a, b| {
+            a.fade_out_ms = 50.0;
+            b.fade_in_ms = 50.0;
+            b.crossfade = crossfade(10.0, FadeCurve::EqualPower);
+        });
+        assert_eq!((regions[0].fade_out, regions[1].fade_in), (0, 0));
+        let (plain, _) = end_to_end(|a, b| {
+            a.fade_out_ms = 50.0;
+            b.fade_in_ms = 50.0;
+        });
+        assert_eq!((plain[0].fade_out, plain[1].fade_in), (2_400, 2_400));
+    }
+
+    #[test]
+    fn a_changed_crossfade_does_not_carry_on() {
+        use justice_core::FadeCurve;
+        let (before, _) = end_to_end(|_, b| b.crossfade = crossfade(10.0, FadeCurve::EqualPower));
+        let (after, _) = end_to_end(|_, b| b.crossfade = crossfade(10.0, FadeCurve::Linear));
+        assert!(carries_on((&before, 12_100), (&before, 12_100)));
+        assert!(!carries_on((&before, 12_100), (&after, 12_100)));
     }
 }

@@ -575,6 +575,8 @@ pub fn split_clips(
                     second.restretch(audio.start_tick, time);
                     second.gain_points = audio.points_between(into, rest);
                     second.fade_in_ms = 0.0;
+                    // It carries on from the first half: no crossfade from it.
+                    second.crossfade = crate::Crossfade::default();
                     let second = copy_clip(&Clip::Audio(second), &mut alloc);
                     made.push(second.id());
                     clips.push(Clip::Audio(first));
@@ -764,6 +766,7 @@ pub fn clear_under(
                         piece.gain_points = audio.points_between(into, to - from);
                         if into > 0 {
                             piece.fade_in_ms = 0.0;
+                            piece.crossfade = crate::Crossfade::default();
                         }
                         if to < audio.start_tick + audio.length_ticks {
                             piece.fade_out_ms = 0.0;
@@ -1120,6 +1123,7 @@ mod tests {
             muted: false,
             takes: Vec::new(),
             comp: Vec::new(),
+            crossfade: Default::default(),
         };
         let mut small = song.clone();
         small.id = ClipId::new(20);
