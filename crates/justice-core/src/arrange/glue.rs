@@ -45,6 +45,9 @@ pub fn glue_midi(
         });
     };
     let track = &base[index];
+    if selected.len() < 2 {
+        return Err(GlueError::TooFew);
+    }
     let mut chosen: Vec<&MidiClip> = Vec::new();
     for clip in track
         .clips
@@ -246,6 +249,10 @@ mod tests {
     fn glue_refuses_what_it_cannot_play_alike() {
         let tracks = track(vec![clip(1, 0, 960, &[])]);
         assert_eq!(glue_midi(&tracks, &pick(&[1])), Err(GlueError::TooFew));
+        // One audio clip is too few as well, not of the wrong kind.
+        let voice = crate::AudioClip::new(ClipId::new(5), "Voice", 0, 960, "a.wav");
+        let tracks = track(vec![Clip::Audio(voice)]);
+        assert_eq!(glue_midi(&tracks, &pick(&[5])), Err(GlueError::TooFew));
         let mut swung = clip(2, 960, 960, &[]);
         if let Clip::Midi(m) = &mut swung {
             m.swing.amount = 0.3;

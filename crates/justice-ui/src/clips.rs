@@ -262,6 +262,9 @@ pub(crate) struct ClipEdit {
     pub menu_take: Option<usize>,
     /// A Shift-click on a selected clip: deselect it on release, unless it was dragged.
     pub deselect_on_release: Option<ClipId>,
+    /// A press on one of several selected clips: select it alone on release, unless it was
+    /// dragged.
+    pub select_only_on_release: Option<ClipId>,
     /// The clips selected when a Shift+drag box began: the box adds to them.
     pub box_base: Arc<BTreeSet<ClipId>>,
     /// The last press was in the arrangement, not the piano roll: Ctrl+D and Delete act on
@@ -868,6 +871,9 @@ impl Workspace {
             }
         } else if !selection.contains(&id) {
             selection = BTreeSet::from([id]);
+        } else if selection.len() > 1 {
+            // Kept while the press may still drag them all; a click selects it alone.
+            self.clips.select_only_on_release = Some(id);
         }
         self.clips.selection = Arc::new(selection);
         self.clips.focused = true;
@@ -1177,6 +1183,19 @@ impl Workspace {
             let mut selection = (*self.clips.selection).clone();
             selection.remove(&id);
             self.clips.selection = Arc::new(selection);
+        }
+        // A click (no drag) on a clip of a larger selection selects it alone.
+        let alone = self.clips.select_only_on_release.take();
+        if let (
+            Some(id),
+            Drag::Clips {
+                mode: ClipDrag::Move,
+                committed: false,
+                ..
+            },
+        ) = (alone, drag)
+        {
+            self.clips.selection = Arc::new(BTreeSet::from([id]));
         }
         self.clips.base = None;
         self.clips.copying = false;
