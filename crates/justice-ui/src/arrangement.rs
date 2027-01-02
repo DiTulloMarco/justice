@@ -187,15 +187,12 @@ fn automated_names(
     track: &Track,
     names: &std::collections::HashMap<justice_core::Param, String>,
 ) -> Option<String> {
-    let automated: Vec<String> = track
-        .automation
-        .iter()
-        .filter(|lane| !lane.points.is_empty())
-        .map(|lane| {
+    let automated: Vec<String> = crate::automation::automated(track)
+        .map(|param| {
             names
-                .get(&lane.param)
+                .get(&param)
                 .cloned()
-                .unwrap_or_else(|| crate::names::param_name(lane.param))
+                .unwrap_or_else(|| crate::names::param_name(param))
         })
         .collect();
     if automated.is_empty() {
