@@ -531,6 +531,30 @@ impl Workspace {
         }
     }
 
+    /// Glues the selected MIDI clips of one track into one clip, as one undo step; undo
+    /// splits them again. Says why when they can't be glued.
+    pub(crate) fn glue_selected_clips(&mut self, cx: &mut Context<'_, Self>) {
+        use justice_core::arrange::glue::{GlueError, glue_midi};
+        match glue_midi(&self.project.tracks, &self.clips.selection) {
+            Ok((after, id)) => {
+                self.clips.selection = Arc::new(BTreeSet::from([id]));
+                self.set_tracks(after, msg("Glue Clips"), Coalesce::No, cx);
+            }
+            Err(error) => {
+                let why = match error {
+                    GlueError::TooFew => tr("Select two or more MIDI clips on one track to glue."),
+                    GlueError::Mixed => {
+                        tr("Glue works on MIDI clips of one track; audio clips can't be glued yet.")
+                    }
+                    GlueError::SwingDiffers => {
+                        tr("These clips swing differently, so one clip can't play them both.")
+                    }
+                };
+                self.notify_user(why, cx);
+            }
+        }
+    }
+
     /// Splits `selection`'s clips that `at` falls inside, as one undo step; the second
     /// parts join the selection. False if none did.
     pub(crate) fn split_clips(

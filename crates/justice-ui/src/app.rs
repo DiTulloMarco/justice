@@ -91,6 +91,8 @@ actions!(
         Duplicate,
         /// Split clips at the playhead.
         SplitClips,
+        /// Glue the selected clips of a track into one.
+        GlueClips,
         /// Open the Export sheet.
         OpenExport,
         /// The arrangement's pointer tool.
@@ -214,6 +216,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-c", Copy, Some(CONTEXT)),
         KeyBinding::new("ctrl-v", Paste, Some(CONTEXT)),
         KeyBinding::new("ctrl-e", SplitClips, Some(CONTEXT)),
+        KeyBinding::new("ctrl-j", GlueClips, Some(CONTEXT)),
         KeyBinding::new("ctrl-shift-r", OpenExport, Some(CONTEXT)),
         KeyBinding::new("alt-1", PointerTool, Some(CONTEXT)),
         KeyBinding::new("alt-2", SliceTool, Some(CONTEXT)),
@@ -638,6 +641,12 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Ctrl+E",
         "Split the selected clips (or the selected track's) at the playhead",
         Some(Command::SplitClips),
+    ),
+    shortcut(
+        "Arrangement",
+        "Ctrl+J",
+        "Glue the selected MIDI clips of a track into one",
+        Some(Command::GlueClips),
     ),
     shortcut(
         "Arrangement",
@@ -2773,6 +2782,7 @@ impl Workspace {
             Command::InsertTime => self.insert_time(cx),
             Command::InsertBar => self.insert_bar(cx),
             Command::SplitClips => self.split_clips_at_playhead(cx),
+            Command::GlueClips => self.glue_selected_clips(cx),
             // The piano roll has its own tool, picked with the same keys while it has them.
             Command::SetTool(tool) if self.notes_have_keys() => self.set_piano_tool(tool, cx),
             Command::SetTool(tool) => self.set_tool(tool, cx),
@@ -3125,6 +3135,12 @@ impl Workspace {
                 tr("Split Clips at Playhead").into(),
                 Command::SplitClips,
                 true,
+            ),
+            entry(
+                "Edit",
+                tr("Glue Clips").into(),
+                Command::GlueClips,
+                self.clips.selection.len() > 1,
             ),
             entry(
                 "Edit",
@@ -4082,6 +4098,7 @@ impl Render for Workspace {
             .on_action(cx.listener(on_command!(Copy, Command::Copy)))
             .on_action(cx.listener(on_command!(Paste, Command::Paste)))
             .on_action(cx.listener(on_command!(SplitClips, Command::SplitClips)))
+            .on_action(cx.listener(on_command!(GlueClips, Command::GlueClips)))
             .on_action(cx.listener(on_command!(
                 PointerTool,
                 Command::SetTool(crate::tools::Tool::Pointer)

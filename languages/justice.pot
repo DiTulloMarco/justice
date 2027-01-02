@@ -707,10 +707,6 @@ msgstr ""
 msgid "Click a take's lane to play it there, or drag across it to play it over that range. Click a take here to play it throughout."
 msgstr ""
 
-#: crates/justice-ui/src/fill_panel.rs
-msgid "Click another pad's name to fill its row too."
-msgstr ""
-
 #: crates/justice-ui/src/app.rs
 msgid "Click bar numbers"
 msgstr ""
@@ -773,6 +769,10 @@ msgstr ""
 
 #: crates/justice-ui/src/hosted.rs
 msgid "Close editor"
+msgstr ""
+
+#: crates/justice-ui/src/side_panel.rs
+msgid "Close: keeps the change [Esc] undoes it"
 msgstr ""
 
 #: crates/justice-core/src/model.rs
@@ -1119,13 +1119,12 @@ msgstr ""
 msgid "Dock {panel}"
 msgstr ""
 
-#: crates/justice-ui/src/fill_panel.rs
-#: crates/justice-ui/src/roll.rs
+#: crates/justice-ui/src/side_panel.rs
 msgid "Done"
 msgstr ""
 
-#: crates/justice-ui/src/fill_panel.rs
-msgid "Done: keeps the rows as they are [Enter]"
+#: crates/justice-ui/src/side_panel.rs
+msgid "Done: keeps the change and closes [Enter]"
 msgstr ""
 
 #: crates/justice-core/src/scale.rs
@@ -1222,10 +1221,6 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Drag the dock's top edge"
-msgstr ""
-
-#: crates/justice-ui/src/roll.rs
-msgid "Drag the knob or scroll over it."
 msgstr ""
 
 #: crates/justice-ui/src/audio_editor.rs
@@ -1610,14 +1605,6 @@ msgstr ""
 msgid "Fill Steps"
 msgstr ""
 
-#: crates/justice-ui/src/fill_panel.rs
-msgid "Fill Steps · {pad}"
-msgstr ""
-
-#: crates/justice-ui/src/fill_panel.rs
-msgid "Fill Steps: [Drag] move the panel [Esc] put the row back and close"
-msgstr ""
-
 #: crates/justice-ui/src/app.rs
 #: crates/justice-ui/src/drum_pads.rs
 msgid "Fill Steps…"
@@ -1771,6 +1758,23 @@ msgstr ""
 #: crates/justice-ui/src/app.rs
 #: crates/justice-ui/src/save_panel.rs
 msgid "Give the project a name to save it."
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Glue"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+#: crates/justice-ui/src/clips.rs
+msgid "Glue Clips"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Glue the selected MIDI clips of a track into one"
+msgstr ""
+
+#: crates/justice-ui/src/clips.rs
+msgid "Glue works on MIDI clips of one track; audio clips can't be glued yet."
 msgstr ""
 
 #: crates/justice-ui/src/theme.rs
@@ -2151,7 +2155,6 @@ msgid "Looking for inputs…"
 msgstr ""
 
 #: crates/justice-ui/src/export.rs
-#: crates/justice-ui/src/menu.rs
 msgid "Loop"
 msgstr ""
 
@@ -2180,7 +2183,24 @@ msgid "Loop recording on: each pass of the loop is a take."
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
+#: crates/justice-ui/src/menu.rs
+msgid "Loop selected clips"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Loop selected time"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
 msgid "Loop the selection / stop looping"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Loop the whole song"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Loop this clip"
 msgstr ""
 
 #: crates/justice-ui/src/topbar.rs
@@ -3481,9 +3501,8 @@ msgstr ""
 msgid "Rescan all"
 msgstr ""
 
-#: crates/justice-ui/src/fill_panel.rs
-#: crates/justice-ui/src/roll.rs
 #: crates/justice-ui/src/save_panel.rs
+#: crates/justice-ui/src/side_panel.rs
 msgid "Reset"
 msgstr ""
 
@@ -3497,8 +3516,8 @@ msgstr ""
 msgid "Reset volume line"
 msgstr ""
 
-#: crates/justice-ui/src/fill_panel.rs
-msgid "Reset: puts this row back as it was"
+#: crates/justice-ui/src/side_panel.rs
+msgid "Reset: puts the notes back as they were"
 msgstr ""
 
 #: crates/justice-ui/src/clips.rs
@@ -3944,6 +3963,10 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Select the track below"
+msgstr ""
+
+#: crates/justice-ui/src/clips.rs
+msgid "Select two or more MIDI clips on one track to glue."
 msgstr ""
 
 #: crates/justice-core/src/param.rs
@@ -4658,7 +4681,7 @@ msgid "Steps on {steps}"
 msgstr ""
 
 #: crates/justice-ui/src/fill_panel.rs
-msgid "Steps on {steps} … {more} more"
+msgid "Steps on {steps} …"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -4681,6 +4704,7 @@ msgstr ""
 msgid "Stop Slicing"
 msgstr ""
 
+#: crates/justice-ui/src/app.rs
 #: crates/justice-ui/src/menu.rs
 msgid "Stop looping"
 msgstr ""
@@ -4774,6 +4798,10 @@ msgstr ""
 
 #: crates/justice-ui/src/take_lanes.rs
 msgid "Take: one recording of this stretch [Click] play it here, between the nearest cuts [Drag] play it over that stretch only [Alt] off the grid [Right-click] delete it"
+msgstr ""
+
+#: crates/justice-ui/src/topbar.rs
+msgid "Takes"
 msgstr ""
 
 #: crates/justice-ui/src/audio_sheet.rs
@@ -4931,6 +4959,10 @@ msgstr ""
 
 #: crates/justice-ui/src/drum_pads.rs
 msgid "There is no room for a longer pattern: another clip starts before its end. Move that clip away first."
+msgstr ""
+
+#: crates/justice-ui/src/clips.rs
+msgid "These clips swing differently, so one clip can't play them both."
 msgstr ""
 
 #: crates/justice-ui/src/hosted.rs

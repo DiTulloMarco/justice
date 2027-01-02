@@ -513,6 +513,16 @@ impl Workspace {
                         command: true,
                         action: MenuAction::SplitAt(self.clips.menu_tick),
                     },
+                    MenuItem {
+                        swatch: None,
+                        label: tr("Glue").into(),
+                        hint: Some("Ctrl+J".into()),
+                        checked: false,
+                        separated: false,
+                        enabled: self.clips.selection.len() > 1,
+                        command: true,
+                        action: MenuAction::Run(crate::palette::Command::GlueClips),
+                    },
                     {
                         // Mute when any selected clip plays; unmute when all are muted.
                         let mute = self.project.tracks.iter().any(|track| {
