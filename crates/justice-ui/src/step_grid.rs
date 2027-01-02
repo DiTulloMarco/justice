@@ -921,7 +921,7 @@ impl Editor<'_> {
                         cells,
                         (self.color, t.border, t.text),
                         (heard, self.props.scroll_x),
-                        step_ticks,
+                        (step_ticks, self.props.lane),
                     )),
             )
     }
@@ -1428,16 +1428,17 @@ fn mark_radius(beat: bool, width: f32, height: f32) -> f32 {
     (if beat { BEAT_MARK } else { MARK } * grown).min(width / 6.0)
 }
 
-/// A pad's steps: dots that grow with the velocity, small marks where there is none. A step
-/// with a chance under 100 is a box filled from below as far, with its percent, one with repeats that many thin bars,
-/// and a nudged one sits off its place with a line back to it. One that is not heard is drawn
-/// faintly.
+/// A pad's steps: dots that grow with the velocity, small marks where there is none. They show
+/// one thing at a time, what the open tab is about: with Chance, a step with a chance under 100
+/// is a box filled from below as far, with its percent; with Repeats, one with
+/// several hits is that many thin bars; with Nudge, one off the grid sits off its place, a line
+/// back to it. One that is not heard is drawn faintly.
 fn steps_canvas(
     row: Vec<Option<StepMark>>,
     cells: Rc<Vec<Cell>>,
     (color, line, text): (Rgba, Rgba, Rgba),
     (heard, scroll): (bool, f32),
-    step_ticks: u64,
+    (step_ticks, lane): (u64, StepLane),
 ) -> Canvas<()> {
     canvas(
         |_, _, _| {},
@@ -1469,20 +1470,31 @@ fn steps_canvas(
                     window.paint_quad(widgets::disc(center, radius, faint(cell.empty)));
                     continue;
                 };
+                // Only what the open tab is about; the rest is played all the same.
+                let mark = StepMark {
+                    velocity: mark.velocity,
+                    chance: if lane == StepLane::Chance {
+                        mark.chance
+                    } else {
+                        100
+                    },
+                    ratchet: if lane == StepLane::Repeats {
+                        mark.ratchet
+                    } else {
+                        1
+                    },
+                    offset: if lane == StepLane::Nudge {
+                        mark.offset
+                    } else {
+                        0
+                    },
+                };
                 // Nudged: off its place by its share of the step, a line back to it.
                 let shift = (mark.offset as f32 / step_ticks.max(1) as f32 * width)
                     .clamp(-width / 2.0, width / 2.0);
                 let center_x = width / 2.0 + shift;
                 if mark.offset != 0 {
-                    // A dot leaves the step's middle, a block its side.
-                    let (home, end) = if mark.chance >= 100 && mark.ratchet < 2 {
-                        (width / 2.0, center_x)
-                    } else if shift > 0.0 {
-                        (1.0, shift + 2.0)
-                    } else {
-                        (width - 1.0, width + shift - 2.0)
-                    };
-                    let (from, to) = (home.min(end), home.max(end));
+                    let (from, to) = (center_x.min(width / 2.0), center_x.max(width / 2.0));
                     window.paint_quad(fill(
                         Bounds::new(
                             origin + point(px(from), px(height / 2.0 - 0.5)),
@@ -1535,7 +1547,8 @@ fn steps_canvas(
                     }
                 } else if mark.ratchet > 1 {
                     let count = f32::from(mark.ratchet);
-                    let room = (width - 4.0).max(2.0);
+                    // Further from the next step than its bars are from each other.
+                    let room = (width - 2.0 * (width * 0.12).clamp(2.0, 6.0)).max(2.0);
                     let gap = if room / count >= 4.0 { 2.0 } else { 1.0 };
                     let bar = ((room - gap * (count - 1.0)) / count).max(1.0);
                     let tall = (height - 6.0) * strength.max(0.5);
