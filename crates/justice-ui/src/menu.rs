@@ -37,6 +37,16 @@ pub(crate) enum MenuKind {
     Time,
     /// The settings button at the top bar's left: audio settings, shortcuts, commands.
     App,
+    /// The recent projects, beside the App menu.
+    Recent,
+    /// Right-click on notes: the note tools.
+    NoteContext,
+    /// Right-click on a crossfade (its later clip): its curve.
+    Crossfade(justice_core::ClipId),
+    /// The Notes menu's submenus.
+    NoteTranspose,
+    NoteChord,
+    NoteArpeggio,
     /// The scale's root note, in the top bar.
     ScaleRoot,
     /// The scale's mode, or none, in the top bar.
@@ -67,8 +77,8 @@ pub(crate) enum MenuKind {
 pub(crate) struct OpenMenu {
     pub kind: MenuKind,
     pub anchor: Point<Pixels>,
-    /// The recent projects, beside the App menu, while its item is hovered.
-    pub recent_open: bool,
+    /// The submenu open beside the row that opens it (the recent projects, a chord…).
+    pub sub: Option<MenuKind>,
     /// Whether the submenu fits right of the menu; else it opens on the left.
     pub room_right: bool,
     /// As wide as its longest line needs.
@@ -156,8 +166,10 @@ pub(crate) enum MenuAction {
     OpenRecent(usize),
     /// Open an unsaved session's automatic backup (by its place in the list).
     OpenUnsaved(usize),
-    /// Show the recent projects beside the menu.
-    RecentProjects,
+    /// Show a submenu beside the menu: the recent projects, a chord…
+    Submenu(MenuKind),
+    /// A crossfade's curve.
+    CrossfadeCurve(justice_core::ClipId, justice_core::FadeCurve),
 }
 
 /// A command of the piano roll's Notes menu.
@@ -170,6 +182,12 @@ pub(crate) enum NoteCommand {
     Duplicate,
     /// Open the Roll panel.
     Roll,
+    /// Open the Quantize panel.
+    QuantizePanel,
+    /// Open the Strum panel.
+    StrumPanel,
+    /// A note tool of the right-click menu.
+    Tool(crate::piano_roll::NoteTool),
     Delete,
 }
 
@@ -271,7 +289,7 @@ impl Workspace {
             self.menu = Some(OpenMenu {
                 kind,
                 anchor: point(x, y),
-                recent_open: false,
+                sub: None,
                 width,
                 room_right: x + px(width + RECENT_WIDTH) <= viewport.width,
                 max_height,
@@ -418,6 +436,206 @@ impl Workspace {
         })
     }
 
+    /// The right-click menu on notes, and its submenus (editing_tools.png part 1).
+    fn note_context_items(&self, kind: MenuKind) -> Vec<MenuItem> {
+        use crate::piano_roll::{ChordKind, NoteTool};
+        use justice_core::notes::tools::{Arpeggio, shapes};
+        let item = |label: &str, hint: &str, separated, enabled, action| MenuItem {
+            swatch: None,
+            label: SharedString::from(label.to_owned()),
+            hint: (!hint.is_empty()).then(|| SharedString::from(hint.to_owned())),
+            checked: false,
+            separated,
+            enabled,
+            command: true,
+            action,
+        };
+        let note = |command| MenuAction::Notes(command);
+        let tool = |tool| MenuAction::Notes(NoteCommand::Tool(tool));
+        let scale = self.project.scale.is_some();
+        match kind {
+            MenuKind::NoteTranspose => vec![
+                item(
+                    tr("Up a semitone"),
+                    "↑",
+                    false,
+                    true,
+                    note(NoteCommand::Transpose(1)),
+                ),
+                item(
+                    tr("Down a semitone"),
+                    "↓",
+                    false,
+                    true,
+                    note(NoteCommand::Transpose(-1)),
+                ),
+                item(
+                    tr("Up an octave"),
+                    "Ctrl+↑",
+                    false,
+                    true,
+                    note(NoteCommand::Transpose(12)),
+                ),
+                item(
+                    tr("Down an octave"),
+                    "Ctrl+↓",
+                    false,
+                    true,
+                    note(NoteCommand::Transpose(-12)),
+                ),
+            ],
+            MenuKind::NoteChord => vec![
+                item(
+                    tr("Major"),
+                    "",
+                    false,
+                    true,
+                    tool(NoteTool::Chord(ChordKind::Shape(shapes::MAJOR))),
+                ),
+                item(
+                    tr("Minor"),
+                    "",
+                    false,
+                    true,
+                    tool(NoteTool::Chord(ChordKind::Shape(shapes::MINOR))),
+                ),
+                item(
+                    "7",
+                    "",
+                    false,
+                    true,
+                    tool(NoteTool::Chord(ChordKind::Shape(shapes::SEVENTH))),
+                ),
+                item(
+                    "maj7",
+                    "",
+                    false,
+                    true,
+                    tool(NoteTool::Chord(ChordKind::Shape(shapes::MAJOR_SEVENTH))),
+                ),
+                item(
+                    "m7",
+                    "",
+                    false,
+                    true,
+                    tool(NoteTool::Chord(ChordKind::Shape(shapes::MINOR_SEVENTH))),
+                ),
+                item(
+                    "sus4",
+                    "",
+                    false,
+                    true,
+                    tool(NoteTool::Chord(ChordKind::Shape(shapes::SUS4))),
+                ),
+                item(
+                    tr("Octave"),
+                    "",
+                    false,
+                    true,
+                    tool(NoteTool::Chord(ChordKind::Shape(shapes::OCTAVE))),
+                ),
+                item(
+                    tr("From the scale"),
+                    "",
+                    false,
+                    scale,
+                    tool(NoteTool::Chord(ChordKind::FromScale(3))),
+                ),
+            ],
+            MenuKind::NoteArpeggio => vec![
+                item(
+                    tr("Up"),
+                    "",
+                    false,
+                    true,
+                    tool(NoteTool::Arpeggio(Arpeggio::Up)),
+                ),
+                item(
+                    tr("Down"),
+                    "",
+                    false,
+                    true,
+                    tool(NoteTool::Arpeggio(Arpeggio::Down)),
+                ),
+                item(
+                    tr("Up and down"),
+                    "",
+                    false,
+                    true,
+                    tool(NoteTool::Arpeggio(Arpeggio::UpDown)),
+                ),
+            ],
+            _ => vec![
+                item(
+                    tr("Quantize"),
+                    "Ctrl+U",
+                    false,
+                    true,
+                    note(NoteCommand::Quantize),
+                ),
+                item(
+                    tr("Quantize…"),
+                    "",
+                    false,
+                    true,
+                    note(NoteCommand::QuantizePanel),
+                ),
+                item(
+                    tr("Legato"),
+                    "",
+                    false,
+                    true,
+                    note(NoteCommand::Edit(crate::piano_roll::NoteEdit::Legato)),
+                ),
+                item(
+                    tr("Transpose"),
+                    "",
+                    false,
+                    true,
+                    MenuAction::Submenu(MenuKind::NoteTranspose),
+                ),
+                item(
+                    tr("Snap to scale"),
+                    "",
+                    false,
+                    scale,
+                    tool(NoteTool::SnapToScale),
+                ),
+                item(
+                    tr("Chord"),
+                    "",
+                    true,
+                    true,
+                    MenuAction::Submenu(MenuKind::NoteChord),
+                ),
+                item(tr("Strum…"), "", false, true, note(NoteCommand::StrumPanel)),
+                item(
+                    tr("Arpeggio"),
+                    "",
+                    false,
+                    true,
+                    MenuAction::Submenu(MenuKind::NoteArpeggio),
+                ),
+                item(tr("Humanize"), "", false, true, tool(NoteTool::Humanize)),
+                item(
+                    tr("Velocity ramp"),
+                    "",
+                    false,
+                    true,
+                    tool(NoteTool::VelocityRamp),
+                ),
+                item(
+                    tr("Duplicate"),
+                    "Ctrl+D",
+                    true,
+                    true,
+                    note(NoteCommand::Duplicate),
+                ),
+                item(tr("Delete"), "Del", false, true, note(NoteCommand::Delete)),
+            ],
+        }
+    }
+
     fn menu_items(&self, kind: MenuKind) -> Vec<MenuItem> {
         match kind {
             MenuKind::ArrangementGrid | MenuKind::PianoGrid => {
@@ -457,6 +675,32 @@ impl Workspace {
                     action: MenuAction::ToggleSnap,
                 });
                 items
+            }
+            MenuKind::NoteContext
+            | MenuKind::NoteTranspose
+            | MenuKind::NoteChord
+            | MenuKind::NoteArpeggio => self.note_context_items(kind),
+            // Drawn by its own view (recent_submenu), not as items.
+            MenuKind::Recent => Vec::new(),
+            MenuKind::Crossfade(clip) => {
+                use justice_core::FadeCurve;
+                let now = self.crossfade_curve(clip);
+                [
+                    (tr("Equal power"), FadeCurve::EqualPower),
+                    (tr("Linear"), FadeCurve::Linear),
+                ]
+                .into_iter()
+                .map(|(label, curve)| MenuItem {
+                    swatch: None,
+                    label: label.into(),
+                    hint: None,
+                    checked: now == curve,
+                    separated: false,
+                    enabled: true,
+                    command: false,
+                    action: MenuAction::CrossfadeCurve(clip, curve),
+                })
+                .collect()
             }
             MenuKind::Notes => {
                 use crate::piano_roll::NoteEdit;
@@ -548,6 +792,20 @@ impl Workspace {
                         false,
                         selected,
                         NoteCommand::Roll,
+                    ),
+                    item(
+                        tr("Quantize…").into(),
+                        "",
+                        false,
+                        true,
+                        NoteCommand::QuantizePanel,
+                    ),
+                    item(
+                        tr("Strum…").into(),
+                        "",
+                        false,
+                        true,
+                        NoteCommand::StrumPanel,
                     ),
                     item(
                         tr("Delete").into(),
@@ -646,6 +904,16 @@ impl Workspace {
                         enabled: true,
                         command: true,
                         action: MenuAction::SplitAt(self.clips.menu_tick),
+                    },
+                    MenuItem {
+                        swatch: None,
+                        label: tr("Glue").into(),
+                        hint: Some("Ctrl+J".into()),
+                        checked: false,
+                        separated: false,
+                        enabled: self.clips.selection.len() > 1,
+                        command: true,
+                        action: MenuAction::Run(crate::palette::Command::GlueClips),
                     },
                     {
                         // Mute when any selected clip plays; unmute when all are muted.
@@ -952,7 +1220,7 @@ impl Workspace {
                         separated: false,
                         enabled: recent,
                         command: true,
-                        action: MenuAction::RecentProjects,
+                        action: MenuAction::Submenu(MenuKind::Recent),
                     },
                     item(tr("Save"), "Ctrl+S", true, Command::Save),
                     item(tr("Save as…"), "Ctrl+Shift+S", false, Command::SaveAs),
@@ -1265,10 +1533,10 @@ impl Workspace {
     }
 
     fn choose(&mut self, action: MenuAction, window: &mut Window, cx: &mut Context<'_, Self>) {
-        // A click on "Recent projects" shows its submenu, as hovering does.
-        if let MenuAction::RecentProjects = action {
+        // A click on a row with a submenu shows it, as hovering does.
+        if let MenuAction::Submenu(kind) = action {
             if let Some(menu) = &mut self.menu {
-                menu.recent_open = true;
+                menu.sub = Some(kind);
             }
             cx.notify();
             return;
@@ -1283,7 +1551,6 @@ impl Workspace {
             // focus, and the click must not land on it.
             MenuAction::OpenRecent(index) => self.open_recent(index, cx),
             MenuAction::OpenUnsaved(index) => self.open_unsaved(index, cx),
-            MenuAction::RecentProjects => {}
             MenuAction::Freeze(index) => self.toggle_freeze(index, cx),
             MenuAction::BounceTrack(index) => self.bounce_track(index, cx),
             MenuAction::BounceClips => self.bounce_selected_clips(cx),
@@ -1292,6 +1559,8 @@ impl Workspace {
                 *follows = !*follows;
                 self.app_settings.save();
             }
+            MenuAction::Submenu(_) => {}
+            MenuAction::CrossfadeCurve(clip, curve) => self.set_crossfade_curve(clip, curve, cx),
             MenuAction::SetScale(scale) => {
                 let before = self.project.scale;
                 self.commit(
@@ -1309,7 +1578,10 @@ impl Workspace {
                     this.update(cx, |this, cx| this.run_command(command, window, cx));
                 });
             }
-            MenuAction::Grid(MenuKind::PianoGrid, mode) => self.piano_grid = mode,
+            MenuAction::Grid(MenuKind::PianoGrid, mode) => {
+                self.piano_grid = mode;
+                self.requantize(cx);
+            }
             MenuAction::Grid(_, mode) => self.arrangement_grid = mode,
             MenuAction::ToggleSnap => self.toggle_snap(cx),
             MenuAction::LoadPreset(index) => self.load_preset(index, false, cx),
@@ -1376,6 +1648,9 @@ impl Workspace {
                     self.duplicate_selected_notes(cx);
                 }
                 NoteCommand::Roll => self.open_roll_panel(cx),
+                NoteCommand::QuantizePanel => self.open_quantize_panel(cx),
+                NoteCommand::StrumPanel => self.open_strum_panel(cx),
+                NoteCommand::Tool(tool) => self.note_tool(tool, cx),
                 NoteCommand::Delete => self.delete_selected_notes(cx),
             },
         }
@@ -1395,33 +1670,100 @@ impl Workspace {
         );
     }
 
-    /// The open menu, over everything, with a transparent backdrop that closes it.
+    /// The open menu, over everything, with a transparent backdrop that closes it; and its
+    /// open submenu beside the row that opened it.
     pub(crate) fn menu_view(&self, t: &Theme, cx: &mut Context<'_, Self>) -> Option<AnyElement> {
         let menu = self.menu?;
         let items = self.menu_items(menu.kind);
-        let color_names = theme::color_names(&t.clips);
-        let hover = t.control;
-        // Where the "Recent projects" row sits, for its submenu.
-        let mut recent_row = None;
+        // Where the open submenu's row sits.
+        let mut sub_row = None;
         let mut y = menu.anchor.y + px(4.0);
         for item in &items {
             if item.separated {
                 y += px(SEPARATOR);
             }
-            if matches!(item.action, MenuAction::RecentProjects) {
-                recent_row = Some(y);
+            if let (MenuAction::Submenu(kind), Some(open)) = (item.action, menu.sub)
+                && kind == open
+            {
+                sub_row = Some(y);
             }
             y += px(ITEM_HEIGHT);
         }
-        let submenu = recent_row
-            .filter(|_| menu.recent_open)
-            .map(|row| self.recent_submenu(t, menu, row, cx));
-        let card = div()
-            .id("menu")
+        let submenu = sub_row.zip(menu.sub).map(|(row, kind)| {
+            if kind == MenuKind::Recent {
+                self.recent_submenu(t, menu, row, cx)
+            } else {
+                let sub_items = self.menu_items(kind);
+                let width = width_for(&sub_items);
+                let x = if menu.room_right {
+                    menu.anchor.x + px(menu.width - 2.0)
+                } else {
+                    (menu.anchor.x - px(width - 2.0)).max(px(4.0))
+                };
+                self.menu_card(
+                    t,
+                    menu,
+                    sub_items,
+                    point(x, row - px(4.0)),
+                    width,
+                    None,
+                    true,
+                    cx,
+                )
+            }
+        });
+        let card = self.menu_card(
+            t,
+            menu,
+            items,
+            menu.anchor,
+            menu.width,
+            menu.max_height,
+            false,
+            cx,
+        );
+        Some(
+            div()
+                .id("menu-backdrop")
+                .absolute()
+                .inset_0()
+                // The click that closes the menu goes no further: on the button that opened
+                // it, it would open it again.
+                .occlude()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.menu = None;
+                        cx.notify();
+                    }),
+                )
+                .child(card)
+                .children(submenu)
+                .into_any_element(),
+        )
+    }
+
+    /// A menu's card of `items` at `anchor`: the open menu's own, or (`sub`) its submenu's.
+    #[allow(clippy::too_many_arguments)]
+    fn menu_card(
+        &self,
+        t: &Theme,
+        menu: OpenMenu,
+        items: Vec<MenuItem>,
+        anchor: Point<Pixels>,
+        width: f32,
+        max_height: Option<Pixels>,
+        sub: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let color_names = theme::color_names(&t.clips);
+        let hover = t.control;
+        div()
+            .id(if sub { "menu-sub" } else { "menu" })
             .absolute()
-            .left(menu.anchor.x)
-            .top(menu.anchor.y)
-            .w(px(menu.width))
+            .left(anchor.x)
+            .top(anchor.y)
+            .w(px(width))
             .py(px(4.0))
             .flex()
             .flex_col()
@@ -1435,14 +1777,17 @@ impl Workspace {
                 blur_radius: px(18.0),
                 spread_radius: px(0.0),
             }])
-            .when_some(menu.max_height, |card, height| {
+            .when_some(max_height, |card, height| {
                 card.max_h(height).overflow_y_scroll()
             })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .children(items.into_iter().enumerate().map(|(index, item)| {
                 let action = item.action;
                 let enabled = item.enabled;
-                let opens_recent = matches!(action, MenuAction::RecentProjects);
+                let opens = match action {
+                    MenuAction::Submenu(kind) => Some(kind),
+                    _ => None,
+                };
                 let label_color = if !enabled {
                     t.text_disabled
                 } else if item.checked || item.command {
@@ -1459,7 +1804,7 @@ impl Workspace {
                     })
                     .child(
                         div()
-                            .id(("menu-item", index))
+                            .id((if sub { "menu-sub-item" } else { "menu-item" }, index))
                             .flex()
                             .items_center()
                             .gap(px(6.0))
@@ -1470,16 +1815,17 @@ impl Workspace {
                             .when(enabled, |row| {
                                 row.cursor_pointer().hover(move |style| style.bg(hover))
                             })
-                            .when(opens_recent && menu.recent_open, |row| row.bg(hover))
-                            // Hovering a row shows the recent projects on theirs, hides them
-                            // on any other.
-                            .when(menu.kind == MenuKind::App, |row| {
+                            .when(opens.is_some() && opens == menu.sub, |row| row.bg(hover))
+                            // Hovering a row of the menu shows the submenu on its own row,
+                            // hides it on any other.
+                            .when(!sub, |row| {
                                 row.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                                    let want = opens.filter(|_| enabled);
                                     if let Some(open) = &mut this.menu
                                         && *hovered
-                                        && open.recent_open != (opens_recent && enabled)
+                                        && open.sub != want
                                     {
-                                        open.recent_open = opens_recent && enabled;
+                                        open.sub = want;
                                         cx.notify();
                                     }
                                 }))
@@ -1533,13 +1879,13 @@ impl Workspace {
                             .children(item.hint.map(|hint| {
                                 div()
                                     .flex_none()
-                                    .max_w(px(menu.width * 0.5))
+                                    .max_w(px(width * 0.5))
                                     .truncate()
                                     .text_size(crate::theme::FONT_SMALL)
                                     .text_color(t.text_muted)
                                     .child(hint)
                             }))
-                            .when(opens_recent, |row| {
+                            .when(opens.is_some(), |row| {
                                 row.child(crate::icons::icon(
                                     crate::icons::Icon::ChevronRight,
                                     10.0,
@@ -1556,26 +1902,42 @@ impl Workspace {
                                 }
                             })),
                     )
-            }));
-        Some(
-            div()
-                .id("menu-backdrop")
-                .absolute()
-                .inset_0()
-                // The click that closes the menu goes no further: on the button that opened
-                // it, it would open it again.
-                .occlude()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.menu = None;
-                        cx.notify();
-                    }),
-                )
-                .child(card)
-                .children(submenu)
-                .into_any_element(),
-        )
+            }))
+            .into_any_element()
+    }
+
+    /// Right arrow: opens the open menu's submenu (the first it has). True if it did.
+    pub(crate) fn open_submenu_by_key(&mut self, cx: &mut Context<'_, Self>) -> bool {
+        let Some(menu) = self.menu else {
+            return false;
+        };
+        if menu.sub.is_some() {
+            return true;
+        }
+        let first = self
+            .menu_items(menu.kind)
+            .into_iter()
+            .find_map(|item| match item.action {
+                MenuAction::Submenu(kind) if item.enabled => Some(kind),
+                _ => None,
+            });
+        if let (Some(kind), Some(open)) = (first, &mut self.menu) {
+            open.sub = Some(kind);
+            cx.notify();
+        }
+        true
+    }
+
+    /// Left arrow or Esc: closes only the open submenu. True if there was one.
+    pub(crate) fn close_submenu(&mut self, cx: &mut Context<'_, Self>) -> bool {
+        match &mut self.menu {
+            Some(menu) if menu.sub.is_some() => {
+                menu.sub = None;
+                cx.notify();
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Recent projects' "Unsaved sessions": the automatic backups of projects never saved

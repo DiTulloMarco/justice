@@ -530,6 +530,30 @@ impl Workspace {
         }
     }
 
+    /// Glues the selected MIDI clips of one track into one clip, as one undo step; undo
+    /// splits them again. Says why when they can't be glued.
+    pub(crate) fn glue_selected_clips(&mut self, cx: &mut Context<'_, Self>) {
+        use justice_core::arrange::glue::{GlueError, glue_midi};
+        match glue_midi(&self.project.tracks, &self.clips.selection) {
+            Ok((after, id)) => {
+                self.clips.selection = Arc::new(BTreeSet::from([id]));
+                self.set_tracks(after, msg("Glue Clips"), Coalesce::No, cx);
+            }
+            Err(error) => {
+                let why = match error {
+                    GlueError::TooFew => tr("Select two or more MIDI clips on one track to glue."),
+                    GlueError::Mixed => {
+                        tr("Glue works on MIDI clips of one track; audio clips can't be glued yet.")
+                    }
+                    GlueError::SwingDiffers => {
+                        tr("These clips swing differently, so one clip can't play them both.")
+                    }
+                };
+                self.notify_user(why, cx);
+            }
+        }
+    }
+
     /// Splits `selection`'s clips that `at` falls inside, as one undo step; the second
     /// parts join the selection. False if none did.
     pub(crate) fn split_clips(
@@ -703,6 +727,32 @@ impl Workspace {
         cx: &mut Context<'_, Self>,
     ) -> bool {
         let tick = self.timeline.x_to_tick(x).max(0.0);
+        // A crossfade's edge: drag it to change the crossfade.
+        let timing = justice_core::Timing::of(&self.project);
+        if let Some((clip, edge)) = self.project.tracks.get(lane).and_then(|track| {
+            crate::crossfades::edge_at(track, x, y_in_lane, &self.timeline, &timing)
+        }) {
+            let span = crate::crossfades::spans(&self.project.tracks[lane], &timing)
+                .into_iter()
+                .find(|span| span.after.id == clip)
+                .map(|span| (span.start, span.end));
+            if let Some((start, end)) = span {
+                let fixed = match edge {
+                    crate::crossfades::CrossEdge::Start => end,
+                    crate::crossfades::CrossEdge::End => start,
+                };
+                self.clips.selection = Arc::new(BTreeSet::from([clip]));
+                self.drag = Some(Drag::Crossfade {
+                    clip,
+                    edge,
+                    fixed,
+                    committed: false,
+                });
+                self.select_track(lane, cx);
+                cx.notify();
+                return true;
+            }
+        }
         // An audio clip's fade handle: drag it to set the fade.
         if let Some((clip, fade_in)) = fade_handle_at(
             &self.project.tracks,
@@ -1782,7 +1832,9 @@ impl Workspace {
     /// Esc: drops the time range, unless the piano roll has the keys and notes are selected;
     /// then the note selection, then the clip selection. A range that loops stays as the loop.
     pub(crate) fn clear_selection(&mut self, cx: &mut Context<'_, Self>) {
-        if self.menu.take().is_some() {
+        if self.close_submenu(cx) {
+            // Escape closes an open submenu first, then its menu.
+        } else if self.menu.take().is_some() {
             // Escape closes an open menu first.
         } else if self.midi.learning.take().is_some() {
             self.notify_user(tr("MIDI Learn cancelled."), cx);

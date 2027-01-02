@@ -70,6 +70,17 @@ pub(crate) fn knob_over_name(
     knob_named(t, label.into(), value, normalized, false, true)
 }
 
+/// [`knob_over_name`] for a value that goes both ways from the middle: its arc starts at
+/// the top.
+pub(crate) fn knob_over_name_bipolar(
+    t: &Theme,
+    label: impl Into<SharedString>,
+    value: String,
+    normalized: f32,
+) -> AnyElement {
+    knob_named(t, label.into(), value, normalized, true, true)
+}
+
 fn knob_named(
     t: &Theme,
     label: SharedString,

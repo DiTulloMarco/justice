@@ -168,6 +168,8 @@ pub enum Command {
     InsertBar,
     /// Split the selected clips (or the selected track's) at the playhead.
     SplitClips,
+    /// Glue the selected MIDI clips of a track into one.
+    GlueClips,
     /// Pick the arrangement's tool.
     SetTool(crate::tools::Tool),
     /// Turn the automation view on or off.

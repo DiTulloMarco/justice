@@ -473,6 +473,13 @@ impl Timing {
         )
     }
 
+    /// About how many ticks from `from` last `ms` milliseconds (at the tempo there).
+    #[must_use]
+    pub fn ticks_in_ms(&self, from: u64, ms: f32) -> u64 {
+        let frames = f64::from(ms.max(0.0)) / 1_000.0 * self.rate.as_f64();
+        (frames / self.frames_per_tick_at(from).max(f64::MIN_POSITIVE)).round() as u64
+    }
+
     /// Milliseconds from tick `from` to `to`.
     #[must_use]
     pub fn ms_between(&self, from: u64, to: u64) -> f32 {

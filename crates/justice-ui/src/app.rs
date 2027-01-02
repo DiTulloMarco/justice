@@ -91,6 +91,8 @@ actions!(
         Duplicate,
         /// Split clips at the playhead.
         SplitClips,
+        /// Glue the selected clips of a track into one.
+        GlueClips,
         /// Open the Export sheet.
         OpenExport,
         /// The arrangement's pointer tool.
@@ -216,6 +218,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-c", Copy, Some(CONTEXT)),
         KeyBinding::new("ctrl-v", Paste, Some(CONTEXT)),
         KeyBinding::new("ctrl-e", SplitClips, Some(CONTEXT)),
+        KeyBinding::new("ctrl-j", GlueClips, Some(CONTEXT)),
         KeyBinding::new("ctrl-shift-r", OpenExport, Some(CONTEXT)),
         KeyBinding::new("alt-1", PointerTool, Some(CONTEXT)),
         KeyBinding::new("alt-2", SliceTool, Some(CONTEXT)),
@@ -647,6 +650,12 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Ctrl+E",
         "Split the selected clips (or the selected track's) at the playhead",
         Some(Command::SplitClips),
+    ),
+    shortcut(
+        "Arrangement",
+        "Ctrl+J",
+        "Glue the selected MIDI clips of a track into one",
+        Some(Command::GlueClips),
     ),
     shortcut(
         "Arrangement",
@@ -1144,6 +1153,13 @@ pub enum Drag {
         /// The clip, once the drag has made it.
         clip: Option<justice_core::ClipId>,
     },
+    /// A crossfade's edge: the later clip, which edge, where the other edge is.
+    Crossfade {
+        clip: justice_core::ClipId,
+        edge: crate::crossfades::CrossEdge,
+        fixed: u64,
+        committed: bool,
+    },
     /// An audio clip's fade handle.
     ClipFade {
         clip: justice_core::ClipId,
@@ -1219,6 +1235,18 @@ pub enum Drag {
         knob: crate::fill_panel::FillKnob,
         start_y: Pixels,
         start: u64,
+    },
+    /// Turning a knob of the Quantize panel: pointer y and its value at the start.
+    QuantizeKnob {
+        knob: crate::quantize_panel::QuantizeKnob,
+        start_y: Pixels,
+        start: u8,
+    },
+    /// Turning a knob of the Strum panel: pointer y and its value at the start.
+    StrumKnob {
+        knob: crate::strum_panel::StrumKnob,
+        start_y: Pixels,
+        start: i32,
     },
     /// Resizing the bottom dock by its top edge.
     ResizeDock {
@@ -2825,6 +2853,7 @@ impl Workspace {
             Command::InsertTime => self.insert_time(cx),
             Command::InsertBar => self.insert_bar(cx),
             Command::SplitClips => self.split_clips_at_playhead(cx),
+            Command::GlueClips => self.glue_selected_clips(cx),
             // The piano roll has its own tool, picked with the same keys while it has them.
             Command::SetTool(tool) if self.notes_have_keys() => self.set_piano_tool(tool, cx),
             Command::SetTool(tool) => self.set_tool(tool, cx),
@@ -3181,6 +3210,12 @@ impl Workspace {
             ),
             entry(
                 "Edit",
+                tr("Glue Clips").into(),
+                Command::GlueClips,
+                self.clips.selection.len() > 1,
+            ),
+            entry(
+                "Edit",
                 tr("Cut").into(),
                 Command::Cut,
                 self.has_selected_notes() || !self.clips.selection.is_empty(),
@@ -3373,6 +3408,25 @@ impl Workspace {
                 self.drag_audio_editor(what, committed, event, cx);
             }
             Drag::Slice { at, last_lane } => self.drag_slice(at, last_lane, event, cx),
+            Drag::Crossfade {
+                clip,
+                edge,
+                fixed,
+                committed,
+            } => {
+                if let Some(bounds) = self.timeline_bounds.0.get() {
+                    let x = f32::from(event.position.x - bounds.origin.x);
+                    let tick = self.timeline.x_to_tick(x).max(0.0).round() as u64;
+                    if self.drag_crossfade((clip, edge, fixed), tick, committed, cx) {
+                        self.drag = Some(Drag::Crossfade {
+                            clip,
+                            edge,
+                            fixed,
+                            committed: true,
+                        });
+                    }
+                }
+            }
             Drag::ClipFade {
                 clip,
                 fade_in,
@@ -3416,6 +3470,16 @@ impl Workspace {
                 start_y,
                 start,
             } => self.drag_fill_knob(knob, (start_y, start), event, cx),
+            Drag::QuantizeKnob {
+                knob,
+                start_y,
+                start,
+            } => self.drag_quantize_knob(knob, (start_y, start), event, cx),
+            Drag::StrumKnob {
+                knob,
+                start_y,
+                start,
+            } => self.drag_strum_knob(knob, (start_y, start), event, cx),
             Drag::ClipBox { .. } => self.drag_clip_box(event, cx),
             Drag::ResizeDock {
                 start_y,
@@ -4155,6 +4219,7 @@ impl Render for Workspace {
             .on_action(cx.listener(on_command!(Copy, Command::Copy)))
             .on_action(cx.listener(on_command!(Paste, Command::Paste)))
             .on_action(cx.listener(on_command!(SplitClips, Command::SplitClips)))
+            .on_action(cx.listener(on_command!(GlueClips, Command::GlueClips)))
             .on_action(cx.listener(on_command!(
                 PointerTool,
                 Command::SetTool(crate::tools::Tool::Pointer)
@@ -4251,14 +4316,19 @@ impl Render for Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &NudgeLeft, _, cx| {
-                if this.browser_focused {
+                // With a menu open the arrows are the menu's: Left closes its submenu.
+                if this.menu.is_some() {
+                    this.close_submenu(cx);
+                } else if this.browser_focused {
                     this.browser_key(crate::places::BrowserKey::Left, cx);
                 } else if this.notes_have_keys() {
                     this.move_selected_notes(-1, 0, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &NudgeRight, _, cx| {
-                if this.browser_focused {
+                // Right opens the open menu's submenu.
+                if this.open_submenu_by_key(cx) {
+                } else if this.browser_focused {
                     this.browser_key(crate::places::BrowserKey::Right, cx);
                 } else if this.notes_have_keys() {
                     this.move_selected_notes(1, 0, cx);
