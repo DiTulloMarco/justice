@@ -174,6 +174,10 @@ pub enum Command {
     SplitClips,
     /// Glue the selected MIDI clips of a track into one.
     GlueClips,
+    /// Paint mode in the piano roll on or off.
+    TogglePaint,
+    /// Scale fold in the piano roll on or off.
+    ToggleFold,
     /// Pick the arrangement's tool.
     SetTool(crate::tools::Tool),
     /// Turn the automation view on or off.

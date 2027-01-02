@@ -93,6 +93,8 @@ actions!(
         SplitClips,
         /// Glue the selected clips of a track into one.
         GlueClips,
+        TogglePaint,
+        ToggleFold,
         /// Open the Export sheet.
         OpenExport,
         /// The arrangement's pointer tool.
@@ -223,6 +225,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("alt-1", PointerTool, Some(CONTEXT)),
         KeyBinding::new("alt-2", SliceTool, Some(CONTEXT)),
         KeyBinding::new("alt-3", MuteTool, Some(CONTEXT)),
+        KeyBinding::new("alt-4", TogglePaint, Some(CONTEXT)),
         KeyBinding::new("alt-a", ToggleAutomation, Some(CONTEXT)),
         KeyBinding::new("ctrl-t", AddTrack, Some(CONTEXT)),
         KeyBinding::new("ctrl-shift-t", AddAudioTrack, Some(CONTEXT)),
@@ -683,6 +686,18 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Mute tool: mute or unmute the clip you press, and the ones you drag across (notes, in \
          the piano roll)",
         Some(Command::SetTool(crate::tools::Tool::Mute)),
+    ),
+    shortcut(
+        "Piano Roll",
+        "Alt+4",
+        "Paint mode: drag over empty grid to lay notes, one per grid step",
+        Some(Command::TogglePaint),
+    ),
+    shortcut(
+        "Piano Roll",
+        "Fold (toolbar)",
+        "Scale fold: only the rows of the scale chosen in the top bar",
+        Some(Command::ToggleFold),
     ),
     shortcut(
         "Arrangement",
@@ -2862,6 +2877,8 @@ impl Workspace {
             Command::InsertBar => self.insert_bar(cx),
             Command::SplitClips => self.split_clips_at_playhead(cx),
             Command::GlueClips => self.glue_selected_clips(cx),
+            Command::TogglePaint => self.toggle_paint(cx),
+            Command::ToggleFold => self.toggle_fold(cx),
             // The piano roll has its own tool, picked with the same keys while it has them.
             Command::SetTool(tool) if self.notes_have_keys() => self.set_piano_tool(tool, cx),
             Command::SetTool(tool) => self.set_tool(tool, cx),
@@ -4250,6 +4267,8 @@ impl Render for Workspace {
             .on_action(cx.listener(on_command!(Paste, Command::Paste)))
             .on_action(cx.listener(on_command!(SplitClips, Command::SplitClips)))
             .on_action(cx.listener(on_command!(GlueClips, Command::GlueClips)))
+            .on_action(cx.listener(on_command!(TogglePaint, Command::TogglePaint)))
+            .on_action(cx.listener(on_command!(ToggleFold, Command::ToggleFold)))
             .on_action(cx.listener(on_command!(
                 PointerTool,
                 Command::SetTool(crate::tools::Tool::Pointer)

@@ -20,6 +20,7 @@
 //! - drag a stem in the velocity lane: set velocity (the selection's, if the note is in it);
 //!   after the menu's Velocity ramp, a drag across the lane draws a line of velocities;
 //!   the chooser at its left shows a controller lane instead ([`crate::control_strip`])
+//! - Paint mode and scale fold: [`crate::paint_fold`]
 //! - Alt: no snapping; Scroll: pitches; Shift+Scroll: time; Ctrl+Scroll: zoom
 //!
 //! Every gesture is one undo step ([`Edit::SetNotes`]) and is heard at once while playing.
@@ -109,6 +110,12 @@ pub(crate) struct PianoRoll {
     pub ramp_line: Option<((f64, u8), (f64, u8))>,
     /// What the strip under the notes shows: a controller lane, or the velocities (none).
     pub shown: Option<justice_core::controls::Control>,
+    /// Paint mode: a drag over empty grid lays notes one per step ([`crate::paint_fold`]).
+    pub paint: bool,
+    /// Scale fold: only the scale's rows show (while a scale is chosen).
+    pub fold: bool,
+    /// The ids the paint drag going on has given its notes, in order.
+    pub paint_ids: Vec<NoteId>,
     /// A plain click on a note of a larger selection: if it is not dragged, the selection
     /// becomes that note alone when the button is let go.
     pub select_only_on_release: Option<NoteId>,
@@ -122,7 +129,7 @@ pub(crate) struct PianoRoll {
 }
 
 /// Note edits may go past the clip's end: the clip keeps its length and does not play them.
-const NO_END: u64 = justice_core::MAX_NOTE_END;
+pub(crate) const NO_END: u64 = justice_core::MAX_NOTE_END;
 
 /// A selection box, between two corners in ticks and pitches.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -171,6 +178,9 @@ impl Default for PianoRoll {
             middle_press: None,
             ramp_line: None,
             shown: None,
+            paint: false,
+            fold: false,
+            paint_ids: Vec::new(),
             select_only_on_release: None,
             fine: false,
             tool: crate::tools::Tool::default(),
@@ -192,6 +202,8 @@ pub enum NoteDrag {
     Velocity,
     /// Drawing a straight line of velocities across the velocity lane (Velocity ramp).
     Ramp,
+    /// Laying notes one per grid step along a row (paint mode).
+    Paint,
     /// Playing the roll's keyboard: the held key sounds, sliding plays the next one.
     Audition,
     /// Dragging a box over notes to select them.
@@ -216,6 +228,8 @@ pub(crate) struct Geometry {
     pub scroll_y: f32,
     /// Height of one pitch row (vertical zoom).
     pub row: f32,
+    /// Only the scale's rows, when folded.
+    pub fold: Option<crate::paint_fold::Fold>,
 }
 
 /// How far, in pixels, the pointer goes from where a note was drawn before the drag sets its
@@ -266,12 +280,19 @@ impl Geometry {
 
     /// Top of a pitch's row.
     pub fn y_of(&self, pitch: u8) -> f32 {
-        RULER_HEIGHT + f32::from(MAX_PITCH - pitch) * self.row - self.scroll_y
+        let row = match self.fold {
+            Some(fold) => fold.row_of(pitch),
+            None => MAX_PITCH - pitch.min(MAX_PITCH),
+        };
+        RULER_HEIGHT + f32::from(row) * self.row - self.scroll_y
     }
 
     /// Pitch under a y, clamped to the MIDI range.
     pub fn pitch_at(&self, y: f32) -> u8 {
         let row = ((y - RULER_HEIGHT + self.scroll_y) / self.row).floor();
+        if let Some(fold) = self.fold {
+            return fold.pitch(row);
+        }
         (f32::from(MAX_PITCH) - row).clamp(0.0, f32::from(MAX_PITCH)) as u8
     }
 
@@ -279,6 +300,9 @@ impl Geometry {
     /// (the left part of its row), else the white key whose wider shape holds the point.
     pub fn key_at(&self, x: f32, y: f32) -> u8 {
         let row_pitch = self.pitch_at(y);
+        if self.fold.is_some() {
+            return row_pitch;
+        }
         if is_black_key(row_pitch) && x < KEYS_WIDTH * BLACK_KEY_SHARE {
             return row_pitch;
         }
@@ -299,7 +323,10 @@ impl Geometry {
 
     /// Largest vertical scroll: pitch 0 at the bottom of the grid.
     pub fn max_scroll_y(&self) -> f32 {
-        (f32::from(MAX_PITCH + 1) * self.row - self.grid_height()).max(0.0)
+        let rows = self
+            .fold
+            .map_or(f32::from(MAX_PITCH) + 1.0, |fold| f32::from(fold.rows()));
+        (rows * self.row - self.grid_height()).max(0.0)
     }
 
     /// Velocity for a y in the velocity lane.
@@ -337,6 +364,7 @@ pub(crate) struct PianoProps {
     pub marquee: Option<Marquee>,
     pub ramp_line: Option<((f64, u8), (f64, u8))>,
     pub shown: Option<justice_core::controls::Control>,
+    pub fold: Option<crate::paint_fold::Fold>,
     /// Pitches sounding from the computer keyboard or the roll's own keys, one bit each:
     /// their keys light up.
     pub pressed: u128,
@@ -359,6 +387,7 @@ struct Scene {
     marquee: Option<Marquee>,
     ramp_line: Option<((f64, u8), (f64, u8))>,
     shown: Option<justice_core::controls::Control>,
+    fold: Option<crate::paint_fold::Fold>,
     pressed: u128,
     /// The bars the clip's ticks are counted in, and the clip's start in them
     /// ([`clip_meter`]).
@@ -420,6 +449,7 @@ impl Props for PianoProps {
             marquee: self.marquee,
             ramp_line: self.ramp_line,
             shown: self.shown,
+            fold: self.fold,
             pressed: self.pressed,
             meter,
             scale: self.project.scale,
@@ -492,6 +522,7 @@ impl Scene {
             view: self.view,
             scroll_y: self.scroll_y,
             row: self.row_height,
+            fold: self.fold,
         }
     }
 }
@@ -665,6 +696,9 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
             let in_scale = widgets::mix_over(t.canvas, t.text, 0.09);
             let root = widgets::mix_over(t.canvas, t.accent, 0.13);
             for pitch in first_pitch..=last_pitch {
+                if g.fold.is_some_and(|fold| !fold.shows(pitch)) {
+                    continue;
+                }
                 let y = g.y_of(pitch);
                 let row = match scene.scale {
                     Some(scale) if scale.is_root(pitch) => Some(root),
@@ -1148,6 +1182,7 @@ impl Workspace {
                 view: self.piano.view,
                 scroll_y: self.piano.scroll_y,
                 row: self.piano.row_height,
+                fold: self.piano_fold(),
             },
         ))
     }
@@ -1423,6 +1458,8 @@ impl Workspace {
                         label: "",
                         committed: false,
                     });
+                } else if self.piano.paint {
+                    self.start_paint(tick, pitch, event.position, free, cx);
                 } else if !self.piano.selection.is_empty() {
                     // With notes selected, a click on empty grid only deselects them, as in
                     // Ableton: a stray click must not leave a note behind. A drag draws, as
@@ -1964,6 +2001,7 @@ impl Workspace {
         self.piano.base = None;
         self.piano.marquee = None;
         self.piano.ramp_line = None;
+        self.piano.paint_ids.clear();
         self.piano.copies.clear();
         self.audition(None);
         // Notes dropped exactly on others: the copies go, in the drag's undo step.
@@ -1984,7 +2022,7 @@ impl Workspace {
 
     /// `duplicate`: Shift is down. Once it is, the move leaves the selection in place and
     /// moves copies of it, until the button is released.
-    fn drag_piano_to(
+    pub(crate) fn drag_piano_to(
         &mut self,
         position: Point<Pixels>,
         free: bool,
@@ -2140,6 +2178,10 @@ impl Workspace {
                 notes::resize(&base, &selection, ticks, 1, NO_END)
             }
             NoteDrag::Velocity => notes::set_velocity(&base, &selection, g.velocity_at(y)),
+            NoteDrag::Paint => {
+                let step = grab_end - grab_start;
+                self.paint_to(&base, (grab_start, step, anchor_pitch), g.tick_at(x))
+            }
             NoteDrag::Ramp => {
                 let end = (g.tick_at(x), g.velocity_at(y));
                 self.piano.ramp_line = Some(((anchor_tick, anchor_pitch), end));
@@ -2223,6 +2265,7 @@ impl Workspace {
             marquee: self.piano.marquee,
             ramp_line: self.piano.ramp_line,
             shown: self.piano.shown,
+            fold: self.piano_fold(),
             pressed: self.pressed_pitches(),
             bounds: self.piano.bounds.clone(),
             without_clip: self.track_without_clip(),
@@ -2395,6 +2438,43 @@ fn paint_keyboard(
     let (white, black, edge, label) = key_colors(t);
     let pressed = |pitch: u8| scene.pressed & (1 << pitch) != 0;
     let lit = widgets::mix_over(scene.color, t.text, 0.25);
+    if let Some(fold) = g.fold {
+        // Folded: a flat key per row, each named, the root's marked.
+        for pitch in (first_pitch..=last_pitch).filter(|pitch| fold.shows(*pitch)) {
+            let y = g.y_of(pitch);
+            window.paint_quad(fill(
+                rect(o, 0.0, y, KEYS_WIDTH, g.row),
+                if pressed(pitch) { lit } else { white },
+            ));
+            window.paint_quad(fill(rect(o, 0.0, y + g.row - 1.0, KEYS_WIDTH, 1.0), edge));
+            if g.row >= 11.0 {
+                paint_text(
+                    window,
+                    cx,
+                    &crate::computer_keys::pitch_name_in(scene.scale, pitch),
+                    &Font {
+                        weight: gpui::FontWeight::SEMIBOLD,
+                        ..font.clone()
+                    },
+                    crate::theme::FONT_SMALL,
+                    label,
+                    point(o.x + px(6.0), o.y + px(y + (g.row - 12.0) / 2.0)),
+                    Align::Left,
+                );
+            }
+            if scene.scale.is_some_and(|scale| scale.is_root(pitch)) {
+                window.paint_quad(fill(
+                    rect(o, KEYS_WIDTH - 8.0, y + 2.0, 7.0, (g.row - 4.0).max(1.0)),
+                    t.accent,
+                ));
+            }
+        }
+        window.paint_quad(fill(
+            rect(o, KEYS_WIDTH - 1.0, RULER_HEIGHT, 1.0, g.grid_height()),
+            t.border,
+        ));
+        return;
+    }
     for octave in (first_pitch / 12 * 12..=last_pitch).step_by(12) {
         for (index, step) in WHITE_KEYS.iter().enumerate() {
             let pitch = octave + step;
@@ -2626,6 +2706,7 @@ mod tests {
             view: Timeline::new(96.0, TICKS_PER_QUARTER),
             scroll_y: 600.0,
             row: ROW_HEIGHT,
+            fold: None,
         }
     }
 

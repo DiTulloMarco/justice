@@ -709,6 +709,7 @@ msgstr ""
 msgid "Choose Take"
 msgstr ""
 
+#: crates/justice-ui/src/paint_fold.rs
 #: crates/justice-ui/src/piano_roll.rs
 msgid "Choose a scale first, in the top bar."
 msgstr ""
@@ -1849,7 +1850,20 @@ msgid "Float {panel}"
 msgstr ""
 
 #: crates/justice-ui/src/dock.rs
+#: crates/justice-ui/src/paint_fold.rs
 msgid "Fold"
+msgstr ""
+
+#: crates/justice-ui/src/paint_fold.rs
+msgid "Fold: choose a scale in the top bar first"
+msgstr ""
+
+#: crates/justice-ui/src/paint_fold.rs
+msgid "Fold: show only the scale's rows"
+msgstr ""
+
+#: crates/justice-ui/src/paint_fold.rs
+msgid "Fold: {scale}"
 msgstr ""
 
 #: crates/justice-ui/src/export.rs
@@ -3331,6 +3345,22 @@ msgstr ""
 msgid "Pad: drop a sample on it to play that [Click] choose [Double-click] rename [Right-click] more"
 msgstr ""
 
+#: crates/justice-ui/src/paint_fold.rs
+msgid "Paint"
+msgstr ""
+
+#: crates/justice-ui/src/paint_fold.rs
+msgid "Paint Notes"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Paint mode: drag over empty grid to lay notes, one per grid step"
+msgstr ""
+
+#: crates/justice-ui/src/paint_fold.rs
+msgid "Paint: drag over empty grid to lay notes, one per grid step"
+msgstr ""
+
 #: crates/justice-core/src/param.rs
 #: crates/justice-ui/src/app.rs
 #: crates/justice-ui/src/names.rs
@@ -4187,6 +4217,10 @@ msgstr ""
 
 #: crates/justice-ui/src/controls.rs
 msgid "Saw: bright and full"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Scale fold: only the rows of the scale chosen in the top bar"
 msgstr ""
 
 #: crates/justice-ui/src/hosted.rs

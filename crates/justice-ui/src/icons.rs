@@ -76,6 +76,8 @@ pub enum Icon {
     AutomationCurve,
     /// A snowflake: a frozen track.
     Snowflake,
+    /// A brush: the piano roll's paint mode.
+    Brush,
 }
 
 impl Icon {
@@ -120,6 +122,7 @@ impl Icon {
             Self::ClipMute => "icons/clip-mute.svg",
             Self::AutomationCurve => "icons/automation-curve.svg",
             Self::Snowflake => "icons/snowflake.svg",
+            Self::Brush => "icons/brush.svg",
         }
     }
 }
@@ -367,6 +370,10 @@ const ASSETS: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/snowflake.svg"),
     ),
     (
+        "icons/brush.svg",
+        include_bytes!("../assets/icons/brush.svg"),
+    ),
+    (
         "icons/magnet.svg",
         include_bytes!("../assets/icons/magnet.svg"),
     ),
@@ -515,7 +522,8 @@ impl AssetSource for Assets {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 32] = [
+    const ALL: [Icon; 33] = [
+        Icon::Brush,
         Icon::Headphones,
         Icon::HeadphonesAuto,
         Icon::Select,

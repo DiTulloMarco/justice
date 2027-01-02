@@ -491,6 +491,7 @@ impl Workspace {
                     self.menu
                         .is_some_and(|menu| menu.kind == crate::menu::MenuKind::Notes),
                 ))
+                .child(self.piano_mode_buttons(t, ws))
             })
             .child(crate::arrangement::grid_button(
                 t,

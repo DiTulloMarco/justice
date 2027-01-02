@@ -45,6 +45,7 @@ mod minimap;
 mod monitoring;
 mod names;
 mod note_take;
+mod paint_fold;
 mod palette;
 pub mod panels;
 mod piano_roll;
