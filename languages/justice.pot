@@ -107,6 +107,10 @@ msgstr ""
 msgid "A take each pass"
 msgstr ""
 
+#: crates/justice-ui/src/templates.rs
+msgid "A template of this name is there: saving replaces it."
+msgstr ""
+
 #: crates/justice-ui/src/tempo_lane.rs
 msgid "A time signature is beats per bar and a beat note, as 3/4 or 6/8"
 msgstr ""
@@ -669,6 +673,7 @@ msgstr ""
 
 #: crates/justice-ui/src/projects.rs
 #: crates/justice-ui/src/save_panel.rs
+#: crates/justice-ui/src/templates.rs
 msgid "Cancel"
 msgstr ""
 
@@ -1000,14 +1005,6 @@ msgstr ""
 
 #: crates/justice-ui/src/plugin_manager.rs
 msgid "Couldn't be loaded"
-msgstr ""
-
-#: crates/justice-ui/src/menu.rs
-msgid "Count in 1 bar"
-msgstr ""
-
-#: crates/justice-ui/src/menu.rs
-msgid "Count in 2 bars"
 msgstr ""
 
 #: crates/justice-ui/src/plugin_manager.rs
@@ -1921,6 +1918,14 @@ msgstr ""
 msgid "Follow tempo, on: a tempo change stretches the clip, which stays on its beats"
 msgstr ""
 
+#: crates/justice-ui/src/app.rs
+msgid "Follow the Cursor"
+msgstr ""
+
+#: crates/justice-ui/src/topbar.rs
+msgid "Follow: the arrangement moves with the cursor while playing; scrolling by hand stops it until you play again"
+msgstr ""
+
 #: crates/justice-ui/src/audio_sheet.rs
 msgid "Follows the system output"
 msgstr ""
@@ -1990,6 +1995,10 @@ msgstr ""
 #: crates/justice-ui/src/app.rs
 #: crates/justice-ui/src/save_panel.rs
 msgid "Give the project a name to save it."
+msgstr ""
+
+#: crates/justice-ui/src/templates.rs
+msgid "Give the template a name to save it."
 msgstr ""
 
 #: crates/justice-ui/src/menu.rs
@@ -2307,6 +2316,10 @@ msgstr ""
 
 #: crates/justice-ui/src/strum_panel.rs
 msgid "Keep the chord's end"
+msgstr ""
+
+#: crates/justice-ui/src/templates.rs
+msgid "Keep the clips"
 msgstr ""
 
 #: crates/justice-ui/src/topbar.rs
@@ -2636,6 +2649,10 @@ msgid "MIDI from: the keyboard that plays this track while it is selected, or ar
 msgstr ""
 
 #: crates/justice-ui/src/midi.rs
+msgid "MIDI: {name} connected."
+msgstr ""
+
+#: crates/justice-ui/src/midi.rs
 msgid "MIDI: {name} connected. It plays the selected track."
 msgstr ""
 
@@ -2686,6 +2703,10 @@ msgstr ""
 
 #: crates/justice-ui/src/browser.rs
 msgid "Manage plug-ins…"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Manage templates…"
 msgstr ""
 
 #: crates/justice-ui/src/song_markers.rs
@@ -2970,6 +2991,7 @@ msgid "NOT saved, your changes are only in this window: {error}"
 msgstr ""
 
 #: crates/justice-ui/src/export.rs
+#: crates/justice-ui/src/templates.rs
 msgid "Name"
 msgstr ""
 
@@ -2999,6 +3021,10 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "New Project"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "New from template"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -4229,6 +4255,7 @@ msgstr ""
 #: crates/justice-ui/src/app.rs
 #: crates/justice-ui/src/menu.rs
 #: crates/justice-ui/src/save_panel.rs
+#: crates/justice-ui/src/templates.rs
 msgid "Save"
 msgstr ""
 
@@ -4250,6 +4277,14 @@ msgstr ""
 
 #: crates/justice-ui/src/export.rs
 msgid "Save as"
+msgstr ""
+
+#: crates/justice-ui/src/templates.rs
+msgid "Save as template"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Save as template…"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -4313,6 +4348,10 @@ msgstr ""
 
 #: crates/justice-ui/src/user_presets.rs
 msgid "Saved preset “{name}”."
+msgstr ""
+
+#: crates/justice-ui/src/templates.rs
+msgid "Saved the template “{name}”."
 msgstr ""
 
 #: crates/justice-ui/src/controls.rs
@@ -5227,6 +5266,10 @@ msgid "Stop Computer Keyboard"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
+msgid "Stop Following the Cursor"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
 msgid "Stop Looping"
 msgstr ""
 
@@ -5485,6 +5528,10 @@ msgstr ""
 msgid "The name Save as… suggests. {input.name} (or any {input.word}) is asked for in the save panel; {project.bpm}, {project.scale}, {project.date} and {project.name} come from the project. Parts left empty are dropped with their \" - \"."
 msgstr ""
 
+#: crates/justice-ui/src/hosted.rs
+msgid "The plug-in hears {track} as its sidechain."
+msgstr ""
+
 #: crates/justice-ui/src/time_edit.rs
 msgid "The recording is being placed: try again in a moment."
 msgstr ""
@@ -5523,6 +5570,10 @@ msgstr ""
 
 #: crates/justice-ui/src/recording.rs
 msgid "The take was placed using an estimated latency. For accuracy, connect the output to the input and use Measure latency in Settings → Audio (Ctrl+,)."
+msgstr ""
+
+#: crates/justice-ui/src/templates.rs
+msgid "The template was not saved: {error}"
 msgstr ""
 
 #: crates/justice-ui/src/midi_files.rs
@@ -6386,6 +6437,10 @@ msgstr ""
 msgid "no loop set"
 msgstr ""
 
+#: crates/justice-ui/src/menu.rs
+msgid "none"
+msgstr ""
+
 #: crates/justice-ui/src/eq.rs
 #: crates/justice-ui/src/sends.rs
 msgid "off"
@@ -6433,10 +6488,6 @@ msgstr ""
 
 #: crates/justice-project/src/error.rs
 msgid "project name cannot be used as a file name: {name}"
-msgstr ""
-
-#: crates/justice-ui/src/topbar.rs
-msgid "recording starts at {place}"
 msgstr ""
 
 #: crates/justice-ui/src/help.rs
@@ -6746,6 +6797,7 @@ msgstr[1] ""
 
 #: crates/justice-ui/src/backups.rs
 #: crates/justice-ui/src/format.rs
+#: crates/justice-ui/src/menu.rs
 msgid "{n} bar"
 msgid_plural "{n} bars"
 msgstr[0] ""
@@ -6892,6 +6944,12 @@ msgstr[1] ""
 #: crates/justice-ui/src/sample_files.rs
 msgid "{n} sample is missing: {names}"
 msgid_plural "{n} samples are missing: {names}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "{n} second"
+msgid_plural "{n} seconds"
 msgstr[0] ""
 msgstr[1] ""
 

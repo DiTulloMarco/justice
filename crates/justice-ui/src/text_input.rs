@@ -25,6 +25,8 @@ pub(crate) enum TextTarget {
     Field(crate::app::Field),
     /// A field of the save panel (by its place).
     SaveInput(usize),
+    /// The name in the "Save as template" sheet.
+    TemplateName,
     /// Preferences → Project name.
     NameTemplate,
     /// The file name in the Export sheet.
@@ -258,6 +260,11 @@ impl Workspace {
                     input.1 = edit.text;
                 }
             }
+            TextTarget::TemplateName => {
+                if keep && let Some(panel) = &mut self.template_panel {
+                    panel.name = edit.text;
+                }
+            }
             TextTarget::NameTemplate => {
                 if keep {
                     self.set_name_template(&edit.text, cx);
@@ -355,7 +362,9 @@ impl Workspace {
         let before = edit.text.clone();
         match keystroke.key.as_str() {
             "enter" => {
-                if saving {
+                if edit.target == TextTarget::TemplateName {
+                    self.confirm_template_panel(cx);
+                } else if saving {
                     self.confirm_save_panel(cx);
                 } else {
                     self.finish_text(true, cx);
@@ -363,7 +372,9 @@ impl Workspace {
                 return true;
             }
             "escape" => {
-                if saving {
+                if edit.target == TextTarget::TemplateName {
+                    self.close_template_panel(cx);
+                } else if saving {
                     self.close_save_panel(cx);
                 } else {
                     // A template is kept when leaving it; other fields go back.

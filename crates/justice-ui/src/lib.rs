@@ -78,6 +78,7 @@ mod strum_panel;
 mod synth_graphs;
 mod take_lanes;
 mod tap;
+mod templates;
 mod tempo_lane;
 mod text_input;
 pub mod theme;
@@ -95,3 +96,4 @@ mod waveform;
 mod widgets;
 
 pub use app::run;
+pub use templates::new_from_template;

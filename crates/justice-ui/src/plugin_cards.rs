@@ -84,8 +84,12 @@ impl Workspace {
 
     /// Puts a parameter first on the plug-in's card; on a full one the last goes.
     pub(crate) fn show_on_card(&mut self, key: DeviceKey, id: u32, cx: &mut Context<'_, Self>) {
-        let editor = self.hosted.views.get(&key).is_some_and(|view| view.editor);
-        let ids = with_first(&self.card_ids(key), id, crate::hosted::card_room(editor));
+        let view = self.hosted.views.get(&key);
+        let room = crate::hosted::card_room(
+            view.is_some_and(|view| view.editor),
+            view.is_some_and(|view| view.sidechain),
+        );
+        let ids = with_first(&self.card_ids(key), id, room);
         self.choose_card(key, Some(ids), cx);
     }
 

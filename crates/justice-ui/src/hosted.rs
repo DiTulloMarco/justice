@@ -17,7 +17,7 @@ use gpui::{
     ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, Pixels, SharedString, div,
     prelude::*, px,
 };
-use justice_core::{Coalesce, EffectKind, Instrument, PluginDevice, TrackKind};
+use justice_core::{Coalesce, EffectKind, Instrument, PluginDevice, Project, TrackId, TrackKind};
 use justice_i18n::{msg, tr, tr_format, tr_plural};
 use justice_plugins::{ParamView, PluginHost, PluginInfo, PluginKind};
 use std::collections::HashMap;
@@ -26,10 +26,14 @@ use std::time::{Duration, Instant};
 
 /// Parameters a plugin's card shows as knobs; its editor has them all.
 const CARD_PARAMS: usize = 8;
-/// How many knobs a card has room for: with an editor one row is enough, and the card
-/// stays as tall as the others.
-pub(crate) const fn card_room(editor: bool) -> usize {
-    if editor { CARD_PARAMS / 2 } else { CARD_PARAMS }
+/// How many knobs a card has room for: with an editor one row is enough, and under a
+/// sidechain too, so the card stays as tall as the others.
+pub(crate) const fn card_room(editor: bool, sidechain: bool) -> usize {
+    if editor || sidechain {
+        CARD_PARAMS / 2
+    } else {
+        CARD_PARAMS
+    }
 }
 /// Pointer travel, in pixels, across a parameter's range.
 const PARAM_TRAVEL: f32 = 200.0;
@@ -47,6 +51,8 @@ pub(crate) struct PluginView {
     pub failure: Option<String>,
     /// It crashed or hung, and can be reloaded.
     pub crashed: bool,
+    /// It is an effect with a sidechain input, on a track.
+    pub sidechain: bool,
     /// It has an editor Justice can open, and whether it is open.
     pub editor: bool,
     pub editor_open: bool,
@@ -181,6 +187,7 @@ fn device_of(info: &PluginInfo) -> PluginDevice {
         name: info.name.clone(),
         vendor: info.vendor.clone(),
         state: None,
+        sidechain: None,
     }
 }
 
@@ -489,12 +496,14 @@ impl Workspace {
                 self.hosted.read_params.push((key, all.clone()));
                 let host = &mut self.hosted.host;
                 let editor = host.has_editor(key);
+                let sidechain =
+                    key.1.is_some() && key.0 != TrackId::MASTER && host.has_sidechain(key);
                 // Empty slots ("M1: -", "-") say nothing.
                 let params = crate::plugin_cards::shown(
                     &all,
                     self.hosted.cards.get(&device.plugin_id),
                     |param| !is_empty_slot(&param.name) && !is_housekeeping(&param.name),
-                    card_room(editor),
+                    card_room(editor, sidechain),
                 );
                 let offered = self
                     .hosted
@@ -510,6 +519,7 @@ impl Workspace {
                         installed: host.info(&device.plugin_id).is_some(),
                         failure: host.failure(key, &device.plugin_id).map(str::to_owned),
                         crashed: host.is_crashed(key),
+                        sidechain,
                         editor,
                         editor_open: host.is_editor_open(key),
                         editor_hidden: host.is_editor_hidden(key),
@@ -733,6 +743,7 @@ fn is_empty_slot(name: &str) -> bool {
 pub(crate) fn plugin_body(
     t: &Theme,
     ws: &WorkspaceHandle,
+    project: &Project,
     key: DeviceKey,
     device: &PluginDevice,
     view: Option<&PluginView>,
@@ -877,6 +888,13 @@ pub(crate) fn plugin_body(
         }))
     });
     let mut body = body;
+    if view.sidechain
+        && let (track, Some(effect)) = key
+    {
+        let chooser =
+            crate::effects::sidechain_chooser(t, ws, project, (track, effect), device.sidechain);
+        body = body.child(div().flex().justify_center().child(chooser));
+    }
     if view.editor {
         let label = match (view.editor_open, view.editor_hidden) {
             (true, false) => tr("Close editor"),
@@ -956,7 +974,13 @@ pub(crate) fn plugin_body(
         shown = view.params.len(),
         total = view.total
     );
-    if hidden && view.editor {
+    let source = device.sidechain.filter(|_| view.sidechain);
+    if let Some(source) = source.and_then(|id| project.track(id)) {
+        body = body.child(note(tr_format!(
+            "The plug-in hears {track} as its sidechain.",
+            track = source.name
+        )));
+    } else if hidden && view.editor {
         body = body.child(
             note(tr("Turn a knob in its window to add it.").to_owned()).help(tr_format!(
                 "Parameters: {shown}; turn a knob in the plug-in's window to add it to this card",

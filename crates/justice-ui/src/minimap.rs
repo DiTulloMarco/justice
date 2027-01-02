@@ -262,6 +262,7 @@ impl Workspace {
             Minimap::Arrangement => {
                 self.auto_fit = false;
                 self.timeline = view;
+                self.follow_paused = true;
             }
         }
     }

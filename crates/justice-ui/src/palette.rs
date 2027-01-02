@@ -85,6 +85,8 @@ pub enum Command {
     ToggleLoop,
     /// Turn the metronome on or off.
     ToggleMetronome,
+    /// Follow the cursor while playing, or keep the view where it is.
+    ToggleFollow,
     /// Show or hide a panel.
     TogglePanel(PanelId),
     /// Dock or float a panel.
@@ -119,6 +121,8 @@ pub enum Command {
     OpenProject,
     /// Start a new, empty project.
     NewProject,
+    /// Keeps the song as a template to start others from.
+    SaveAsTemplate,
     /// The project's backups (open or restore one).
     Backups,
     /// The undo history: a list of the steps, a click jumping to one.

@@ -337,6 +337,8 @@ pub(crate) struct Vst3Instance {
     looked_in_use: bool,
     /// Its latency, read when it starts (a new one restarts it).
     latency: u32,
+    /// It has a second input bus; Justice turns it on only while a track plays into it.
+    has_sidechain: bool,
     /// With the param log on: the last value Justice set (id, normalized, when, the state's
     /// hash then, looks done), to log whether the component's state took it.
     probe: Option<(u32, f64, Instant, u64, usize)>,
@@ -423,6 +425,7 @@ impl Vst3Instance {
             looked_in_use: true,
             probe: None,
             latency: 0,
+            has_sidechain: false,
         };
         match state {
             Some(state) => instance.restore(state)?,
@@ -439,6 +442,7 @@ impl Vst3Instance {
             .cast::<IAudioProcessor>()
             .ok_or_else(|| fail("no audio processor"))?;
         let (inputs, outputs) = instance.set_up_buses(&processor, info.kind);
+        instance.has_sidechain = inputs.get(1).is_some_and(|channels| *channels > 0);
         // SAFETY: as above.
         unsafe {
             let mut setup = ProcessSetup {
@@ -858,6 +862,34 @@ impl Instance for Vst3Instance {
         self.edited_at = Some(Instant::now());
     }
 
+    fn has_sidechain(&self) -> bool {
+        self.has_sidechain
+    }
+
+    fn set_sidechain(&mut self, on: bool) {
+        let Some(processor) = self
+            .component
+            .cast::<IAudioProcessor>()
+            .filter(|_| self.has_sidechain)
+        else {
+            return;
+        };
+        let component = &self.component;
+        // With the slot locked no block runs: a bus changes only while the plug-in is stopped.
+        let latency = self.slot.with(|_| {
+            // SAFETY: the SDK's calls in its order, on the UI thread, with processing stopped.
+            unsafe {
+                processor.setProcessing(0);
+                component.setActive(0);
+                component.activateBus(kAudio as i32, kInput as i32, 1, u8::from(on));
+                component.setActive(1);
+                processor.setProcessing(1);
+                processor.getLatencySamples()
+            }
+        });
+        self.latency = latency.unwrap_or(self.latency);
+    }
+
     fn has_editor(&mut self) -> bool {
         // Asking means creating a view; the answer does not change, so ask once.
         if self.editor.is_some() {
@@ -1087,6 +1119,8 @@ struct Vst3Processor {
     /// The parameter each controller moves, by its number.
     wheels: Vec<Option<u32>>,
     held: [bool; 128],
+    /// The sound of the second input bus: the sidechain.
+    key: crate::key::Key,
 }
 
 // SAFETY: the raw pointers point into the processor's own buffers and are rebuilt before
@@ -1142,6 +1176,7 @@ impl Vst3Processor {
             params_out,
             wheels,
             held: [false; 128],
+            key: crate::key::Key::new(),
         }
     }
 
@@ -1261,6 +1296,10 @@ fn process_context(transport: &Transport) -> vst3::Steinberg::Vst::ProcessContex
 }
 
 impl PluginProcessor for Vst3Processor {
+    fn key(&mut self, sound: [&[f32]; 2]) {
+        self.key.set(sound);
+    }
+
     fn process(&mut self, transport: &Transport, events: &[PluginEvent], io: [&mut [f32]; 2]) {
         let _no_denormals = crate::denormals::NoDenormals::new();
         let [left, right] = io;
@@ -1323,7 +1362,10 @@ impl PluginProcessor for Vst3Processor {
         for buffer in self.inputs.iter_mut().chain(self.outputs.iter_mut()) {
             buffer.fill(0.0);
         }
-        // The main input gets the track's signal; other inputs (side chains) are silent.
+        if let Some(side) = self.inputs.get_mut(1) {
+            self.key.write(side, frames);
+        }
+        // The main input gets the track's signal; inputs after the sidechain are silent.
         if let Some(main) = self.inputs.first_mut() {
             match main.len() / INTERNAL_BLOCK_FRAMES {
                 0 => {}

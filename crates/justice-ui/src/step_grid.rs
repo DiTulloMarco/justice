@@ -919,9 +919,9 @@ impl Editor<'_> {
                     .child(steps_canvas(
                         row,
                         cells,
-                        (self.color, t.border, t.ink_on(self.color)),
+                        (self.color, t.border, t.text),
                         (heard, self.props.scroll_x),
-                        step_ticks,
+                        (step_ticks, self.props.lane),
                     )),
             )
     }
@@ -1428,16 +1428,17 @@ fn mark_radius(beat: bool, width: f32, height: f32) -> f32 {
     (if beat { BEAT_MARK } else { MARK } * grown).min(width / 6.0)
 }
 
-/// A pad's steps: dots that grow with the velocity, small marks where there is none. A step
-/// with a chance under 100 is a block with its percent, one with repeats that many thin bars,
-/// and a nudged one sits off its place with a line back to it. One that is not heard is drawn
-/// faintly.
+/// A pad's steps: dots that grow with the velocity, small marks where there is none. They show
+/// one thing at a time, what the open tab is about: with Chance, a step with a chance under 100
+/// is a box filled from below as far, with its percent; with Repeats, one with
+/// several hits is that many thin bars; with Nudge, one off the grid sits off its place, a line
+/// back to it. One that is not heard is drawn faintly.
 fn steps_canvas(
     row: Vec<Option<StepMark>>,
     cells: Rc<Vec<Cell>>,
-    (color, line, ink_on): (Rgba, Rgba, Rgba),
+    (color, line, text): (Rgba, Rgba, Rgba),
     (heard, scroll): (bool, f32),
-    step_ticks: u64,
+    (step_ticks, lane): (u64, StepLane),
 ) -> Canvas<()> {
     canvas(
         |_, _, _| {},
@@ -1469,6 +1470,25 @@ fn steps_canvas(
                     window.paint_quad(widgets::disc(center, radius, faint(cell.empty)));
                     continue;
                 };
+                // Only what the open tab is about; the rest is played all the same.
+                let mark = StepMark {
+                    velocity: mark.velocity,
+                    chance: if lane == StepLane::Chance {
+                        mark.chance
+                    } else {
+                        100
+                    },
+                    ratchet: if lane == StepLane::Repeats {
+                        mark.ratchet
+                    } else {
+                        1
+                    },
+                    offset: if lane == StepLane::Nudge {
+                        mark.offset
+                    } else {
+                        0
+                    },
+                };
                 // Nudged: off its place by its share of the step, a line back to it.
                 let shift = (mark.offset as f32 / step_ticks.max(1) as f32 * width)
                     .clamp(-width / 2.0, width / 2.0);
@@ -1480,7 +1500,7 @@ fn steps_canvas(
                             origin + point(px(from), px(height / 2.0 - 0.5)),
                             size(px(to - from), px(1.0)),
                         ),
-                        faint(color),
+                        faint(text),
                     ));
                 }
                 let strength = 0.45 + 0.55 * f32::from(mark.velocity) / 127.0;
@@ -1489,9 +1509,27 @@ fn steps_canvas(
                         origin + point(px(center_x - width / 2.0 + 2.0), px(3.0)),
                         size(px((width - 4.0).max(2.0)), px((height - 6.0).max(2.0))),
                     );
-                    let mut ink = faint(color);
-                    ink.a *= 0.35 + 0.65 * f32::from(mark.chance) / 100.0;
-                    window.paint_quad(fill(block, ink).corner_radii(px(3.0)));
+                    let under = faint(color);
+                    window.paint_quad(gpui::quad(
+                        block,
+                        px(3.0),
+                        Rgba {
+                            a: under.a * 0.28,
+                            ..under
+                        },
+                        px(1.0),
+                        under,
+                        gpui::BorderStyle::default(),
+                    ));
+                    let empty = block.size.height * (1.0 - f32::from(mark.chance) / 100.0);
+                    let filled = Bounds::new(
+                        block.origin + point(px(0.0), empty),
+                        size(block.size.width, block.size.height - empty),
+                    );
+                    window
+                        .with_content_mask(Some(gpui::ContentMask { bounds: filled }), |window| {
+                            window.paint_quad(fill(block, under).corner_radii(px(3.0)))
+                        });
                     if width >= 28.0 && height >= 14.0 {
                         widgets::paint_text(
                             window,
@@ -1499,7 +1537,7 @@ fn steps_canvas(
                             &format!("{}%", mark.chance),
                             &font,
                             crate::theme::FONT_SMALL,
-                            ink_on,
+                            text,
                             point(
                                 block.origin.x + block.size.width / 2.0,
                                 block.origin.y + (block.size.height - px(12.0)) / 2.0,
@@ -1509,7 +1547,8 @@ fn steps_canvas(
                     }
                 } else if mark.ratchet > 1 {
                     let count = f32::from(mark.ratchet);
-                    let room = (width - 4.0).max(2.0);
+                    // Further from the next step than its bars are from each other.
+                    let room = (width - 2.0 * (width * 0.12).clamp(2.0, 6.0)).max(2.0);
                     let gap = if room / count >= 4.0 { 2.0 } else { 1.0 };
                     let bar = ((room - gap * (count - 1.0)) / count).max(1.0);
                     let tall = (height - 6.0) * strength.max(0.5);

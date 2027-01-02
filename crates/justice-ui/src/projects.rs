@@ -161,6 +161,8 @@ pub(crate) fn shorten_middle(path: &str, max: usize) -> String {
 pub(crate) enum Opening {
     Project(PathBuf),
     New,
+    /// A new project from this template.
+    Template(PathBuf),
     /// The automatic backup of an unsaved session, opened as unsaved changes.
     Unsaved(PathBuf),
     /// A backup of the open project, opened as unsaved changes.
@@ -192,7 +194,7 @@ enum Answer {
 fn question_labels(opening: &Opening) -> (&'static str, &'static str, String) {
     let open = |question: String| (tr("Open without saving"), tr("Save and open"), question);
     match opening {
-        Opening::New => (
+        Opening::New | Opening::Template(_) => (
             tr("Start without saving"),
             tr("Save and start new"),
             tr("Save them before starting a new project?").to_owned(),
@@ -338,7 +340,11 @@ impl Workspace {
     pub(crate) fn go_on(&mut self, opening: Opening, cx: &mut Context<'_, Self>) {
         self.save_view();
         match opening {
-            Opening::Project(_) | Opening::New | Opening::Unsaved(_) | Opening::Recover(_) => {
+            Opening::Project(_)
+            | Opening::New
+            | Opening::Template(_)
+            | Opening::Unsaved(_)
+            | Opening::Recover(_) => {
                 self.reopen_on(&opening, cx);
             }
             Opening::Restore(backup) => {
@@ -581,6 +587,9 @@ impl Workspace {
             }
             Opening::New => {
                 command.arg("--new");
+            }
+            Opening::Template(template) => {
+                command.arg("--template").arg(template);
             }
             Opening::Unsaved(backup) => {
                 command.arg("--unsaved").arg(backup);

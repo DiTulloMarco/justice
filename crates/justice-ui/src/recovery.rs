@@ -52,8 +52,12 @@ pub(crate) struct AppSettings {
     pub name_template: String,
     /// The metronome clicks while playing.
     pub metronome: bool,
+    /// The arrangement follows the cursor while playing.
+    pub follow_cursor: bool,
     /// Bars counted before a recording starts: 0, 1 or 2.
     pub count_in: u32,
+    /// Seconds counted instead of bars, when not 0.
+    pub count_in_seconds: u32,
     /// Automation goes along when clips move or are copied.
     pub automation_follows: bool,
     /// The interface's language, such as "it"; `None` follows the system.
@@ -99,7 +103,9 @@ impl Default for AppSettings {
             save_folder: None,
             name_template: crate::save_panel::DEFAULT_TEMPLATE.to_owned(),
             metronome: false,
+            follow_cursor: true,
             count_in: 0,
+            count_in_seconds: 0,
             automation_follows: true,
             language: None,
         }
@@ -107,6 +113,14 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
+    /// What is counted before a recording.
+    pub(crate) fn lead(&self) -> crate::app::Lead {
+        match self.count_in_seconds.min(60) {
+            0 => crate::app::Lead::Bars(self.count_in.min(2)),
+            seconds => crate::app::Lead::Seconds(seconds),
+        }
+    }
+
     fn path() -> Option<PathBuf> {
         Some(justice_audio::config_dir()?.join("settings.json"))
     }

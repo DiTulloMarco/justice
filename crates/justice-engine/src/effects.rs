@@ -232,8 +232,9 @@ impl EffectChain {
             if !unit.enabled {
                 continue;
             }
-            // A compressor turned down by another track's sound.
-            if let (Dsp::Compressor(c), Some(keys)) = (&mut unit.dsp, keys.as_mut())
+            // A compressor turned down by another track's sound, or a plug-in that hears it.
+            if matches!(unit.dsp, Dsp::Compressor(_) | Dsp::Plugin(..))
+                && let Some(keys) = keys.as_mut()
                 && let Some(link) = keys.links.iter_mut().find(|link| link.unit == index)
                 && let Some([key_l, key_r]) = keys.bank.get(link.source)
             {
@@ -245,9 +246,24 @@ impl EffectChain {
                 scratch_r[..frames].copy_from_slice(&key_r[..frames]);
                 link.key_delay
                     .process(&mut scratch_l[..frames], &mut scratch_r[..frames]);
-                for frame in 0..frames {
-                    let key = scratch_l[frame].abs().max(scratch_r[frame].abs());
-                    (left[frame], right[frame]) = c.process_keyed(left[frame], right[frame], key);
+                match &mut unit.dsp {
+                    Dsp::Compressor(c) => {
+                        for frame in 0..frames {
+                            let key = scratch_l[frame].abs().max(scratch_r[frame].abs());
+                            (left[frame], right[frame]) =
+                                c.process_keyed(left[frame], right[frame], key);
+                        }
+                    }
+                    Dsp::Plugin(slot, params) => {
+                        slot.process_keyed(
+                            &transport,
+                            params,
+                            [&mut left[..frames], &mut right[..frames]],
+                            [&scratch_l[..frames], &scratch_r[..frames]],
+                        );
+                        params.clear();
+                    }
+                    _ => {}
                 }
                 continue;
             }

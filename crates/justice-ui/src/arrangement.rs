@@ -1393,11 +1393,13 @@ impl Workspace {
             // Shift+Scroll: time. Mice send vertical wheel deltas, so both axes count.
             self.auto_fit = false;
             self.timeline.scroll_by(-(dx + dy));
+            self.follow_paused = true;
         } else {
             // Scroll: tracks, as in Ableton and FL; a horizontal swipe still moves in time.
             if dx != 0.0 {
                 self.auto_fit = false;
                 self.timeline.scroll_by(-dx);
+                self.follow_paused = true;
             }
             self.scroll_tracks(-dy);
         }

@@ -689,6 +689,10 @@ pub struct Recorder {
     /// Whether playback keeps looping while it records (each pass a take): the file
     /// stays one unbroken recording, cut into passes where the loop wrapped.
     loops: bool,
+    /// Frames of silence left out where the input came late.
+    left_out: u64,
+    /// How late the input was before that.
+    usual: u64,
 }
 
 /// What one file of a take gets: a track's input, or the feed's own (`None`), `width` samples
@@ -720,6 +724,8 @@ impl Recorder {
             lanes: lanes.collect(),
             started: false,
             loops: false,
+            left_out: 0,
+            usual: 0,
         })
     }
 
@@ -734,11 +740,30 @@ impl Recorder {
 
     /// Records one block of input at playhead `position`, `lag` frames after it arrived.
     /// A full ring drops the block whole and counts it. Real-time safe.
+    ///
+    /// A burst that came late is heard late, after a silence, but recorded without it: the
+    /// sound goes on unbroken, as it was played. When the input really lost frames, which the
+    /// feed knows once it has learned anew how far ahead the input runs, their time is put in
+    /// as silence then.
     fn record(&mut self, input: &InputFeed, position: u64, lag: u64, telemetry: &Telemetry) {
         if !self.started {
             self.started = true;
             telemetry.record_start.store(position, Ordering::Release);
         }
+        if input.dry {
+            self.left_out += INTERNAL_BLOCK_FRAMES as u64;
+            return;
+        }
+        if self.left_out == 0 {
+            self.usual = lag;
+        }
+        let late = lag.saturating_sub(self.usual);
+        let lost = self.left_out.saturating_sub(late);
+        // Less is the feed's rounding.
+        if lost >= LOST_FRAMES && self.silence(lost) {
+            self.left_out -= lost;
+        }
+        let lag = lag.saturating_sub(self.left_out);
         if telemetry.record_lag[1].load(Ordering::Relaxed) < RECORD_LAG_BLOCKS {
             telemetry.record_lag[0].fetch_add(lag, Ordering::Relaxed);
             telemetry.record_lag[1].fetch_add(1, Ordering::Relaxed);
@@ -765,6 +790,26 @@ impl Recorder {
     }
 }
 
+impl Recorder {
+    /// Puts `frames` of silence into every file, if all have room. Real-time safe.
+    fn silence(&mut self, frames: u64) -> bool {
+        let frames = frames as usize;
+        let room = |lane: &Lane| lane.ring.slots() >= (frames + INTERNAL_BLOCK_FRAMES) * lane.width;
+        if !self.lanes.iter().all(room) {
+            return false;
+        }
+        for lane in &mut self.lanes {
+            for _ in 0..frames * lane.width {
+                let _ = lane.ring.push(0.0);
+            }
+        }
+        true
+    }
+}
+
+/// Fewer frames than this missing from the input are its timing's play, not a loss.
+const LOST_FRAMES: u64 = INTERNAL_BLOCK_FRAMES as u64 / 2;
+
 /// The audio input as monitored tracks hear it: the ring the input device fills, read a
 /// block at a time. Built on the UI thread with everything it needs, so the audio thread
 /// never allocates for it.
@@ -783,6 +828,8 @@ pub struct InputFeed {
     primed: bool,
     /// The current block of input, per channel.
     block: Box<[[f32; INTERNAL_BLOCK_FRAMES]]>,
+    /// Whether `block` is silence because the input, which did play, ran dry.
+    dry: bool,
     /// Frames of `block` already played.
     read: usize,
     /// How long the current block waited, frames: when, on average, its frames arrived,
@@ -864,9 +911,12 @@ impl OnTime {
 
     /// Learns the mark anew from the next whole window. Real-time safe.
     fn restart(&mut self, rendered: u64) {
-        if !self.relearn {
+        // What was seen before says nothing of now, also when it was still learning.
+        self.top = [f64::NEG_INFINITY; CONFIRM];
+        if self.relearn {
+            self.until = self.until.max(rendered + ON_TIME_WINDOW / 4);
+        } else {
             self.relearn = true;
-            self.top = [f64::NEG_INFINITY; CONFIRM];
             self.until = rendered + ON_TIME_WINDOW;
         }
     }
@@ -916,6 +966,7 @@ impl InputFeed {
             high_water: 2 * target + INTERNAL_BLOCK_FRAMES,
             primed: false,
             block: vec![[0.0; INTERNAL_BLOCK_FRAMES]; width].into_boxed_slice(),
+            dry: false,
             read: 0,
             lag: 0,
             consumed: 0,
@@ -991,8 +1042,10 @@ impl InputFeed {
                 channel.fill(0.0);
             }
             self.lag = self.target as u64;
+            self.dry = self.consumed > 0;
             return;
         }
+        self.dry = false;
         let taken_at = self.consumed;
         let Ok(chunk) = self.ring.read_chunk(INTERNAL_BLOCK_FRAMES * width) else {
             return;
@@ -1368,6 +1421,21 @@ impl EngineHandle {
         self.play_after(from_tick, beats, 0);
     }
 
+    /// [`EngineHandle::play_counted`], counting `seconds` seconds with a click on each.
+    pub fn play_counted_seconds(&mut self, from_tick: f64, seconds: u32) {
+        self.play_after_seconds(from_tick, seconds, 0);
+    }
+
+    /// Plays the `seconds` seconds of the song before a punch at `punch` (ticks) and on into
+    /// it, the metronome's clicks over them, on or off. What the song lacks before the punch
+    /// is counted in seconds first. Returns the tick the song starts from.
+    pub fn play_to_punch_seconds(&mut self, punch: u64, seconds: u32) -> f64 {
+        let (from, lacking) = self.map.seconds_before(punch as f64, seconds);
+        let clicked = self.tick_frame(punch as f64);
+        self.play_after_seconds(from, lacking, clicked);
+        from
+    }
+
     /// Plays the `bars` bars of the song before a punch at `punch` (ticks) and on into it, with
     /// clicks over them, the metronome on or off. What the song lacks before the punch is
     /// counted in with clicks alone. Returns the tick the song starts from.
@@ -1386,7 +1454,6 @@ impl EngineHandle {
 
     /// Plays from `from_tick` after counting `beats` beats, clicking up to frame `clicked`.
     fn play_after(&mut self, from_tick: f64, beats: u32, clicked: u64) {
-        let from = self.tick_frame(from_tick);
         let tick = from_tick.max(0.0);
         let beat = self.map.beat_length_at(tick as u64).max(1);
         let per_bar = (self.map.bar_length_at(tick as u64) / beat).max(1) as u32;
@@ -1394,6 +1461,18 @@ impl EngineHandle {
             let beat_frames = self.map.frames_per_tick_at(tick, self.sample_rate) * beat as f64;
             CountIn::new(beats, per_bar, beat_frames)
         });
+        self.send_play(from_tick, count, clicked);
+    }
+
+    /// The same after counting `seconds` seconds, all of them alike.
+    fn play_after_seconds(&mut self, from_tick: f64, seconds: u32, clicked: u64) {
+        let second = self.sample_rate.as_f64();
+        let count = (seconds > 0).then(|| CountIn::new(seconds, u32::MAX, second));
+        self.send_play(from_tick, count, clicked);
+    }
+
+    fn send_play(&mut self, from_tick: f64, count: Option<CountIn>, clicked: u64) {
+        let from = self.tick_frame(from_tick);
         self.sent += 1;
         self.requested = from;
         self.send(Command::Play {
@@ -4293,6 +4372,75 @@ mod tests {
         }
     }
 
+    /// Hears its key: what comes out is the sidechain's sound alone.
+    struct KeyOnly {
+        key: [Vec<f32>; 2],
+    }
+
+    impl crate::plugin::PluginProcessor for KeyOnly {
+        fn process(
+            &mut self,
+            _transport: &crate::plugin::Transport,
+            _events: &[crate::plugin::PluginEvent],
+            io: [&mut [f32]; 2],
+        ) {
+            for (out, key) in io.into_iter().zip(&mut self.key) {
+                let frames = out.len();
+                out.copy_from_slice(&key[..frames]);
+                key.fill(0.0);
+            }
+        }
+
+        fn key(&mut self, sound: [&[f32]; 2]) {
+            for (kept, given) in self.key.iter_mut().zip(sound) {
+                kept[..given.len()].copy_from_slice(given);
+            }
+        }
+    }
+
+    #[test]
+    fn a_plug_in_hears_its_sidechain_live_and_in_an_export() {
+        use crate::plugin::{PluginSlot, PluginSlots};
+        use justice_core::{Effect, EffectId, EffectKind, PluginDevice, TrackId};
+        let build = |source: Option<u64>| {
+            let mut project = ducked(None);
+            let mut device = PluginDevice::new("test.key", "Key");
+            device.sidechain = source.map(TrackId::new);
+            Arc::make_mut(&mut project.tracks[1]).effects =
+                vec![Effect::new(EffectId::new(60), EffectKind::Plugin(device))];
+            project
+        };
+        let slots = |project: &Project| {
+            let mut slots = PluginSlots::new();
+            slots.insert(
+                (project.tracks[1].id, Some(EffectId::new(60))),
+                PluginSlot::new(Box::new(KeyOnly {
+                    key: [
+                        vec![0.0; INTERNAL_BLOCK_FRAMES],
+                        vec![0.0; INTERNAL_BLOCK_FRAMES],
+                    ],
+                })),
+            );
+            slots
+        };
+        // The muted kick is heard only through the plug-in that listens to it.
+        let (off, on) = (build(None), build(Some(1)));
+        let peak = |sound: &[f32]| sound.iter().fold(0.0_f32, |peak, s| peak.max(s.abs()));
+        assert!(peak(&export(&off, &slots(&off))) < f32::EPSILON);
+        let keyed = export(&on, &slots(&on));
+        assert!(peak(&keyed) > 0.01);
+        let (mut handle, mut player) = EngineHandle::new(on.sample_rate);
+        handle.set_plugins(slots(&on));
+        handle.set_project(&on);
+        let live = play_from(&mut handle, &mut player, 96_000, 256);
+        let worst = live
+            .iter()
+            .zip(&keyed)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f32::max);
+        assert!(worst < 1.0e-5, "live is off by {worst}");
+    }
+
     /// The engine's cost with 16 tracks, keyed or not, printed: a measurement to run by hand
     /// (`cargo test -- --ignored --nocapture sixteen`), with no limit a busy machine could
     /// fail.
@@ -5266,6 +5414,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_count_in_seconds_clicks_each_second_whatever_the_tempo() {
+        let mut project = demo();
+        project.tempo = Tempo::new(97.0).expect("tempo");
+        project.tracks.clear();
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        handle.play_counted_seconds(0.0, 3);
+        let sound = run(&mut player, 48_000 * 5);
+        let starts = clicks(&sound);
+        assert_eq!(starts.len(), 3, "{starts:?}");
+        for (second, start) in starts.iter().enumerate() {
+            assert!(start.abs_diff(second * 48_000 + master_latency()) < 72);
+        }
+        assert!(handle.telemetry().is_playing());
+        // Before a punch the song plays; what it lacks is counted, in whole seconds.
+        project.tempo = Tempo::new(120.0).expect("tempo");
+        handle.set_project(&project);
+        let bar = 3_840.0;
+        assert!((handle.play_to_punch_seconds(11_520, 3) - 1.5 * bar).abs() < 1e-3);
+        // At 1.5 s only one second of song fits: it starts at 0.5 s, two are counted.
+        assert!((handle.play_to_punch_seconds(2_880, 3) - 960.0).abs() < 1e-3);
+        let starts = clicks(&run(&mut player, 48_000 * 2 - 9_600));
+        assert_eq!(starts.len(), 2, "{starts:?}");
+    }
+
     /// Where clicks start in stereo sound, by the quiet before them.
     fn clicks(sound: &[f32]) -> Vec<usize> {
         let (mut starts, mut quiet) = (Vec::new(), 1_000);
@@ -5721,6 +5895,68 @@ mod tests {
                 (click - expected).abs() <= 1.0,
                 "pass {pass}: {click} vs {expected}"
             );
+        }
+    }
+
+    /// What a take holds of a counting input whose burst at callback `gap` comes one callback
+    /// later, or never with `lost`.
+    fn take_with_a_gap(gap: usize, lost: bool) -> Vec<f32> {
+        let project = monitoring_project(justice_core::Monitor::Off);
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        let (mut device, ring) = rtrb::RingBuffer::new(48_000);
+        handle.set_input(Some(InputFeed::new(ring, 1, INTERNAL_BLOCK_FRAMES)));
+        let (file, mut take) = rtrb::RingBuffer::new(1 << 20);
+        handle.record(Some(Recorder::new(file, 1)));
+        handle.play(0.0);
+        let mut out = vec![0.0; 2 * INTERNAL_BLOCK_FRAMES];
+        let mut next = 0.0_f32;
+        let mut owed = false;
+        for callback in 0..8_000 {
+            let bursts = match callback {
+                _ if callback == gap => 0,
+                _ => 1 + usize::from(std::mem::take(&mut owed)),
+            };
+            for _ in 0..bursts * INTERNAL_BLOCK_FRAMES {
+                next += 1.0;
+                let _ = device.push(next);
+            }
+            if callback == gap {
+                if lost {
+                    next += INTERNAL_BLOCK_FRAMES as f32;
+                } else {
+                    owed = true;
+                }
+            }
+            player.process(&mut out, 2);
+        }
+        std::iter::from_fn(|| take.pop().ok()).collect()
+    }
+
+    #[test]
+    fn a_late_burst_leaves_no_silence_in_a_take() {
+        for gap in [1_000, 4_000] {
+            let take = take_with_a_gap(gap, false);
+            let sound: Vec<f32> = take.into_iter().skip_while(|s| *s == 0.0).collect();
+            assert!(sound.len() > 7_900 * INTERNAL_BLOCK_FRAMES);
+            for pair in sound.windows(2) {
+                assert!((pair[1] - pair[0] - 1.0).abs() < 1e-3, "{gap}: {pair:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn frames_the_input_lost_keep_their_time_in_a_take() {
+        // While the feed first learns how far ahead the input runs, and after.
+        for gap in [1_000, 4_000] {
+            let take = take_with_a_gap(gap, true);
+            let first = take.iter().position(|s| *s != 0.0).expect("sound");
+            // At the end each sample is where it was played: silence stands for the lost.
+            let passed = (take.len() - 1 - first) as f32;
+            let played = take[take.len() - 1] - take[first];
+            assert!((passed - played).abs() < 1.0, "{gap}: {passed} {played}");
+            let silent = take[first..].iter().filter(|s| **s == 0.0).count();
+            assert_eq!(silent, INTERNAL_BLOCK_FRAMES, "{gap}");
         }
     }
 

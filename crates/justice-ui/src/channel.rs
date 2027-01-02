@@ -359,7 +359,8 @@ impl ChannelProps {
                 let key = (track, Some(id));
                 let body = match &effect.kind {
                     EffectKind::Plugin(device) => {
-                        crate::hosted::plugin_body(t, ws, key, device, self.plugins.get(&key))
+                        let view = self.plugins.get(&key);
+                        crate::hosted::plugin_body(t, ws, &self.project, key, device, view)
                     }
                     _ => crate::effects::effect_body(t, ws, &self.project, track, effect, true),
                 };

@@ -1,4 +1,4 @@
-//! Which tracks a compressor may listen to as its sidechain.
+//! Which tracks a compressor or a plug-in may listen to as its sidechain.
 //!
 //! Sends, groups and sidechains make one graph: a track feeds the returns it sends to and the
 //! group it plays into, and a source feeds the compressors that listen to it. A choice that would close a loop in it,
@@ -27,8 +27,30 @@ pub fn feeds(project: &Project, from: TrackId, to: TrackId) -> bool {
     false
 }
 
-/// The tracks `id` feeds directly: the returns it sends to, and the tracks with a
-/// compressor listening to it.
+impl EffectKind {
+    /// The track this effect listens to as its sidechain: a compressor's, or a plug-in's.
+    #[must_use]
+    pub fn sidechain(&self) -> Option<TrackId> {
+        match self {
+            Self::Compressor(settings) => settings.sidechain,
+            Self::Plugin(device) => device.sidechain,
+            _ => None,
+        }
+    }
+
+    /// Sets the track it listens to. Returns whether that changed anything.
+    pub fn set_sidechain(&mut self, source: Option<TrackId>) -> bool {
+        let sidechain = match self {
+            Self::Compressor(settings) => &mut settings.sidechain,
+            Self::Plugin(device) => &mut device.sidechain,
+            _ => return false,
+        };
+        std::mem::replace(sidechain, source) != source
+    }
+}
+
+/// The tracks `id` feeds directly: the returns it sends to, and the tracks with an effect
+/// listening to it.
 fn fed_by(project: &Project, id: TrackId) -> Vec<TrackId> {
     let mut fed = Vec::new();
     for track in project.tracks.iter() {
@@ -36,9 +58,10 @@ fn fed_by(project: &Project, id: TrackId) -> Vec<TrackId> {
             fed.extend(track.sends.iter().map(|send| send.to));
             fed.extend(crate::groups::group_of(project, track).map(|group| group.id));
         }
-        let listens = track.effects.iter().any(|effect| {
-            matches!(&effect.kind, EffectKind::Compressor(settings) if settings.sidechain == Some(id))
-        });
+        let listens = track
+            .effects
+            .iter()
+            .any(|effect| effect.kind.sidechain() == Some(id));
         if listens && track.id != id {
             fed.push(track.id);
         }
@@ -46,7 +69,7 @@ fn fed_by(project: &Project, id: TrackId) -> Vec<TrackId> {
     fed
 }
 
-/// The tracks a compressor on `reader` may listen to, in the project's order: on a track,
+/// The tracks an effect on `reader` may listen to, in the project's order: on a track,
 /// the other tracks; on a return, the tracks and the other returns; never one that `reader`
 /// feeds, which would close a loop.
 #[must_use]
@@ -152,5 +175,18 @@ mod tests {
         )
         .expect("an older file");
         assert_eq!(old, CompressorSettings::default());
+    }
+
+    #[test]
+    fn a_plug_in_listens_like_a_compressor() {
+        let mut kind = EffectKind::Plugin(crate::PluginDevice::new("test.duck", "Duck"));
+        let plain = serde_json::to_string(&kind).expect("writes");
+        assert!(!plain.contains("sidechain"));
+        assert!(kind.set_sidechain(Some(TrackId::new(7))));
+        assert!(!kind.set_sidechain(Some(TrackId::new(7))), "no change");
+        let text = serde_json::to_string(&kind).expect("writes");
+        let read: EffectKind = serde_json::from_str(&text).expect("reads");
+        assert_eq!(read.sidechain(), Some(TrackId::new(7)));
+        assert!(!EffectKind::Delay(crate::DelaySettings::default()).set_sidechain(None));
     }
 }

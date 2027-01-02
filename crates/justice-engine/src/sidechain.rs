@@ -1,4 +1,6 @@
-//! Sidechains: a compressor turned down by another track's sound (a kick under a bass).
+//! Sidechains: a compressor turned down by another track's sound (a kick under a bass), or
+//! a plug-in that hears another track at its sidechain input. What is said of compressors
+//! here holds for such plug-ins.
 //!
 //! The source is taken after its effects and before its volume, so a muted track still
 //! works as a trigger. A [`Plan`] is made off the audio thread with each project: the order
@@ -21,7 +23,7 @@
 use crate::latency::Delay;
 use crate::plugin::PluginSlots;
 use crate::render::INTERNAL_BLOCK_FRAMES;
-use justice_core::{EffectKind, Project, TrackKind};
+use justice_core::{Project, TrackKind};
 
 /// One compressor's sidechain, as planned.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -76,16 +78,13 @@ fn latency_before(project: &Project, index: usize, unit: usize, plugins: &Plugin
         .fold(instrument, u32::saturating_add)
 }
 
-/// Each enabled compressor with a sidechain to another track that exists: (reader place,
+/// Each enabled effect with a sidechain to another track that exists: (reader place,
 /// unit, source place).
 fn keys(project: &Project) -> Vec<(usize, usize, usize)> {
     let mut keys = Vec::new();
     for (reader, track) in project.tracks.iter().enumerate() {
         for (unit, effect) in track.effects.iter().enumerate() {
-            let EffectKind::Compressor(settings) = &effect.kind else {
-                continue;
-            };
-            let Some(id) = settings.sidechain.filter(|_| effect.enabled) else {
+            let Some(id) = effect.kind.sidechain().filter(|_| effect.enabled) else {
                 continue;
             };
             if let Some(source) = project.tracks.iter().position(|track| track.id == id)
@@ -347,7 +346,9 @@ pub struct Keys<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use justice_core::{CompressorSettings, Effect, EffectId, SampleRate, Tempo, Track, TrackId};
+    use justice_core::{
+        CompressorSettings, Effect, EffectId, EffectKind, SampleRate, Tempo, Track, TrackId,
+    };
     use std::sync::Arc;
 
     fn keyed(id: u64, kind: TrackKind, key: Option<u64>) -> Track {

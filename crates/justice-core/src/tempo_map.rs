@@ -783,6 +783,17 @@ impl TempoMap {
         segment.tick as f64 + (seconds - segment.seconds) / segment.seconds_per_tick()
     }
 
+    /// Where to start so that up to `seconds` whole seconds of the song play before `tick`,
+    /// and the seconds the song lacks there.
+    #[must_use]
+    pub fn seconds_before(&self, tick: f64, seconds: u32) -> (f64, u32) {
+        let end = self.tick_to_seconds(tick.max(0.0));
+        // A hair short of a whole second is one.
+        let song = ((end + 1e-6).floor() as u32).min(seconds);
+        let from = self.seconds_to_tick((end - f64::from(song)).max(0.0));
+        (from.max(0.0), seconds - song)
+    }
+
     /// The frame `tick` falls on at `rate`, rounded as [`crate::ticks_to_frames`] does.
     #[must_use]
     pub fn tick_to_frame(&self, tick: u64, rate: SampleRate) -> u64 {
