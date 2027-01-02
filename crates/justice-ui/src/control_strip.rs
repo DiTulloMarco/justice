@@ -93,7 +93,7 @@ pub(crate) fn paint(
                 crate::theme::FONT_SMALL,
                 t.text_muted,
                 point(
-                    o.x + px(g.width - 6.0),
+                    o.x + px(g.width - 22.0),
                     o.y + px(y_of(g, control, value) + dy),
                 ),
                 crate::widgets::Align::Center,
