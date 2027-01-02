@@ -648,6 +648,7 @@ fn info_project(path: PathBuf) -> Result<()> {
             justice_core::TrackKind::Instrument => "instrument",
             justice_core::TrackKind::Audio => "audio",
             justice_core::TrackKind::Bus => "bus",
+            justice_core::TrackKind::Group => "group",
         };
         println!(
             "    - {} [{kind}] {:.1} dB, pan {:.2}, {} clip(s)",

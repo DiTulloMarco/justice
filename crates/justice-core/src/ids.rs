@@ -51,6 +51,13 @@ macro_rules! id_type {
 }
 
 id_type!(TrackId, "Identifies a track within a project.");
+impl TrackId {
+    /// The master, where a track is asked for: its effects are addressed as a track's are
+    /// ([`crate::Project::effects`]). No track can have this id: a project's `next_id` is
+    /// above every id in it.
+    pub const MASTER: Self = Self(u64::MAX);
+}
+
 id_type!(ClipId, "Identifies a clip within a project.");
 id_type!(NoteId, "Identifies a note within a clip.");
 id_type!(DeviceId, "Identifies an instrument or effect instance.");

@@ -59,6 +59,7 @@ mod sample_files;
 mod samples;
 mod save_panel;
 mod sends;
+mod settings;
 mod side_panel;
 mod slicing;
 mod song_markers;

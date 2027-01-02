@@ -450,6 +450,19 @@ impl Workspace {
             // Buttons here must not start a floating panel's title-bar drag.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .children(track.map(|track| track_badge(t, track)))
+            .when(
+                id == PanelId::Devices && self.effects_owner() == Some(TrackId::MASTER),
+                |tools| {
+                    tools.child(
+                        div()
+                            .text_size(crate::theme::FONT_TEXT)
+                            .text_color(t.text_muted)
+                            .child(tr(
+                                "Master: effects run before the master's volume and limiter",
+                            )),
+                    )
+                },
+            )
     }
 
     /// The piano roll's tools, Notes menu and grid, in a row at the editor's top-left, over
@@ -691,6 +704,7 @@ pub(crate) fn mute_solo(index: usize, track: &Track, t: &Theme, ws: &WorkspaceHa
 pub(crate) struct MixerProps {
     pub project: ProjectRef,
     pub selected: Option<usize>,
+    pub master_selected: bool,
     /// Tracks Shift-selected along with `selected`.
     pub also_selected: std::sync::Arc<std::collections::BTreeSet<justice_core::TrackId>>,
     pub meters: MeterSlots,
@@ -718,6 +732,7 @@ impl MixerProps {
     fn master(&self) -> MasterProps {
         MasterProps {
             project: self.project.clone(),
+            selected: self.master_selected,
             meters: self.meters.clone(),
             sends_scroll: self.sends_scroll.clone(),
             area: self.strips.area.clone(),
@@ -913,7 +928,8 @@ fn effects_area(room: Option<f32>, most: usize, cap: usize) -> f32 {
     }
 }
 
-/// How many effect rows a strip shows at most, and the most effects a track has.
+/// How many effect rows a strip shows at most, and the most effects a track or the master
+/// has.
 fn effect_limits(project: &Project) -> (usize, usize) {
     let cap = if crate::sends::returns(project).next().is_some() {
         STRIP_EFFECTS - 1
@@ -921,7 +937,7 @@ fn effect_limits(project: &Project) -> (usize, usize) {
         STRIP_EFFECTS
     };
     let most = project.tracks.iter().map(|track| track.effects.len()).max();
-    (cap, most.unwrap_or(0))
+    (cap, most.unwrap_or(0).max(project.master.effects.len()))
 }
 
 /// Whether a strip that shows none of its `count` effects (`rows` is 0) has room for a
@@ -942,6 +958,7 @@ impl PartialEq for MixerProps {
         // The scroll handle is the workspace's, always the same one.
         self.project == other.project
             && self.selected == other.selected
+            && self.master_selected == other.master_selected
             && self.also_selected == other.also_selected
             && self.meters == other.meters
             && self.room == other.room
@@ -964,6 +981,7 @@ const MASTER_WIDTH: f32 = 150.0;
 #[derive(PartialEq)]
 pub(crate) struct MasterProps {
     project: ProjectRef,
+    selected: bool,
     meters: MeterSlots,
     sends_scroll: crate::sends::SendsScroll,
     area: EffectsArea,
@@ -991,7 +1009,19 @@ impl Props for MasterProps {
         let master = &self.project.master;
         let limiter = master.limiter_enabled;
         let tracks = justice_core::arrange::first_return(&self.project.tracks);
-        strip_frame(t, false)
+        let effects = &master.effects;
+        let (cap, _) = effect_limits(&self.project);
+        let area = self.area.get();
+        let rows = effect_rows(Some(area), effects.len(), cap);
+        strip_frame(t, self.selected)
+                    .id("strip-master")
+                    .cursor_pointer()
+                    .on_click(ws.listener(|this, event: &ClickEvent, _, cx| {
+                        this.select_master(cx);
+                        if event.click_count() >= 2 {
+                            this.panels.show(PanelId::Devices);
+                        }
+                    }))
                     .w(px(MASTER_WIDTH))
                     .child(colour_cap(t.text_muted).w(px(MASTER_WIDTH - 2.0 * CARD_GAP - 20.0)))
                     .child(strip_name(
@@ -1010,7 +1040,18 @@ impl Props for MasterProps {
                         crate::sends::strip_sends(t, ws, &self.project, track, &self.sends_scroll)
                             .map(|sends| sends.w(px(STRIP_WIDTH)))
                     }))
-                    .child(gives_way(div()).h(px(self.area.get())))
+                    .child(
+                        gives_way(div())
+                            .h(px(area))
+                            .w_full()
+                            .overflow_hidden()
+                            .when(rows > 0, |list| {
+                                list.child(strip_effects(t, ws, TrackId::MASTER, effects, rows))
+                            })
+                            .when(effect_hint(Some(area), effects.len(), rows), |list| {
+                                list.child(effects_count(t, effects.len()))
+                            }),
+                    )
                     // The loudness readout sits beside the fader, at its foot.
                     .child(
                         fader_height(div())
@@ -1028,7 +1069,7 @@ impl Props for MasterProps {
                     .child(
                         div().flex().gap(px(3.0)).child(
                             widgets::chip("limiter", t, "L", master.limiter_enabled, t.accent)
-.hint(tr("Limiter: keeps the song's peaks under -1 dB, so that it never distorts"), None)
+.hint(tr("Limiter: keeps the song's peaks under its ceiling, so that it never distorts"), None)
                                 .cursor_pointer()
                                 .on_click(ws.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
@@ -2187,6 +2228,7 @@ fn percent(value: f64) -> String {
 fn effects_slot(
     t: &Theme,
     ws: &WorkspaceHandle,
+    master: bool,
     open: bool,
     bounds: crate::arrangement::BoundsCell,
 ) -> Stateful<Div> {
@@ -2195,7 +2237,11 @@ fn effects_slot(
     div()
         .id("add-effect")
         .relative()
-        .help(tr("Add effect: at the end of this track's chain"))
+        .help(if master {
+            tr("Add effect: on the whole mix, before the master's volume and limiter")
+        } else {
+            tr("Add effect: at the end of this track's chain")
+        })
         .child(crate::effect_picker::report_bounds(bounds))
         .flex()
         .flex_col()
@@ -2490,18 +2536,9 @@ fn channel_strip(
                 .w_full()
                 .when(most > 0, |extras| extras.child(measure(0)))
                 .when(rows > 0, |extras| {
-                    extras.child(strip_effects(t, ws, track, rows))
+                    extras.child(strip_effects(t, ws, track.id, &track.effects, rows))
                 })
-                .when(hint, |extras| {
-                    extras.child(
-                        div()
-                            .flex_none()
-                            .text_size(crate::theme::FONT_SMALL)
-                            .text_color(t.text_muted)
-                            .text_center()
-                            .child(tr_plural!("{n} effect", "{n} effects", count)),
-                    )
-                }),
+                .when(hint, |extras| extras.child(effects_count(t, count))),
         )
         .child(
             fader_height(strip_fader(
@@ -2531,14 +2568,30 @@ fn channel_strip(
 /// Effects shown on a strip, at most this many; the rest are counted.
 const STRIP_EFFECTS: usize = 3;
 
-/// A strip's effects, in order: a click on one switches it on or off.
-fn strip_effects(t: &Theme, ws: &WorkspaceHandle, track: &Track, shown: usize) -> Div {
+/// The line on a strip too short for its effects' rows: how many it has.
+fn effects_count(t: &Theme, count: usize) -> Div {
+    div()
+        .flex_none()
+        .text_size(crate::theme::FONT_SMALL)
+        .text_color(t.text_muted)
+        .text_center()
+        .child(tr_plural!("{n} effect", "{n} effects", count))
+}
+
+/// The effects on `owner`'s strip, in order: a click on one switches it on or off.
+fn strip_effects(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    owner: TrackId,
+    effects: &[justice_core::Effect],
+    shown: usize,
+) -> Div {
     let hover = t.control;
-    let rows = track.effects.iter().take(shown).map(|effect| {
-        let param = Param::Effect(track.id, effect.id, justice_core::EffectParam::Enabled);
+    let rows = effects.iter().take(shown).map(|effect| {
+        let param = Param::Effect(owner, effect.id, justice_core::EffectParam::Enabled);
         let on = effect.enabled;
         div()
-            .id(("strip-effect", device_number((track.id, Some(effect.id)))))
+            .id(("strip-effect", device_number((owner, Some(effect.id)))))
             .flex()
             .items_center()
             .gap(px(4.0))
@@ -2568,7 +2621,7 @@ fn strip_effects(t: &Theme, ws: &WorkspaceHandle, track: &Track, shown: usize) -
                 this.set_param(param, if on { 0.0 } else { 1.0 }, Coalesce::No, cx);
             }))
     });
-    let more = track.effects.len().saturating_sub(shown);
+    let more = effects.len().saturating_sub(shown);
     div()
         .flex()
         .flex_col()
@@ -2683,6 +2736,8 @@ fn new_card(t: &Theme, new: &NewDevice, card: AnyElement) -> AnyElement {
 pub(crate) struct DevicesProps {
     pub project: ProjectRef,
     pub selected: Option<usize>,
+    /// The master is selected: its effects show.
+    pub master: bool,
     pub waveforms: crate::waveform::Waveforms,
     pub folded: crate::effects::Folded,
     /// Cards of the selected track's plugins.
@@ -2801,6 +2856,7 @@ impl Props for DevicesProps {
                 ws,
                 &self.project,
                 self.selected,
+                self.master,
                 &self.waveforms,
                 &self.folded,
                 &self.plugins,
@@ -2816,31 +2872,21 @@ impl Props for DevicesProps {
     }
 }
 
+/// The first card of a track's chain: its instrument, or what it plays without one.
 #[allow(clippy::too_many_arguments)]
-fn device_chain(
+fn instrument_card(
     t: &Theme,
     ws: &WorkspaceHandle,
     project: &Project,
-    selected: Option<usize>,
+    index: usize,
+    track: &Track,
     waveforms: &crate::waveform::Waveforms,
     folded: &crate::effects::Folded,
     plugins: &std::collections::HashMap<DeviceKey, crate::hosted::PluginView>,
     open_menu: Option<crate::menu::MenuKind>,
-    adding: bool,
-    add_button: &crate::arrangement::BoundsCell,
-    new: &NewDevice,
     sample_wave: &WaveSlot,
     presets: &crate::user_presets::PresetSlot,
-    eq_slot: &crate::eq::EqSlot,
-) -> Stateful<Div> {
-    let Some(track) = selected.and_then(|index| project.tracks.get(index)) else {
-        return div()
-            .id("device-chain")
-            .size_full()
-            .child(empty_hint(t, tr("Select a track to see its devices.")));
-    };
-    let index = selected.unwrap_or(0);
-
+) -> AnyElement {
     let instrument_key = (track.id, None);
     let instrument_title: SharedString = match &track.instrument {
         Some(Instrument::Subtractive(_)) => tr("Subtractive").into(),
@@ -2850,7 +2896,7 @@ fn device_chain(
         Some(Instrument::Plugin(device)) => device.name.clone().into(),
         None => "".into(),
     };
-    let instrument = if track.instrument.is_some() && folded.contains(&instrument_key) {
+    if track.instrument.is_some() && folded.contains(&instrument_key) {
         folded_card(t, ws, project, instrument_key, instrument_title)
     } else {
         match &track.instrument {
@@ -2914,7 +2960,99 @@ fn device_chain(
             ),
         }
         .into_any_element()
+    }
+}
+
+/// The master's limiter, last in its chain: it stays there, with its ceiling to set.
+fn limiter_card(t: &Theme, ws: &WorkspaceHandle, project: &Project) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .h_full()
+        .min_h(px(CARD_LEAST))
+        .rounded(theme::RADIUS)
+        .overflow_hidden()
+        .bg(t.elevated)
+        .when(!project.master.limiter_enabled, |card| card.opacity(0.6))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(px(22.0))
+                .px(px(8.0))
+                .bg(t.control)
+                .text_size(crate::theme::FONT_TEXT)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.text_muted)
+                .child(tr("Limiter (fixed)")),
+        )
+        .child(
+            div().flex().flex_1().child(
+                section(
+                    t,
+                    tr("OUT"),
+                    vec![controls::knob(
+                        t,
+                        ws,
+                        project,
+                        Param::MasterCeiling,
+                        tr("Ceiling"),
+                        |v| format::decibels(v as f32),
+                    )],
+                )
+                .border_r_0(),
+            ),
+        )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn device_chain(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    selected: Option<usize>,
+    master: bool,
+    waveforms: &crate::waveform::Waveforms,
+    folded: &crate::effects::Folded,
+    plugins: &std::collections::HashMap<DeviceKey, crate::hosted::PluginView>,
+    open_menu: Option<crate::menu::MenuKind>,
+    adding: bool,
+    add_button: &crate::arrangement::BoundsCell,
+    new: &NewDevice,
+    sample_wave: &WaveSlot,
+    presets: &crate::user_presets::PresetSlot,
+    eq_slot: &crate::eq::EqSlot,
+) -> Stateful<Div> {
+    let track = selected.and_then(|index| Some((index, project.tracks.get(index)?)));
+    let (owner, effects) = match track {
+        Some((_, track)) => (track.id, &track.effects),
+        None if master => (TrackId::MASTER, &project.master.effects),
+        None => {
+            return div()
+                .id("device-chain")
+                .size_full()
+                .child(empty_hint(t, tr("Select a track to see its devices.")));
+        }
     };
+    let instrument = track.map(|(index, track)| {
+        instrument_card(
+            t,
+            ws,
+            project,
+            index,
+            track,
+            waveforms,
+            folded,
+            plugins,
+            open_menu,
+            sample_wave,
+            presets,
+        )
+    });
+    // An arrow between two cards, none before the first.
+    let mut started = instrument.is_some();
 
     let mut chain = div()
         .id("device-chain")
@@ -2923,9 +3061,9 @@ fn device_chain(
         .gap(px(6.0))
         .p(px(8.0))
         .h_full()
-        .child(instrument);
-    for effect in &track.effects {
-        let key = (track.id, Some(effect.id));
+        .children(instrument);
+    for effect in effects {
+        let key = (owner, Some(effect.id));
         let name = SharedString::from(crate::names::effect_name(&effect.kind));
         let card = if folded.contains(&key) {
             folded_card(t, ws, project, key, name)
@@ -2942,13 +3080,13 @@ fn device_chain(
         } else if let justice_core::EffectKind::Eq(eq) = &effect.kind {
             device_card(t, ws, project, key, name, tr("EFFECT"), None)
                 .child(crate::eq::editor(
-                    t, ws, project, track, effect, eq, eq_slot, true,
+                    t, ws, project, owner, effect, eq, eq_slot, true,
                 ))
                 .into_any_element()
         } else {
             device_card(t, ws, project, key, name, tr("EFFECT"), None)
                 .child(crate::effects::effect_body(
-                    t, ws, project, track.id, effect, false,
+                    t, ws, project, owner, effect, false,
                 ))
                 .into_any_element()
         };
@@ -2957,21 +3095,38 @@ fn device_chain(
         } else {
             card
         };
-        chain = chain.child(signal_arrow(t)).child(card);
+        chain = chain
+            .when(started, |chain| chain.child(signal_arrow(t)))
+            .child(card);
+        started = true;
     }
     // Effects dragged from the browser land at the end of this chain.
     chain
-        .child(signal_arrow(t))
-        .child(effects_slot(t, ws, adding, add_button.clone()))
-        .children(crate::sends::sends_card(t, ws, project, track))
+        .when(started, |chain| chain.child(signal_arrow(t)))
+        .child(effects_slot(
+            t,
+            ws,
+            track.is_none(),
+            adding,
+            add_button.clone(),
+        ))
+        .children(track.and_then(|(_, track)| crate::sends::sends_card(t, ws, project, track)))
+        .when(track.is_none(), |chain| {
+            chain
+                .child(signal_arrow(t))
+                .child(limiter_card(t, ws, project))
+        })
         .drag_over::<crate::drag::Dragged>(|style, _, _, _| style)
         .on_drop(ws.listener(
             move |this, dragged: &crate::drag::Dragged, _, cx| match dragged {
                 crate::drag::Dragged::Plugin(kind) => match kind.effect() {
-                    Some(effect) => this.add_effect(index, effect, cx),
-                    None => this.load_plugin_on(*kind, index, cx),
+                    Some(effect) => this.add_effect_to(owner, effect, cx),
+                    None => match selected {
+                        Some(index) => this.load_plugin_on(*kind, index, cx),
+                        None => this.add_plugin_track_last(*kind, cx),
+                    },
                 },
-                crate::drag::Dragged::Hosted(info) => this.load_hosted(info, Some(index), cx),
+                crate::drag::Dragged::Hosted(info) => this.load_hosted(info, selected, cx),
                 crate::drag::Dragged::Sample(_) => {}
             },
         ))

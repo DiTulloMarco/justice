@@ -215,7 +215,7 @@ impl Workspace {
     }
 
     /// Adds a track playing a plug-in after the last track.
-    fn add_plugin_track_last(&mut self, kind: PluginKind, cx: &mut Context<'_, Self>) {
+    pub(crate) fn add_plugin_track_last(&mut self, kind: PluginKind, cx: &mut Context<'_, Self>) {
         if let Some(last) = justice_core::arrange::first_return(&self.project.tracks).checked_sub(1)
         {
             self.select_track(last, cx);
@@ -284,8 +284,8 @@ impl Workspace {
             PluginKind::Piano | PluginKind::Sampler => {
                 self.add_track_with(kind.track_name(), kind.instrument(), cx);
             }
-            PluginKind::Effect(effect) => match self.selected_track {
-                Some(index) => self.add_effect(index, effect, cx),
+            PluginKind::Effect(effect) => match self.effects_owner() {
+                Some(owner) => self.add_effect_to(owner, effect, cx),
                 None => self.notify_user(tr("Select a track to add the effect to."), cx),
             },
         }

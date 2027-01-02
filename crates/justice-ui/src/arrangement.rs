@@ -393,11 +393,7 @@ impl ArrangementProps {
     ) -> Div {
         let id = index * 1_000 + place;
         let kind = crate::menu::MenuKind::AutomationLane(index, place);
-        let name = self
-            .param_names
-            .get(&param)
-            .cloned()
-            .unwrap_or_else(|| crate::names::param_name(param));
+        let name = self.lane_name(param);
         let chooser = self.lane_chooser(t, ws, ("lane-chooser", id).into(), kind, name, 130.0);
         let close = lane_close(t, ("lane-close", id).into()).on_click(ws.listener(
             move |this, _: &ClickEvent, _, cx| {
@@ -656,7 +652,7 @@ impl ArrangementProps {
                 ws,
                 "master-lane-chooser".into(),
                 kind,
-                crate::names::param_name(param),
+                self.lane_name(param),
                 104.0,
             ))
             .child(
@@ -712,6 +708,14 @@ impl ArrangementProps {
                     .text_color(t.text)
                     .child(self.tempo.clone()),
             )
+    }
+
+    /// What a lane of `param` is headed: a plug-in's parameter by its own name.
+    fn lane_name(&self, param: justice_core::Param) -> String {
+        self.param_names
+            .get(&param)
+            .cloned()
+            .unwrap_or_else(|| crate::names::lane_name(param))
     }
 
     /// What a lane shows, as a button that opens the list of what it could, `width` wide.
@@ -2038,6 +2042,7 @@ pub(crate) fn sound_name(
     match (track.kind, &track.instrument) {
         (TrackKind::Audio, _) => tr("Audio").into(),
         (TrackKind::Bus, _) => tr("Return").into(),
+        (TrackKind::Group, _) => tr("Group").into(),
         (_, Some(Instrument::Subtractive(settings))) => presets
             .name_of(settings)
             .unwrap_or_else(|| tr("Subtractive").into()),

@@ -163,8 +163,8 @@ impl ChannelProps {
 
     /// The curve and its bands' values, or an empty curve that adds an EQ.
     fn eq(&self, t: &Theme, ws: &WorkspaceHandle, index: usize, track: &Track) -> Div {
-        if let Some((effect, eq)) = eq::first_eq(track) {
-            return eq::editor(t, ws, &self.project, track, effect, eq, &self.eq, false);
+        if let Some((effect, eq)) = eq::first_eq(&track.effects) {
+            return eq::editor(t, ws, &self.project, track.id, effect, eq, &self.eq, false);
         }
         // No EQ yet: a small dashed slot that adds one, so the chain and fader keep the room.
         let hover = t.control;

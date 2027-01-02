@@ -1,13 +1,13 @@
 //! Which tracks a compressor may listen to as its sidechain.
 //!
-//! Sends and sidechains make one graph: a track feeds the returns it sends to, and a
-//! source feeds the compressors that listen to it. A choice that would close a loop in it,
+//! Sends, groups and sidechains make one graph: a track feeds the returns it sends to and the
+//! group it plays into, and a source feeds the compressors that listen to it. A choice that would close a loop in it,
 //! or that the engine could only hear a block late (a track listening to a return, which
 //! renders after the tracks), is never offered.
 
 use crate::{EffectKind, Project, TrackId, TrackKind};
 
-/// Whether `from` feeds `to`, by sends and sidechains, through any number of tracks.
+/// Whether `from` feeds `to`, by sends, groups and sidechains, through any number of tracks.
 #[must_use]
 pub fn feeds(project: &Project, from: TrackId, to: TrackId) -> bool {
     let mut seen = vec![from];
@@ -34,6 +34,7 @@ fn fed_by(project: &Project, id: TrackId) -> Vec<TrackId> {
     for track in project.tracks.iter() {
         if track.id == id {
             fed.extend(track.sends.iter().map(|send| send.to));
+            fed.extend(crate::groups::group_of(project, track).map(|group| group.id));
         }
         let listens = track.effects.iter().any(|effect| {
             matches!(&effect.kind, EffectKind::Compressor(settings) if settings.sidechain == Some(id))

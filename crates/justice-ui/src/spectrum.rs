@@ -145,7 +145,7 @@ impl Workspace {
                     .project
                     .tracks
                     .get(*index)
-                    .is_some_and(|track| crate::eq::first_eq(track).is_some())
+                    .is_some_and(|track| crate::eq::first_eq(&track.effects).is_some())
         });
         // One analysis for both graphs, as fine as the larger one needs.
         let place = if large {

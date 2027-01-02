@@ -75,6 +75,15 @@ pub fn rescue(path: &Path) -> Result<Rescued, ProjectError> {
     };
     let tempo_values = take_list("tempo_changes");
     let signature_values = take_list("signature_changes");
+    // The master's effects one by one: a bad one must not cost the project's settings.
+    let effect_values = match project_value
+        .get_mut("master")
+        .and_then(Value::as_object_mut)
+        .and_then(|master| master.remove("effects"))
+    {
+        Some(Value::Array(effects)) => effects,
+        _ => Vec::new(),
+    };
     if let Some(object) = project_value.as_object_mut() {
         object.insert("tracks".to_owned(), Value::Array(Vec::new()));
         object.remove("markers");
@@ -107,6 +116,23 @@ pub fn rescue(path: &Path) -> Result<Rescued, ProjectError> {
             match trial.validate() {
                 Ok(()) => project = trial,
                 Err(error) => left_out.push(format!("track \"{}\" ({error})", track.name)),
+            }
+        }
+    }
+    for (place, value) in effect_values.into_iter().enumerate() {
+        let added = serde_json::from_value(value)
+            .map_err(|error| error.to_string())
+            .and_then(|effect| {
+                let mut trial = project.clone();
+                trial.master.effects.push(effect);
+                trial.next_id = trial.next_id.max(highest_id(&trial) + 1);
+                trial.validate().map_err(|error| error.to_string())?;
+                Ok(trial)
+            });
+        match added {
+            Ok(trial) => project = trial,
+            Err(error) => {
+                left_out.push(format!("effect {} of the master ({error})", place + 1));
             }
         }
     }
@@ -231,6 +257,9 @@ fn highest_id(project: &Project) -> u64 {
         .map(|marker| marker.id.get())
         .max()
         .unwrap_or(0);
+    for effect in &project.master.effects {
+        highest = highest.max(effect.id.get());
+    }
     for track in &project.tracks {
         highest = highest.max(track.id.get());
         for effect in &track.effects {
@@ -252,9 +281,9 @@ fn highest_id(project: &Project) -> u64 {
 #[must_use]
 pub fn plugins(project: &Project) -> Vec<PluginUse> {
     let mut uses = Vec::new();
-    let mut add = |track: &Track, effect: Option<usize>, device: &PluginDevice| {
+    let mut add = |track: &str, effect: Option<usize>, device: &PluginDevice| {
         uses.push(PluginUse {
-            track: track.name.clone(),
+            track: track.to_owned(),
             effect,
             name: device.name.clone(),
             format: device.format.label(),
@@ -262,12 +291,17 @@ pub fn plugins(project: &Project) -> Vec<PluginUse> {
     };
     for track in &project.tracks {
         if let Some(Instrument::Plugin(device)) = &track.instrument {
-            add(track, None, device);
+            add(&track.name, None, device);
         }
         for (place, effect) in track.effects.iter().enumerate() {
             if let EffectKind::Plugin(device) = &effect.kind {
-                add(track, Some(place), device);
+                add(&track.name, Some(place), device);
             }
+        }
+    }
+    for (place, effect) in project.master.effects.iter().enumerate() {
+        if let EffectKind::Plugin(device) = &effect.kind {
+            add("Master", Some(place), device);
         }
     }
     uses
@@ -304,6 +338,13 @@ pub fn remove_plugins(project: &mut Project, names: &[String]) -> Vec<String> {
             _ => true,
         });
     }
+    project.master.effects.retain(|effect| match &effect.kind {
+        EffectKind::Plugin(device) if picked(device) => {
+            removed.push(format!("{} (effect on the master)", device.name));
+            false
+        }
+        _ => true,
+    });
     removed
 }
 

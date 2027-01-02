@@ -5,6 +5,8 @@
 use crate::{Clip, ClipId, MidiClip, NoteId, Track, TrackId};
 use std::{collections::BTreeSet, sync::Arc};
 
+pub mod glue;
+
 /// The lane holding a clip, and the clip.
 #[must_use]
 pub fn find(tracks: &[Arc<Track>], id: ClipId) -> Option<(usize, &Clip)> {
@@ -112,7 +114,9 @@ pub fn lanes_take_clips(base: &[Arc<Track>], selected: &BTreeSet<ClipId>, lanes:
             usize::try_from(target)
                 .ok()
                 .and_then(|target| base.get(target))
-                .is_none_or(|track| track.kind != crate::TrackKind::Bus)
+                .is_none_or(|track| {
+                    !matches!(track.kind, crate::TrackKind::Bus | crate::TrackKind::Group)
+                })
         })
 }
 
@@ -573,6 +577,8 @@ pub fn split_clips(
                     second.restretch(audio.start_tick, time);
                     second.gain_points = audio.points_between(into, rest);
                     second.fade_in_ms = 0.0;
+                    // It carries on from the first half: no crossfade from it.
+                    second.crossfade = crate::Crossfade::default();
                     let second = copy_clip(&Clip::Audio(second), &mut alloc);
                     made.push(second.id());
                     clips.push(Clip::Audio(first));
@@ -681,6 +687,74 @@ pub fn record_over(
     (tracks, placed)
 }
 
+/// Where a drop's audio clips overlap one end of a neighbouring audio clip, as
+/// [`clear_under`] turns them into crossfades.
+#[derive(Default)]
+struct Overlaps {
+    /// A later clip the drop covers the start of: its id, and the tick the drop ends at.
+    later: std::collections::HashMap<ClipId, u64>,
+    /// A dropped clip: where it must end (a later clip's start), if earlier than its end.
+    ends: std::collections::HashMap<ClipId, u64>,
+    /// A dropped clip over the end of an earlier one: its id and that clip's end.
+    earlier: std::collections::HashMap<ClipId, u64>,
+}
+
+impl Overlaps {
+    /// Ends a dropped clip where a later one starts, and gives it a crossfade over the end
+    /// of the earlier one it covers.
+    fn shape_winner(&self, audio: &mut crate::AudioClip, time: &crate::Timing) {
+        if let Some(end) = self.ends.get(&audio.id) {
+            audio.length_ticks = end - audio.start_tick;
+            audio.sync_from_comp();
+            audio.fade_out_ms = 0.0;
+        }
+        if let Some(earlier_end) = self.earlier.get(&audio.id) {
+            let end = (*earlier_end).min(audio.start_tick + audio.length_ticks);
+            audio.crossfade.ms = time.ms_between(audio.start_tick, end);
+        }
+    }
+}
+
+/// The overlaps on `track` of the audio clips in `winners` with one end of another audio
+/// clip. Only a clip overlapped by one dropped clip, at one end, counts; one the drop covers
+/// or sits inside is cut as before.
+fn crossfade_overlaps(track: &Track, winners: &BTreeSet<ClipId>) -> Overlaps {
+    let mut out = Overlaps::default();
+    let audio = |clip: &Clip| matches!(clip, Clip::Audio(_));
+    for clip in track
+        .clips
+        .iter()
+        .filter(|c| audio(c) && !winners.contains(&c.id()))
+    {
+        let (start, end) = (clip.start_tick(), clip.end_tick());
+        let over: Vec<&Clip> = track
+            .clips
+            .iter()
+            .filter(|w| winners.contains(&w.id()))
+            .filter(|w| w.start_tick() < end && start < w.end_tick())
+            .collect();
+        let [winner] = over[..] else {
+            continue;
+        };
+        if !audio(winner) {
+            continue;
+        }
+        let (w_start, w_end) = (winner.start_tick(), winner.end_tick());
+        if start < w_start && end <= w_end {
+            // Over the end of an earlier clip: it is cut back to the drop's start as before.
+            out.earlier.insert(winner.id(), end);
+        } else if w_start < start && w_end < end {
+            // Over the start of a later clip: it stays, the drop ends where it starts.
+            out.later.insert(clip.id(), w_end);
+            out.ends
+                .entry(winner.id())
+                .and_modify(|at: &mut u64| *at = (*at).min(start))
+                .or_insert(start);
+        }
+    }
+    out
+}
+
 /// Clears the space under the clips in `winners` on their own tracks, as Ableton does when
 /// a clip is dropped over others: a clip they cover entirely goes, one they overlap is cut
 /// back to where they start or made to begin where they end, and one they sit inside is
@@ -703,6 +777,9 @@ pub fn clear_under(
             .filter(|clip| winners.contains(&clip.id()))
             .map(|clip| (clip.start_tick(), clip.end_tick()))
             .collect();
+        // Audio over the end of an earlier audio clip, or over the start of a later one:
+        // the overlap becomes the later clip's crossfade.
+        let overlaps = crossfade_overlaps(track, winners);
         let covered = |clip: &Clip| {
             !winners.contains(&clip.id())
                 && spans
@@ -715,7 +792,20 @@ pub fn clear_under(
         let mut clips: Vec<Clip> = Vec::with_capacity(track.clips.len() + 1);
         for clip in &track.clips {
             if winners.contains(&clip.id()) {
-                clips.push(clip.clone());
+                let mut clip = clip.clone();
+                if let Clip::Audio(audio) = &mut clip {
+                    overlaps.shape_winner(audio, time);
+                }
+                clips.push(clip);
+                continue;
+            }
+            if let Some(cross) = overlaps.later.get(&clip.id()) {
+                // A later clip keeps its start; the clip dropped over it ends there.
+                let mut clip = clip.clone();
+                if let Clip::Audio(audio) = &mut clip {
+                    audio.crossfade.ms = time.ms_between(audio.start_tick, *cross);
+                }
+                clips.push(clip);
                 continue;
             }
             // What is left of this clip: pieces as (start, end) in project ticks.
@@ -762,6 +852,7 @@ pub fn clear_under(
                         piece.gain_points = audio.points_between(into, to - from);
                         if into > 0 {
                             piece.fade_in_ms = 0.0;
+                            piece.crossfade = crate::Crossfade::default();
                         }
                         if to < audio.start_tick + audio.length_ticks {
                             piece.fade_out_ms = 0.0;
@@ -933,13 +1024,21 @@ pub fn move_tracks(
 /// Removes a track, and the other tracks' sends to it (with their automation).
 #[must_use]
 pub fn remove_track(base: &[Arc<Track>], id: TrackId) -> Vec<Arc<Track>> {
+    // A group's members play on where it played.
+    let output = base
+        .iter()
+        .find(|track| track.id == id)
+        .and_then(|track| track.output);
     base.iter()
         .filter(|track| track.id != id)
         .map(|track| {
-            if track.send_to(id).is_none() {
+            if track.send_to(id).is_none() && track.output != Some(id) {
                 return Arc::clone(track);
             }
             let mut track = (**track).clone();
+            if track.output == Some(id) {
+                track.output = output;
+            }
             track.sends.retain(|send| send.to != id);
             track
                 .automation
@@ -1098,6 +1197,72 @@ mod tests {
         assert!(Arc::ptr_eq(&after[1], &moved[1]));
     }
 
+    fn xf_lane(clips: &[(u64, u64, u64)]) -> Vec<Arc<Track>> {
+        let mut lane = Track::new(TrackId::new(1), "a", TrackKind::Audio);
+        lane.clips = clips
+            .iter()
+            .map(|&(id, start, length)| {
+                Clip::Audio(crate::AudioClip::new(
+                    ClipId::new(id),
+                    "c",
+                    start,
+                    length,
+                    "samples/a.wav",
+                ))
+            })
+            .collect();
+        vec![Arc::new(lane)]
+    }
+
+    fn audio_of(tracks: &[Arc<Track>], id: u64) -> crate::AudioClip {
+        match tracks[0].clips.iter().find(|c| c.id() == ClipId::new(id)) {
+            Some(Clip::Audio(a)) => a.clone(),
+            _ => panic!("no audio clip {id}"),
+        }
+    }
+
+    #[test]
+    fn audio_dropped_over_an_end_of_another_becomes_a_crossfade() {
+        // 25 frames a tick at 48 kHz: 48 ticks are 25 ms.
+        let time = crate::Timing::steady(25.0);
+        // Over the end of the earlier clip: it is cut back, the drop crosses into it.
+        let after = clear_under(
+            &xf_lane(&[(10, 0, 960), (20, 912, 960)]),
+            &ids(&[20]),
+            || 99,
+            &time,
+        );
+        assert_eq!(audio_of(&after, 10).length_ticks, 912);
+        assert!((audio_of(&after, 20).crossfade.ms - 25.0).abs() < 1e-3);
+        // Over the start of a later clip: it keeps its start, the drop ends there.
+        let after = clear_under(
+            &xf_lane(&[(10, 960, 960), (20, 48, 960)]),
+            &ids(&[20]),
+            || 99,
+            &time,
+        );
+        let (later, dropped) = (audio_of(&after, 10), audio_of(&after, 20));
+        assert_eq!((later.start_tick, later.length_ticks), (960, 960));
+        assert_eq!(dropped.start_tick + dropped.length_ticks, 960);
+        assert!((later.crossfade.ms - 25.0).abs() < 1e-3);
+        assert!(dropped.crossfade.is_none());
+    }
+
+    #[test]
+    fn audio_dropped_inside_another_is_cut_without_a_crossfade() {
+        let after = clear_under(
+            &xf_lane(&[(10, 0, 1920), (20, 480, 480)]),
+            &ids(&[20]),
+            || 99,
+            &crate::Timing::steady(25.0),
+        );
+        assert_eq!(after[0].clips.len(), 3);
+        assert!(after[0].clips.iter().all(|clip| match clip {
+            Clip::Audio(a) => a.crossfade.is_none(),
+            Clip::Midi(_) => false,
+        }));
+    }
+
     #[test]
     fn a_clip_dropped_inside_an_audio_clip_keeps_the_rest_of_the_file_after_it() {
         let mut lane = Track::new(TrackId::new(1), "a", TrackKind::Audio);
@@ -1118,6 +1283,7 @@ mod tests {
             muted: false,
             takes: Vec::new(),
             comp: Vec::new(),
+            crossfade: Default::default(),
         };
         let mut small = song.clone();
         small.id = ClipId::new(20);
@@ -1456,6 +1622,9 @@ mod tests {
             start_tick: start,
             duration_ticks: duration,
             muted: false,
+            chance: 100,
+            ratchet: 1,
+            offset: 0,
         };
         clip.notes = Arc::new(vec![note(1, 0, 960), note(2, 1000, 100)]);
         lane.clips.push(Clip::Midi(clip));

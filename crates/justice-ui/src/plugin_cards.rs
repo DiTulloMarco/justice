@@ -52,17 +52,19 @@ fn with_first(shown: &[u32], id: u32, most: usize) -> Vec<u32> {
 }
 
 impl Workspace {
-    fn plugin_device(&self, key: DeviceKey) -> Option<&PluginDevice> {
-        let track = self.project.tracks.iter().find(|t| t.id == key.0)?;
-        match key.1 {
-            None => match &track.instrument {
-                Some(Instrument::Plugin(device)) => Some(device),
-                _ => None,
-            },
-            Some(id) => match &track.effects.iter().find(|e| e.id == id)?.kind {
-                EffectKind::Plugin(device) => Some(device),
-                _ => None,
-            },
+    pub(crate) fn plugin_device(&self, key: DeviceKey) -> Option<&PluginDevice> {
+        let Some(id) = key.1 else {
+            return self
+                .project
+                .track(key.0)?
+                .instrument
+                .as_ref()
+                .and_then(Instrument::plugin);
+        };
+        let effects = self.project.effects(key.0)?;
+        match &effects.iter().find(|e| e.id == id)?.kind {
+            EffectKind::Plugin(device) => Some(device),
+            _ => None,
         }
     }
 

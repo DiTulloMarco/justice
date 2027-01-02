@@ -910,7 +910,8 @@ impl Scope {
             | Edit::SetTrackMonitor { .. } => only(true, true, false),
             Edit::SetParam { param, .. } => match param {
                 Param::TrackVolume(_) | Param::TrackPan(_) => only(true, true, false),
-                Param::MasterVolume | Param::MasterLimiter => only(false, true, false),
+                Param::MasterVolume | Param::MasterLimiter => only(false, true, true),
+                Param::MasterCeiling => only(false, false, true),
                 Param::Synth(..) | Param::Sampler(..) | Param::Piano(..) => {
                     only(false, false, true)
                 }
@@ -932,6 +933,7 @@ impl Scope {
             | Edit::SetTime { .. }
             | Edit::SetMidiMap { .. }
             | Edit::SetScale { .. }
+            | Edit::SetMasterEffects { .. }
             | Edit::SetMasterAutomation { .. } => Self::ALL,
             // The arrangement previews the clip's notes.
             Edit::SetNotes { .. } => Self {
@@ -1515,6 +1517,8 @@ pub struct Workspace {
     pub(crate) recent: crate::projects::RecentProjects,
     /// The Preferences sheet is open.
     pub(crate) preferences_open: bool,
+    /// The Settings window's page, when it is open.
+    pub(crate) settings_page: Option<crate::settings::SettingsPage>,
     /// The plug-in manager is open (`plugin_manager.rs`).
     pub(crate) plugin_manager_open: bool,
     /// Hosted plug-ins' parameters as the window knows them (`plugin_params.rs`).
@@ -1544,6 +1548,9 @@ pub struct Workspace {
     pub(crate) track_scroll: f32,
     pub(crate) transport: Transport,
     pub(crate) selected_track: Option<usize>,
+    /// The master is selected; counts only while no track is
+    /// ([`Workspace::effects_owner`]).
+    pub(crate) master_selected: bool,
     /// Tracks selected besides `selected_track`, with Shift+click on their headers.
     pub(crate) also_selected: Arc<std::collections::BTreeSet<justice_core::TrackId>>,
     /// When tracks were last moved, so quick moves make one undo step.
@@ -1877,6 +1884,7 @@ impl Workspace {
             app_settings: crate::recovery::AppSettings::load(),
             recent: crate::projects::RecentProjects::load(),
             preferences_open: false,
+            settings_page: None,
             plugin_manager_open: false,
             plugin_params: crate::plugin_params::PluginParams::default(),
             strip_room: crate::dock::StripRoom::default(),
@@ -1905,6 +1913,7 @@ impl Workspace {
             track_scroll: 0.0,
             transport: Transport::new(audio),
             selected_track,
+            master_selected: false,
             also_selected: Arc::default(),
             last_track_move: None,
             track_move_scroll: 0.0,
@@ -2205,6 +2214,7 @@ impl Workspace {
     pub(crate) fn select_track(&mut self, index: usize, cx: &mut Context<'_, Self>) {
         if index < self.project.tracks.len() {
             self.selected_track = Some(index);
+            self.master_selected = false;
             self.selected_to_play = false;
             self.leave_range();
             self.also_selected = Arc::default();
@@ -2734,8 +2744,12 @@ impl Workspace {
             }
             Command::OpenCommandPalette => self.open_palette(Mode::Commands, window, cx),
             Command::ShowShortcuts => self.open_palette(Mode::Shortcuts, window, cx),
-            Command::AudioSettings => self.open_audio_settings(window, cx),
-            Command::Preferences => self.open_preferences(window, cx),
+            Command::AudioSettings => {
+                self.open_settings(crate::settings::SettingsPage::Audio, window, cx);
+            }
+            Command::Preferences => {
+                self.open_settings(crate::settings::SettingsPage::Look, window, cx);
+            }
             Command::Export => self.open_export(window, cx),
             Command::OpenProject => self.prompt_open_project(cx),
             Command::NewProject => self.request_new_project(cx),
@@ -2746,7 +2760,9 @@ impl Workspace {
             Command::FillEditor => self.toggle_editor_fill(cx),
             Command::NextMarker => self.jump_to_marker(true, cx),
             Command::PreviousMarker => self.jump_to_marker(false, cx),
-            Command::PluginManager => self.open_plugin_manager(cx),
+            Command::PluginManager => {
+                self.open_settings(crate::settings::SettingsPage::PlugIns, window, cx);
+            }
             // Delete acts in the focused pane: the piano roll's selected notes; the
             // arrangement's selected clips, else its selected track.
             Command::DeleteNotes => match self.pane {
@@ -2826,8 +2842,8 @@ impl Workspace {
                     self.close_backups(cx);
                 } else if self.undo_history_open {
                     self.close_undo_history(cx);
-                } else if self.plugin_manager_open {
-                    self.close_plugin_manager(cx);
+                } else if self.settings_page.is_some() {
+                    self.close_settings(window, cx);
                 } else if self.side.is_some() {
                     self.close_side(false, cx);
                 } else if self.previewing.is_some() {
@@ -3684,6 +3700,7 @@ impl Workspace {
         let devices = DevicesProps {
             project: self.devices_project(),
             selected,
+            master: self.effects_owner() == Some(justice_core::TrackId::MASTER),
             waveforms: self.waveforms.clone(),
             folded: self.folded_devices.clone(),
             eq: self.eq_slot(self.eq_large.clone()),
@@ -3698,6 +3715,7 @@ impl Workspace {
         let mixer = MixerProps {
             project: self.controls_project(self.revisions.mixer, self.revisions.any),
             selected,
+            master_selected: self.effects_owner() == Some(justice_core::TrackId::MASTER),
             also_selected: self.also_selected.clone(),
             meters: self.meter_slots.clone(),
             scroll: self.mixer_scroll.clone(),
@@ -4348,12 +4366,13 @@ impl Render for Workspace {
                     // The slice and mute tools' cursors over the lanes: under every panel,
                     // sheet and menu, which bring the system's cursor back over them.
                     .child(
-                        crate::tools::overlay(
+                        crate::tools::overlay_where(
                             self.tool,
                             cx.entity_id(),
                             &self.timeline_bounds,
                             (px(self.lanes_top()), px(0.0), px(0.0)),
                             self.arrangement_cut(),
+                            self.arrangement_tools_act(),
                             t,
                         )
                         .absolute()
@@ -4374,12 +4393,10 @@ impl Render for Workspace {
             // MIDI Learn: the control it waits for, outlined (window coordinates).
             .children(crate::midi::learn_outline(t, &self.midi))
             .children(self.command_center(t, cx))
-            .children(self.audio_sheet_view(t, cx))
-            .children(self.preferences_view(t, cx))
+            .children(self.settings_view(t, cx))
             .children(self.export_view(t, cx))
             .children(self.backups_view(t, cx))
             .children(self.undo_history_view(t, cx))
-            .children(self.plugin_manager_view(t, cx))
             .children(self.save_panel_view(t, cx))
             .children(self.open_question_view(t, cx))
             .children(self.menu_view(t, cx))

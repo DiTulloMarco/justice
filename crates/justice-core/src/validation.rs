@@ -69,6 +69,9 @@ pub enum ValidationError {
     /// The master volume is not finite or outside the supported range.
     #[error("master volume {0} dB is outside the supported range -96..=24")]
     MasterVolumeOutOfRange(f32),
+    /// The limiter's ceiling is not finite or outside the supported range.
+    #[error("limiter ceiling {0} dB is outside the supported range -12..=0")]
+    LimiterCeilingOutOfRange(f32),
     /// The ID allocator would collide with existing IDs.
     #[error("next_id {next_id} must be greater than the largest allocated id {max_id}")]
     NextIdTooSmall {
@@ -109,6 +112,14 @@ pub enum ValidationError {
         parameter: &'static str,
         /// Invalid value.
         value: f32,
+    },
+    /// A group has clips, or a track's output is a return's or leads back to the track.
+    #[error("track {track}: its group is invalid: {reason}")]
+    InvalidGroup {
+        /// The track.
+        track: TrackId,
+        /// What is wrong.
+        reason: &'static str,
     },
     /// A send is out of range, sends to its own track, repeats a return, or is on a return.
     #[error("track {track}: send to {to} is invalid: {reason}")]
@@ -177,6 +188,9 @@ pub enum ValidationError {
         /// Invalid velocity.
         velocity: u8,
     },
+    /// A note's chance, ratchet or offset is out of its range.
+    #[error("note {0}: chance, ratchet or offset is out of range")]
+    NoteStepOutOfRange(NoteId),
     /// A note has zero duration.
     #[error("note {0} has zero duration")]
     ZeroLengthNote(NoteId),
@@ -275,6 +289,12 @@ pub fn validate_project(project: &Project) -> Result<(), ValidationError> {
         max_id = max_id.max(track.id.get());
         validate_track(track, project.sample_rate)?;
         validate_automation(track)?;
+        if let Some(reason) = crate::groups::fault(project, track) {
+            return Err(ValidationError::InvalidGroup {
+                track: track.id,
+                reason,
+            });
+        }
         for effect in &track.effects {
             max_id = max_id.max(effect.id.get());
         }
@@ -292,6 +312,10 @@ pub fn validate_project(project: &Project) -> Result<(), ValidationError> {
                 Clip::Audio(clip) => validate_audio_clip(clip)?,
             }
         }
+    }
+
+    for effect in &project.master.effects {
+        max_id = max_id.max(effect.id.get());
     }
 
     validate_markers(&project.markers, &mut max_id)?;
@@ -368,6 +392,10 @@ fn validate_master(project: &Project) -> Result<(), ValidationError> {
     let volume = project.master.volume_db;
     if !volume.is_finite() || !(-96.0..=24.0).contains(&volume) {
         return Err(ValidationError::MasterVolumeOutOfRange(volume));
+    }
+    let ceiling = project.master.limiter_ceiling_db;
+    if !ceiling.is_finite() || !(-12.0..=0.0).contains(&ceiling) {
+        return Err(ValidationError::LimiterCeilingOutOfRange(ceiling));
     }
     Ok(())
 }
@@ -476,10 +504,10 @@ fn validate_track(track: &Track, sample_rate: SampleRate) -> Result<(), Validati
         (TrackKind::Instrument, Some(instrument)) => {
             validate_instrument(track.id, instrument, sample_rate)?;
         }
-        (TrackKind::Audio | TrackKind::Bus, Some(_)) => {
+        (TrackKind::Audio | TrackKind::Bus | TrackKind::Group, Some(_)) => {
             return Err(ValidationError::UnexpectedInstrument(track.id));
         }
-        (TrackKind::Audio | TrackKind::Bus, None) => {}
+        (TrackKind::Audio | TrackKind::Bus | TrackKind::Group, None) => {}
     }
 
     Ok(())
@@ -489,22 +517,27 @@ fn validate_track(track: &Track, sample_rate: SampleRate) -> Result<(), Validati
 fn validate_settings(project: &Project) -> Result<(), ValidationError> {
     use crate::{EffectParam, Instrument, Param, PianoParam};
     let mut ids = HashSet::new();
-    for track in &project.tracks {
+    let chains = project
+        .tracks
+        .iter()
+        .map(|track| (track.id, track.instrument.as_ref(), &track.effects))
+        .chain([(TrackId::MASTER, None, &project.master.effects)]);
+    for (owner, instrument, effects) in chains {
         let mut params: Vec<Param> = Vec::new();
-        if let Some(Instrument::Piano(_)) = &track.instrument {
-            params.extend(PianoParam::ALL.map(|p| Param::Piano(track.id, p)));
+        if let Some(Instrument::Piano(_)) = instrument {
+            params.extend(PianoParam::ALL.map(|p| Param::Piano(owner, p)));
         }
-        for effect in &track.effects {
+        for effect in effects {
             if !ids.insert(effect.id) {
                 return Err(ValidationError::InvalidEffect(effect.id.get()));
             }
             if let crate::EffectKind::Plugin(plugin) = &effect.kind {
-                validate_plugin(track.id, plugin)?;
+                validate_plugin(owner, plugin)?;
             }
             params.extend(
                 EffectParam::of(&effect.kind)
                     .iter()
-                    .map(|p| Param::Effect(track.id, effect.id, *p)),
+                    .map(|p| Param::Effect(owner, effect.id, *p)),
             );
         }
         for param in params {
@@ -514,7 +547,7 @@ fn validate_settings(project: &Project) -> Result<(), ValidationError> {
             let slack = (spec.max - spec.min).abs() * 1.0e-6;
             if !(value >= spec.min - slack && value <= spec.max + slack) {
                 return Err(ValidationError::InvalidInstrumentParameter {
-                    track: track.id,
+                    track: owner,
                     parameter: param.label(),
                     value: value as f32,
                 });
@@ -839,6 +872,12 @@ fn validate_midi_clip(
                 velocity: note.velocity,
             });
         }
+        if note.chance > 100
+            || !(1..=crate::model::MAX_RATCHET).contains(&note.ratchet)
+            || note.offset.abs() > crate::model::MAX_NOTE_OFFSET
+        {
+            return Err(ValidationError::NoteStepOutOfRange(note.id));
+        }
         if note.duration_ticks == 0 {
             return Err(ValidationError::ZeroLengthNote(note.id));
         }
@@ -924,6 +963,14 @@ fn validate_audio_clip(clip: &AudioClip) -> Result<(), ValidationError> {
         return Err(ValidationError::AudioPitchOutOfRange {
             clip: clip.id,
             semitones: clip.pitch_semitones,
+        });
+    }
+    let crossfade = clip.crossfade.ms;
+    // Any length: playback limits it by the clips and the file.
+    if !crossfade.is_finite() || crossfade < 0.0 {
+        return Err(ValidationError::AudioFadeOutOfRange {
+            clip: clip.id,
+            fade_ms: crossfade,
         });
     }
     for fade in [clip.fade_in_ms, clip.fade_out_ms] {
@@ -1297,6 +1344,7 @@ mod tests {
             muted: false,
             takes: Vec::new(),
             comp: Vec::new(),
+            crossfade: Default::default(),
         }));
         project.tracks.push(track.into());
         project.next_id = 3;
@@ -1324,6 +1372,7 @@ mod tests {
             muted: false,
             takes: Vec::new(),
             comp: Vec::new(),
+            crossfade: Default::default(),
         }));
         project.tracks.push(track.into());
         project.next_id = 3;
@@ -1354,6 +1403,7 @@ mod tests {
             muted: false,
             takes: Vec::new(),
             comp: Vec::new(),
+            crossfade: Default::default(),
         }));
         project.tracks.push(track.into());
         project.next_id = 3;

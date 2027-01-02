@@ -28,16 +28,28 @@ pub enum EventKind {
 pub struct ScheduledEvent {
     /// Absolute frame position.
     pub frame: u64,
-    /// Where it lies on the grid, before swing ([`justice_core::Swing`]): the same as
-    /// `frame` in a clip without swing. A loop plays what lies inside it on the grid.
+    /// Where it lies on the grid, before swing ([`justice_core::Swing`]) and the note's own
+    /// offset: the same as `frame` without either. A loop plays what lies inside it on the
+    /// grid.
     pub grid: u64,
     /// Index of the track in the project.
     pub track_index: usize,
+    /// How likely its note sounds on a pass, percent, and its clip's seed for that
+    /// ([`ScheduledEvent::sounds`]).
+    pub chance: u8,
+    /// See `chance`.
+    pub seed: u64,
     /// Event payload.
     pub kind: EventKind,
 }
 
 impl ScheduledEvent {
+    /// Whether its note sounds on `pass`: 0 in an export and the first time round a loop.
+    #[must_use]
+    pub const fn sounds(self, pass: u64) -> bool {
+        justice_core::notes::steps::sounds(self.seed, self.note_id().get(), self.chance, pass)
+    }
+
     /// Returns the note identifier.
     #[must_use]
     pub const fn note_id(self) -> NoteId {
@@ -87,49 +99,67 @@ pub fn build_events(project: &Project, total_frames: u64) -> Vec<ScheduledEvent>
                 if note.muted || note.start_tick >= clip.length_ticks {
                     continue;
                 }
-                let duration = note.duration_ticks.min(clip.length_ticks - note.start_tick);
-                let start = frame_of(note.start_tick);
-                let grid = start;
-                let grid_end = start.saturating_add(map.frames_after(
-                    clip.start_tick + note.start_tick,
-                    duration,
-                    rate,
-                ));
-                let (start, end) = if swing.is_straight() {
-                    (start, grid_end)
-                } else {
-                    let on = swing.at(note.start_tick).min(last);
-                    let off = swing
-                        .at(note.start_tick + duration)
-                        .min(clip.length_ticks)
-                        .max(on + 1);
-                    (frame_of(on), frame_of(off))
-                };
-                if start >= total_frames {
-                    continue;
-                }
+                // A plain note is one hit where it sits; a ratchet is several, and an offset
+                // moves them off the grid.
+                let mut first = None;
+                for hit in justice_core::notes::steps::hits_of(note) {
+                    let first = *first.get_or_insert(hit.start_tick);
+                    // Nudged past the clip's end, the note still plays; what a ratchet has
+                    // left there does not.
+                    let at = if hit.start_tick == first {
+                        hit.start_tick.min(last)
+                    } else {
+                        hit.start_tick
+                    };
+                    if at >= clip.length_ticks {
+                        break;
+                    }
+                    let duration = hit.duration_ticks.min(clip.length_ticks - at);
+                    let straight = frame_of(at);
+                    let straight_end = straight.saturating_add(map.frames_after(
+                        clip.start_tick + at,
+                        duration,
+                        rate,
+                    ));
+                    // Its place on the grid: where it would be without the offset.
+                    let grid = frame_of(note.start_tick + (hit.start_tick - first));
+                    let (start, end) = if swing.is_straight() {
+                        (straight, straight_end)
+                    } else {
+                        let on = swing.at(at).min(last);
+                        let off = swing.at(at + duration).min(clip.length_ticks).max(on + 1);
+                        (frame_of(on), frame_of(off))
+                    };
+                    if start >= total_frames {
+                        continue;
+                    }
 
-                events.push(ScheduledEvent {
-                    frame: start,
-                    grid,
-                    track_index,
-                    kind: EventKind::NoteOn {
-                        note_id: note.id,
-                        pitch: note.pitch,
-                        velocity: note.velocity,
-                    },
-                });
-
-                if end < total_frames {
                     events.push(ScheduledEvent {
-                        frame: end,
-                        grid: grid_end,
+                        frame: start,
+                        grid,
                         track_index,
-                        kind: EventKind::NoteOff {
+                        chance: note.chance,
+                        seed: clip.id.get(),
+                        kind: EventKind::NoteOn {
                             note_id: note.id,
                             pitch: note.pitch,
+                            velocity: hit.velocity,
                         },
                     });
+
+                    if end < total_frames {
+                        events.push(ScheduledEvent {
+                            frame: end,
+                            grid: straight_end,
+                            track_index,
+                            chance: note.chance,
+                            seed: clip.id.get(),
+                            kind: EventKind::NoteOff {
+                                note_id: note.id,
+                                pitch: note.pitch,
+                            },
+                        });
+                    }
                 }
             }
         }
@@ -289,6 +319,32 @@ mod tests {
             let late = if step % 2 == 1 { 3_000 } else { 0 };
             assert_eq!(*frame, grid + late, "step {step}");
         }
+    }
+
+    #[test]
+    fn ratchets_and_offsets_play_their_hits_inside_the_clip() {
+        let mut project = swung_project(0.0, 960);
+        {
+            let track = std::sync::Arc::make_mut(&mut project.tracks[0]);
+            let justice_core::Clip::Midi(clip) = &mut track.clips[0] else {
+                panic!("a MIDI clip");
+            };
+            let notes = std::sync::Arc::make_mut(&mut clip.notes);
+            notes[1].ratchet = 2;
+            notes[2].offset = -24;
+            notes[3].offset = 240;
+        }
+        // 25 frames a tick.
+        assert_eq!(
+            note_ons(&build_events(&project, u64::MAX)),
+            vec![
+                (0, 0),
+                (6_000, 6_000),
+                (9_000, 9_000),
+                (11_400, 12_000),
+                (959 * 25, 18_000),
+            ]
+        );
     }
 
     #[test]

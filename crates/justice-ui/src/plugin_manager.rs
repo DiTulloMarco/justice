@@ -8,8 +8,7 @@ use crate::app::Workspace;
 use crate::palette;
 use crate::theme::{self, Theme};
 use gpui::{
-    ClickEvent, Context, Div, FontWeight, MouseButton, PathPromptOptions, SharedString, div,
-    prelude::*, px,
+    ClickEvent, Context, Div, FontWeight, PathPromptOptions, SharedString, div, prelude::*, px,
 };
 use justice_i18n::{tr, tr_format, tr_plural};
 use justice_plugins::manager::{PluginSettings, Status};
@@ -20,17 +19,6 @@ use std::sync::Arc;
 const FORMATS: [PluginFormat; 3] = [PluginFormat::Vst3, PluginFormat::Clap, PluginFormat::Vst2];
 
 impl Workspace {
-    pub(crate) fn open_plugin_manager(&mut self, cx: &mut Context<'_, Self>) {
-        self.palette = None;
-        self.plugin_manager_open = true;
-        cx.notify();
-    }
-
-    pub(crate) fn close_plugin_manager(&mut self, cx: &mut Context<'_, Self>) {
-        self.plugin_manager_open = false;
-        cx.notify();
-    }
-
     /// Changes the plug-in manager's settings: saved, and the browser and the project's
     /// devices follow at once (a plug-in turned off stops, one let back starts).
     fn change_plugin_settings(
@@ -103,7 +91,7 @@ impl Workspace {
         self.notify_user(
             tr_format!(
                 "{plugin} ({format}) is blocked: it will not load or be scanned again. Its other \
-                 formats stay. Unblock it in the plug-in manager (Settings → Plug-ins…).",
+                 formats stay. Unblock it in Settings → Plug-ins.",
                 plugin = info.name,
                 format = info.format.label()
             ),
@@ -195,11 +183,8 @@ impl Workspace {
             .collect()
     }
 
-    /// The plug-in manager sheet, when open.
-    pub(crate) fn plugin_manager_view(&self, t: &Theme, cx: &mut Context<'_, Self>) -> Option<Div> {
-        if !self.plugin_manager_open {
-            return None;
-        }
+    /// The Settings window's Plug-ins page: its rows, and the status line under them.
+    pub(crate) fn plugins_page(&self, t: &Theme, cx: &mut Context<'_, Self>) -> (Div, Div) {
         let settings = &self.hosted.settings;
         let catalog = &self.hosted.catalog;
 
@@ -516,92 +501,28 @@ impl Workspace {
             .join(" · ")
             .into()
         };
-        let body = crate::widgets::scroller("plugin-manager-body", body);
-        let card = div()
-            .id("plugin-manager")
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        let footer = div()
             .flex()
-            .flex_col()
-            .w(px(760.0))
-            .max_h(px(720.0))
-            .mt(px(56.0))
-            .rounded(theme::RADIUS_LARGE)
-            .overflow_hidden()
-            .bg(t.elevated)
-            .border_1()
+            .flex_none()
+            .items_center()
+            .gap(px(12.0))
+            .h(px(40.0))
+            .px(px(16.0))
+            .border_t_1()
             .border_color(t.border)
-            .shadow(vec![gpui::BoxShadow {
-                color: gpui::hsla(0.0, 0.0, 0.0, 0.45),
-                offset: gpui::point(px(0.0), px(12.0)),
-                blur_radius: px(32.0),
-                spread_radius: px(0.0),
-            }])
+            .bg(t.panel)
             .child(
                 div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(10.0))
-                    .h(px(48.0))
-                    .px(px(16.0))
-                    .border_b_1()
-                    .border_color(t.border)
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(crate::theme::FONT_LARGE)
-                            .text_color(t.text)
-                            .child(tr("Plug-ins")),
-                    )
-                    .child(palette::keycap(t, "Esc"))
-                    .child(palette::close_button(t, "plugins-close").on_click(
-                        cx.listener(|this, _: &ClickEvent, _, cx| this.close_plugin_manager(cx)),
-                    )),
+                    .flex_1()
+                    .text_size(crate::theme::FONT_TEXT)
+                    .text_color(t.text_muted)
+                    .child(status_text),
             )
-            .child(body)
             .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(12.0))
-                    .h(px(40.0))
-                    .px(px(16.0))
-                    .border_t_1()
-                    .border_color(t.border)
-                    .bg(t.panel)
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(crate::theme::FONT_TEXT)
-                            .text_color(t.text_muted)
-                            .child(status_text),
-                    )
-                    .child(button(t, "plugins-rescan-all", tr("Rescan all")).on_click(
-                        cx.listener(|this, _: &ClickEvent, _, cx| this.rescan_plugins(cx)),
-                    )),
+                button(t, "plugins-rescan-all", tr("Rescan all"))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.rescan_plugins(cx))),
             );
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                // Nothing behind it takes clicks or scrolls.
-                .occlude()
-                .flex()
-                // A column: the sheet shrinks to a small window.
-                .flex_col()
-                .items_center()
-                .pb(px(16.0))
-                .bg(gpui::Rgba {
-                    a: 0.45,
-                    ..t.canvas
-                })
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| this.close_plugin_manager(cx)),
-                )
-                .child(card),
-        )
+        (body, footer)
     }
 }
 
@@ -737,7 +658,7 @@ fn button(t: &Theme, id: impl Into<gpui::ElementId>, label: &'static str) -> gpu
 }
 
 /// An on/off switch-like chip.
-fn toggle(t: &Theme, id: impl Into<gpui::ElementId>, on: bool) -> gpui::Stateful<Div> {
+pub(crate) fn toggle(t: &Theme, id: impl Into<gpui::ElementId>, on: bool) -> gpui::Stateful<Div> {
     div()
         .id(id)
         .flex_none()

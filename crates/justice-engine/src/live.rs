@@ -446,6 +446,10 @@ struct TrackProgram {
     audible: bool,
     /// A return track: it plays what tracks send it, after them.
     bus: bool,
+    /// A group track: it plays what its members play into it.
+    group: bool,
+    /// The place of the group it plays into; none for the master.
+    into: Option<usize>,
     sends: Vec<crate::sends::SendTap>,
     /// It plays the audio input through itself, on top of its clips.
     monitors: bool,
@@ -462,15 +466,22 @@ struct State {
     events: Vec<ScheduledEvent>,
     /// Every note as one span, by start frame: what sounds at a given position.
     spans: Vec<NoteSpan>,
-    /// The most any event is moved by swing, in frames: 0 without swing.
+    /// The most any event is moved late by swing or its offset, in frames.
     swing_reach: u64,
     /// The song's time: automation's tick, the metronome's beats, the plug-ins' tempo.
     map: Arc<justice_core::TempoMap>,
     rate: SampleRate,
     master_gain: f32,
     limiter_enabled: bool,
+    limiter_ceiling_db: f32,
     /// The master's automation, which moves `master_gain` and `limiter_enabled`.
     master_automation: crate::automation::MasterAutomated,
+    /// The master's effects, before its volume and limiter (`None` without any), and their
+    /// settings now.
+    master_chain: Option<Box<crate::effects::EffectChain>>,
+    master_effects: Vec<justice_core::Effect>,
+    /// The previous program's master chain plays on, with these settings.
+    keep_master_chain: bool,
     meters: Arc<TrackMeters>,
     /// The returns' inputs, by track index (empty for other tracks).
     inputs: Vec<[Vec<f32>; 2]>,
@@ -503,6 +514,8 @@ struct NoteSpan {
     note_id: NoteId,
     pitch: u8,
     velocity: u8,
+    /// Its note-on, for its chance.
+    event: ScheduledEvent,
 }
 
 /// Pairs each note-on with its note-off. Runs on the UI thread with each new program.
@@ -524,6 +537,7 @@ fn note_spans(events: &[ScheduledEvent]) -> Vec<NoteSpan> {
                     note_id,
                     pitch,
                     velocity,
+                    event: *event,
                 });
             }
             EventKind::NoteOff { note_id, .. } => {
@@ -971,6 +985,8 @@ pub struct EngineHandle {
     meters: Arc<TrackMeters>,
     sample_rate: SampleRate,
     previous: Vec<TrackSummary>,
+    /// The shape of the master's effects as last sent; `None` without any.
+    previous_master: Option<u64>,
     /// The song's time, as last sent: ticks to frames and back.
     map: Arc<justice_core::TempoMap>,
     /// Drum-pad samples, decoded at the engine's rate.
@@ -1013,7 +1029,11 @@ impl EngineHandle {
             rate: SampleRate::default(),
             master_gain: 1.0,
             limiter_enabled: false,
+            limiter_ceiling_db: DEFAULT_CEILING_DB,
             master_automation: crate::automation::MasterAutomated::default(),
+            master_chain: None,
+            master_effects: Vec::new(),
+            keep_master_chain: false,
             meters: meters.clone(),
             inputs: Vec::new(),
             order: Vec::new(),
@@ -1029,6 +1049,7 @@ impl EngineHandle {
             state: empty,
             playing: false,
             position: 0,
+            pass: 0,
             next_event: 0,
             loop_range: None,
             metronome: false,
@@ -1065,6 +1086,7 @@ impl EngineHandle {
             meters,
             sample_rate,
             previous: Vec::new(),
+            previous_master: None,
             map: Arc::new(justice_core::TempoMap::from_changes(
                 &[(0, justice_core::Tempo::default())],
                 &[(0, justice_core::TimeSignature::default())],
@@ -1343,12 +1365,11 @@ impl EngineHandle {
             .enumerate()
         {
             let bus = track.kind == TrackKind::Bus;
+            let group = track.kind == TrackKind::Group;
             let audible = if bus {
                 crate::sends::return_audible(project, track)
-            } else if any_solo {
-                track.solo
             } else {
-                !track.mute
+                crate::sends::track_audible(project, track, any_solo)
             };
             let (pan_left, pan_right) = equal_power_pan(track.pan);
             let settings = match (&track.kind, &track.instrument) {
@@ -1431,6 +1452,8 @@ impl EngineHandle {
                 pan: track.pan,
                 audible,
                 bus,
+                group,
+                into: crate::sends::group_place(project, track),
                 sends: crate::sends::taps(project, track, send_delay),
                 monitors: track.monitors(),
                 links: std::mem::take(&mut links[index]),
@@ -1438,11 +1461,29 @@ impl EngineHandle {
             summaries.push(summary);
         }
 
+        let master_effects = project.master.effects.clone();
+        let plugin_of = |effect| {
+            self.plugins
+                .get(&(justice_core::TrackId::MASTER, Some(effect)))
+                .cloned()
+        };
+        let master_shape = (!master_effects.is_empty())
+            .then(|| crate::effects::chain_shape_with(&master_effects, plugin_of));
+        let keep_master_chain = master_shape.is_some() && master_shape == self.previous_master;
+        let master_chain = (master_shape.is_some() && !keep_master_chain).then(|| {
+            Box::new(crate::effects::EffectChain::with_plugins(
+                rate.as_f64() as f32,
+                &master_effects,
+                plugin_of,
+            ))
+        });
+        self.previous_master = master_shape;
+
         let events = build_events(&timed, u64::MAX);
         let spans = note_spans(&events);
         let swing_reach = events
             .iter()
-            .map(|event| event.frame - event.grid)
+            .map(|event| event.frame.saturating_sub(event.grid))
             .max()
             .unwrap_or(0);
 
@@ -1462,7 +1503,11 @@ impl EngineHandle {
             rate,
             master_gain: db_to_linear(project.master.volume_db),
             limiter_enabled: project.master.limiter_enabled,
+            limiter_ceiling_db: project.master.limiter_ceiling_db,
             master_automation: crate::automation::MasterAutomated::new(project),
+            master_chain,
+            master_effects,
+            keep_master_chain,
             meters: self.meters.clone(),
             inputs: crate::sends::inputs(project, INTERNAL_BLOCK_FRAMES),
             bank: crate::sidechain::KeyBank::new(&plan),
@@ -1522,6 +1567,9 @@ pub struct LivePlayer {
     state: Box<State>,
     playing: bool,
     position: u64,
+    /// How many times the loop went round since playback started (see
+    /// [`ScheduledEvent::sounds`]).
+    pass: u64,
     next_event: usize,
     /// Frames playback loops between, if looping.
     loop_range: Option<(u64, u64)>,
@@ -1641,6 +1689,7 @@ impl LivePlayer {
                         // A new run: the integrated loudness and the peak start over.
                         self.loudness.reset();
                     }
+                    self.pass = 0;
                     self.release_all();
                     self.fade_audio_out();
                     self.seek(from);
@@ -1817,6 +1866,12 @@ impl LivePlayer {
         if self.state.click_delay.frames() == next.click_delay.frames() {
             std::mem::swap(&mut self.state.click_delay, &mut next.click_delay);
         }
+        if next.keep_master_chain {
+            next.master_chain = self.state.master_chain.take();
+            if let Some(chain) = next.master_chain.as_mut() {
+                chain.set_settings(&next.master_effects);
+            }
+        }
         let first = self.programs == 0;
         self.programs = self.programs.saturating_add(1);
         for (index, track) in next.tracks.iter().enumerate() {
@@ -1933,6 +1988,7 @@ impl LivePlayer {
     /// playback had run through them. Allocation-free: one pass over the spans that start
     /// before `position`.
     fn chase(&mut self, position: u64, which: Chase) {
+        let pass = self.pass;
         let State {
             spans,
             synths,
@@ -1941,7 +1997,7 @@ impl LivePlayer {
         } = &mut *self.state;
         let started = spans.partition_point(|span| span.on < position);
         for span in &spans[..started] {
-            if span.off <= position {
+            if span.off <= position || !span.event.sounds(pass) {
                 continue;
             }
             if which == Chase::Restarted
@@ -2006,11 +2062,27 @@ impl LivePlayer {
             nyquist,
             master_gain,
             limiter_enabled,
+            limiter_ceiling_db,
             master_automation,
+            master_chain,
+            master_effects,
             ..
         } = &mut *self.state;
         let tick = map.frame_to_tick_exact(self.position as f64, *rate);
-        master_automation.apply(tick, master_gain, limiter_enabled);
+        let changed = master_automation.apply(
+            tick,
+            master_gain,
+            (limiter_enabled, limiter_ceiling_db),
+            master_effects,
+            &mut |effect, id, value| {
+                if let Some(chain) = master_chain.as_mut() {
+                    chain.plugin_param(effect, id, value);
+                }
+            },
+        );
+        if changed && let Some(chain) = master_chain.as_mut() {
+            chain.set_settings(master_effects);
+        }
         for ((track, synth), chain) in tracks
             .iter_mut()
             .zip(synths.iter_mut())
@@ -2099,6 +2171,9 @@ impl LivePlayer {
         for chain in self.state.chains.iter_mut().flatten() {
             chain.set_transport(transport);
         }
+        if let Some(chain) = self.state.master_chain.as_mut() {
+            chain.set_transport(transport);
+        }
         // Plugin instruments start on this block at once, and work while the rest renders.
         for synth in self.state.synths.iter_mut().flatten() {
             synth.prepare();
@@ -2151,6 +2226,7 @@ impl LivePlayer {
             self.render_span(
                 &mut left[done..done + frames],
                 &mut right[done..done + frames],
+                loop_end.map(|(_, end)| end),
             );
             done += frames;
             if let Some((start, end)) = loop_end
@@ -2159,6 +2235,8 @@ impl LivePlayer {
                 self.play_swung_past(end);
                 self.release_all();
                 self.fade_audio_out();
+                // Each time round decides afresh which notes with a chance sound.
+                self.pass = self.pass.wrapping_add(1);
                 self.seek(start);
                 self.fade_audio_in(start);
                 self.chase(start, Chase::All);
@@ -2166,6 +2244,18 @@ impl LivePlayer {
         }
 
         self.rendered += INTERNAL_BLOCK_FRAMES as u64;
+        if let Some(chain) = self.state.master_chain.as_mut() {
+            // A bad value would stay in an echo or a filter for good.
+            for sample in left.iter_mut().chain(right.iter_mut()) {
+                if !sample.is_finite() {
+                    *sample = 0.0;
+                }
+            }
+            chain.process(&mut left, &mut right);
+        }
+        self.limiter.set_ceiling(self.state.limiter_ceiling_db);
+        self.preview_limiter
+            .set_ceiling(self.state.limiter_ceiling_db);
         let target = self.state.master_gain;
         for index in 0..INTERNAL_BLOCK_FRAMES {
             let gain = justice_dsp::smooth::step(&mut self.master_current, target, self.glide);
@@ -2254,8 +2344,9 @@ impl LivePlayer {
     }
 
     /// Renders `left.len()` frames from the current position, applying the events in them, and
-    /// advances the position while playing.
-    fn render_span(&mut self, left: &mut [f32], right: &mut [f32]) {
+    /// advances the position while playing. In a loop ending at `loop_end`, a hit nudged to
+    /// before it from after it is left out: it belongs to what the loop does not play.
+    fn render_span(&mut self, left: &mut [f32], right: &mut [f32], loop_end: Option<u64>) {
         let block_start = self.position;
         let block_end = block_start + left.len() as u64;
         let mut cursor = block_start;
@@ -2275,7 +2366,11 @@ impl LivePlayer {
                         Some(cursor),
                     );
                 }
-                self.apply_event(event);
+                let beyond = matches!(event.kind, EventKind::NoteOn { .. })
+                    && loop_end.is_some_and(|end| event.grid >= end);
+                if !beyond {
+                    self.apply_event(event);
+                }
                 cursor = event_frame;
                 self.next_event += 1;
             }
@@ -2340,6 +2435,7 @@ impl LivePlayer {
                 && track.tail.is_none()
                 && track.was.is_none()
                 && heard.is_none()
+                && !track.group
             {
                 // Nothing sounds, so nothing can click: a fader, mute or solo changed now
                 // is there at once, and playback does not start with a glide from before.
@@ -2353,7 +2449,12 @@ impl LivePlayer {
             let buffer = &mut self.track_buf[..frames];
             buffer.fill(0.0);
             let [effect_l, effect_r] = &mut self.effect_buf;
-            let mut stereo_ready = false;
+            let mut stereo_ready = track.group;
+            if track.group {
+                let [input_l, input_r] = &inputs[index];
+                effect_l[..frames].copy_from_slice(&input_l[..frames]);
+                effect_r[..frames].copy_from_slice(&input_r[..frames]);
+            }
             if let Some(synth) = synth.as_mut() {
                 if synth.is_stereo() {
                     synth.render_stereo(&mut effect_l[..frames], &mut effect_r[..frames]);
@@ -2437,7 +2538,7 @@ impl LivePlayer {
             let mut none = crate::effects::EffectChain::default();
             let delayed = track.delay.frames() > 0;
             let [delay_l, delay_r] = &mut *delay_buf;
-            let (out_l, out_r) = if delayed {
+            let (out_l, out_r) = if delayed || track.into.is_some() {
                 delay_l[..frames].fill(0.0);
                 delay_r[..frames].fill(0.0);
                 (&mut delay_l[..frames], &mut delay_r[..frames])
@@ -2479,7 +2580,9 @@ impl LivePlayer {
                     send_buf,
                 );
             }
-            if delayed {
+            if let Some([group_l, group_r]) = track.into.map(|group| &mut inputs[group]) {
+                crate::render::add_delayed(&mut track.delay, delay_buf, frames, group_l, group_r);
+            } else if delayed {
                 crate::render::add_delayed(&mut track.delay, delay_buf, frames, left, right);
             }
             if let Some(meter) = meters.peaks.get(index) {
@@ -2538,6 +2641,9 @@ impl LivePlayer {
     }
 
     fn apply_event(&mut self, event: ScheduledEvent) {
+        if !event.sounds(self.pass) {
+            return;
+        }
         let Some(Some(synth)) = self.state.synths.get_mut(event.track_index) else {
             return;
         };
@@ -2631,6 +2737,7 @@ mod tests {
             muted: false,
             takes: Vec::new(),
             comp: Vec::new(),
+            crossfade: Default::default(),
         }));
         project.tracks = vec![track.into()];
         project.next_id = 902;
@@ -2707,6 +2814,7 @@ mod tests {
             muted: false,
             takes: Vec::new(),
             comp: Vec::new(),
+            crossfade: Default::default(),
         }));
         project.tracks = vec![track.into()];
         project.next_id = 902;
@@ -3021,6 +3129,162 @@ mod tests {
             let live = play(&project, frames, buffer);
             assert_eq!(live, offline, "buffer {buffer}");
         }
+    }
+
+    #[test]
+    fn the_limiters_ceiling_holds_live_as_in_an_export_and_can_be_automated() {
+        use justice_core::Param;
+        let mut project = demo();
+        project.master.volume_db = 18.0;
+        let frames = 48_000;
+        let export = |project: &Project| {
+            project.validate().expect("valid");
+            Renderer::new(project, frames as u64)
+                .expect("renderer")
+                .render()
+                .expect("render")
+                .samples
+        };
+        let peak = |part: &[f32]| part.iter().fold(0.0_f32, |most, s| most.max(s.abs()));
+        let usual = peak(&export(&project));
+        assert!(
+            usual <= db_to_linear(-1.0) && usual > db_to_linear(-3.0),
+            "{usual}"
+        );
+        project.master.limiter_ceiling_db = -9.0;
+        let low = export(&project);
+        assert!(peak(&low) <= db_to_linear(-9.0) + 1.0e-6);
+        assert_eq!(play(&project, frames, 256), low);
+        // From the first quarter on, lower still.
+        let mut lane = justice_core::AutomationLane::new(Param::MasterCeiling);
+        lane.put(0, -2.0);
+        lane.put(justice_core::TICKS_PER_QUARTER / 2, -12.0);
+        project.master_automation = vec![lane];
+        let moved = export(&project);
+        assert!(peak(&moved[frames..]) <= db_to_linear(-12.0) + 1.0e-6);
+        for buffer in [37, 256] {
+            assert_eq!(play(&project, frames, buffer), moved, "buffer {buffer}");
+        }
+    }
+
+    #[test]
+    fn master_effects_shape_the_mix_live_as_in_an_export() {
+        use justice_core::{Effect, EffectId, EffectKind, EffectParam, Param, TrackId};
+        let plain = demo();
+        let mut project = plain.clone();
+        let echo = EffectId::new(project.alloc_id());
+        let drive = EffectId::new(project.alloc_id());
+        project.master.effects = vec![
+            Effect::new(
+                echo,
+                EffectKind::Delay(justice_core::DelaySettings::default()),
+            ),
+            Effect::new(
+                drive,
+                EffectKind::Saturation(justice_core::SaturationSettings::default()),
+            ),
+        ];
+        let param = Param::Effect(TrackId::MASTER, drive, EffectParam::SaturationDrive);
+        let mut lane = justice_core::AutomationLane::new(param);
+        lane.put(0, 0.0);
+        lane.put(justice_core::TICKS_PER_QUARTER * 4, 18.0);
+        project.master_automation = vec![lane];
+        project.validate().expect("valid");
+        let frames = 48_000 * 2;
+        let export = |project: &Project| {
+            Renderer::new(project, frames as u64)
+                .expect("renderer")
+                .render()
+                .expect("render")
+                .samples
+        };
+        let offline = export(&project);
+        assert_ne!(offline, export(&plain));
+        for buffer in [37, 64, 256, 1_000] {
+            let live = play(&project, frames, buffer);
+            assert_eq!(live, offline, "buffer {buffer}");
+        }
+
+        // An edit elsewhere keeps the echo's tail; taking the effects away ends it.
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        play_from(&mut handle, &mut player, 48_000, 256);
+        project.name = "Edited".to_owned();
+        handle.set_project(&project);
+        let mut out = vec![0.0; 512];
+        player.process(&mut out, 2);
+        assert!(player.state.keep_master_chain && player.state.master_chain.is_some());
+        handle.set_project(&plain);
+        player.process(&mut out, 2);
+        assert!(player.state.master_chain.is_none());
+    }
+
+    #[test]
+    fn a_group_carries_its_members_live_as_in_an_export() {
+        use justice_core::{Effect, EffectId, EffectKind, Track, TrackId};
+        let plain = demo();
+        let frames = 48_000;
+        let export = |project: &Project| {
+            project.validate().expect("valid");
+            Renderer::new(project, frames as u64)
+                .expect("renderer")
+                .render()
+                .expect("render")
+                .samples
+        };
+        let rms = |s: &[f32]| (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).sqrt();
+        let outer = TrackId::new(200);
+        let inner = TrackId::new(201);
+        let mut project = plain.clone();
+        project.master.limiter_enabled = false;
+        let ungrouped = export(&project);
+        for (id, output) in [(outer, None), (inner, Some(outer))] {
+            let mut group = Track::new(id, "Group", TrackKind::Group);
+            group.output = output;
+            project.tracks.insert(0, Arc::new(group));
+        }
+        project.next_id = 300;
+        for track in &mut project.tracks[2..4] {
+            Arc::make_mut(track).output = Some(inner);
+        }
+        // At 0 dB in the centre each group only turns its members down by the pan law.
+        let centre = equal_power_pan(0.0).0;
+        let mut expected = plain.clone();
+        expected.master.limiter_enabled = false;
+        for track in &mut expected.tracks[..2] {
+            Arc::make_mut(track).volume_db += 2.0 * 20.0 * centre.log10();
+        }
+        let (grouped, expected) = (export(&project), export(&expected));
+        let off: Vec<f32> = grouped.iter().zip(&expected).map(|(a, b)| a - b).collect();
+        assert!(rms(&off) < rms(&expected) * 1.0e-4, "{}", rms(&off));
+        assert_ne!(grouped, ungrouped);
+
+        // Its effect, volume and mute act on the members together, live as exported.
+        let mut shaped = project.clone();
+        {
+            let group = shaped.track_mut(inner).expect("group");
+            group.volume_db = -6.0;
+            group.effects.push(Effect::new(
+                EffectId::new(250),
+                EffectKind::Saturation(justice_core::SaturationSettings::default()),
+            ));
+        }
+        let offline = export(&shaped);
+        assert_ne!(offline, grouped);
+        for buffer in [37, 256] {
+            assert_eq!(play(&shaped, frames, buffer), offline, "buffer {buffer}");
+        }
+        shaped.track_mut(outer).expect("group").mute = true;
+        let mut rest = plain.clone();
+        rest.master.limiter_enabled = false;
+        for track in &mut rest.tracks[..2] {
+            Arc::make_mut(track).mute = true;
+        }
+        assert_eq!(
+            export(&shaped),
+            export(&rest),
+            "only the third track is left"
+        );
     }
 
     #[test]
@@ -3450,6 +3714,75 @@ mod tests {
             .map(|(a, b)| (a - b).abs())
             .fold(0.0, f32::max);
         assert!(worst < 1.0e-6, "live lines up: off by {worst}");
+    }
+
+    #[test]
+    fn a_late_plugin_in_a_group_on_it_or_on_the_master_is_compensated() {
+        use crate::plugin::{PluginSlot, PluginSlots};
+        use justice_core::{Effect, EffectId, EffectKind, PluginDevice, Track, TrackId, TrackSend};
+        const LATE: u32 = 300;
+        // The second and third track in a group, the second also sending to a return.
+        let mut plain = demo();
+        plain.master.limiter_enabled = false;
+        let (group, bus) = (TrackId::new(200), TrackId::new(201));
+        for (id, kind) in [(group, TrackKind::Group), (bus, TrackKind::Bus)] {
+            plain.tracks.push(Arc::new(Track::new(id, "T", kind)));
+        }
+        let member = plain.tracks[1].id;
+        for track in &mut plain.tracks[1..3] {
+            Arc::make_mut(track).output = Some(group);
+        }
+        plain
+            .track_mut(member)
+            .expect("member")
+            .sends
+            .push(TrackSend {
+                to: bus,
+                level_db: -6.0,
+                pre_fader: false,
+            });
+        plain.next_id = 300;
+        let frames = 48_000;
+        let render = |project: &Project, plugins: &PluginSlots| {
+            Renderer::with_plugins(project, frames, None, plugins)
+                .expect("renderer")
+                .render()
+                .expect("render")
+                .samples
+        };
+        let worst = |a: &[f32], b: &[f32]| {
+            a.iter()
+                .zip(b)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0, f32::max)
+        };
+        let expected = render(&plain, &PluginSlots::new());
+        assert!(expected.iter().any(|s| s.abs() > 0.01));
+        for owner in [member, group, TrackId::MASTER] {
+            let effect = EffectId::new(250);
+            let mut project = plain.clone();
+            project.effects_mut(owner).expect("owner").push(Effect::new(
+                effect,
+                EffectKind::Plugin(PluginDevice::new("test.late", "Late")),
+            ));
+            let late = || {
+                let slot = PluginSlot::new(Box::new(LatePlugin {
+                    line: std::iter::repeat_n([0.0; 2], LATE as usize).collect(),
+                }));
+                slot.set_latency(LATE);
+                let mut slots = PluginSlots::new();
+                slots.insert((owner, Some(effect)), slot);
+                slots
+            };
+            let off = worst(&render(&project, &late()), &expected);
+            assert!(off < 1.0e-6, "export, on {owner}: off by {off}");
+            let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+            handle.set_plugins(late());
+            handle.set_project(&project);
+            let live = play_from(&mut handle, &mut player, frames as usize, 256);
+            let off = worst(&live[LATE as usize * 2..], &expected);
+            assert!(off < 1.0e-6, "live, on {owner}: off by {off}");
+        }
     }
 
     /// A muted kick for the first second, a held pad for two, the pad's compressor keyed by
@@ -4051,6 +4384,53 @@ mod tests {
             );
             assert!(!loud(wrap + 12_000, wrap + pass - 2_400), "once only");
         }
+    }
+
+    #[test]
+    fn a_step_with_a_chance_differs_by_pass_and_exports_as_the_first() {
+        use justice_core::{
+            Clip, ClipId, DrumSettings, DrumSound, Instrument, MidiClip, Note, NoteId, Track,
+            TrackId, notes::steps::sounds,
+        };
+        let mut project = Project::new("Chance", demo().sample_rate, Tempo::new(120.0).unwrap());
+        let mut track = Track::instrument(
+            TrackId::new(1),
+            "Drums",
+            Instrument::Drums(DrumSettings::default()),
+        );
+        let mut clip = MidiClip::new(ClipId::new(2), "Beat", 0, 3_840);
+        let mut note = Note::new(NoteId::new(3), DrumSound::Rim.pitch(), 127, 960, 240);
+        note.chance = 50;
+        // Belongs to the bar after the loop, nudged to before its end: never heard in it.
+        let mut next = Note::new(NoteId::new(4), DrumSound::Rim.pitch(), 127, 2_880, 240);
+        next.offset = -240;
+        Arc::make_mut(&mut clip.notes).extend([note, next]);
+        track.clips.push(Clip::Midi(clip));
+        project.tracks.push(Arc::new(track));
+        project.next_id = 5;
+        project.validate().expect("valid");
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        handle.set_loop(Some((0.0, 2_880.0)));
+        let pass = 72_000;
+        let out = play_from(&mut handle, &mut player, 16 * pass, 256);
+        let loud = |from: usize, to: usize| out[from * 2..to * 2].iter().any(|s| s.abs() > 1e-3);
+        let expected: Vec<bool> = (0..16).map(|n| sounds(2, 3, 50, n)).collect();
+        let heard: Vec<bool> = (0..16)
+            .map(|n| loud(n * pass + 24_000, n * pass + 30_000))
+            .collect();
+        assert_eq!(heard, expected);
+        assert!(expected.contains(&true) && expected.contains(&false));
+        assert!((0..16).all(|n| !loud(n * pass + 65_000, (n + 1) * pass)));
+        let export = Renderer::new(&project, pass as u64)
+            .expect("renderer")
+            .render()
+            .expect("render")
+            .samples;
+        let first = export[24_000 * 2..30_000 * 2]
+            .iter()
+            .any(|s| s.abs() > 1e-3);
+        assert_eq!(first, expected[0]);
     }
 
     #[test]

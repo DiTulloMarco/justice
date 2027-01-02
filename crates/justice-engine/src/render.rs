@@ -9,7 +9,7 @@ use crate::event::{EventKind, ScheduledEvent, build_events};
 use crate::instrument::{InstrumentPlayer, InstrumentSpec};
 use crate::sample::SampleCache;
 use justice_core::{Project, TrackKind};
-use justice_dsp::limiter::{DEFAULT_CEILING_DB, Limiter};
+use justice_dsp::limiter::Limiter;
 use justice_dsp::loudness::Loudness;
 use justice_dsp::math::{db_to_linear, equal_power_pan};
 use std::path::PathBuf;
@@ -70,6 +70,10 @@ struct TrackRenderer {
     delay: crate::latency::Delay,
     /// A return track: it plays what tracks send it, after them.
     bus: bool,
+    /// A group track: it plays what its members play into it.
+    group: bool,
+    /// The place of the group it plays into; none for the master.
+    into: Option<usize>,
     sends: Vec<crate::sends::SendTap>,
     /// Its compressors' sidechains.
     links: Vec<crate::sidechain::Link>,
@@ -88,8 +92,12 @@ pub struct Renderer {
     /// Always in the path (its look-ahead delay is trimmed off); limits when enabled.
     limiter: Limiter,
     limiter_enabled: bool,
+    limiter_ceiling_db: f32,
     /// The master's automation, which moves `master_gain` and `limiter_enabled`.
     master_automation: crate::automation::MasterAutomated,
+    /// The master's effects, before its volume and limiter, and their settings now.
+    master_chain: crate::effects::EffectChain,
+    master_effects: Vec<justice_core::Effect>,
     track_buf: Vec<f32>,
     /// A track's stereo signal, through its effects.
     effect_buf: [Vec<f32>; 2],
@@ -160,12 +168,11 @@ impl Renderer {
             .enumerate()
         {
             let bus = track.kind == TrackKind::Bus;
+            let group = track.kind == TrackKind::Group;
             let audible = if bus {
                 crate::sends::return_audible(project, track)
-            } else if any_solo {
-                track.solo
             } else {
-                !track.mute
+                crate::sends::track_audible(project, track, any_solo)
             };
             let gain = if audible {
                 db_to_linear(track.volume_db)
@@ -187,7 +194,7 @@ impl Renderer {
 
             let audio = crate::audio_clips::regions(track, project, &mut samples);
             tracks.push(
-                (synth.is_some() || !audio.is_empty() || bus).then(|| TrackRenderer {
+                (synth.is_some() || !audio.is_empty() || bus || group).then(|| TrackRenderer {
                     synth,
                     effects: crate::effects::EffectChain::with_plugins(
                         project.sample_rate.as_f64() as f32,
@@ -207,6 +214,8 @@ impl Renderer {
                     audible,
                     delay: crate::latency::Delay::new(delay),
                     bus,
+                    group,
+                    into: crate::sends::group_place(project, track),
                     sends: crate::sends::taps(project, track, send_delay),
                     links: std::mem::take(&mut links[index]),
                 }),
@@ -214,7 +223,10 @@ impl Renderer {
         }
 
         let events = build_events(project, total_frames);
-        let limiter = Limiter::new(project.sample_rate.as_f64() as f32, DEFAULT_CEILING_DB);
+        let limiter = Limiter::new(
+            project.sample_rate.as_f64() as f32,
+            project.master.limiter_ceiling_db,
+        );
         let latency = u64::from(latency) + limiter.latency() as u64;
 
         let mut renderer = Self {
@@ -227,7 +239,18 @@ impl Renderer {
             master_current: db_to_linear(project.master.volume_db),
             limiter,
             limiter_enabled: project.master.limiter_enabled,
+            limiter_ceiling_db: project.master.limiter_ceiling_db,
             master_automation: crate::automation::MasterAutomated::new(project),
+            master_chain: crate::effects::EffectChain::with_plugins(
+                project.sample_rate.as_f64() as f32,
+                &project.master.effects,
+                |effect| {
+                    plugins
+                        .get(&(justice_core::TrackId::MASTER, Some(effect)))
+                        .cloned()
+                },
+            ),
+            master_effects: project.master.effects.clone(),
             track_buf: vec![0.0; INTERNAL_BLOCK_FRAMES],
             effect_buf: [
                 vec![0.0; INTERNAL_BLOCK_FRAMES],
@@ -280,8 +303,16 @@ impl Renderer {
     /// Plays the tracks' automation at `frame`, the start of a block.
     fn automate(&mut self, frame: u64) {
         let tick = self.map.frame_to_tick_exact(frame as f64, self.rate);
-        self.master_automation
-            .apply(tick, &mut self.master_gain, &mut self.limiter_enabled);
+        let chain = &mut self.master_chain;
+        if self.master_automation.apply(
+            tick,
+            &mut self.master_gain,
+            (&mut self.limiter_enabled, &mut self.limiter_ceiling_db),
+            &mut self.master_effects,
+            &mut |effect, id, value| chain.plugin_param(effect, id, value),
+        ) {
+            chain.set_settings(&self.master_effects);
+        }
         for track in self.tracks.iter_mut().flatten() {
             if track.automation.is_empty() {
                 continue;
@@ -360,6 +391,7 @@ impl Renderer {
                 .transport
                 .later(block_start as i64)
                 .in_time(&self.map, tick);
+            self.master_chain.set_transport(transport);
             for track in self.tracks.iter_mut().flatten() {
                 track.effects.set_transport(transport);
                 if let Some(synth) = track.synth.as_mut() {
@@ -398,6 +430,12 @@ impl Renderer {
                 );
             }
 
+            if !self.master_chain.is_empty() {
+                self.master_chain
+                    .process(&mut left[..block_len], &mut right[..block_len]);
+            }
+
+            self.limiter.set_ceiling(self.limiter_ceiling_db);
             for index in 0..block_len {
                 let gain = justice_dsp::smooth::step(
                     &mut self.master_current,
@@ -493,7 +531,12 @@ impl Renderer {
             let buffer = &mut track_buf[..frames];
             buffer.fill(0.0);
             let [effect_l, effect_r] = effect_buf;
-            let mut stereo_ready = false;
+            let mut stereo_ready = track.group;
+            if track.group {
+                let [input_l, input_r] = &inputs[index];
+                effect_l[..frames].copy_from_slice(&input_l[..frames]);
+                effect_r[..frames].copy_from_slice(&input_r[..frames]);
+            }
             if let Some(synth) = track.synth.as_mut() {
                 if synth.is_stereo() {
                     synth.render_stereo(&mut effect_l[..frames], &mut effect_r[..frames]);
@@ -519,7 +562,7 @@ impl Renderer {
             let target = [track.gain * track.pan_left, track.gain * track.pan_right];
             let delayed = track.delay.frames() > 0;
             let [delay_l, delay_r] = delay_buf;
-            let (out_l, out_r) = if delayed {
+            let (out_l, out_r) = if delayed || track.into.is_some() {
                 delay_l[..frames].fill(0.0);
                 delay_r[..frames].fill(0.0);
                 (&mut delay_l[..frames], &mut delay_r[..frames])
@@ -559,7 +602,9 @@ impl Renderer {
                     send_buf,
                 );
             }
-            if delayed {
+            if let Some([group_l, group_r]) = track.into.map(|group| &mut inputs[group]) {
+                add_delayed(&mut track.delay, delay_buf, frames, group_l, group_r);
+            } else if delayed {
                 add_delayed(&mut track.delay, delay_buf, frames, left, right);
             }
         }
@@ -614,6 +659,10 @@ impl Renderer {
             return;
         };
 
+        // An export plays once through: the first pass.
+        if !event.sounds(0) {
+            return;
+        }
         match event.kind {
             EventKind::NoteOn {
                 note_id,

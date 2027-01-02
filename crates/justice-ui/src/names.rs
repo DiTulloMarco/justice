@@ -15,6 +15,16 @@ pub(crate) fn param_name(param: Param) -> String {
     }
 }
 
+/// What an automation lane is headed: the control's name, without the "Track" or "Master"
+/// that its place already says.
+pub(crate) fn lane_name(param: Param) -> String {
+    match param {
+        Param::TrackVolume(_) | Param::MasterVolume => tr("Volume").to_owned(),
+        Param::TrackPan(_) => tr("Pan").to_owned(),
+        _ => param_name(param),
+    }
+}
+
 /// What an effect is called: a built-in one by its translated name, a plug-in by its own.
 pub(crate) fn effect_name(effect: &EffectKind) -> String {
     effect
@@ -35,6 +45,7 @@ pub(crate) fn param_value(param: Param, value: f64) -> String {
         Param::TrackVolume(_)
         | Param::Send(..)
         | Param::MasterVolume
+        | Param::MasterCeiling
         | Param::Synth(_, S::Gain)
         | Param::Drum(_, _, DrumParam::Level)
         | Param::Sampler(_, SamplerParam::Gain)
@@ -115,5 +126,7 @@ mod value_tests {
         assert_eq!(param_value(effect(EffectParam::ReverbMix), 0.25), "25%");
         assert_eq!(param_value(effect(EffectParam::CompRatio), 4.0), "4");
         assert_eq!(param_value(effect(EffectParam::Enabled), 0.0), "Off");
+        assert_eq!(param_value(Param::MasterCeiling, -1.0), "-1.0 dB");
+        assert_eq!(lane_name(Param::TrackVolume(track)), "Volume");
     }
 }

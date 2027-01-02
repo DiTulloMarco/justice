@@ -12,10 +12,10 @@
 use crate::{
     app::Workspace,
     audio_sheet::{choice, choice_row, note},
-    palette::{self, Dismiss},
+    palette,
     theme::{self, Theme},
 };
-use gpui::{Context, Div, MouseButton, PathPromptOptions, Window, div, prelude::*, px};
+use gpui::{Context, Div, MouseButton, PathPromptOptions, div, prelude::*, px};
 use justice_i18n::{plural, tr, tr_format};
 use justice_project::ProjectStore;
 use serde::{Deserialize, Serialize};
@@ -604,29 +604,15 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn open_preferences(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        (self.languages, self.language_problems) = crate::languages::available();
-        self.palette = None;
-        self.audio_sheet = None;
-        self.preferences_open = true;
-        window.focus(&self.palette_focus);
-        cx.notify();
-    }
-
-    fn close_preferences(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        // A template being typed is kept.
-        self.close_language_list(cx);
-        self.finish_text(true, cx);
-        self.preferences_open = false;
-        window.focus(&self.focus);
-        cx.notify();
-    }
-
-    /// The Preferences sheet: what applies to Justice rather than to one project.
-    pub(crate) fn preferences_view(&self, t: &Theme, cx: &mut Context<'_, Self>) -> Option<Div> {
-        if !self.preferences_open {
-            return None;
-        }
+    /// A Settings page of what applies to Justice rather than to one project: Look,
+    /// Editing, Files & backups or Language.
+    pub(crate) fn preferences_page(
+        &self,
+        page: crate::settings::SettingsPage,
+        t: &Theme,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        use crate::settings::SettingsPage;
         let current = self.browser_settings.row_size;
         let save_preferences = self.save_preferences(t, cx);
         let sizes = crate::places::RowSize::ALL.into_iter().map(|size| {
@@ -713,108 +699,62 @@ impl Workspace {
             .into_any_element()
         });
 
-        let body = div()
-.flex()
-.flex_col()
-            .pb(px(14.0))
-            .child(palette::group_heading(t, tr("Browser entries")))
-            .child(choice_row().children(sizes))
-            .child(note(t, tr("The height of every entry in the browser, with its text, icons and waveforms.").to_owned()))
-            .child(palette::group_heading(t, tr("Double-click on a sample")))
-            .child(choice_row().children(double_clicks))
-            .child(note(t, tr("What a double-click (or Enter) on a sample in the browser does: an audio clip on \
-                 a new track at the playhead, or a new track whose sampler plays it.").to_owned()))
-            .children(save_preferences)
-            .child(palette::group_heading(t, tr("Auto-backup")))
-            .child(choice_row().children(intervals))
-            .child(choice_row().mt(px(6.0)).children(keeps))
-            .child(note(t, tr("How often a saved project with changes is backed up beside it, and how many \
-                 backups it keeps (the oldest goes first). After a crash Justice offers the \
-                 newest. Your own saves are never overwritten.").to_owned()))
-            .child(palette::group_heading(t, tr("Language")))
-            .child(self.language_chooser(t, cx))
-            .child(note(t, self.languages_note()));
-
-        let body = crate::widgets::scroller("preferences-body", body);
-        let panel = div()
-            .id("preferences")
-            .key_context(palette::CONTEXT)
-            .track_focus(&self.palette_focus)
-            .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
-                if this.language_list_open {
-                    this.close_language_list(cx);
-                } else {
-                    this.close_preferences(window, cx);
-                }
-            }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.close_language_list(cx);
-                }),
-            )
-            .flex()
-            .flex_col()
-            .w(px(560.0))
-            .max_h(px(680.0))
-            .mt(px(56.0))
-            .rounded(theme::RADIUS_LARGE)
-            .overflow_hidden()
-            .bg(t.elevated)
-            .border_1()
-            .border_color(t.border)
-            .shadow(vec![gpui::BoxShadow {
-                color: gpui::hsla(0.0, 0.0, 0.0, 0.45),
-                offset: gpui::point(px(0.0), px(12.0)),
-                blur_radius: px(32.0),
-                spread_radius: px(0.0),
-            }])
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(10.0))
-                    .h(px(48.0))
-                    .px(px(16.0))
-                    .border_b_1()
-                    .border_color(t.border)
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(crate::theme::FONT_LARGE)
-                            .text_color(t.text)
-                            .child(tr("Preferences")),
+        let body = div().flex().flex_col().pb(px(14.0));
+        match page {
+            SettingsPage::Look => body
+                .child(palette::group_heading(t, tr("Browser row height")))
+                .child(choice_row().children(sizes))
+                .child(note(
+                    t,
+                    tr(
+                        "The height of every entry in the browser, with its text, icons and \
+                        waveforms.",
                     )
-                    .child(palette::keycap(t, "Esc"))
-                    .child(palette::close_button(t, "preferences-close").on_click(
-                        cx.listener(|this, _, window, cx| this.close_preferences(window, cx)),
-                    )),
-            )
-            .child(body);
+                    .to_owned(),
+                ))
+                .child(palette::group_heading(t, tr("Colours")))
+                .child(note(t, self.theme_note())),
+            SettingsPage::Editing => body
+                .child(palette::group_heading(t, tr("Double-click on a sample")))
+                .child(choice_row().children(double_clicks))
+                .child(note(
+                    t,
+                    tr(
+                        "What a double-click (or Enter) on a sample in the browser does: an audio \
+                        clip on a new track at the playhead, or a new track whose sampler plays \
+                        it.",
+                    )
+                    .to_owned(),
+                )),
+            SettingsPage::Files => body
+                .children(save_preferences)
+                .child(palette::group_heading(t, tr("Auto-backup")))
+                .child(choice_row().children(intervals))
+                .child(choice_row().mt(px(6.0)).children(keeps))
+                .child(note(
+                    t,
+                    tr(
+                        "How often a saved project with changes is backed up beside it, and how \
+                        many backups it keeps (the oldest goes first). After a crash Justice \
+                        offers the newest. Your own saves are never overwritten.",
+                    )
+                    .to_owned(),
+                )),
+            _ => body
+                .child(palette::group_heading(t, tr("Language")))
+                .child(self.language_chooser(t, cx))
+                .child(note(t, self.languages_note())),
+        }
+    }
 
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                // Nothing behind it takes clicks or scrolls.
-                .occlude()
-                .flex()
-                // A column: the sheet shrinks to a small window.
-                .flex_col()
-                .items_center()
-                .pb(px(16.0))
-                .bg(gpui::Rgba {
-                    a: 0.45,
-                    ..t.canvas
-                })
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| this.close_preferences(window, cx)),
-                )
-                .child(panel),
+    /// Where the colours come from: they follow the desktop's theme.
+    fn theme_note(&self) -> String {
+        tr(
+            "Justice takes its colours and fonts from the desktop's theme (Omarchy), and \
+            follows it when it changes. Start Justice with JUSTICE_THEME=builtin for its own \
+            colours, or JUSTICE_THEME_COLORS set to another colors.toml.",
         )
+        .to_owned()
     }
 }
 

@@ -178,6 +178,15 @@ pub enum Edit {
         /// Markers after the edit.
         after: Arc<Vec<crate::Marker>>,
     },
+    /// Replaces the master's effects: adding, moving or removing one.
+    SetMasterEffects {
+        /// What the change was ("Add Effect").
+        label: &'static str,
+        /// Effects before the edit.
+        before: Vec<crate::Effect>,
+        /// Effects after the edit.
+        after: Vec<crate::Effect>,
+    },
     /// Replaces the master's automation lanes.
     SetMasterAutomation {
         /// What the change was ("Automate").
@@ -370,6 +379,14 @@ impl Edit {
                 ref after,
                 ..
             } => project.midi_map.clone_from(pick(forward, before, after)),
+            Self::SetMasterEffects {
+                ref before,
+                ref after,
+                ..
+            } => project
+                .master
+                .effects
+                .clone_from(pick(forward, before, after)),
             Self::SetMasterAutomation {
                 ref before,
                 ref after,
@@ -466,6 +483,7 @@ impl Edit {
             | Self::SetParams { label, .. }
             | Self::SetTracks { label, .. }
             | Self::SetMidiMap { label, .. }
+            | Self::SetMasterEffects { label, .. }
             | Self::SetMasterAutomation { label, .. }
             | Self::SetMarkers { label, .. }
             | Self::SetTempoMap { label, .. } => label,
@@ -646,6 +664,7 @@ impl Edit {
                     && time_before == time_after
             }
             Self::SetMidiMap { before, after, .. } => before == after,
+            Self::SetMasterEffects { before, after, .. } => before == after,
             Self::SetMasterAutomation { before, after, .. } => before == after,
             Self::SetMarkers { before, after, .. } => Arc::ptr_eq(before, after) || before == after,
             Self::SetTempoMap {
@@ -1039,6 +1058,46 @@ mod tests {
             points: Vec::new(),
         }];
         assert!(crate::validation::validate_project(&project).is_err());
+    }
+
+    #[test]
+    fn master_effects_are_edited_automated_and_undone() {
+        use crate::{Effect, EffectId, EffectKind, EffectParam, SaturationSettings};
+        let mut project = project();
+        let plain = serde_json::to_string(&project).expect("json");
+        assert!(!plain.contains("\"effects\":[]"), "left out when empty");
+        let original = project.clone();
+        let id = EffectId::new(project.alloc_id());
+        let effect = Effect::new(id, EffectKind::Saturation(SaturationSettings::default()));
+        let mut history = History::new(10);
+        let edit = Edit::SetMasterEffects {
+            label: "Add Effect",
+            before: Vec::new(),
+            after: vec![effect],
+        };
+        history
+            .commit(&mut project, edit, Coalesce::No)
+            .expect("commit");
+        let drive = Param::Effect(TrackId::MASTER, id, EffectParam::SaturationDrive);
+        assert_eq!(drive.track(), None, "the master's, for lanes");
+        let before = drive.get(&project).expect("drive");
+        drive.set(&mut project, before + 1.0).expect("set");
+        assert!((drive.get(&project).expect("drive") - before - 1.0).abs() < 1.0e-4);
+        let mut lane = crate::AutomationLane::new(drive);
+        lane.put(0, before);
+        project.master_automation = vec![lane];
+        crate::validation::validate_project(&project).expect("valid");
+        let json = serde_json::to_string(&project).expect("json");
+        let read: Project = serde_json::from_str(&json).expect("read");
+        assert_eq!(read, project);
+        // Its id counts: a new one must not repeat it.
+        project.next_id = id.get();
+        assert!(crate::validation::validate_project(&project).is_err());
+        assert_eq!(
+            history.undo(&mut project).expect("undo"),
+            Some("Add Effect")
+        );
+        assert_eq!(project.master, original.master);
     }
 
     #[test]

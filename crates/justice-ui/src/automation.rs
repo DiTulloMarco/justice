@@ -209,14 +209,27 @@ pub(crate) fn unopened(track: &Track, open: &[Param]) -> Vec<Param> {
 
 /// Whether `track` has `param` to automate: not that of an effect since deleted.
 fn is_there(track: &Track, param: Param) -> bool {
-    matches!(param, Param::Plugin(id, _, _) if id == track.id)
+    plugin_is_there(track.instrument.as_ref(), &track.effects, param)
         || justice_core::automatable(track)
             .iter()
             .any(|(_, params)| params.contains(&param))
 }
 
-/// The master's parameters that automation can change.
-pub(crate) const MASTER_PARAMS: [Param; 2] = [Param::MasterVolume, Param::MasterLimiter];
+/// Whether `param` is a parameter of a plug-in among `instrument` and `effects`.
+fn plugin_is_there(
+    instrument: Option<&justice_core::Instrument>,
+    effects: &[justice_core::Effect],
+    param: Param,
+) -> bool {
+    use justice_core::{EffectKind, Instrument};
+    match param {
+        Param::Plugin(_, None, _) => matches!(instrument, Some(Instrument::Plugin(_))),
+        Param::Plugin(_, Some(id), _) => effects
+            .iter()
+            .any(|effect| effect.id == id && matches!(effect.kind, EffectKind::Plugin(_))),
+        _ => false,
+    }
+}
 
 /// Whether `param` has automation points.
 pub(crate) fn is_automated(project: &Project, param: Param) -> bool {
@@ -547,6 +560,14 @@ impl Workspace {
 
     /// Closes the lanes of tracks and parameters that are gone (a deleted effect's).
     pub(crate) fn drop_stale_lanes(&mut self) {
+        if let Some(param) = self.automation.master_shown
+            && !plugin_is_there(None, &self.project.master.effects, param)
+            && !justice_core::automatable_on_master(&self.project)
+                .iter()
+                .any(|(_, params)| params.contains(&param))
+        {
+            self.automation.master_shown = None;
+        }
         if self.automation.open.is_empty() {
             return;
         }
@@ -1050,6 +1071,37 @@ impl Workspace {
             (Some((written, last)), Coalesce::WithPrevious) if written == first => Some(last),
             _ => None,
         };
+        // The master's: its effects are no track's.
+        if first.track().is_none() {
+            let automated = |&(param, _): &(Param, f64)| {
+                self.begins_automation(param) || is_automated(&self.project, param)
+            };
+            if values.iter().any(automated) {
+                for &(param, value) in values {
+                    self.set_param(param, value, coalesce, cx);
+                }
+                return true;
+            }
+            let changes: Option<Vec<(Param, f64, f64)>> = values
+                .iter()
+                .map(|&(param, value)| {
+                    let before = param.get(&self.project).ok()?;
+                    Some((param, before, param.spec().quantize(value)))
+                })
+                .collect();
+            let Some(changes) = changes.filter(|all| all.iter().any(|one| one.1 != one.2)) else {
+                return false;
+            };
+            self.commit(
+                justice_core::Edit::SetParams {
+                    label,
+                    changes: changes.into(),
+                },
+                coalesce,
+                cx,
+            );
+            return true;
+        }
         let mut project = (*self.project).clone();
         for &(param, _) in values {
             if self.begins_automation(param)

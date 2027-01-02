@@ -21,6 +21,8 @@ pub enum TrackKind {
     Audio,
     /// A track that receives audio from other tracks.
     Bus,
+    /// A track its members play through on their way to the master ([`crate::groups`]).
+    Group,
 }
 
 /// The waveform produced by an oscillator.
@@ -1016,6 +1018,44 @@ pub struct Note {
     /// Kept, but not played.
     #[serde(default, skip_serializing_if = "is_false")]
     pub muted: bool,
+    /// How likely it plays on a pass, in percent: 100 always (a drum step's probability).
+    #[serde(default = "always", skip_serializing_if = "is_always")]
+    pub chance: u8,
+    /// How many even hits it plays in its length: 1 is a plain note (a drum step's ratchet).
+    #[serde(default = "once", skip_serializing_if = "is_once")]
+    pub ratchet: u8,
+    /// Ticks it plays early (negative) or late, off its place on the grid (a drum step's
+    /// nudge). The grid still shows it on its step.
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
+    pub offset: i32,
+}
+
+/// The most hits a ratchet can play.
+pub const MAX_RATCHET: u8 = 16;
+/// The furthest a note can be nudged off its place, in ticks: a 16th.
+pub const MAX_NOTE_OFFSET: i32 = 240;
+
+const fn always() -> u8 {
+    100
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_always(chance: &u8) -> bool {
+    *chance == 100
+}
+
+const fn once() -> u8 {
+    1
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_once(ratchet: &u8) -> bool {
+    *ratchet == 1
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_zero_i32(value: &i32) -> bool {
+    *value == 0
 }
 
 impl Note {
@@ -1035,6 +1075,9 @@ impl Note {
             start_tick,
             duration_ticks,
             muted: false,
+            chance: 100,
+            ratchet: 1,
+            offset: 0,
         }
     }
 }
@@ -1139,6 +1182,50 @@ pub struct AudioClip {
     /// Empty without takes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub comp: Vec<CompSegment>,
+    /// How it crosses from the clip that ends where it starts: that clip's file plays on under
+    /// this one's start, fading out as this one fades in. None by default.
+    #[serde(default, skip_serializing_if = "Crossfade::is_none")]
+    pub crossfade: Crossfade,
+}
+
+/// The crossfade from the clip before into an audio clip.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Crossfade {
+    /// Its length in milliseconds; 0 is none (the clip before stops where this one starts).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ms: f32,
+    /// Its shape.
+    #[serde(default, skip_serializing_if = "FadeCurve::is_default")]
+    pub curve: FadeCurve,
+}
+
+impl Crossfade {
+    /// Whether there is none: what a song saved without crossfades reads as.
+    #[must_use]
+    pub fn is_none(&self) -> bool {
+        self.ms == 0.0 && self.curve == FadeCurve::EqualPower
+    }
+}
+
+/// The shape of a crossfade.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FadeCurve {
+    /// Sine in, cosine out: the loudness stays even between different material (the
+    /// default); the same material on both sides gets up to 3 dB louder in the middle.
+    #[default]
+    EqualPower,
+    /// Straight lines: the level stays even when both sides are the same material; between
+    /// different material it dips in the middle.
+    Linear,
+}
+
+impl FadeCurve {
+    #[allow(clippy::trivially_copy_pass_by_ref)]
+    fn is_default(&self) -> bool {
+        *self == Self::EqualPower
+    }
 }
 
 /// One take of a clip: where its recording lines up with the clip's start.
@@ -1594,6 +1681,7 @@ impl AudioClip {
             muted: false,
             takes: Vec::new(),
             comp: Vec::new(),
+            crossfade: Default::default(),
         }
     }
 
@@ -1939,6 +2027,10 @@ pub struct Track {
     /// gets nothing from this track. Return tracks have none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sends: Vec<TrackSend>,
+    /// The group it plays into ([`crate::groups`]); none for the master. Return tracks have
+    /// none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<TrackId>,
     /// Whether the audio input is heard through this track (an audio track's).
     #[serde(default, skip_serializing_if = "Monitor::is_off")]
     pub monitor: Monitor,
@@ -2059,6 +2151,7 @@ impl Track {
             effects: Vec::new(),
             automation: Vec::new(),
             sends: Vec::new(),
+            output: None,
             monitor,
             armed: false,
             color: None,
@@ -2121,13 +2214,31 @@ impl Track {
 }
 
 /// Master bus settings.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Master {
     /// Master volume in decibels, -96..=24.
     pub volume_db: f32,
     /// Whether the master limiter is enabled.
     pub limiter_enabled: bool,
+    /// Effects on the whole mix, in signal order, before the master's volume and limiter.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<Effect>,
+    /// The true peak the limiter keeps the mix under, in decibels, -12..=0.
+    #[serde(default = "limiter_ceiling", skip_serializing_if = "is_usual_ceiling")]
+    pub limiter_ceiling_db: f32,
+}
+
+/// The limiter's usual ceiling, dB true peak: the target for streaming and lossy files.
+pub const LIMITER_CEILING_DB: f32 = -1.0;
+
+fn limiter_ceiling() -> f32 {
+    LIMITER_CEILING_DB
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_usual_ceiling(db: &f32) -> bool {
+    *db == LIMITER_CEILING_DB
 }
 
 impl Default for Master {
@@ -2135,6 +2246,8 @@ impl Default for Master {
         Self {
             volume_db: -3.0,
             limiter_enabled: true,
+            effects: Vec::new(),
+            limiter_ceiling_db: LIMITER_CEILING_DB,
         }
     }
 }
@@ -2321,6 +2434,24 @@ impl Project {
             .map(Arc::make_mut)
     }
 
+    /// The effects of a track, or the master's for [`TrackId::MASTER`].
+    #[must_use]
+    pub fn effects(&self, owner: TrackId) -> Option<&[Effect]> {
+        if owner == TrackId::MASTER {
+            return Some(&self.master.effects);
+        }
+        self.track(owner).map(|track| track.effects.as_slice())
+    }
+
+    /// The effects of a track, or the master's for [`TrackId::MASTER`], to change.
+    #[must_use]
+    pub fn effects_mut(&mut self, owner: TrackId) -> Option<&mut Vec<Effect>> {
+        if owner == TrackId::MASTER {
+            return Some(&mut self.master.effects);
+        }
+        self.track_mut(owner).map(|track| &mut track.effects)
+    }
+
     /// Returns a MIDI clip on a track.
     #[must_use]
     pub fn midi_clip(&self, track: TrackId, clip: ClipId) -> Option<&MidiClip> {
@@ -2375,6 +2506,22 @@ pub struct DeviceSlot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_crossfade_is_saved_only_when_there_is_one() {
+        let mut clip = AudioClip::new(ClipId::new(2), "A", 0, 480, "a.wav");
+        let plain = serde_json::to_string(&clip).expect("save");
+        assert!(!plain.contains("crossfade"));
+        clip.crossfade = Crossfade {
+            ms: 12.5,
+            curve: FadeCurve::Linear,
+        };
+        let saved = serde_json::to_string(&clip).expect("save");
+        let back: AudioClip = serde_json::from_str(&saved).expect("load");
+        assert_eq!(back.crossfade, clip.crossfade);
+        let old: AudioClip = serde_json::from_str(&plain).expect("load");
+        assert!(old.crossfade.is_none());
+    }
 
     fn take_clip() -> AudioClip {
         let mut clip = AudioClip::new(ClipId::new(1), "Voice", 0, 4_000, "samples/a.wav");

@@ -8,6 +8,9 @@
 use crate::{Note, NoteId};
 use std::collections::BTreeSet;
 
+pub mod steps;
+pub mod tools;
+
 /// Highest MIDI pitch.
 pub const MAX_PITCH: u8 = 127;
 /// Velocity of a newly drawn note.

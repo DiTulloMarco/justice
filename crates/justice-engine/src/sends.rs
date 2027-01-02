@@ -7,7 +7,7 @@
 //! soloed). Each return's input is summed for a span of frames, then the return renders
 //! after every other track. Its buffers come with the program: nothing here allocates.
 
-use justice_core::{Project, Track, TrackId, TrackKind, TrackSend};
+use justice_core::{Project, Track, TrackId, TrackKind, TrackSend, groups};
 use justice_dsp::math::{db_to_linear, equal_power_pan};
 use justice_dsp::smooth::step;
 
@@ -51,8 +51,24 @@ impl SendTap {
 }
 
 /// Whether the solo state lets anything through `track`'s own output.
-fn soloed_in(track: &Track, any_solo: bool) -> bool {
-    !any_solo || track.solo
+fn soloed_in(project: &Project, track: &Track, any_solo: bool) -> bool {
+    !any_solo || groups::solo_lets_through(project, track)
+}
+
+/// Whether a track other than a return sounds: soloed (itself or by its groups) while
+/// something is, else not muted.
+pub(crate) fn track_audible(project: &Project, track: &Track, any_solo: bool) -> bool {
+    if any_solo {
+        groups::solo_lets_through(project, track)
+    } else {
+        !track.mute
+    }
+}
+
+/// The place among the tracks of the group `track` plays into.
+pub(crate) fn group_place(project: &Project, track: &Track) -> Option<usize> {
+    let group = groups::group_of(project, track)?.id;
+    project.tracks.iter().position(|other| other.id == group)
 }
 
 /// A track's sends to the project's returns, each delayed by `delay` frames. Sends to a
@@ -62,6 +78,11 @@ pub(crate) fn taps(project: &Project, track: &Track, delay: u32) -> Vec<SendTap>
         return Vec::new();
     }
     let any_solo = project.tracks.iter().any(|track| track.solo);
+    // A muted group silences all its members do, their sends too.
+    let muted = track.mute
+        || groups::groups_of(project, track)
+            .iter()
+            .any(|group| group.mute);
     track
         .sends
         .iter()
@@ -71,7 +92,7 @@ pub(crate) fn taps(project: &Project, track: &Track, delay: u32) -> Vec<SendTap>
                 .iter()
                 .position(|other| other.id == send.to && other.kind == TrackKind::Bus)?;
             let to = &project.tracks[bus];
-            let flows = !track.mute && (soloed_in(track, any_solo) || to.solo);
+            let flows = !muted && (soloed_in(project, track, any_solo) || to.solo);
             let mut tap = SendTap {
                 to: send.to,
                 bus,
@@ -97,7 +118,7 @@ pub(crate) fn return_audible(project: &Project, bus: &Track) -> bool {
     !any_solo
         || bus.solo
         || project.tracks.iter().any(|track| {
-            track.solo
+            groups::solo_lets_through(project, track)
                 && !track.mute
                 && track
                     .send_to(bus.id)
@@ -105,13 +126,13 @@ pub(crate) fn return_audible(project: &Project, bus: &Track) -> bool {
         })
 }
 
-/// Input buffers for the returns, by track index (empty for other tracks).
+/// Input buffers for the returns and the groups, by track index (empty for other tracks).
 pub(crate) fn inputs(project: &Project, frames: usize) -> Vec<[Vec<f32>; 2]> {
     project
         .tracks
         .iter()
         .map(|track| {
-            if track.kind == TrackKind::Bus {
+            if matches!(track.kind, TrackKind::Bus | TrackKind::Group) {
                 [vec![0.0; frames], vec![0.0; frames]]
             } else {
                 [Vec::new(), Vec::new()]
@@ -120,7 +141,7 @@ pub(crate) fn inputs(project: &Project, frames: usize) -> Vec<[Vec<f32>; 2]> {
         .collect()
 }
 
-/// Clears the returns' inputs for a span of `frames`.
+/// Clears the returns' and groups' inputs for a span of `frames`.
 pub(crate) fn clear(inputs: &mut [[Vec<f32>; 2]], frames: usize) {
     for [left, right] in inputs {
         if !left.is_empty() {

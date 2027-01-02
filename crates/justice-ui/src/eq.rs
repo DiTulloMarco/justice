@@ -20,7 +20,7 @@ use gpui::{
     quad, size,
 };
 use justice_core::{
-    Coalesce, Effect, EffectId, EffectKind, EffectParam, EqBand, EqSettings, Param, Project, Track,
+    Coalesce, Effect, EffectId, EffectKind, EffectParam, EqBand, EqSettings, Param, Project,
     TrackId,
 };
 use justice_i18n::{msg, tr};
@@ -263,16 +263,16 @@ fn band_under(eq: &EqSettings, at: (f32, f32), (width, height): (f32, f32)) -> O
 }
 
 /// The EQ the spectrum is drawn behind: the first in the chain.
-pub(crate) fn first_eq(track: &Track) -> Option<(&Effect, &EqSettings)> {
-    track.effects.iter().find_map(|effect| match &effect.kind {
+pub(crate) fn first_eq(effects: &[Effect]) -> Option<(&Effect, &EqSettings)> {
+    effects.iter().find_map(|effect| match &effect.kind {
         EffectKind::Eq(eq) => Some((effect, eq)),
         _ => None,
     })
 }
 
 fn eq_of(project: &Project, track: TrackId, effect: EffectId) -> Option<&EqSettings> {
-    let track = project.tracks.iter().find(|t| t.id == track)?;
-    match &track.effects.iter().find(|e| e.id == effect)?.kind {
+    let effects = project.effects(track)?;
+    match &effects.iter().find(|e| e.id == effect)?.kind {
         EffectKind::Eq(eq) => Some(eq),
         _ => None,
     }
@@ -307,14 +307,17 @@ pub(crate) fn editor(
     t: &Theme,
     ws: &WorkspaceHandle,
     project: &Project,
-    track: &Track,
+    track: TrackId,
     effect: &Effect,
     eq: &EqSettings,
     slot: &EqSlot,
     big: bool,
 ) -> Div {
-    let first = first_eq(track).is_some_and(|(first, _)| first.id == effect.id);
-    let (track, id) = (track.id, effect.id);
+    let first = project
+        .effects(track)
+        .and_then(first_eq)
+        .is_some_and(|(first, _)| first.id == effect.id);
+    let id = effect.id;
     let cell = if first {
         slot.place.clone()
     } else {
@@ -831,14 +834,14 @@ impl Workspace {
     /// Whether the device chain shows the selected track's first EQ.
     pub(crate) fn eq_in_dock(&self) -> bool {
         self.panels.is_visible(crate::panels::PanelId::Devices)
-            && self
-                .selected_track
-                .and_then(|index| self.project.tracks.get(index))
-                .is_some_and(|track| {
-                    first_eq(track).is_some_and(|(effect, _)| {
-                        !self.folded_devices.contains(&(track.id, Some(effect.id)))
+            && self.effects_owner().is_some_and(|owner| {
+                self.project
+                    .effects(owner)
+                    .and_then(first_eq)
+                    .is_some_and(|(effect, _)| {
+                        !self.folded_devices.contains(&(owner, Some(effect.id)))
                     })
-                })
+            })
     }
 
     /// Shows an EQ large, in the device chain.
