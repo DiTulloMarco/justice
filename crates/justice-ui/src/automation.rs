@@ -1,13 +1,14 @@
-//! Automation in the arrangement, as in Ableton: the automation view (the button in the
-//! arrangement header, or Alt+A) draws each track's chosen parameter as a line over its
-//! clips, and the pointer edits that line instead of the clips.
+//! Automation in the arrangement: lanes in rows of their own under a track, opened by the
+//! button on its header, each drawing one parameter as a line that the pointer edits. The
+//! clips above stay in sight and in use. Alt+A, or the button in the arrangement's tools,
+//! opens the lanes of every track that has automation, or closes them all. Returns and the
+//! master have no clips: their one lane each is drawn in their row at the foot.
 //!
 //! - A press on the lane adds a point there (on the grid; Alt for anywhere) and drags it.
 //! - A press on a point drags it, between its neighbours; a double-click removes it.
 //! - Shift and a drag up or down between two points bends the line between them into a
 //!   curve; Shift and a double-click there makes it straight again.
-//! - The chip under a track's name picks which parameter its lane shows; parameters with
-//!   automation are marked.
+//! - A lane's header picks which parameter it shows, and closes it: what it holds plays on.
 //!
 //! A knob whose parameter has automation shows the value at the playhead, and turning it
 //! writes a point there; during playback a turn writes as the song plays, replacing what was
@@ -25,7 +26,10 @@ use gpui::{
 };
 use justice_core::{AutomationLane, Coalesce, Param, Project, Track, TrackId};
 use justice_i18n::msg;
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 /// How close, in pixels, a press must be to a point to take it.
 const POINT_GRAB: f32 = 7.0;
@@ -36,12 +40,25 @@ const BEND_DRAG: f32 = 60.0;
 /// The value area's inset from the lane's top and bottom.
 const INSET: f32 = 10.0;
 
+/// The automation lanes open under each track, from the top: what each shows. A track with
+/// none is not in it.
+pub(crate) type OpenLanes = Arc<HashMap<TrackId, Vec<Param>>>;
+
 /// Workspace state for automation.
 #[derive(Default)]
 pub(crate) struct AutomationState {
-    /// The automation view is on.
-    pub view: bool,
-    /// The parameter each track's lane shows, when chosen.
+    /// The lanes open under the tracks.
+    pub open: OpenLanes,
+    /// The lanes a track had when its button closed them, to open again.
+    closed: HashMap<TrackId, Vec<Param>>,
+    /// Parameters whose lanes were asked for by name: a turn while playing starts their
+    /// automation. A lane that merely opened does not.
+    asked: HashSet<Param>,
+    /// The point last pressed or dragged, whose value is written beside it.
+    pub touched: Option<(Param, u64)>,
+    /// The returns and the master show their lanes.
+    pub foot: bool,
+    /// The parameter each return's lane shows, when chosen.
     pub shown: HashMap<TrackId, Param>,
     /// The parameter the master's lane shows, when chosen.
     pub master_shown: Option<Param>,
@@ -74,10 +91,10 @@ struct Kept {
     used: bool,
 }
 
-/// The pictures of the lanes in view, by row, kept between frames: a drag draws one lane
+/// The pictures of the lanes in view, by row and place in it, kept between frames: a drag draws one lane
 /// again, not all. Shared with the arrangement's paint, the same for the workspace's life.
 #[derive(Clone, Default)]
-pub(crate) struct LanePictures(std::rc::Rc<std::cell::RefCell<HashMap<usize, Kept>>>);
+pub(crate) struct LanePictures(std::rc::Rc<std::cell::RefCell<HashMap<(usize, usize), Kept>>>);
 
 impl PartialEq for LanePictures {
     fn eq(&self, other: &Self) -> bool {
@@ -86,10 +103,10 @@ impl PartialEq for LanePictures {
 }
 
 impl LanePictures {
-    /// Paints row `index` into `area`: the picture kept, or one made by `draw`.
+    /// Paints lane `index` into `area`: the picture kept, or one made by `draw`.
     fn paint(
         &self,
-        index: usize,
+        index: (usize, usize),
         drawn: Drawn,
         area: Bounds<Pixels>,
         window: &mut Window,
@@ -120,7 +137,7 @@ impl LanePictures {
     /// After every lane in view is painted: frees the pictures of the others.
     pub(crate) fn sweep(&self, window: &mut Window) {
         let mut kept = self.0.borrow_mut();
-        let gone: Vec<usize> = kept
+        let gone: Vec<(usize, usize)> = kept
             .iter_mut()
             .filter_map(|(index, kept)| (!std::mem::take(&mut kept.used)).then_some(*index))
             .collect();
@@ -175,6 +192,29 @@ pub(crate) fn row_lanes(project: &Project, row: usize) -> Option<&[AutomationLan
         None if row == project.tracks.len() => Some(&project.master_automation),
         None => None,
     }
+}
+
+/// Whether the track has any automation.
+pub(crate) fn has_automation(track: &Track) -> bool {
+    track.automation.iter().any(|lane| !lane.points.is_empty())
+}
+
+/// The automated parameters of `track` without a lane among `open`.
+pub(crate) fn unopened(track: &Track, open: &[Param]) -> Vec<Param> {
+    track
+        .automation
+        .iter()
+        .filter(|lane| !lane.points.is_empty() && !open.contains(&lane.param))
+        .map(|lane| lane.param)
+        .collect()
+}
+
+/// Whether `track` has `param` to automate: not that of an effect since deleted.
+fn is_there(track: &Track, param: Param) -> bool {
+    matches!(param, Param::Plugin(id, _, _) if id == track.id)
+        || justice_core::automatable(track)
+            .iter()
+            .any(|(_, params)| params.contains(&param))
 }
 
 /// The master's parameters that automation can change.
@@ -251,37 +291,51 @@ fn bent_curve(start: f64, rise: f64, up: f32) -> f64 {
     (start + delta).clamp(-1.0, 1.0)
 }
 
-/// Paints the shown lanes over the clips: a wash dims the clips, then each track's line with
-/// a faint fill under it and its points. The lines are smooth curves, kept as pictures.
+/// A lane to paint: of row `row`, the `place`th there, showing `param` from `top` (window
+/// pixels) over `height`.
+pub(crate) struct LaneAt {
+    pub row: usize,
+    pub place: usize,
+    pub param: Param,
+    pub top: Pixels,
+    pub height: f32,
+    /// A lane under its track, on dark ground; else a row at the foot, on its own.
+    pub under_track: bool,
+}
+
+/// Paints lanes: each one's line with a faint fill under it, its points,
+/// and the value of the point `touched` last. The lines are smooth curves, kept as pictures.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_lanes(
     t: &Theme,
     project: &Project,
-    shown: &[Param],
+    shown: &[LaneAt],
+    touched: Option<(Param, u64)>,
     timeline: &Timeline,
-    rows: std::ops::Range<usize>,
-    lane_top: &dyn Fn(usize) -> Pixels,
     origin_x: Pixels,
     width: f32,
     pictures: &LanePictures,
     window: &mut Window,
-    _: &mut App,
+    cx: &mut App,
 ) {
-    let row = f32::from(theme::TRACK_ROW_HEIGHT);
-    for index in rows {
-        let (Some(lanes), Some(&param)) = (row_lanes(project, index), shown.get(index)) else {
+    for at in shown {
+        let Some(lanes) = row_lanes(project, at.row) else {
             continue;
         };
-        let top = f32::from(lane_top(index));
+        let (param, row) = (at.param, at.height);
+        let top = f32::from(at.top);
         let color = project
             .tracks
-            .get(index)
+            .get(at.row)
             .map_or(t.accent, |track| t.track_color(track));
         let lane = find_lane(lanes, param).filter(|lane| !lane.points.is_empty());
-        // Dim the clips under the line.
         window.paint_quad(fill(
-            Bounds::new(point(origin_x, px(top)), size(px(width), px(row - 1.0))),
-            Rgba { a: 0.55, ..t.panel },
+            Bounds::new(point(origin_x, px(top)), size(px(width), px(row - 2.0))),
+            if at.under_track {
+                t.canvas
+            } else {
+                Rgba { a: 0.55, ..t.panel }
+            },
         ));
         let line = if lane.is_some() {
             widgets::mix_over(color, t.text, 0.35)
@@ -304,7 +358,7 @@ pub(crate) fn paint_lanes(
             ink: line,
             under,
         };
-        pictures.paint(index, drawn, area, window, |window| {
+        pictures.paint((at.row, at.place), drawn, area, window, |window| {
             let ys = crate::curve::sample(window, area, |across| {
                 let tick = timeline.x_to_tick(across * width).max(0.0);
                 value_to_y(param, shown_value(project, lanes, param, tick), 0.0, row) / row
@@ -332,30 +386,229 @@ pub(crate) fn paint_lanes(
                 widgets::mix_over(color, t.canvas, 0.2),
                 gpui::BorderStyle::default(),
             ));
+            if touched == Some((param, point_at.tick)) {
+                // Right of the point, or left of it at the lane's end; clear of its edges.
+                let text = crate::names::param_value(param, point_at.value);
+                let run = gpui::TextRun {
+                    len: text.len(),
+                    font: gpui::font(theme::mono_font()),
+                    color: t.text.into(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let text =
+                    window
+                        .text_system()
+                        .shape_line(text.into(), theme::FONT_SMALL, &[run], None);
+                let wide = f32::from(text.width);
+                let left = if x + 10.0 + wide <= width {
+                    x + 10.0
+                } else {
+                    x - 10.0 - wide
+                };
+                let line = 14.0;
+                let under = y + 6.0;
+                let down = if under + line <= top + row {
+                    under
+                } else {
+                    y - 6.0 - line
+                };
+                text.paint(point(origin_x + px(left), px(down)), px(line), window, cx)
+                    .ok();
+            }
         }
     }
 }
 
 impl Workspace {
-    /// Turns the automation view on or off.
+    /// Whether any automation lane shows.
+    pub(crate) fn automation_shown(&self) -> bool {
+        self.automation.foot || !self.automation.open.is_empty()
+    }
+
+    /// Alt+A: opens the lanes of every track that has automation, with the returns' and the
+    /// master's; or closes every lane that is open.
     pub(crate) fn toggle_automation_view(&mut self, cx: &mut Context<'_, Self>) {
-        self.automation.view = !self.automation.view;
+        if self.automation_shown() {
+            let open = std::mem::take(&mut self.automation.open);
+            self.automation
+                .closed
+                .extend(open.iter().map(|(id, lanes)| (*id, lanes.clone())));
+            self.automation.foot = false;
+        } else {
+            self.automation.foot = true;
+            let tracks: Vec<usize> = (0..justice_core::arrange::first_return(&self.project.tracks))
+                .filter(|&index| has_automation(&self.project.tracks[index]))
+                .collect();
+            for index in tracks {
+                self.open_track_lanes(index);
+            }
+        }
+        self.lanes_changed(cx);
+    }
+
+    /// The button on a track's header: opens its lanes, those it had or one; or closes them.
+    pub(crate) fn toggle_track_lanes(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        let Some(id) = self.project.tracks.get(index).map(|track| track.id) else {
+            return;
+        };
+        match Arc::make_mut(&mut self.automation.open).remove(&id) {
+            Some(lanes) => {
+                self.automation.closed.insert(id, lanes);
+            }
+            None => self.open_track_lanes(index),
+        }
+        self.lanes_changed(cx);
+    }
+
+    fn open_track_lanes(&mut self, index: usize) {
+        let track = &self.project.tracks[index];
+        let mut lanes = self.automation.closed.remove(&track.id).unwrap_or_default();
+        lanes.retain(|param| is_there(track, *param));
+        if lanes.is_empty() {
+            lanes.push(self.shown_param(track));
+        }
+        Arc::make_mut(&mut self.automation.open).insert(track.id, lanes);
+    }
+
+    /// × on a lane's header: closes it; its automation plays on.
+    pub(crate) fn close_lane(&mut self, index: usize, place: usize, cx: &mut Context<'_, Self>) {
+        let Some(id) = self.project.tracks.get(index).map(|track| track.id) else {
+            return;
+        };
+        let open = Arc::make_mut(&mut self.automation.open);
+        if let Some(lanes) = open.get_mut(&id) {
+            if place < lanes.len() {
+                lanes.remove(place);
+            }
+            if lanes.is_empty() {
+                open.remove(&id);
+            }
+        }
+        self.lanes_changed(cx);
+    }
+
+    /// "Show all": a lane for each automated parameter of the track that has none open.
+    pub(crate) fn open_every_lane(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        let Some(track) = self.project.tracks.get(index) else {
+            return;
+        };
+        let id = track.id;
+        let open = Arc::make_mut(&mut self.automation.open)
+            .entry(id)
+            .or_default();
+        let more = unopened(track, open);
+        open.extend(more);
+        if open.is_empty() {
+            Arc::make_mut(&mut self.automation.open).remove(&id);
+        }
+        self.lanes_changed(cx);
+    }
+
+    /// A choice in a lane's header: the lane shows `param`. One open elsewhere on the track
+    /// changes places with it.
+    pub(crate) fn choose_lane(
+        &mut self,
+        index: usize,
+        place: usize,
+        param: Param,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(id) = self.project.tracks.get(index).map(|track| track.id) else {
+            return;
+        };
+        if let Some(lanes) = Arc::make_mut(&mut self.automation.open).get_mut(&id)
+            && place < lanes.len()
+        {
+            match lanes.iter().position(|open| *open == param) {
+                Some(other) => lanes.swap(place, other),
+                None => lanes[place] = param,
+            }
+            self.automation.asked.insert(param);
+        }
         cx.notify();
     }
 
-    /// The parameter a track's lane shows: the one chosen, else its first automated one,
-    /// else its volume.
+    /// Lanes opened or closed: the tracks may now end above where they are scrolled to.
+    fn lanes_changed(&mut self, cx: &mut Context<'_, Self>) {
+        self.automation.touched = None;
+        self.scroll_tracks(0.0);
+        cx.notify();
+    }
+
+    /// Closes the lanes of tracks and parameters that are gone (a deleted effect's).
+    pub(crate) fn drop_stale_lanes(&mut self) {
+        if self.automation.open.is_empty() {
+            return;
+        }
+        let mut open = (*self.automation.open).clone();
+        open.retain(|id, lanes| {
+            let Some(track) = self.project.track(*id) else {
+                return false;
+            };
+            lanes.retain(|param| is_there(track, *param));
+            !lanes.is_empty()
+        });
+        if open != *self.automation.open {
+            self.automation.open = Arc::new(open);
+        }
+    }
+
+    /// Whether row `index` is at the foot, a return's or the master's: its lane is its row.
+    fn is_foot(&self, index: usize) -> bool {
+        index >= justice_core::arrange::first_return(&self.project.tracks)
+    }
+
+    /// Where `param`'s lane is, while it shows: its top in the window, and its height.
+    fn lane_place(&self, index: usize, param: Param) -> Option<(f32, f32)> {
+        let top = f32::from(self.timeline_bounds.0.get()?.origin.y) + self.lanes_top();
+        let rows = self.rows();
+        if self.is_foot(index) {
+            return self
+                .automation
+                .foot
+                .then(|| (top + rows.top(index), rows.row_height(index)));
+        }
+        let open = self
+            .automation
+            .open
+            .get(&self.project.tracks.get(index)?.id)?;
+        let place = open.iter().position(|open| *open == param)?;
+        Some((top + rows.lane_top(index, place), crate::rows::LANE))
+    }
+
+    /// The parameter of the lane at `y` (window pixels) in row `index`; `None` on its clips.
+    fn lane_param_at(&self, index: usize, y: f32) -> Option<Param> {
+        if self.is_foot(index) {
+            return self
+                .automation
+                .foot
+                .then(|| self.row_param(index))
+                .flatten();
+        }
+        let y = y - f32::from(self.timeline_bounds.0.get()?.origin.y) - self.lanes_top();
+        let place = self.rows().lane_at(index, y)?;
+        let open = self
+            .automation
+            .open
+            .get(&self.project.tracks.get(index)?.id)?;
+        open.get(place).copied()
+    }
+
+    /// Whether the pointer at window `y` is over an automation lane of row `index`.
+    pub(crate) fn on_lane(&self, index: usize, y: Pixels) -> bool {
+        self.lane_param_at(index, f32::from(y)).is_some()
+    }
+
+    /// The parameter a return's lane shows, and a track's first one: the one chosen, else
+    /// its first automated one, else its volume.
     pub(crate) fn shown_param(&self, track: &Track) -> Param {
         self.automation
             .shown
             .get(&track.id)
             .copied()
-            .filter(|param| {
-                matches!(param, Param::Plugin(id, _, _) if *id == track.id)
-                    || justice_core::automatable(track)
-                        .iter()
-                        .any(|(_, params)| params.contains(param))
-            })
+            .filter(|param| is_there(track, *param))
             .or_else(|| {
                 track
                     .automation
@@ -366,9 +619,9 @@ impl Workspace {
             .unwrap_or(Param::TrackVolume(track.id))
     }
 
-    /// Each track's shown parameter, for the arrangement, while the view is on.
+    /// The parameter of each row at the foot, by row, while their lanes show.
     pub(crate) fn shown_lanes(&self) -> Option<Arc<Vec<Param>>> {
-        self.automation.view.then(|| {
+        self.automation.foot.then(|| {
             Arc::new(
                 self.project
                     .tracks
@@ -413,16 +666,29 @@ impl Workspace {
         }
     }
 
-    /// Shows `param` in its track's lane, with the automation view on.
+    /// Shows `param`'s lane, opening one under its track unless it has one already.
     pub(crate) fn show_automation(&mut self, param: Param, cx: &mut Context<'_, Self>) {
+        self.automation.asked.insert(param);
+        let index = self.row_of(param);
         match param.track() {
+            Some(id) if index.is_some_and(|index| !self.is_foot(index)) => {
+                let lanes = Arc::make_mut(&mut self.automation.open)
+                    .entry(id)
+                    .or_default();
+                if !lanes.contains(&param) {
+                    lanes.push(param);
+                }
+            }
             Some(track) => {
                 self.automation.shown.insert(track, param);
+                self.automation.foot = true;
             }
-            None => self.automation.master_shown = Some(param),
+            None => {
+                self.automation.master_shown = Some(param);
+                self.automation.foot = true;
+            }
         }
-        self.automation.view = true;
-        cx.notify();
+        self.lanes_changed(cx);
     }
 
     /// Removes a parameter's automation: its own value plays again.
@@ -457,12 +723,6 @@ impl Workspace {
         if track.automation.len() != before {
             self.set_tracks(after, msg("Clear Automation"), Coalesce::No, cx);
         }
-    }
-
-    /// The lane's vertical position on screen for `lane_index`, as the arrangement paints it.
-    fn lane_top_px(&self, lane_index: usize) -> Option<f32> {
-        let bounds = self.timeline_bounds.0.get()?;
-        Some(f32::from(bounds.origin.y) + self.lanes_top() + self.rows().top(lane_index))
     }
 
     /// Changes a track's lane for `param`, creating it if needed, as one edit. False when
@@ -519,8 +779,8 @@ impl Workspace {
         self.set_tracks(after, label, coalesce, cx)
     }
 
-    /// A press in a lane in the automation view. `x` is from the timeline's left; `y` is the
-    /// window's. False when the view is off.
+    /// A press in an automation lane. `x` is from the timeline's left; `y` is the
+    /// window's. False when there is no lane there.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn press_automation(
         &mut self,
@@ -532,18 +792,16 @@ impl Workspace {
         bend: bool,
         cx: &mut Context<'_, Self>,
     ) -> bool {
-        if !self.automation.view {
+        let y = f32::from(y);
+        let Some(param) = self.lane_param_at(lane_index, y) else {
             return false;
-        }
-        let (Some(lanes), Some(param), Some(top)) = (
+        };
+        let (Some(lanes), Some((top, row))) = (
             row_lanes(&self.project, lane_index).map(<[AutomationLane]>::to_vec),
-            self.row_param(lane_index),
-            self.lane_top_px(lane_index),
+            self.lane_place(lane_index, param),
         ) else {
             return true;
         };
-        let row = f32::from(theme::TRACK_ROW_HEIGHT);
-        let y = f32::from(y);
         let hit = find_lane(&lanes, param).and_then(|lane| {
             lane.points.iter().position(|p| {
                 let px_x = self.timeline.tick_to_x(p.tick as f64);
@@ -571,6 +829,7 @@ impl Workspace {
             }
             Some(index) => {
                 let tick = find_lane(&lanes, param).map_or(0, |lane| lane.points[index].tick);
+                self.automation.touched = Some((param, tick));
                 self.drag = Some(Drag::Automation {
                     lane: lane_index,
                     param,
@@ -585,6 +844,7 @@ impl Workspace {
                 let put = self.edit_lane(lane_index, param, PUT, Coalesce::No, cx, |lane| {
                     lane.put(tick, value);
                 });
+                self.automation.touched = Some((param, tick));
                 self.drag = Some(Drag::Automation {
                     lane: lane_index,
                     param,
@@ -607,9 +867,9 @@ impl Workspace {
         event: &MouseMoveEvent,
         cx: &mut Context<'_, Self>,
     ) {
-        let (Some(bounds), Some(top), Some(lanes)) = (
+        let (Some(bounds), Some((top, row)), Some(lanes)) = (
             self.timeline_bounds.0.get(),
-            self.lane_top_px(lane_index),
+            self.lane_place(lane_index, param),
             row_lanes(&self.project, lane_index).map(<[AutomationLane]>::to_vec),
         ) else {
             return;
@@ -628,7 +888,6 @@ impl Workspace {
             .get(index + 1)
             .map_or(u64::MAX, |next| next.tick.saturating_sub(1));
         let to = (wanted.max(0.0) as u64).clamp(low, high.max(low));
-        let row = f32::from(theme::TRACK_ROW_HEIGHT);
         let value = y_to_value(param, f32::from(event.position.y), top, row);
         if to == tick && lane.points[index].value == value {
             return;
@@ -647,6 +906,7 @@ impl Workspace {
             let moved = lane.points.remove(index);
             lane.put_curved(to, value, Some(moved.curve));
         });
+        self.automation.touched = Some((param, to));
         self.drag = Some(Drag::Automation {
             lane: lane_index,
             param,
@@ -793,15 +1053,13 @@ impl Workspace {
         true
     }
 
-    /// Whether a turn of `param` now starts its automation: while playing, with its lane
-    /// chosen and in sight, and no points in it yet.
+    /// Whether a turn of `param` now starts its automation: while playing, with the lane asked
+    /// for by name open, and no points in it yet.
     fn begins_automation(&self, param: Param) -> bool {
-        let shown = match param.track() {
-            Some(track) => self.automation.shown.get(&track) == Some(&param),
-            None => self.automation.master_shown == Some(param),
-        };
-        shown
-            && self.automation.view
+        self.automation.asked.contains(&param)
+            && self
+                .row_of(param)
+                .is_some_and(|index| self.lane_place(index, param).is_some())
             && self.transport.is_playing()
             && !is_automated(&self.project, param)
     }
@@ -923,6 +1181,27 @@ mod tests {
         assert_eq!(segment_at(&lane, 150.0), Some(0));
         assert_eq!(segment_at(&lane, 50.0), None);
         assert_eq!(segment_at(&lane, 250.0), None);
+    }
+
+    #[test]
+    fn show_all_offers_what_is_automated_without_a_lane() {
+        let project = justice_core::demo_project(
+            "Lanes",
+            justice_core::SampleRate::new(48_000).expect("rate"),
+            justice_core::Tempo::new(120.0).expect("tempo"),
+        );
+        let mut track = (*project.tracks[0]).clone();
+        let (volume, pan) = (Param::TrackVolume(track.id), Param::TrackPan(track.id));
+        assert!(!has_automation(&track));
+        let mut lane = AutomationLane::new(pan);
+        lane.put(0, 0.5);
+        // A lane without points is no automation.
+        track.automation = vec![AutomationLane::new(volume), lane];
+        assert!(has_automation(&track));
+        assert_eq!(unopened(&track, &[volume]), [pan]);
+        assert!(unopened(&track, &[pan]).is_empty());
+        assert!(is_there(&track, pan));
+        assert!(!is_there(&track, Param::TrackPan(TrackId::new(987_654))));
     }
 
     #[test]

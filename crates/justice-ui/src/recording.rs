@@ -1043,7 +1043,7 @@ impl Workspace {
         let waves: Vec<(f32, f32)> = band
             .iter()
             .flat_map(|(rows, ..)| rows)
-            .map(|&row| (self.rows().top(row), self.rows().row_height(row)))
+            .map(|&row| (self.rows().top(row), self.rows().room(row).lanes_from()))
             .collect();
         let (band, wave) = match band {
             Some((rows, range, wave)) => (Some((rows, range)), Some(wave)),
@@ -1084,7 +1084,7 @@ impl Workspace {
         let places: Vec<(f32, f32)> = band
             .iter()
             .flat_map(|(rows, _)| rows)
-            .map(|&row| (self.rows().top(row), self.rows().row_height(row)))
+            .map(|&row| (self.rows().top(row), self.rows().room(row).lanes_from()))
             .collect();
         let bounds = self.timeline_bounds.clone();
         let color = t.recording;

@@ -1760,7 +1760,7 @@ pub struct Workspace {
     pub(crate) minimaps: crate::minimap::Minimaps,
     /// The arrangement's tool.
     pub(crate) tool: crate::tools::Tool,
-    /// The automation view and what each lane shows.
+    /// The automation lanes that show, and of what.
     pub(crate) automation: crate::automation::AutomationState,
     /// MIDI keyboards and controllers.
     pub(crate) midi: crate::midi::Midi,
@@ -2424,6 +2424,7 @@ impl Workspace {
         self.transport.project_changed(&self.project, position);
         self.collect_wanted_processing();
         self.end_stale_side();
+        self.drop_stale_lanes();
         self.close_stale_editors();
         if self
             .selected_track
@@ -3565,7 +3566,7 @@ impl Workspace {
             .rounded_t(theme::RADIUS_LARGE)
             .child(
                 crate::tools::picker(t, ws, "arrangement", self.tool, Workspace::set_tool).child(
-                    arrangement::automation_button(t, ws, self.shown_lanes().is_some()),
+                    arrangement::automation_button(t, ws, self.automation_shown()),
                 ),
             )
             .child(arrangement::grid_button(
@@ -3590,6 +3591,8 @@ impl Workspace {
             moving_volumes: self.moving_volumes.clone(),
             meters: self.header_meters.clone(),
             tool: self.tool,
+            lanes: self.automation.open.clone(),
+            touched: self.automation.touched,
             automation: self.shown_lanes(),
             param_names: self.plugin_params.names.clone(),
             held_param: match self.drag {

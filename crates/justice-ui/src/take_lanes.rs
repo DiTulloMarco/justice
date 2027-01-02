@@ -9,7 +9,6 @@ use crate::{
     help::Help as _,
     menu::{MenuAction, MenuItem},
     region::WorkspaceHandle,
-    rows::Rows,
     theme::{self, Theme},
     waveform::{WaveColors, Waveforms},
     widgets,
@@ -40,18 +39,6 @@ pub(crate) fn most_takes(track: &Track) -> usize {
         .max()
         .filter(|takes| *takes > 1)
         .unwrap_or(0)
-}
-
-/// The rows' tops, with room for the takes that show (none in the automation view, whose
-/// lanes take the row).
-pub(crate) fn tops(tracks: &[Arc<Track>], folded: &FoldedTakes, automation: bool) -> Arc<Vec<f32>> {
-    Rows::tops(tracks.iter().map(|track| {
-        if automation || folded.contains(&track.id) {
-            0.0
-        } else {
-            most_takes(track) as f32 * STRIP
-        }
-    }))
 }
 
 /// Beside the name of a track with takes: how many, and the switch that folds them.
@@ -247,10 +234,7 @@ impl Workspace {
     pub(crate) fn take_under(&self, lane: usize, x: f32, y: f32) -> Option<(ClipId, usize)> {
         let rows = self.rows();
         let into = y - rows.top(lane) - f32::from(theme::TRACK_ROW_HEIGHT) + 3.0;
-        if lane >= rows.tracks
-            || into < 0.0
-            || rows.row_height(lane) <= f32::from(theme::TRACK_ROW_HEIGHT)
-        {
+        if lane >= rows.tracks || into < 0.0 || into >= rows.room(lane).takes + 3.0 {
             return None;
         }
         let tick = self.timeline.x_to_tick(x).max(0.0) as u64;

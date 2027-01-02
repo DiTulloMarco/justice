@@ -428,7 +428,15 @@ msgid "Automated: {names}"
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
-msgid "Automated: {names} and {more} more"
+msgid "Automation lane: how a control moves over time [Click] add a point [Drag] move it [Double-click] remove it [Shift+drag] bend the line"
+msgstr ""
+
+#: crates/justice-ui/src/arrangement.rs
+msgid "Automation lane: the control of this track it shows [Click] choose another"
+msgstr ""
+
+#: crates/justice-ui/src/arrangement.rs
+msgid "Automation of {names} [Click] open or close its lanes"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -436,15 +444,15 @@ msgid "Automation view: draw a parameter over each track; press to add a point, 
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
-msgid "Automation: a lane on every track, where you draw how its volume or another control moves over time [Click] show the lanes"
+msgid "Automation: how a control of this track moves over time [Click] open or close its lanes"
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
-msgid "Automation: how a control of each track moves over time; each lane shows the parameter chosen on its header [Click] add a point [Drag] move it [Alt+A] back to the clips"
+msgid "Automation: how controls move over time [Click] open the lanes of every track that has some"
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
-msgid "Automation: the lanes are shown [Click] hide them and edit clips again"
+msgid "Automation: lanes are open [Click] close them all"
 msgstr ""
 
 #: crates/justice-ui/src/synth_graphs.rs
@@ -707,10 +715,6 @@ msgstr ""
 msgid "Click a take's lane to play it there, or drag across it to play it over that range. Click a take here to play it throughout."
 msgstr ""
 
-#: crates/justice-ui/src/fill_panel.rs
-msgid "Click another pad's name to fill its row too."
-msgstr ""
-
 #: crates/justice-ui/src/app.rs
 msgid "Click bar numbers"
 msgstr ""
@@ -773,6 +777,14 @@ msgstr ""
 
 #: crates/justice-ui/src/hosted.rs
 msgid "Close editor"
+msgstr ""
+
+#: crates/justice-ui/src/arrangement.rs
+msgid "Close the lane: its automation still plays"
+msgstr ""
+
+#: crates/justice-ui/src/side_panel.rs
+msgid "Close: keeps the change [Esc] undoes it"
 msgstr ""
 
 #: crates/justice-core/src/model.rs
@@ -1119,13 +1131,12 @@ msgstr ""
 msgid "Dock {panel}"
 msgstr ""
 
-#: crates/justice-ui/src/fill_panel.rs
-#: crates/justice-ui/src/roll.rs
+#: crates/justice-ui/src/side_panel.rs
 msgid "Done"
 msgstr ""
 
-#: crates/justice-ui/src/fill_panel.rs
-msgid "Done: keeps the rows as they are [Enter]"
+#: crates/justice-ui/src/side_panel.rs
+msgid "Done: keeps the change and closes [Enter]"
 msgstr ""
 
 #: crates/justice-core/src/scale.rs
@@ -1222,10 +1233,6 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Drag the dock's top edge"
-msgstr ""
-
-#: crates/justice-ui/src/roll.rs
-msgid "Drag the knob or scroll over it."
 msgstr ""
 
 #: crates/justice-ui/src/audio_editor.rs
@@ -1608,14 +1615,6 @@ msgstr ""
 
 #: crates/justice-ui/src/fill_panel.rs
 msgid "Fill Steps"
-msgstr ""
-
-#: crates/justice-ui/src/fill_panel.rs
-msgid "Fill Steps · {pad}"
-msgstr ""
-
-#: crates/justice-ui/src/fill_panel.rs
-msgid "Fill Steps: [Drag] move the panel [Esc] put the row back and close"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -2151,7 +2150,6 @@ msgid "Looking for inputs…"
 msgstr ""
 
 #: crates/justice-ui/src/export.rs
-#: crates/justice-ui/src/menu.rs
 msgid "Loop"
 msgstr ""
 
@@ -2180,7 +2178,24 @@ msgid "Loop recording on: each pass of the loop is a take."
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
+#: crates/justice-ui/src/menu.rs
+msgid "Loop selected clips"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Loop selected time"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
 msgid "Loop the selection / stop looping"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Loop the whole song"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Loop this clip"
 msgstr ""
 
 #: crates/justice-ui/src/topbar.rs
@@ -2859,6 +2874,7 @@ msgstr ""
 #: crates/justice-plugins/src/manager.rs
 #: crates/justice-ui/src/effects.rs
 #: crates/justice-ui/src/eq.rs
+#: crates/justice-ui/src/names.rs
 #: crates/justice-ui/src/plugin_manager.rs
 #: crates/justice-ui/src/projects.rs
 msgid "Off"
@@ -2875,6 +2891,7 @@ msgstr ""
 #: crates/justice-core/src/model.rs
 #: crates/justice-plugins/src/manager.rs
 #: crates/justice-ui/src/effects.rs
+#: crates/justice-ui/src/names.rs
 #: crates/justice-ui/src/plugin_manager.rs
 msgid "On"
 msgstr ""
@@ -3481,9 +3498,8 @@ msgstr ""
 msgid "Rescan all"
 msgstr ""
 
-#: crates/justice-ui/src/fill_panel.rs
-#: crates/justice-ui/src/roll.rs
 #: crates/justice-ui/src/save_panel.rs
+#: crates/justice-ui/src/side_panel.rs
 msgid "Reset"
 msgstr ""
 
@@ -3497,8 +3513,8 @@ msgstr ""
 msgid "Reset volume line"
 msgstr ""
 
-#: crates/justice-ui/src/fill_panel.rs
-msgid "Reset: puts this row back as it was"
+#: crates/justice-ui/src/side_panel.rs
+msgid "Reset: puts the notes back as they were"
 msgstr ""
 
 #: crates/justice-ui/src/clips.rs
@@ -4422,6 +4438,10 @@ msgstr ""
 msgid "Show Time as Minutes and Seconds"
 msgstr ""
 
+#: crates/justice-ui/src/arrangement.rs
+msgid "Show all: a lane for each control of this track that has automation"
+msgstr ""
+
 #: crates/justice-ui/src/menu.rs
 msgid "Show automation"
 msgstr ""
@@ -4658,7 +4678,7 @@ msgid "Steps on {steps}"
 msgstr ""
 
 #: crates/justice-ui/src/fill_panel.rs
-msgid "Steps on {steps} … {more} more"
+msgid "Steps on {steps} …"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -4681,6 +4701,7 @@ msgstr ""
 msgid "Stop Slicing"
 msgstr ""
 
+#: crates/justice-ui/src/app.rs
 #: crates/justice-ui/src/menu.rs
 msgid "Stop looping"
 msgstr ""
@@ -4774,6 +4795,10 @@ msgstr ""
 
 #: crates/justice-ui/src/take_lanes.rs
 msgid "Take: one recording of this stretch [Click] play it here, between the nearest cuts [Drag] play it over that stretch only [Alt] off the grid [Right-click] delete it"
+msgstr ""
+
+#: crates/justice-ui/src/topbar.rs
+msgid "Takes"
 msgstr ""
 
 #: crates/justice-ui/src/audio_sheet.rs
@@ -6007,6 +6032,7 @@ msgstr ""
 msgid "{ms} ms"
 msgstr ""
 
+#: crates/justice-ui/src/arrangement.rs
 #: crates/justice-ui/src/sample_files.rs
 msgid "{names} and {more} more"
 msgstr ""
@@ -6135,6 +6161,12 @@ msgstr[1] ""
 #: crates/justice-ui/src/sends.rs
 msgid "{n} more send below: click, or scroll between the knobs"
 msgid_plural "{n} more sends below: click, or scroll between the knobs"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/justice-ui/src/arrangement.rs
+msgid "{n} more: show all"
+msgid_plural "{n} more: show all"
 msgstr[0] ""
 msgstr[1] ""
 

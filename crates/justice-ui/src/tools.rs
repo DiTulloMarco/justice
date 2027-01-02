@@ -224,6 +224,9 @@ impl Workspace {
             let lane = rows
                 .at(f32::from(at.y) - ruler)
                 .filter(|lane| *lane < rows.tracks)?;
+            if rows.lane_at(lane, f32::from(at.y) - ruler).is_some() {
+                return None;
+            }
             let tick = timeline.x_to_tick(f32::from(at.x)).max(0.0);
             let tick = snap.as_ref().map_or(tick, |(grid, map)| {
                 crate::grid::snap(tick, *grid, &timeline, map, 12.0).max(0.0)
@@ -231,7 +234,7 @@ impl Workspace {
             Some((
                 timeline.tick_to_x(tick),
                 ruler + rows.top(lane) + 3.0,
-                rows.row_height(lane) - 6.0,
+                rows.room(lane).lanes_from() - 6.0,
             ))
         }
     }

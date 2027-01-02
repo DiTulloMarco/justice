@@ -41,6 +41,8 @@ pub(crate) enum MenuKind {
     ScaleMode,
     /// The parameters a track's automation lane can show (the chip under its name).
     Automation(usize),
+    /// What an open automation lane shows: its track and its place under it.
+    AutomationLane(usize, usize),
     /// A song marker's menu (right-click on its flag).
     Marker(justice_core::MarkerId),
     /// The drum editor's: the kit, the step size, a pad (right-click on it), its choke group.
@@ -92,6 +94,10 @@ pub(crate) enum MenuAction {
     LearnMidi(justice_core::Param),
     /// Show a parameter's automation lane.
     ShowAutomation(justice_core::Param),
+    /// Show a parameter in an open lane: the track, the lane's place, the parameter.
+    ChooseLane(usize, usize, justice_core::Param),
+    /// Open or close a track's automation lanes.
+    ToggleLanes(usize),
     /// Remove a parameter's automation.
     ClearAutomation(justice_core::Param),
     ForgetMidi(justice_core::Param),
@@ -220,7 +226,7 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<'_, Self>,
     ) {
-        if let MenuKind::Automation(index) = kind {
+        if let MenuKind::Automation(index) | MenuKind::AutomationLane(index, _) = kind {
             // The plug-ins' parameters, read now, join the list.
             self.learn_track_plugin_params(index);
         }
@@ -261,7 +267,13 @@ impl Workspace {
     /// `index` is the track's.
     fn automation_item(&self, index: usize) -> Option<MenuItem> {
         let track = self.project.tracks.get(index)?;
-        let shown = self.automation.view;
+        // A return shows its lane with the others at the foot; a track has its own.
+        let foot = track.kind == justice_core::TrackKind::Bus;
+        let shown = if foot {
+            self.automation.foot
+        } else {
+            self.automation.open.contains_key(&track.id)
+        };
         Some(MenuItem {
             swatch: None,
             label: if shown {
@@ -270,13 +282,17 @@ impl Workspace {
                 tr("Show automation")
             }
             .into(),
-            hint: crate::app::shortcut_for(crate::palette::Command::ToggleAutomation)
+            hint: foot
+                .then(|| crate::app::shortcut_for(crate::palette::Command::ToggleAutomation))
+                .flatten()
                 .map(Into::into),
             checked: false,
             separated: true,
             enabled: true,
             command: true,
-            action: if shown {
+            action: if !foot {
+                MenuAction::ToggleLanes(index)
+            } else if shown {
                 MenuAction::Run(crate::palette::Command::ToggleAutomation)
             } else {
                 MenuAction::ShowAutomation(self.shown_param(track))
@@ -923,7 +939,7 @@ impl Workspace {
                     },
                 ]
             }
-            MenuKind::Automation(index) => {
+            MenuKind::Automation(index) | MenuKind::AutomationLane(index, _) => {
                 let Some(track) = self.project.tracks.get(index) else {
                     // The master's row: its volume and limiter.
                     if index != self.project.tracks.len() {
@@ -954,7 +970,13 @@ impl Workspace {
                         })
                         .collect();
                 };
-                let shown = self.shown_param(track);
+                let lane = match kind {
+                    MenuKind::AutomationLane(_, place) => Some(place),
+                    _ => None,
+                };
+                let shown = lane
+                    .and_then(|place| self.automation.open.get(&track.id)?.get(place).copied())
+                    .unwrap_or_else(|| self.shown_param(track));
                 let mut items = Vec::new();
                 let mut groups = justice_core::automatable(track);
                 groups.extend(self.plugin_param_groups(index));
@@ -977,7 +999,10 @@ impl Workspace {
                             separated: position == 0 && !items.is_empty(),
                             enabled: true,
                             command: true,
-                            action: MenuAction::ShowAutomation(param),
+                            action: match lane {
+                                Some(place) => MenuAction::ChooseLane(index, place, param),
+                                None => MenuAction::ShowAutomation(param),
+                            },
                         });
                     }
                 }
@@ -1167,6 +1192,10 @@ impl Workspace {
             }
             MenuAction::ForgetMidi(param) => self.forget_midi(param, cx),
             MenuAction::ShowAutomation(param) => self.show_automation(param, cx),
+            MenuAction::ChooseLane(index, place, param) => {
+                self.choose_lane(index, place, param, cx);
+            }
+            MenuAction::ToggleLanes(index) => self.toggle_track_lanes(index, cx),
             MenuAction::ClearAutomation(param) => self.clear_automation(param, cx),
             MenuAction::Notes(command) => match command {
                 NoteCommand::SelectAll => self.select_all_notes(cx),
