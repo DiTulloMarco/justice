@@ -146,7 +146,6 @@ msgid "Add EQ Band"
 msgstr ""
 
 #: crates/justice-ui/src/effects.rs
-#: crates/justice-ui/src/hosted.rs
 msgid "Add Effect"
 msgstr ""
 
@@ -241,6 +240,10 @@ msgstr ""
 msgid "Add an audio track, to record on"
 msgstr ""
 
+#: crates/justice-ui/src/dock.rs
+msgid "Add an effect here"
+msgstr ""
+
 #: crates/justice-ui/src/app.rs
 #: crates/justice-ui/src/arrangement.rs
 msgid "Add an instrument track"
@@ -248,6 +251,10 @@ msgstr ""
 
 #: crates/justice-ui/src/dock.rs
 msgid "Add effect: at the end of this track's chain"
+msgstr ""
+
+#: crates/justice-ui/src/dock.rs
+msgid "Add effect: on the whole mix, before the master's volume and limiter"
 msgstr ""
 
 #: crates/justice-ui/src/channel.rs
@@ -260,6 +267,10 @@ msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
 msgid "Add return"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Add to group"
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
@@ -346,6 +357,10 @@ msgstr ""
 msgid "Analysis"
 msgstr ""
 
+#: crates/justice-ui/src/freezing.rs
+msgid "Another track is being recorded: a moment."
+msgstr ""
+
 #: crates/justice-ui/src/tap.rs
 msgid "Any key, a MIDI note, or the pad"
 msgstr ""
@@ -381,7 +396,7 @@ msgid "Attack"
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
-#: crates/justice-ui/src/audio_sheet.rs
+#: crates/justice-ui/src/settings.rs
 msgid "Audio"
 msgstr ""
 
@@ -431,6 +446,10 @@ msgstr ""
 msgid "Automate"
 msgstr ""
 
+#: crates/justice-ui/src/menu.rs
+msgid "Automation follows clips"
+msgstr ""
+
 #: crates/justice-ui/src/arrangement.rs
 msgid "Automation lane: how a control moves over time [Click] add a point [Drag] move it [Double-click] remove it [Shift+drag] bend the line"
 msgstr ""
@@ -452,11 +471,11 @@ msgid "Automation: how a control of this track moves over time [Click] open or c
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
-msgid "Automation: how controls move over time [Click] open the lanes of every track that has some"
+msgid "Automation: how controls move over time [Click] open the lanes of every track that has some [Right-click] whether it follows clips"
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
-msgid "Automation: lanes are open [Click] close them all"
+msgid "Automation: lanes are open [Click] close them all [Right-click] whether it follows clips"
 msgstr ""
 
 #: crates/justice-ui/src/synth_graphs.rs
@@ -547,6 +566,40 @@ msgstr ""
 msgid "Blues"
 msgstr ""
 
+#: crates/justice-ui/src/freezing.rs
+msgid "Bounce Clips"
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "Bounce Track"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Bounce clip"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Bounce selected clips"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Bounce to new audio track"
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "Bounced: {n} clip is muted."
+msgid_plural "Bounced: {n} clips are muted."
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "Bounced: {track} is muted."
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "Bouncing {track}…"
+msgstr ""
+
 #: crates/justice-ui/src/effects.rs
 msgid "Bright {amount}"
 msgstr ""
@@ -562,7 +615,7 @@ msgid "Browser"
 msgstr ""
 
 #: crates/justice-ui/src/projects.rs
-msgid "Browser entries"
+msgid "Browser row height"
 msgstr ""
 
 #: crates/justice-ui/src/browser.rs
@@ -618,6 +671,10 @@ msgstr ""
 msgid "Cannot use that folder: {error}"
 msgstr ""
 
+#: crates/justice-ui/src/dock.rs
+msgid "Ceiling"
+msgstr ""
+
 #: crates/justice-ui/src/app.rs
 msgid "Change tempo or time signature"
 msgstr ""
@@ -653,7 +710,7 @@ msgid "Choose a scale first, in the top bar."
 msgstr ""
 
 #: crates/justice-ui/src/recording.rs
-msgid "Choose an input in Audio settings (Ctrl+,) to record."
+msgid "Choose an input in Settings → Audio (Ctrl+,) to record."
 msgstr ""
 
 #: crates/justice-ui/src/latency_check.rs
@@ -808,6 +865,10 @@ msgstr ""
 msgid "Colour"
 msgstr ""
 
+#: crates/justice-ui/src/projects.rs
+msgid "Colours"
+msgstr ""
+
 #: crates/justice-ui/src/app.rs
 msgid "Command palette"
 msgstr ""
@@ -830,6 +891,10 @@ msgstr ""
 msgid "Compressor Release"
 msgstr ""
 
+#: crates/justice-ui/src/settings.rs
+msgid "Computer keyboard"
+msgstr ""
+
 #: crates/justice-ui/src/computer_keys.rs
 msgid "Computer keyboard off."
 msgstr ""
@@ -848,6 +913,10 @@ msgstr ""
 
 #: crates/justice-ui/src/audio_sheet.rs
 msgid "Connected again · switching to it…"
+msgstr ""
+
+#: crates/justice-ui/src/settings.rs
+msgid "Connected · plays the selected track"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -1515,6 +1584,10 @@ msgstr ""
 msgid "Edit the notes: quantize, legato, roll…"
 msgstr ""
 
+#: crates/justice-ui/src/settings.rs
+msgid "Editing"
+msgstr ""
+
 #: crates/justice-ui/src/app.rs
 msgid "Editor Back to Its Height"
 msgstr ""
@@ -1542,8 +1615,16 @@ msgstr ""
 msgid "End"
 msgstr ""
 
+#: crates/justice-ui/src/freezing.rs
+msgid "End the recording first."
+msgstr ""
+
 #: crates/justice-ui/src/effect_picker.rs
 msgid "Enter or click: an instrument on a new track; select a track for effects.  ☆ keeps a plug-in in the browser.  Esc closes."
+msgstr ""
+
+#: crates/justice-ui/src/effect_picker.rs
+msgid "Enter or click: effects join the master's devices, an instrument gets a new track.  ☆ keeps a plug-in in the browser.  Esc closes."
 msgstr ""
 
 #: crates/justice-ui/src/effect_picker.rs
@@ -1662,6 +1743,10 @@ msgstr ""
 
 #: crates/justice-ui/src/export.rs
 msgid "Files"
+msgstr ""
+
+#: crates/justice-ui/src/settings.rs
+msgid "Files & backups"
 msgstr ""
 
 #: crates/justice-ui/src/step_grid.rs
@@ -1807,12 +1892,32 @@ msgid_plural "Found {n} moved samples in your folders; save to keep them with th
 msgstr[0] ""
 msgstr[1] ""
 
+#: crates/justice-ui/src/freezing.rs
+msgid "Freeze Track"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Freeze track"
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "Freezing {track}…"
+msgstr ""
+
 #: crates/justice-ui/src/eq.rs
 msgid "Freq"
 msgstr ""
 
 #: crates/justice-ui/src/menu.rs
 msgid "From the scale"
+msgstr ""
+
+#: crates/justice-ui/src/arrangement.rs
+msgid "Frozen"
+msgstr ""
+
+#: crates/justice-ui/src/dock.rs
+msgid "GROUP · {count}"
 msgstr ""
 
 #: crates/justice-ui/src/audio_editor.rs
@@ -1864,8 +1969,33 @@ msgstr ""
 msgid "Grid and snapping: the step clips and notes move by; Alt while dragging goes off it"
 msgstr ""
 
+#: crates/justice-ui/src/arrangement.rs
+#: crates/justice-ui/src/dock.rs
+msgid "Group"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Group Selected Tracks"
+msgstr ""
+
+#: crates/justice-ui/src/clips.rs
+msgid "Group Tracks"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Group selected tracks"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Group the selected tracks: they play through one strip"
+msgstr ""
+
 #: crates/justice-ui/src/drum_pads.rs
 msgid "Group {n}"
+msgstr ""
+
+#: crates/justice-ui/src/arrangement.rs
+msgid "Group: [Click] show or hide the tracks inside it"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -1997,6 +2127,10 @@ msgstr ""
 msgid "Input {name} is not connected; the input is off. Playback carries on."
 msgstr ""
 
+#: crates/justice-ui/src/settings.rs
+msgid "Inputs"
+msgstr ""
+
 #: crates/justice-ui/src/app.rs
 msgid "Insert Empty Time"
 msgstr ""
@@ -2066,6 +2200,10 @@ msgstr ""
 msgid "Justice opens no input"
 msgstr ""
 
+#: crates/justice-ui/src/projects.rs
+msgid "Justice takes its colours and fonts from the desktop's theme (Omarchy), and follows it when it changes. Start Justice with JUSTICE_THEME=builtin for its own colours, or JUSTICE_THEME_COLORS set to another colors.toml."
+msgstr ""
+
 #: crates/justice-ui/src/dock.rs
 msgid "KEYS"
 msgstr ""
@@ -2112,6 +2250,7 @@ msgid "Keyboard shortcuts"
 msgstr ""
 
 #: crates/justice-ui/src/browser.rs
+#: crates/justice-ui/src/settings.rs
 msgid "Keys"
 msgstr ""
 
@@ -2132,6 +2271,7 @@ msgid "LP"
 msgstr ""
 
 #: crates/justice-ui/src/projects.rs
+#: crates/justice-ui/src/settings.rs
 msgid "Language"
 msgstr ""
 
@@ -2174,6 +2314,10 @@ msgstr ""
 msgid "Lengths already on the grid"
 msgstr ""
 
+#: crates/justice-ui/src/settings.rs
+msgid "Letters play notes on the selected track · Ctrl+M turns it on or off"
+msgstr ""
+
 #: crates/justice-core/src/param.rs
 #: crates/justice-ui/src/step_grid.rs
 msgid "Level"
@@ -2194,7 +2338,15 @@ msgid "Lime"
 msgstr ""
 
 #: crates/justice-ui/src/dock.rs
-msgid "Limiter: keeps the song's peaks under -1 dB, so that it never distorts"
+msgid "Limiter (fixed)"
+msgstr ""
+
+#: crates/justice-core/src/param.rs
+msgid "Limiter Ceiling"
+msgstr ""
+
+#: crates/justice-ui/src/dock.rs
+msgid "Limiter: keeps the song's peaks under its ceiling, so that it never distorts"
 msgstr ""
 
 #: crates/justice-ui/src/menu.rs
@@ -2252,6 +2404,10 @@ msgstr ""
 
 #: crates/justice-core/src/scale.rs
 msgid "Locrian"
+msgstr ""
+
+#: crates/justice-ui/src/settings.rs
+msgid "Look"
 msgstr ""
 
 #: crates/justice-ui/src/audio_sheet.rs
@@ -2354,6 +2510,14 @@ msgstr ""
 msgid "Lydian"
 msgstr ""
 
+#: crates/justice-ui/src/settings.rs
+msgid "MIDI"
+msgstr ""
+
+#: crates/justice-ui/src/settings.rs
+msgid "MIDI Learn"
+msgstr ""
+
 #: crates/justice-ui/src/clips.rs
 msgid "MIDI Learn cancelled."
 msgstr ""
@@ -2441,6 +2605,7 @@ msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
 #: crates/justice-ui/src/dock.rs
+#: crates/justice-ui/src/hosted.rs
 #: crates/justice-ui/src/menu.rs
 msgid "Master"
 msgstr ""
@@ -2453,8 +2618,8 @@ msgstr ""
 msgid "Master Volume"
 msgstr ""
 
-#: crates/justice-ui/src/menu.rs
-msgid "Master · automated"
+#: crates/justice-ui/src/dock.rs
+msgid "Master: effects run before the master's volume and limiter"
 msgstr ""
 
 #: crates/justice-ui/src/browser.rs
@@ -2752,6 +2917,10 @@ msgstr ""
 msgid "Next song marker"
 msgstr ""
 
+#: crates/justice-ui/src/settings.rs
+msgid "No MIDI keyboard or controller is connected. Plug one in: it is listed here and plays at once."
+msgstr ""
+
 #: crates/justice-ui/src/audio_tracks.rs
 msgid "No audio clip that keeps its speed is a whole loop"
 msgstr ""
@@ -2805,7 +2974,7 @@ msgid "No hits found inside the clip to cut at."
 msgstr ""
 
 #: crates/justice-ui/src/latency_check.rs
-msgid "No input arrived while measuring: check the input in Audio settings."
+msgid "No input arrived while measuring: check the input in Settings → Audio."
 msgstr ""
 
 #: crates/justice-ui/src/browser.rs
@@ -3102,11 +3271,16 @@ msgid "Out"
 msgstr ""
 
 #: crates/justice-ui/src/effects.rs
+#: crates/justice-ui/src/menu.rs
 msgid "Output"
 msgstr ""
 
 #: crates/justice-ui/src/audio_sheet.rs
 msgid "Output device"
+msgstr ""
+
+#: crates/justice-ui/src/dock.rs
+msgid "Output: the group this track plays through, or the master"
 msgstr ""
 
 #: crates/justice-ui/src/minimap.rs
@@ -3139,6 +3313,7 @@ msgstr ""
 
 #: crates/justice-core/src/param.rs
 #: crates/justice-ui/src/app.rs
+#: crates/justice-ui/src/names.rs
 #: crates/justice-ui/src/step_grid.rs
 msgid "Pan"
 msgstr ""
@@ -3261,6 +3436,10 @@ msgid "Plays its audio clips"
 msgstr ""
 
 #: crates/justice-ui/src/dock.rs
+msgid "Plays its tracks together, through these effects"
+msgstr ""
+
+#: crates/justice-ui/src/dock.rs
 msgid "Plays what tracks send it, through these effects"
 msgstr ""
 
@@ -3289,6 +3468,7 @@ msgid "Plug-in settings not saved: {error}"
 msgstr ""
 
 #: crates/justice-ui/src/plugin_manager.rs
+#: crates/justice-ui/src/settings.rs
 msgid "Plug-ins"
 msgstr ""
 
@@ -3326,7 +3506,6 @@ msgid "Prefer"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
-#: crates/justice-ui/src/projects.rs
 msgid "Preferences"
 msgstr ""
 
@@ -3578,6 +3757,10 @@ msgid "Remove from card"
 msgstr ""
 
 #: crates/justice-ui/src/menu.rs
+msgid "Remove from group"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
 msgid "Remove instrument"
 msgstr ""
 
@@ -3740,6 +3923,10 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Right-click a knob or fader"
+msgstr ""
+
+#: crates/justice-ui/src/settings.rs
+msgid "Right-click a knob, fader or selector and choose Learn MIDI, then move a control on the keyboard. Kept with the project."
 msgstr ""
 
 #: crates/justice-core/src/model.rs
@@ -4072,6 +4259,10 @@ msgstr ""
 msgid "Select all"
 msgstr ""
 
+#: crates/justice-ui/src/freezing.rs
+msgid "Select clips on one track to bounce them."
+msgstr ""
+
 #: crates/justice-ui/src/app.rs
 msgid "Select every clip"
 msgstr ""
@@ -4088,6 +4279,10 @@ msgstr ""
 msgid "Select that bar"
 msgstr ""
 
+#: crates/justice-ui/src/freezing.rs
+msgid "Select the clips to bounce first."
+msgstr ""
+
 #: crates/justice-ui/src/roll.rs
 msgid "Select the notes to roll first."
 msgstr ""
@@ -4098,6 +4293,10 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Select the track below"
+msgstr ""
+
+#: crates/justice-ui/src/clips.rs
+msgid "Select the tracks to group first: Shift+click adds one."
 msgstr ""
 
 #: crates/justice-ui/src/clips.rs
@@ -4317,6 +4516,10 @@ msgid "Set Highest Key"
 msgstr ""
 
 #: crates/justice-core/src/param.rs
+msgid "Set Limiter Ceiling"
+msgstr ""
+
+#: crates/justice-core/src/param.rs
 msgid "Set Lowest Key"
 msgstr ""
 
@@ -4338,6 +4541,10 @@ msgstr ""
 
 #: crates/justice-core/src/param.rs
 msgid "Set Octave"
+msgstr ""
+
+#: crates/justice-ui/src/clips.rs
+msgid "Set Output"
 msgstr ""
 
 #: crates/justice-core/src/param.rs
@@ -4537,6 +4744,7 @@ msgid "Set velocity (velocity lane)"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
+#: crates/justice-ui/src/settings.rs
 msgid "Settings"
 msgstr ""
 
@@ -4566,6 +4774,10 @@ msgstr ""
 
 #: crates/justice-ui/src/fill_panel.rs
 msgid "Shift: moves the row's steps round, what leaves one end coming in at the other [Drag] or [Scroll] turn [Double-click] no shift [Double-click the number] type"
+msgstr ""
+
+#: crates/justice-ui/src/settings.rs
+msgid "Shortcuts can't be changed yet. The command palette lists them too, and runs them."
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -5116,7 +5328,7 @@ msgid "The take lost {ms} ms of audio: the computer could not write it to disk f
 msgstr ""
 
 #: crates/justice-ui/src/recording.rs
-msgid "The take was placed using an estimated latency. For accuracy, connect the output to the input and use Measure latency in Audio settings (Ctrl+,)."
+msgid "The take was placed using an estimated latency. For accuracy, connect the output to the input and use Measure latency in Settings → Audio (Ctrl+,)."
 msgstr ""
 
 #: crates/justice-ui/src/midi_files.rs
@@ -5125,6 +5337,14 @@ msgstr ""
 
 #: crates/justice-ui/src/drum_pads.rs
 msgid "There is no room for a longer pattern: another clip starts before its end. Move that clip away first."
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "There is nothing to bounce: the track has no clips."
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "There is nothing to freeze: the track has no clips."
 msgstr ""
 
 #: crates/justice-ui/src/clips.rs
@@ -5308,6 +5528,14 @@ msgstr ""
 msgid "Undo {step}"
 msgstr ""
 
+#: crates/justice-ui/src/freezing.rs
+msgid "Unfreeze Track"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Unfreeze track"
+msgstr ""
+
 #: crates/justice-ui/src/places.rs
 msgid "Unlinked {folder}. Its files are untouched."
 msgstr ""
@@ -5451,6 +5679,10 @@ msgstr ""
 msgid "Voices"
 msgstr ""
 
+#: crates/justice-ui/src/names.rs
+msgid "Volume"
+msgstr ""
+
 #: crates/justice-engine/src/export.rs
 msgid "WAV float"
 msgstr ""
@@ -5468,7 +5700,7 @@ msgid "What a double-click (or Enter) on a sample in the browser does: an audio 
 msgstr ""
 
 #: crates/justice-ui/src/languages.rs
-msgid "What is not translated yet shows in English. To add or try a language, put its .po file in {folder} and open Preferences again."
+msgid "What is not translated yet shows in English. To add or try a language, put its .po file in {folder} and open Settings → Language again."
 msgstr ""
 
 #: crates/justice-ui/src/save_panel.rs
@@ -5817,6 +6049,10 @@ msgstr ""
 msgid "i/o error at {path}: {error}"
 msgstr ""
 
+#: crates/justice-ui/src/arrangement.rs
+msgid "in {group}"
+msgstr ""
+
 #: crates/justice-project/src/error.rs
 msgid "invalid project JSON: {error}"
 msgstr ""
@@ -5832,6 +6068,10 @@ msgstr ""
 
 #: crates/justice-ui/src/midi_files.rs
 msgid "it is too large for a MIDI file"
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "it makes no sound"
 msgstr ""
 
 #: crates/justice-plugins/src/lib.rs
@@ -5863,7 +6103,7 @@ msgid "kHz · project"
 msgstr ""
 
 #: crates/justice-ui/src/help.rs
-msgid "keeps the song's peaks under -1 dB"
+msgid "keeps the song's peaks under its ceiling"
 msgstr ""
 
 #: crates/justice-ui/src/export.rs
@@ -5922,6 +6162,10 @@ msgstr ""
 
 #: crates/justice-ui/src/export.rs
 msgid "needs lame"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "new audio track"
 msgstr ""
 
 #: crates/justice-ui/src/recovery.rs
@@ -6070,6 +6314,10 @@ msgid "the level it holds while the key is down"
 msgstr ""
 
 #: crates/justice-ui/src/help.rs
+msgid "the loudest the song's peaks get while the limiter is on"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
 msgid "the lowest key that plays it"
 msgstr ""
 
@@ -6163,11 +6411,11 @@ msgid "{device} has no input channel {channels}"
 msgstr ""
 
 #: crates/justice-ui/src/audio_sheet.rs
-msgid "{device} is not available, so nothing would be heard. Connect it, or choose another output in Audio settings (Ctrl+,)."
+msgid "{device} is not available, so nothing would be heard. Connect it, or choose another output in Settings → Audio (Ctrl+,)."
 msgstr ""
 
 #: crates/justice-ui/src/audio_sheet.rs
-msgid "{device} is not connected: Justice stays silent until it is back, or until you choose another output in Audio settings (Ctrl+,)."
+msgid "{device} is not connected: Justice stays silent until it is back, or until you choose another output in Settings → Audio (Ctrl+,)."
 msgstr ""
 
 #: crates/justice-ui/src/hosted.rs
@@ -6329,6 +6577,12 @@ msgid_plural "{n} clips copied: Ctrl+V pastes them at the playhead."
 msgstr[0] ""
 msgstr[1] ""
 
+#: crates/justice-ui/src/settings.rs
+msgid "{n} control learned"
+msgid_plural "{n} controls learned"
+msgstr[0] ""
+msgstr[1] ""
+
 #: crates/justice-ui/src/plugin_manager.rs
 msgid "{n} couldn't be loaded"
 msgstr ""
@@ -6457,6 +6711,7 @@ msgid_plural "{n} taps"
 msgstr[0] ""
 msgstr[1] ""
 
+#: crates/justice-ui/src/arrangement.rs
 #: crates/justice-ui/src/backups.rs
 msgid "{n} track"
 msgid_plural "{n} tracks"
@@ -6472,7 +6727,7 @@ msgid "{passes_placed} takes recorded, stacked under the clip: click one to play
 msgstr ""
 
 #: crates/justice-ui/src/plugin_manager.rs
-msgid "{plugin} ({format}) is blocked: it will not load or be scanned again. Its other formats stay. Unblock it in the plug-in manager (Settings → Plug-ins…)."
+msgid "{plugin} ({format}) is blocked: it will not load or be scanned again. Its other formats stay. Unblock it in Settings → Plug-ins."
 msgstr ""
 
 #: crates/justice-plugins/src/lib.rs
@@ -6557,12 +6812,48 @@ msgstr ""
 msgid "{ticks} ticks each"
 msgstr ""
 
+#: crates/justice-ui/src/arrangement.rs
+msgid "{tracks} · output {output}"
+msgstr ""
+
 #: crates/justice-ui/src/plugin_manager.rs
 msgid "{track} (effect {number})"
 msgstr ""
 
 #: crates/justice-ui/src/plugin_manager.rs
 msgid "{track} (instrument)"
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "{track} bounced"
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "{track} changed: freezing it again…"
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "{track} could not be frozen again and plays its old sound: {error}. Unfreeze it to hear it as it is now."
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "{track} is frozen: its plug-ins are off."
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "{track} is frozen: right-click its header and choose Unfreeze to edit it."
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "{track} was not bounced: {error}"
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "{track} was not frozen: it is being recorded."
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "{track} was not frozen: {error}"
 msgstr ""
 
 #: crates/justice-ui/src/effects.rs
