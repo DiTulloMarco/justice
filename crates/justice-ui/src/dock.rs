@@ -1035,6 +1035,7 @@ impl Props for MasterProps {
         let (cap, _) = effect_limits(&self.project);
         let area = self.area.get();
         let rows = effect_rows(Some(area.rows), effects.len(), cap);
+        let fill = strip_control(t, self.selected);
         strip_frame(t, self.selected)
                     .id("strip-master")
                     .cursor_pointer()
@@ -1072,10 +1073,10 @@ impl Props for MasterProps {
                             .w_full()
                             .overflow_hidden()
                             .when(rows > 0, |list| {
-                                list.child(strip_effects(t, ws, TrackId::MASTER, effects, rows))
+                                list.child(strip_effects(t, ws, TrackId::MASTER, effects, rows, fill))
                             })
                             .when(!area.line, |list| {
-                                list.child(strip_add(t, ws, TrackId::MASTER))
+                                list.child(strip_add(t, ws, TrackId::MASTER, fill))
                             }),
                     )
                     // The loudness readout sits beside the fader, at its foot.
@@ -1086,7 +1087,7 @@ impl Props for MasterProps {
                             .gap(px(EFFECT_GAP))
                             .w_full()
                             .when(area.line, |part| {
-                                part.child(effects_line(t, ws, TrackId::MASTER, effects))
+                                part.child(effects_line(t, ws, TrackId::MASTER, effects, fill))
                             })
                             .child(
                                 div()
@@ -2361,11 +2362,23 @@ fn strip_frame(t: &Theme, selected: bool) -> Div {
         .border_color(t.panel)
         .rounded(theme::RADIUS_LARGE + px(CARD_GAP))
         .bg(if selected {
-            widgets::mix_over(t.elevated, t.accent, 0.12)
+            widgets::mix_over(t.elevated, t.accent, SELECTED_TINT)
         } else {
             t.elevated
         })
 }
+
+/// What a strip's own controls stand on: as far from a selected card as from a plain one.
+fn strip_control(t: &Theme, selected: bool) -> gpui::Rgba {
+    if selected {
+        widgets::mix_over(t.control, t.accent, SELECTED_TINT)
+    } else {
+        t.control
+    }
+}
+
+/// How much of the accent a selected strip takes.
+const SELECTED_TINT: f32 = 0.12;
 
 /// Half the room between two strip cards.
 const CARD_GAP: f32 = 3.0;
@@ -2511,6 +2524,7 @@ fn channel_strip(
         .inset_0()
     };
     let drop_tint = widgets::menu_open(t);
+    let fill = strip_control(t, selected);
     strip_frame(t, selected)
         // A group's card has a touch of its colour.
         .when(is_group && !selected, |strip| {
@@ -2583,10 +2597,10 @@ fn channel_strip(
                 .w_full()
                 .child(measure(0))
                 .when(rows > 0, |extras| {
-                    extras.child(strip_effects(t, ws, track.id, &track.effects, rows))
+                    extras.child(strip_effects(t, ws, track.id, &track.effects, rows, fill))
                 })
                 .when(!area.line, |extras| {
-                    extras.child(strip_add(t, ws, track.id))
+                    extras.child(strip_add(t, ws, track.id, fill))
                 }),
         )
         .child(
@@ -2598,7 +2612,7 @@ fn channel_strip(
                 .gap(px(EFFECT_GAP))
                 .w_full()
                 .when(area.line, |part| {
-                    part.child(effects_line(t, ws, track.id, &track.effects))
+                    part.child(effects_line(t, ws, track.id, &track.effects, fill))
                 })
                 .child(strip_fader(
                     t,
@@ -2624,7 +2638,7 @@ fn channel_strip(
         .child(if is_return {
             div().flex_none().h(px(OUTPUT_CHIP)).into_any_element()
         } else {
-            output_chip(t, ws, project, track).into_any_element()
+            output_chip(t, ws, project, track, fill).into_any_element()
         })
 }
 
@@ -2632,8 +2646,8 @@ fn channel_strip(
 const STRIP_EFFECTS: usize = 3;
 
 /// The "+" under a strip's effects: lists the effects to add to `owner`.
-fn strip_add(t: &Theme, ws: &WorkspaceHandle, owner: TrackId) -> Stateful<Div> {
-    let hover = widgets::mix_over(t.control, t.text, 0.08);
+fn strip_add(t: &Theme, ws: &WorkspaceHandle, owner: TrackId, fill: gpui::Rgba) -> Stateful<Div> {
+    let hover = widgets::mix_over(fill, t.text, 0.08);
     div()
         .id(("strip-add", owner.get()))
         .flex()
@@ -2643,7 +2657,7 @@ fn strip_add(t: &Theme, ws: &WorkspaceHandle, owner: TrackId) -> Stateful<Div> {
         .mx(px(6.0))
         .px(px(4.0))
         .rounded(theme::RADIUS_SMALL)
-        .bg(t.control)
+        .bg(fill)
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
         .child(crate::icons::icon(Icon::Plus, 9.0, t.text_muted))
@@ -2664,13 +2678,19 @@ fn strip_add(t: &Theme, ws: &WorkspaceHandle, owner: TrackId) -> Stateful<Div> {
 const OUTPUT_CHIP: f32 = 18.0;
 
 /// "→ Drums ▾" at a strip's foot: where it plays; a click chooses another group or the master.
-fn output_chip(t: &Theme, ws: &WorkspaceHandle, project: &Project, track: &Track) -> Stateful<Div> {
+fn output_chip(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    track: &Track,
+    fill: gpui::Rgba,
+) -> Stateful<Div> {
     let name = justice_core::groups::group_of(project, track).map_or_else(
         || tr("Master").into(),
         |group| SharedString::from(group.name.clone()),
     );
     let kind = crate::menu::MenuKind::Output(track.id);
-    let hover = widgets::mix_over(t.control, t.text, 0.08);
+    let hover = widgets::mix_over(fill, t.text, 0.08);
     div()
         .id(("strip-output", track.id.get()))
         .flex()
@@ -2682,7 +2702,7 @@ fn output_chip(t: &Theme, ws: &WorkspaceHandle, project: &Project, track: &Track
         .max_w(px(STRIP_WIDTH - 2.0 * CARD_GAP - 8.0))
         .px(px(8.0))
         .rounded_full()
-        .bg(t.control)
+        .bg(fill)
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
         .text_size(crate::theme::FONT_SMALL)
@@ -2732,9 +2752,10 @@ fn effects_line(
     ws: &WorkspaceHandle,
     owner: TrackId,
     effects: &[justice_core::Effect],
+    fill: gpui::Rgba,
 ) -> Div {
     let what = match effects {
-        [effect] => effect_row(t, ws, owner, effect).into_any_element(),
+        [effect] => effect_row(t, ws, owner, effect, fill).into_any_element(),
         _ => div()
             .id(("strip-effects", owner.get()))
             .flex()
@@ -2742,7 +2763,7 @@ fn effects_line(
             .h(px(EFFECT_ROW))
             .px(px(4.0))
             .rounded(theme::RADIUS_SMALL)
-            .bg(t.control)
+            .bg(fill)
             .text_size(crate::theme::FONT_SMALL)
             .text_color(t.text)
             .when(!effects.is_empty(), |line| {
@@ -2768,7 +2789,7 @@ fn effects_line(
         .w_full()
         .px(px(6.0))
         .child(div().flex_1().min_w(px(0.0)).child(what))
-        .child(strip_add(t, ws, owner).mx(px(0.0)))
+        .child(strip_add(t, ws, owner, fill).mx(px(0.0)))
 }
 
 /// One effect on a strip: its name, and a dot lit while it is on; a click switches it.
@@ -2777,8 +2798,9 @@ fn effect_row(
     ws: &WorkspaceHandle,
     owner: TrackId,
     effect: &justice_core::Effect,
+    fill: gpui::Rgba,
 ) -> Stateful<Div> {
-    let hover = t.control;
+    let hover = widgets::mix_over(fill, t.text, 0.08);
     let param = Param::Effect(owner, effect.id, justice_core::EffectParam::Enabled);
     let on = effect.enabled;
     div()
@@ -2789,7 +2811,7 @@ fn effect_row(
         .h(px(16.0))
         .px(px(4.0))
         .rounded(theme::RADIUS_SMALL)
-        .bg(t.control)
+        .bg(fill)
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
         .child(div().flex_none().size(px(6.0)).rounded_full().bg(if on {
@@ -2820,11 +2842,12 @@ fn strip_effects(
     owner: TrackId,
     effects: &[justice_core::Effect],
     shown: usize,
+    fill: gpui::Rgba,
 ) -> Div {
     let rows = effects
         .iter()
         .take(shown)
-        .map(|effect| effect_row(t, ws, owner, effect));
+        .map(|effect| effect_row(t, ws, owner, effect, fill));
     let more = effects.len().saturating_sub(shown);
     div()
         .flex()
