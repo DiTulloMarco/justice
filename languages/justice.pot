@@ -171,6 +171,10 @@ msgstr ""
 msgid "Add Pattern"
 msgstr ""
 
+#: crates/justice-ui/src/control_strip.rs
+msgid "Add Point"
+msgstr ""
+
 #: crates/justice-ui/src/app.rs
 #: crates/justice-ui/src/sends.rs
 msgid "Add Return Track"
@@ -1108,6 +1112,10 @@ msgstr ""
 msgid "Delete Pad"
 msgstr ""
 
+#: crates/justice-ui/src/control_strip.rs
+msgid "Delete Point"
+msgstr ""
+
 #: crates/justice-ui/src/tempo_lane.rs
 msgid "Delete Signature Change"
 msgstr ""
@@ -1715,6 +1723,10 @@ msgstr ""
 #: crates/justice-ui/src/app.rs
 #: crates/justice-ui/src/menu.rs
 msgid "Export…"
+msgstr ""
+
+#: crates/justice-ui/src/control_strip.rs
+msgid "Expression"
 msgstr ""
 
 #: crates/justice-ui/src/effects.rs
@@ -2749,6 +2761,10 @@ msgstr ""
 msgid "Mixolydian"
 msgstr ""
 
+#: crates/justice-ui/src/control_strip.rs
+msgid "Mod wheel"
+msgstr ""
+
 #: crates/justice-ui/src/browser.rs
 msgid "Modulation"
 msgstr ""
@@ -2771,6 +2787,10 @@ msgstr ""
 
 #: crates/justice-ui/src/piano_roll.rs
 msgid "Move Notes"
+msgstr ""
+
+#: crates/justice-ui/src/control_strip.rs
+msgid "Move Point"
 msgstr ""
 
 #: crates/justice-ui/src/tempo_lane.rs
@@ -3433,6 +3453,10 @@ msgstr ""
 #: crates/justice-ui/src/audio_editor.rs
 #: crates/justice-ui/src/browser.rs
 msgid "Pitch"
+msgstr ""
+
+#: crates/justice-ui/src/control_strip.rs
+msgid "Pitch bend"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -5156,6 +5180,10 @@ msgstr ""
 msgid "Subtractive"
 msgstr ""
 
+#: crates/justice-ui/src/control_strip.rs
+msgid "Sustain"
+msgstr ""
+
 #: crates/justice-ui/src/quantize_panel.rs
 #: crates/justice-ui/src/step_grid.rs
 msgid "Swing"
@@ -5672,7 +5700,7 @@ msgstr ""
 msgid "Values"
 msgstr ""
 
-#: crates/justice-ui/src/piano_roll.rs
+#: crates/justice-ui/src/control_strip.rs
 #: crates/justice-ui/src/step_grid.rs
 #: crates/justice-ui/src/strum_panel.rs
 msgid "Velocity"

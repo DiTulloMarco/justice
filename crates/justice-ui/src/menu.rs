@@ -41,6 +41,8 @@ pub(crate) enum MenuKind {
     Recent,
     /// Right-click on notes: the note tools.
     NoteContext,
+    /// The chooser of the piano roll's strip: velocity or a controller lane.
+    PianoLane,
     /// Right-click on a crossfade (its later clip): its curve.
     Crossfade(justice_core::ClipId),
     /// The Notes menu's submenus.
@@ -186,6 +188,8 @@ pub(crate) enum MenuAction {
     OpenUnsaved(usize),
     /// Show a submenu beside the menu: the recent projects, a chord…
     Submenu(MenuKind),
+    /// What the piano roll's strip shows.
+    PianoLane(Option<justice_core::controls::Control>),
     /// A crossfade's curve.
     CrossfadeCurve(justice_core::ClipId, justice_core::FadeCurve),
 }
@@ -700,6 +704,30 @@ impl Workspace {
             | MenuKind::NoteArpeggio => self.note_context_items(kind),
             // Drawn by its own view (recent_submenu), not as items.
             MenuKind::Recent => Vec::new(),
+            MenuKind::PianoLane => {
+                use justice_core::controls::Control;
+                let clip = self.piano_clip().map(|(_, clip)| clip);
+                crate::control_strip::choices(clip)
+                    .into_iter()
+                    .map(|shown| MenuItem {
+                        swatch: None,
+                        label: crate::control_strip::lane_name(shown).into(),
+                        hint: match shown {
+                            Some(Control::Cc(n))
+                                if crate::control_strip::lane_name(shown) != format!("CC {n}") =>
+                            {
+                                Some(format!("CC {n}").into())
+                            }
+                            _ => None,
+                        },
+                        checked: self.piano.shown == shown,
+                        separated: false,
+                        enabled: true,
+                        command: false,
+                        action: MenuAction::PianoLane(shown),
+                    })
+                    .collect()
+            }
             MenuKind::Crossfade(clip) => {
                 use justice_core::FadeCurve;
                 let now = self.crossfade_curve(clip);
@@ -1616,6 +1644,7 @@ impl Workspace {
                 self.app_settings.save();
             }
             MenuAction::Submenu(_) => {}
+            MenuAction::PianoLane(shown) => self.show_piano_lane(shown, cx),
             MenuAction::CrossfadeCurve(clip, curve) => self.set_crossfade_curve(clip, curve, cx),
             MenuAction::SetScale(scale) => {
                 let before = self.project.scale;

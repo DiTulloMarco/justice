@@ -14,6 +14,7 @@ mod channel;
 mod clipboard;
 mod clips;
 mod computer_keys;
+mod control_strip;
 mod controls;
 mod crossfades;
 mod curve;

@@ -1155,6 +1155,12 @@ pub enum Drag {
         /// The clip, once the drag has made it.
         clip: Option<justice_core::ClipId>,
     },
+    /// A point of the piano roll's controller strip: its control and tick now.
+    ControlPoint {
+        control: justice_core::controls::Control,
+        tick: u64,
+        committed: bool,
+    },
     /// A crossfade's edge: the later clip, which edge, where the other edge is.
     Crossfade {
         clip: justice_core::ClipId,
@@ -3561,6 +3567,16 @@ impl Workspace {
             Drag::TempoLane { .. } => self.drag_tempo_lane(event, cx),
             Drag::Bars { .. } => self.drag_bars(event, cx),
             Drag::Notes { .. } => self.drag_piano(event, cx),
+            Drag::ControlPoint {
+                control,
+                tick,
+                committed,
+            } => self.drag_control_point(
+                (control, tick, committed),
+                event.position,
+                event.modifiers.alt,
+                cx,
+            ),
             Drag::Clips { .. } => self.drag_clips(event, cx),
             Drag::Take { .. } => self.drag_take(event, cx),
             Drag::Audio { what, committed } => {
