@@ -859,6 +859,10 @@ msgstr ""
 msgid "Clip from Slices"
 msgstr ""
 
+#: crates/justice-ui/src/audio_glue.rs
+msgid "Clips are being glued: a moment."
+msgstr ""
+
 #: crates/justice-ui/src/clipboard.rs
 msgid "Clips are copied: paste them in the arrangement."
 msgstr ""
@@ -1993,6 +1997,7 @@ msgid "Glue"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
+#: crates/justice-ui/src/audio_glue.rs
 #: crates/justice-ui/src/clips.rs
 msgid "Glue Clips"
 msgstr ""
@@ -2002,7 +2007,11 @@ msgid "Glue the selected MIDI clips of a track into one"
 msgstr ""
 
 #: crates/justice-ui/src/clips.rs
-msgid "Glue works on MIDI clips of one track; audio clips can't be glued yet."
+msgid "Glue works on clips of one track, all MIDI or all audio."
+msgstr ""
+
+#: crates/justice-ui/src/audio_glue.rs
+msgid "Gluing the clips…"
 msgstr ""
 
 #: crates/justice-ui/src/theme.rs
@@ -4441,7 +4450,7 @@ msgid "Select the tracks to group first: Shift+click adds one."
 msgstr ""
 
 #: crates/justice-ui/src/clips.rs
-msgid "Select two or more MIDI clips on one track to glue."
+msgid "Select two or more clips on one track to glue."
 msgstr ""
 
 #: crates/justice-core/src/param.rs
@@ -5419,6 +5428,14 @@ msgstr ""
 msgid "The clip there has its pitch changed, so the take replaced that part instead of joining its takes. Undo (Ctrl+Z) brings it back."
 msgstr ""
 
+#: crates/justice-ui/src/audio_glue.rs
+msgid "The clips changed while they were glued: glue them again."
+msgstr ""
+
+#: crates/justice-ui/src/audio_glue.rs
+msgid "The clips were not glued: {error}"
+msgstr ""
+
 #: crates/justice-ui/src/app.rs
 msgid "The docked editor over the arrangement / back"
 msgstr ""
@@ -5502,6 +5519,10 @@ msgstr ""
 
 #: crates/justice-ui/src/midi_files.rs
 msgid "There are no notes to export."
+msgstr ""
+
+#: crates/justice-ui/src/audio_glue.rs
+msgid "There is no folder to keep the glued clip in."
 msgstr ""
 
 #: crates/justice-ui/src/drum_pads.rs

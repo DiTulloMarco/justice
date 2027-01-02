@@ -15,6 +15,8 @@ use std::sync::Arc;
 
 /// How near a point the pointer grabs it, in pixels.
 const POINT_GRAB: f32 = 6.0;
+/// How near the middle line a pitch bend point is drawn onto it (0), in pixels.
+const MIDDLE_SNAP: f32 = 4.0;
 
 /// The name the chooser shows for what the strip shows (`None`: the velocities).
 pub(crate) fn lane_name(shown: Option<Control>) -> String {
@@ -61,6 +63,14 @@ pub(crate) fn value_at(g: &Geometry, control: Control, y: f32) -> f32 {
     let (lo, hi) = control.range();
     let share = ((g.height - y) / (VELOCITY_HEIGHT - VELOCITY_PAD)).clamp(0.0, 1.0);
     lo + (hi - lo) * share
+}
+
+/// The value at `y`, pitch bend snapping to 0 near its middle line unless `free` (Alt).
+fn drawn_value(g: &Geometry, control: Control, y: f32, free: bool) -> f32 {
+    if control == Control::PitchBend && !free && (y - y_of(g, control, 0.0)).abs() <= MIDDLE_SNAP {
+        return 0.0;
+    }
+    value_at(g, control, y)
 }
 
 /// Draws `control`'s lane of `clip` in the strip (the caller masks it to the strip): the
@@ -251,7 +261,7 @@ impl Workspace {
             return;
         }
         let tick = self.piano_snap(g.tick_at(x), free).round().max(0.0) as u64;
-        let value = value_at(&g, control, y);
+        let value = drawn_value(&g, control, y, free);
         if self.set_clip_lane(
             control,
             |lane| lane.put(tick, value),
@@ -285,7 +295,7 @@ impl Workspace {
             return;
         };
         let tick = self.piano_snap(g.tick_at(x), free).round().max(0.0) as u64;
-        let after = moved(lane, from, tick, value_at(&g, control, y));
+        let after = moved(lane, from, tick, drawn_value(&g, control, y, free));
         let Some(now) = after
             .points
             .iter()
@@ -350,5 +360,36 @@ mod tests {
         assert_eq!(offered.len(), 6);
         assert_eq!(offered[5], Some(Control::Cc(74)));
         assert_eq!(lane_name(Some(Control::Cc(74))), "CC 74");
+    }
+
+    #[test]
+    fn pitch_bend_snaps_to_zero_near_its_middle_unless_free() {
+        let g = Geometry {
+            width: 800.0,
+            height: 400.0,
+            view: crate::timeline::Timeline::new(96.0, justice_core::TICKS_PER_QUARTER),
+            scroll_y: 0.0,
+            row: 15.0,
+            fold: None,
+        };
+        let middle = y_of(&g, Control::PitchBend, 0.0);
+        assert_eq!(
+            drawn_value(&g, Control::PitchBend, middle + 3.0, false),
+            0.0
+        );
+        assert_ne!(drawn_value(&g, Control::PitchBend, middle + 3.0, true), 0.0);
+        assert_ne!(
+            drawn_value(&g, Control::PitchBend, middle + 6.0, false),
+            0.0
+        );
+        assert_ne!(
+            drawn_value(
+                &g,
+                Control::MOD_WHEEL,
+                y_of(&g, Control::MOD_WHEEL, 0.5),
+                false
+            ),
+            0.0
+        );
     }
 }
