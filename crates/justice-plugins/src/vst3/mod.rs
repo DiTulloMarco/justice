@@ -18,6 +18,7 @@ use host::{
     read_string128,
 };
 use justice_core::PluginFormat;
+use justice_core::controls::Control;
 use justice_engine::{INTERNAL_BLOCK_FRAMES, PluginEvent, PluginProcessor, PluginSlot, Transport};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
@@ -36,9 +37,9 @@ use vst3::Steinberg::Vst::SymbolicSampleSizes_::kSample32;
 use vst3::Steinberg::Vst::{
     AudioBusBuffers, AudioBusBuffers__type0, Event, Event__type0, IAudioProcessor,
     IAudioProcessorTrait, IComponent, IComponentHandler, IComponentTrait, IConnectionPoint,
-    IConnectionPointTrait, IEditController, IEditControllerTrait, IEventList, IParameterChanges,
-    NoteOffEvent, NoteOnEvent, ParameterInfo, ProcessData, ProcessSetup, SpeakerArr,
-    SpeakerArrangement, String128,
+    IConnectionPointTrait, IEditController, IEditControllerTrait, IEventList, IMidiMapping,
+    IMidiMappingTrait, IParameterChanges, NoteOffEvent, NoteOnEvent, ParameterInfo, ProcessData,
+    ProcessSetup, SpeakerArr, SpeakerArrangement, String128,
 };
 use vst3::Steinberg::{
     FUnknown, IBStream, IPlugFrame, IPlugView, IPlugViewTrait, IPluginBaseTrait, IPluginFactory,
@@ -465,6 +466,7 @@ impl Vst3Instance {
             &outputs,
             params_in_rx,
             params_out_tx,
+            instance.controller.as_ref().map(wheels).unwrap_or_default(),
         )));
         Ok(instance)
     }
@@ -1082,6 +1084,8 @@ struct Vst3Processor {
     changes_out: ComWrapper<ParamChanges>,
     params_in: rtrb::Consumer<(u32, f64)>,
     params_out: rtrb::Producer<(u32, f64)>,
+    /// The parameter each controller moves, by its number.
+    wheels: Vec<Option<u32>>,
     held: [bool; 128],
 }
 
@@ -1097,6 +1101,7 @@ impl Vst3Processor {
         outputs: &[usize],
         params_in: rtrb::Consumer<(u32, f64)>,
         params_out: rtrb::Producer<(u32, f64)>,
+        wheels: Vec<Option<u32>>,
     ) -> Self {
         let buffers = |counts: &[usize]| -> Vec<Vec<f32>> {
             counts
@@ -1135,6 +1140,7 @@ impl Vst3Processor {
             changes_out: ParamChanges::new(),
             params_in,
             params_out,
+            wheels,
             held: [false; 128],
         }
     }
@@ -1204,6 +1210,25 @@ fn bus_pointers(
     }
 }
 
+/// The pitch wheel's number among VST3's controllers.
+const PITCH_WHEEL: usize = 129;
+
+/// The parameter each controller moves, by its number, as the plugin has them.
+fn wheels(controller: &ComPtr<IEditController>) -> Vec<Option<u32>> {
+    let Some(mapping) = controller.cast::<IMidiMapping>() else {
+        return Vec::new();
+    };
+    (0..=PITCH_WHEEL as i16)
+        .map(|number| {
+            let mut id = 0;
+            // SAFETY: a call on the main thread, with an out pointer to a local.
+            #[allow(unsafe_code)]
+            let found = unsafe { mapping.getMidiControllerAssignment(0, 0, number, &mut id) };
+            (found == kResultOk).then_some(id)
+        })
+        .collect()
+}
+
 /// The VST3 process context for `transport`.
 fn process_context(transport: &Transport) -> vst3::Steinberg::Vst::ProcessContext {
     use vst3::Steinberg::Vst::ProcessContext_::StatesAndFlags_::{
@@ -1261,7 +1286,7 @@ impl PluginProcessor for Vst3Processor {
                         }
                     }
                 }
-                PluginEvent::Param { .. } => {}
+                PluginEvent::Param { .. } | PluginEvent::Control { .. } => {}
             }
         }
         self.changes_in.clear();
@@ -1273,6 +1298,24 @@ impl PluginProcessor for Vst3Processor {
             if let PluginEvent::Param { frame, id, value } = *event {
                 self.changes_in
                     .add_at(id, frame as i32, value.clamp(0.0, 1.0));
+            }
+        }
+        // The wheels and pedals are parameters to a VST3, those it says they are.
+        for event in events {
+            if let PluginEvent::Control {
+                frame,
+                control,
+                value,
+            } = *event
+            {
+                let (number, value) = match control {
+                    Control::PitchBend => (PITCH_WHEEL, (value + 1.0) * 0.5),
+                    Control::Cc(number) => (usize::from(number), value),
+                };
+                if let Some(id) = self.wheels.get(number).copied().flatten() {
+                    let value = f64::from(value.clamp(0.0, 1.0));
+                    self.changes_in.add_at(id, frame as i32, value);
+                }
             }
         }
         self.changes_out.clear();

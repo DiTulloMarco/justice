@@ -6,6 +6,7 @@
 pub mod arrange;
 pub mod automation;
 pub mod carry;
+pub mod controls;
 pub mod demo;
 pub mod edit;
 pub mod freeze;

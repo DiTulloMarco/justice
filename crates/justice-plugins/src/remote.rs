@@ -22,6 +22,7 @@ use crate::window::ForwardedKey;
 use crate::{Instance, InstanceTick, Libraries, ParamView, PluginError, PluginInfo};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use justice_core::controls::Control;
 use justice_engine::{
     INTERNAL_BLOCK_FRAMES, PluginEvent, PluginProcessor, PluginSlot, Start, Transport,
 };
@@ -58,6 +59,9 @@ const EVENT_NOTE_ON: u32 = 1;
 const EVENT_NOTE_OFF: u32 = 2;
 const EVENT_ALL_OFF: u32 = 3;
 const EVENT_PARAM: u32 = 4;
+const EVENT_CONTROL: u32 = 5;
+/// The pitch wheel, among the controllers' numbers (as VST3 has it).
+const PITCH_WHEEL: u32 = 129;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -410,6 +414,20 @@ impl RemoteProcessor {
                     pitch: id,
                     velocity: 0,
                     value,
+                },
+                PluginEvent::Control {
+                    frame,
+                    control,
+                    value,
+                } => RawEvent {
+                    kind: EVENT_CONTROL,
+                    frame,
+                    pitch: match control {
+                        Control::PitchBend => PITCH_WHEEL,
+                        Control::Cc(number) => u32::from(number),
+                    },
+                    velocity: 0,
+                    value: f64::from(value),
                 },
             };
             written += 1;
@@ -1068,6 +1086,15 @@ impl Helper {
                                 frame: event.frame,
                                 id: event.pitch,
                                 value: event.value,
+                            },
+                            EVENT_CONTROL => PluginEvent::Control {
+                                frame: event.frame,
+                                control: if event.pitch == PITCH_WHEEL {
+                                    Control::PitchBend
+                                } else {
+                                    Control::Cc(pitch)
+                                },
+                                value: event.value as f32,
                             },
                             _ => PluginEvent::AllNotesOff,
                         });

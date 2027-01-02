@@ -262,24 +262,9 @@ fn run(mut job: Job) -> Result<Written, String> {
                 error = error
             )
         })?;
-        // Each track alone, as the mixer has it (so the stems add up to the mix), but
-        // without the master effects and limiter, which would shape each differently.
         let playing = stem_tracks(&job.project);
         for (number, index) in playing.into_iter().enumerate() {
-            let mut alone = job.project.clone();
-            alone.master.limiter_enabled = false;
-            alone.master.effects.clear();
-            // Through its groups, which have no stem of their own.
-            let through: Vec<_> =
-                justice_core::groups::groups_of(&job.project, &job.project.tracks[index])
-                    .iter()
-                    .map(|group| group.id)
-                    .collect();
-            for (other, track) in alone.tracks.iter_mut().enumerate() {
-                let track = Arc::make_mut(track);
-                track.solo = false;
-                track.mute = other != index && !through.contains(&track.id);
-            }
+            let alone = alone(&job.project, index);
             let (audio, _) = render(&job, &alone)?;
             let track_name = sanitize(&job.project.tracks[index].name);
             let name = format!("{:02} {track_name}.{extension}", number + 1);
@@ -292,6 +277,33 @@ fn run(mut job: Job) -> Result<Written, String> {
         clear_old_stems(&dir, &names);
     }
     Ok(written)
+}
+
+/// The project with only the track at `index` to be heard, as the mixer has it: a track
+/// without what it sends, a return with all that is sent to it. So the stems add up to the
+/// mix before its master effects and limiter, which would shape each differently.
+fn alone(project: &Project, index: usize) -> Project {
+    let mut alone = project.clone();
+    alone.master.limiter_enabled = false;
+    alone.master.effects.clear();
+    // Through its groups, which have no stem of their own.
+    let through: Vec<_> = justice_core::groups::groups_of(project, &project.tracks[index])
+        .iter()
+        .map(|group| group.id)
+        .collect();
+    let is_return = project.tracks[index].kind == justice_core::TrackKind::Bus;
+    for (other, track) in alone.tracks.iter_mut().enumerate() {
+        let silent = crate::arrangement::silenced(project, track);
+        let track = Arc::make_mut(track);
+        // A soloed return hears every track that is not muted.
+        track.solo = is_return && other == index;
+        track.mute = if is_return {
+            silent
+        } else {
+            other != index && !through.contains(&track.id)
+        };
+    }
+    alone
 }
 
 /// The places of the tracks that get a stem: those heard in the mix, but not the groups, which
@@ -1109,6 +1121,56 @@ mod tests {
         assert_eq!(stem_tracks(&song).len(), before);
         song.track_mut(id).expect("group").mute = true;
         assert_eq!(stem_tracks(&song).len(), before - 2);
+    }
+
+    #[test]
+    fn stems_with_sends_and_a_group_add_up_to_the_mix() {
+        use justice_core::{SampleRate, Tempo, Track, TrackId, TrackKind, TrackSend, demo_project};
+        let mut song = demo_project(
+            "Stems",
+            SampleRate::new(48_000).expect("sample rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        song.master.limiter_enabled = false;
+        song.master.effects.clear();
+        let (group, bus) = (TrackId::new(song.alloc_id()), TrackId::new(song.alloc_id()));
+        let ids: Vec<_> = song.tracks.iter().map(|track| track.id).collect();
+        let held = [ids[0], ids[1]].into();
+        let new = Track::new(group, "Group", TrackKind::Group);
+        song.tracks = justice_core::groups::group_tracks(&song.tracks, &held, new);
+        song.tracks
+            .push(Arc::new(Track::new(bus, "Return", TrackKind::Bus)));
+        for (id, pre_fader) in [(ids[0], false), (group, false), (ids[2], true)] {
+            song.track_mut(id).expect("track").sends.push(TrackSend {
+                to: bus,
+                level_db: -6.0,
+                pre_fader,
+            });
+        }
+        let render = |song: &Project| {
+            justice_engine::Renderer::new(song, 48_000)
+                .expect("renderer")
+                .render()
+                .expect("render")
+                .samples
+        };
+        for muted in [None, Some(ids[2])] {
+            if let Some(id) = muted {
+                song.track_mut(id).expect("track").mute = true;
+            }
+            let mix = render(&song);
+            let mut sum = vec![0.0_f32; mix.len()];
+            for index in stem_tracks(&song) {
+                let stem = render(&alone(&song, index));
+                assert!(stem.iter().any(|s| s.abs() > 1e-3), "{index} sounds");
+                for (sum, sample) in sum.iter_mut().zip(stem) {
+                    *sum += sample;
+                }
+            }
+            let off = mix.iter().zip(&sum).map(|(a, b)| (a - b).abs());
+            let off = off.fold(0.0, f32::max);
+            assert!(off < 1e-4, "off by {off}");
+        }
     }
 
     #[test]

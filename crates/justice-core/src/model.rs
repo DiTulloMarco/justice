@@ -1106,6 +1106,9 @@ pub struct MidiClip {
     /// Swing at playback ([`crate::swing`]); the notes stay on the grid.
     #[serde(default, skip_serializing_if = "Swing::is_default")]
     pub swing: Swing,
+    /// Pitch bend and controllers, a lane each ([`crate::controls`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub controls: Vec<crate::controls::ControlLane>,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -1125,6 +1128,7 @@ impl MidiClip {
             notes: Arc::default(),
             muted: false,
             swing: Swing::default(),
+            controls: Vec::new(),
         }
     }
 }

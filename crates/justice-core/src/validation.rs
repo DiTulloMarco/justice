@@ -233,6 +233,14 @@ pub enum ValidationError {
         /// Invalid pitch.
         semitones: f32,
     },
+    /// A MIDI clip's pitch bend or controllers are not as they must be.
+    #[error("clip {clip}: its controllers are not right: {reason}")]
+    InvalidControls {
+        /// Clip identifier.
+        clip: ClipId,
+        /// What is wrong.
+        reason: &'static str,
+    },
     /// A frozen track's recording does not fit it.
     #[error("track {track}: it cannot be frozen so: {reason}")]
     InvalidFreeze {
@@ -872,6 +880,13 @@ fn validate_midi_clip(
         return Err(ValidationError::SwingOutOfRange {
             clip: clip.id,
             amount,
+        });
+    }
+
+    if let Some(reason) = crate::controls::fault(&clip.controls) {
+        return Err(ValidationError::InvalidControls {
+            clip: clip.id,
+            reason,
         });
     }
 

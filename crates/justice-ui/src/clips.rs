@@ -947,6 +947,7 @@ impl Workspace {
                     notes: Arc::default(),
                     muted: false,
                     swing: justice_core::Swing::default(),
+                    controls: Vec::new(),
                 });
                 after = arrange::add_clip(&self.project.tracks, lane, new);
                 id
@@ -1012,6 +1013,10 @@ impl Workspace {
         for (lane, track) in self.project.tracks.iter().enumerate() {
             if lane >= rows.tracks {
                 break;
+            }
+            // Out of sight in a folded group: Delete would take what nobody saw selected.
+            if rows.room(lane).is_hidden() {
+                continue;
             }
             // Its clips and takes; its automation lanes hold none.
             let top = rows.top(lane) + rows.scroll;
@@ -1085,6 +1090,7 @@ impl Workspace {
             notes: Arc::default(),
             muted: false,
             swing: justice_core::Swing::default(),
+            controls: Vec::new(),
         });
         let after = arrange::add_clip(&self.project.tracks, lane, clip);
         if self.set_tracks(after, msg("Create Clip"), Coalesce::No, cx) {

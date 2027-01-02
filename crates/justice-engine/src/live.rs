@@ -17,10 +17,11 @@ use crate::event::{EventKind, ScheduledEvent, build_events};
 use crate::instrument::{InstrumentPlayer, InstrumentSpec};
 use crate::render::INTERNAL_BLOCK_FRAMES;
 use crate::sample::{ProcessKey, SampleBuffer, SampleCache};
+use justice_core::controls::Control;
 use justice_core::{Clip, NoteId, Project, SampleRate, TrackId, TrackKind};
 use justice_dsp::limiter::{DEFAULT_CEILING_DB, Limiter};
 use justice_dsp::loudness::Loudness;
-use justice_dsp::math::{db_to_linear, equal_power_pan};
+use justice_dsp::math::db_to_linear;
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::collections::VecDeque;
 use std::collections::hash_map::DefaultHasher;
@@ -85,6 +86,9 @@ struct PlayheadClock {
     /// An `i64`: at the very start of the song the callback may begin with a few frames
     /// rendered before the position moved there.
     frame: AtomicU64,
+    /// Frames from the end of the count-in to the callback, an `i64`: negative while it
+    /// counts, `i64::MAX` when playback started without one.
+    counted: AtomicU64,
     /// Nanoseconds after `epoch`.
     at: AtomicU64,
 }
@@ -95,33 +99,38 @@ impl Default for PlayheadClock {
             epoch: Instant::now(),
             turn: AtomicU64::new(0),
             frame: AtomicU64::new(0),
+            counted: AtomicU64::new(i64::MAX as u64),
             at: AtomicU64::new(0),
         }
     }
 }
 
 impl PlayheadClock {
-    /// Notes that a callback that started at `at` begins with `frame`. Real-time safe; only
-    /// the audio thread calls it.
-    fn set(&self, frame: i64, at: Instant) {
+    /// Notes that a callback that started at `at` begins with `frame`, `counted` frames after
+    /// the count-in. Real-time safe; only the audio thread calls it.
+    fn set(&self, frame: i64, counted: i64, at: Instant) {
         let nanos = at.saturating_duration_since(self.epoch).as_nanos() as u64;
         self.turn.fetch_add(1, Ordering::SeqCst);
         self.frame.store(frame as u64, Ordering::SeqCst);
+        self.counted.store(counted as u64, Ordering::SeqCst);
         self.at.store(nanos, Ordering::SeqCst);
         self.turn.fetch_add(1, Ordering::SeqCst);
     }
 
-    /// The last callback's first frame and its start; `None` before any.
-    fn get(&self) -> Option<(i64, Instant)> {
+    /// The last callback's first frame, its frames after the count-in, and its start; `None`
+    /// before any.
+    fn get(&self) -> Option<(i64, i64, Instant)> {
         for _ in 0..1_000 {
             let turn = self.turn.load(Ordering::SeqCst);
             let frame = self.frame.load(Ordering::SeqCst) as i64;
+            let counted = self.counted.load(Ordering::SeqCst) as i64;
             let nanos = self.at.load(Ordering::SeqCst);
             if turn == 0 {
                 return None;
             }
             if turn.is_multiple_of(2) && self.turn.load(Ordering::SeqCst) == turn {
-                return Some((frame, self.epoch + std::time::Duration::from_nanos(nanos)));
+                let at = self.epoch + std::time::Duration::from_nanos(nanos);
+                return Some((frame, counted, at));
             }
             std::hint::spin_loop();
         }
@@ -412,6 +421,8 @@ enum Source {
 
 #[derive(Clone, Debug)]
 struct TrackProgram {
+    /// What its clips move besides notes.
+    controls: crate::controls::Controlled,
     gain: f32,
     pan_left: f32,
     pan_right: f32,
@@ -575,9 +586,11 @@ struct PendingNote {
 }
 
 enum Command {
+    /// Plays from a frame, counting in first if asked.
     Play {
         from: u64,
         seq: u64,
+        count: Option<CountIn>,
     },
     Stop {
         seq: u64,
@@ -588,6 +601,8 @@ enum Command {
     /// A note played live (computer keyboard, piano roll keys, MIDI): on with a velocity,
     /// off with velocity 0, stamped with when it arrived.
     Live(LiveNote),
+    /// A wheel, pedal or knob moved live: the track, the control and where to.
+    Control(usize, Control, f32),
     /// The metronome on or off.
     Metronome(bool),
     /// One metronome click now, whether playing or not (tap tempo); `true` for the
@@ -602,6 +617,58 @@ enum Command {
     Record(Option<Box<Recorder>>),
     /// Starts a latency measurement, or ends it (`None`).
     Measure(Option<Box<Measurer>>),
+}
+
+/// A count-in: clicks before the song starts.
+#[derive(Clone, Copy, Debug)]
+struct CountIn {
+    beats: u32,
+    per_bar: u32,
+    beat_frames: f64,
+    /// Frames before the first click: the song starts at the start of a block, where a plain
+    /// play starts it, so it sounds and records the same.
+    lead: u64,
+    /// Its length, whole blocks, and how much of it has played.
+    length: u64,
+    done: u64,
+    /// The next beat to click.
+    next: u32,
+}
+
+impl CountIn {
+    fn new(beats: u32, per_bar: u32, beat_frames: f64) -> Self {
+        let clicks = (f64::from(beats) * beat_frames).round() as u64;
+        let length = clicks.next_multiple_of(INTERNAL_BLOCK_FRAMES as u64);
+        Self {
+            beats,
+            per_bar,
+            beat_frames,
+            lead: length - clicks,
+            length,
+            done: 0,
+            next: 0,
+        }
+    }
+
+    fn left(&self) -> u64 {
+        self.length - self.done
+    }
+
+    /// The next beat that starts in the coming block: its offset there, and whether it is a
+    /// bar's first.
+    fn next_in_block(&mut self) -> Option<(usize, bool)> {
+        if self.next >= self.beats {
+            return None;
+        }
+        let frame = self.lead + (f64::from(self.next) * self.beat_frames).round() as u64;
+        let offset = frame.checked_sub(self.done)?;
+        if offset >= INTERNAL_BLOCK_FRAMES as u64 {
+            return None;
+        }
+        let downbeat = self.next.is_multiple_of(self.per_bar);
+        self.next += 1;
+        Some((offset as usize, downbeat))
+    }
 }
 
 /// Blocks over which a take's input lag is averaged.
@@ -1048,6 +1115,8 @@ impl EngineHandle {
             telemetry: telemetry.clone(),
             state: empty,
             playing: false,
+            count: None,
+            counted: None,
             position: 0,
             pass: 0,
             next_event: 0,
@@ -1136,19 +1205,42 @@ impl EngineHandle {
 
     /// The tick that was being sent to the device at `at`, a moment near now, not rounded to
     /// a block; what is heard then left a device buffer and the output delay earlier. Not
-    /// wrapped round a loop. `None` before the audio thread applied the last play or stop.
+    /// wrapped round a loop; during a count-in, where the song will start. `None` before the
+    /// audio thread applied the last play or stop.
     #[must_use]
     pub fn playhead_at(&self, at: Instant) -> Option<f64> {
+        let (frame, counted, since) = self.clock_at(at)?;
+        let mut frames = frame as f64 + since;
+        if counted < 0 {
+            frames = frames.max((frame - counted) as f64);
+        }
+        Some(self.map.frame_to_tick_exact(frames, self.sample_rate))
+    }
+
+    /// The seconds of count-in that were left at `at`, a moment near now: by the same clock as
+    /// [`EngineHandle::playhead_at`]. `None` when nothing was being counted then.
+    #[must_use]
+    pub fn count_left_at(&self, at: Instant) -> Option<f64> {
+        let (_, counted, since) = self.clock_at(at)?;
+        if counted == i64::MAX {
+            return None;
+        }
+        let left = -(counted as f64 + since) / self.sample_rate.as_f64();
+        (left > 0.0).then_some(left)
+    }
+
+    /// What the last callback began with (see [`PlayheadClock`]), and the frames from then to
+    /// `at`. `None` before the audio thread applied the last play or stop.
+    fn clock_at(&self, at: Instant) -> Option<(i64, i64, f64)> {
         if !self.is_caught_up() {
             return None;
         }
-        let (frame, began) = self.telemetry.clock.get()?;
+        let (frame, counted, began) = self.telemetry.clock.get()?;
         let since = match at.checked_duration_since(began) {
             Some(after) => after.as_secs_f64(),
             None => -began.duration_since(at).as_secs_f64(),
         };
-        let frames = frame as f64 + since * self.sample_rate.as_f64();
-        Some(self.map.frame_to_tick_exact(frames, self.sample_rate))
+        Some((frame, counted, since * self.sample_rate.as_f64()))
     }
 
     /// Whether the audio thread has applied the last play or stop.
@@ -1184,12 +1276,28 @@ impl EngineHandle {
 
     /// Plays from a position in ticks.
     pub fn play(&mut self, from_tick: f64) {
+        self.play_counted(from_tick, 0);
+    }
+
+    /// Plays from a position in ticks after counting `bars` bars in, at the tempo and the time
+    /// signature there: the metronome clicks, on or off, while the song waits. Notes played
+    /// live sound meanwhile; nothing is recorded, and [`Telemetry::is_playing`] is false,
+    /// until the song starts. Stopping, or playing again, ends the count.
+    pub fn play_counted(&mut self, from_tick: f64, bars: u32) {
         let from = self.tick_frame(from_tick);
+        let tick = from_tick.max(0.0);
+        let beat = self.map.beat_length_at(tick as u64).max(1);
+        let per_bar = (self.map.bar_length_at(tick as u64) / beat).max(1) as u32;
+        let count = (bars > 0).then(|| {
+            let beat_frames = self.map.frames_per_tick_at(tick, self.sample_rate) * beat as f64;
+            CountIn::new(bars.saturating_mul(per_bar), per_bar, beat_frames)
+        });
         self.sent += 1;
         self.requested = from;
         self.send(Command::Play {
             from,
             seq: self.sent,
+            count,
         });
     }
 
@@ -1223,6 +1331,16 @@ impl EngineHandle {
             velocity: 0,
             at,
         }));
+    }
+
+    /// Moves a control of a track's instrument now, playing or not. Where the song moves the
+    /// same control, its next change takes over.
+    pub fn control(&mut self, track: usize, control: Control, value: f32) {
+        let (low, high) = control.range();
+        if value.is_finite() {
+            let value = value.clamp(low, high);
+            self.send(Command::Control(track, control, value));
+        }
     }
 
     /// Turns the metronome on or off: a click on every beat while playing, higher on the
@@ -1373,7 +1491,7 @@ impl EngineHandle {
             } else {
                 crate::sends::track_audible(project, track, any_solo)
             };
-            let (pan_left, pan_right) = equal_power_pan(track.pan);
+            let (pan_left, pan_right) = crate::sends::pan_gains(group, track.pan);
             let settings = match (&track.kind, &track.instrument) {
                 (TrackKind::Instrument, Some(instrument)) => Some(
                     InstrumentSpec::new(instrument, &mut self.samples)
@@ -1432,6 +1550,7 @@ impl EngineHandle {
                 0.0
             };
             tracks.push(TrackProgram {
+                controls: crate::controls::Controlled::new(track),
                 gain,
                 pan_left,
                 pan_right,
@@ -1568,6 +1687,10 @@ pub struct LivePlayer {
     telemetry: Arc<Telemetry>,
     state: Box<State>,
     playing: bool,
+    /// Counting in: the song starts when it is through.
+    count: Option<CountIn>,
+    /// The device frame ([`LivePlayer::rendered`]) the last count-in ended or will end at.
+    counted: Option<u64>,
     position: u64,
     /// How many times the loop went round since playback started (see
     /// [`ScheduledEvent::sounds`]).
@@ -1629,9 +1752,14 @@ impl LivePlayer {
         self.handle_commands(started, frames);
         // What is left of the last block goes out first.
         let left_over = (INTERNAL_BLOCK_FRAMES - self.read) as i64;
-        self.telemetry
-            .clock
-            .set(self.position as i64 - left_over, started);
+        let (mut frame, mut counted) = (self.position as i64 - left_over, i64::MAX);
+        if let Some(end) = self.counted {
+            counted = self.rendered as i64 - left_over - end as i64;
+            if self.count.is_some() {
+                frame = self.position as i64 + counted;
+            }
+        }
+        self.telemetry.clock.set(frame, counted, started);
         if let Some(input) = self.input.as_deref_mut() {
             input.start_callback(INTERNAL_BLOCK_FRAMES - self.read);
         }
@@ -1680,7 +1808,7 @@ impl LivePlayer {
                 break;
             };
             match command {
-                Command::Play { from, seq } => {
+                Command::Play { from, seq, count } => {
                     // A jump ends the take: it records one stretch of the song.
                     if self.playing
                         && let Some(old) = self.recorder.take()
@@ -1695,9 +1823,12 @@ impl LivePlayer {
                     self.release_all();
                     self.fade_audio_out();
                     self.seek(from);
-                    self.fade_audio_in(from);
-                    self.chase(from, Chase::All);
-                    self.playing = true;
+                    self.playing = false;
+                    self.count = count;
+                    self.counted = count.map(|count| self.rendered + count.left());
+                    if count.is_none() {
+                        self.start_playing();
+                    }
                     self.telemetry.applied.store(seq, Ordering::Release);
                 }
                 Command::Stop { seq } => {
@@ -1708,6 +1839,8 @@ impl LivePlayer {
                     self.release_all();
                     self.fade_audio_out();
                     self.playing = false;
+                    self.count = None;
+                    self.counted = None;
                     self.telemetry.applied.store(seq, Ordering::Release);
                 }
                 Command::Swap(next) => {
@@ -1753,6 +1886,11 @@ impl LivePlayer {
                     self.preview_limiter.reset();
                     self.preview = sample.map(|sample| (sample, 0));
                 }
+                Command::Control(track, control, value) => {
+                    if let Some(Some(synth)) = self.state.synths.get_mut(track) {
+                        synth.control(control, value);
+                    }
+                }
                 Command::Live(note) => {
                     let since = note.at.saturating_duration_since(window).as_secs_f64();
                     let offset = ((since * self.sample_rate) as u64).min(last);
@@ -1773,6 +1911,13 @@ impl LivePlayer {
         self.telemetry
             .playing
             .store(self.playing, Ordering::Release);
+    }
+
+    /// The song starts, from where it was put.
+    fn start_playing(&mut self) {
+        self.fade_audio_in(self.position);
+        self.chase(self.position, Chase::All);
+        self.playing = true;
     }
 
     fn play_live(&mut self, note: PendingNote) {
@@ -1838,6 +1983,9 @@ impl LivePlayer {
                     track.was = Some((self.position, 0));
                     track.head = Some((position, 0));
                 }
+                if matches!(track.source, Source::Keep { .. }) {
+                    track.controls.carry_on(&old.controls);
+                }
                 // Sends glide on too, and keep what their delays hold.
                 for tap in &mut track.sends {
                     if let Some(was) = old.sends.iter_mut().find(|was| was.to == tap.to) {
@@ -1893,6 +2041,10 @@ impl LivePlayer {
                 if let Some(synth) = synth.as_mut() {
                     if let Some(settings) = &track.settings {
                         synth.set_settings(settings);
+                    }
+                    if let Some(old) = self.state.tracks.get(from) {
+                        let set = |control, value| synth.control(control, value);
+                        track.controls.let_go(&old.controls, set);
                     }
                     if release {
                         // A note that still sounds here in the new schedule, at the same
@@ -2055,6 +2207,7 @@ impl LivePlayer {
     /// Plays the tracks' automation at the playhead, at the start of a block (as an export
     /// does at each of its blocks).
     fn automate(&mut self) {
+        let playing = self.playing;
         let State {
             tracks,
             synths,
@@ -2090,6 +2243,10 @@ impl LivePlayer {
             .zip(synths.iter_mut())
             .zip(chains.iter_mut())
         {
+            if let Some(synth) = synth.as_mut() {
+                let set = |control, value| synth.control(control, value);
+                track.controls.apply(playing.then_some(tick), set);
+            }
             if track.automation.is_empty() {
                 continue;
             }
@@ -2120,7 +2277,7 @@ impl LivePlayer {
                 } else {
                     0.0
                 };
-                (track.pan_left, track.pan_right) = equal_power_pan(track.pan);
+                (track.pan_left, track.pan_right) = crate::sends::pan_gains(track.group, track.pan);
             }
             if changes.instrument
                 && let (Some(synth), Some(settings)) = (synth.as_mut(), &track.settings)
@@ -2136,6 +2293,11 @@ impl LivePlayer {
     }
 
     fn render_block(&mut self) {
+        if self.count.is_some_and(|count| count.left() == 0) {
+            self.count = None;
+            self.start_playing();
+            self.telemetry.playing.store(true, Ordering::Release);
+        }
         self.automate();
         if let Some(input) = self.input.as_deref_mut() {
             input.pull(&self.telemetry);
@@ -2186,6 +2348,15 @@ impl LivePlayer {
         // Beats starting in this block, as (offset in the block, first beat of a bar).
         let mut beats = [(0_usize, false); 4];
         let mut beat_count = 0;
+        if let Some(count) = self.count.as_mut() {
+            while beat_count < beats.len()
+                && let Some(beat) = count.next_in_block()
+            {
+                beats[beat_count] = beat;
+                beat_count += 1;
+            }
+            count.done += INTERNAL_BLOCK_FRAMES as u64;
+        }
         let block_start = self.rendered;
         while done < INTERNAL_BLOCK_FRAMES {
             let mut frames = INTERNAL_BLOCK_FRAMES - done;
@@ -2665,6 +2836,7 @@ mod tests {
     use super::*;
     use crate::Renderer;
     use justice_core::{Param, SynthParam, TICKS_PER_QUARTER, Tempo, demo_project};
+    use justice_dsp::math::equal_power_pan;
 
     fn demo() -> Project {
         demo_project(
@@ -2982,6 +3154,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn bends_and_controllers_play_live_as_in_an_export_at_any_buffer_size() {
+        let mut project = demo();
+        let quarter = justice_core::TICKS_PER_QUARTER;
+        for (track, control) in [(0, Control::PitchBend), (1, Control::MOD_WHEEL)] {
+            let track = Arc::make_mut(&mut project.tracks[track]);
+            let Some(Clip::Midi(clip)) = track.clips.first_mut() else {
+                panic!("the demo starts with notes");
+            };
+            let mut lane = justice_core::controls::ControlLane::new(control);
+            lane.put(0, 0.0);
+            lane.put(quarter * 2, 1.0);
+            clip.controls.push(lane);
+        }
+        project.validate().expect("valid");
+        let frames = 48_000 * 2;
+        let render = |project: &Project| {
+            Renderer::new(project, frames as u64)
+                .expect("renderer")
+                .render()
+                .expect("render")
+                .samples
+        };
+        let offline = render(&project);
+        assert_ne!(offline, render(&demo()), "they change the sound");
+        for buffer in [37, 64, 1_000] {
+            assert_eq!(play(&project, frames, buffer), offline, "buffer {buffer}");
+        }
+    }
+
     /// The demo with its tempo halved from bar 2 (tick 3840, two seconds in) and 3/4 from
     /// bar 3.
     fn changed_demo() -> Project {
@@ -3249,17 +3451,36 @@ mod tests {
         for track in &mut project.tracks[2..4] {
             Arc::make_mut(track).output = Some(inner);
         }
-        // At 0 dB in the centre each group only turns its members down by the pan law.
-        let centre = equal_power_pan(0.0).0;
-        let mut expected = plain.clone();
-        expected.master.limiter_enabled = false;
-        for track in &mut expected.tracks[..2] {
-            Arc::make_mut(track).volume_db += 2.0 * 20.0 * centre.log10();
-        }
-        let (grouped, expected) = (export(&project), export(&expected));
-        let off: Vec<f32> = grouped.iter().zip(&expected).map(|(a, b)| a - b).collect();
-        assert!(rms(&off) < rms(&expected) * 1.0e-4, "{}", rms(&off));
-        assert_ne!(grouped, ungrouped);
+        // At 0 dB in the centre groups change nothing.
+        let grouped = export(&project);
+        let far = |a: &[f32], b: &[f32]| {
+            let off: Vec<f32> = a.iter().zip(b).map(|(a, b)| a - b).collect();
+            rms(&off) / rms(b)
+        };
+        assert!(far(&grouped, &ungrouped) < 1.0e-4);
+        // A send on a group gives what the same send on each member does.
+        let sending = |ids: &[TrackId]| {
+            let mut project = project.clone();
+            let bus = TrackId::new(260);
+            for track in &mut project.tracks {
+                Arc::make_mut(track).pan = 0.0;
+            }
+            let back = Track::new(bus, "Return", TrackKind::Bus);
+            project.tracks.push(Arc::new(back));
+            for id in ids {
+                let send = justice_core::TrackSend {
+                    to: bus,
+                    level_db: -6.0,
+                    pre_fader: false,
+                };
+                project.track_mut(*id).expect("track").sends.push(send);
+            }
+            export(&project)
+        };
+        let members = [project.tracks[2].id, project.tracks[3].id];
+        let (on_group, on_members) = (sending(&[inner]), sending(&members));
+        assert!(far(&on_group, &on_members) < 1.0e-4);
+        assert!(far(&on_group, &sending(&[])) > 0.1, "the return sounds");
 
         // Its effect, volume and mute act on the members together, live as exported.
         let mut shaped = project.clone();
@@ -4862,6 +5083,161 @@ mod tests {
         let left = monitor_blocks(&mut player, &mut input, 50, INTERNAL_BLOCK_FRAMES, 0.5);
         assert!(left.iter().all(|sample| sample.abs() < 1e-3));
         handle.collect_garbage();
+    }
+
+    /// Renders `frames` frames, the output's delay taken off.
+    fn run(player: &mut LivePlayer, frames: usize) -> Vec<f32> {
+        let mut out = vec![0.0; frames * 2];
+        for chunk in out.chunks_mut(2 * 256) {
+            player.process(chunk, 2);
+        }
+        out
+    }
+
+    #[test]
+    fn after_a_count_in_the_song_plays_as_without_one() {
+        // At 120 BPM a bar of 4/4 is two seconds: 96 000 frames, whole blocks.
+        const COUNT: usize = 96_000;
+        // Not with automation from the middle: a plain play glides to where it has the
+        // levels there, which a count-in leaves the time for.
+        for (from, project) in [(0.0, automated_demo()), (1_000.0, demo())] {
+            let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+            handle.set_project(&project);
+            handle.play(from);
+            let plain = run(&mut player, 48_000);
+
+            let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+            handle.set_project(&project);
+            handle.play_counted(from, 1);
+            let counted = run(&mut player, COUNT + 48_000);
+            assert!(counted[2 * COUNT..] == plain, "not the same from {from}");
+            // Four clicks with the metronome off, the first the highest, and only those.
+            let starts = clicks(&counted[..2 * COUNT]);
+            assert_eq!(starts.len(), 4, "{starts:?}");
+            for (beat, start) in starts.iter().enumerate() {
+                let due = beat * 24_000 + master_latency();
+                assert!(start.abs_diff(due) < 8, "{starts:?}");
+            }
+        }
+    }
+
+    /// Where clicks start in stereo sound, by the quiet before them.
+    fn clicks(sound: &[f32]) -> Vec<usize> {
+        let (mut starts, mut quiet) = (Vec::new(), 1_000);
+        for (at, frame) in sound.chunks_exact(2).enumerate() {
+            if frame[0].abs() > 1.0e-3 {
+                if quiet >= 1_000 {
+                    starts.push(at);
+                }
+                quiet = 0;
+            } else {
+                quiet += 1;
+            }
+        }
+        starts
+    }
+
+    #[test]
+    fn a_count_in_follows_the_signature_where_the_song_starts() {
+        let mut project = demo();
+        project.tempo = Tempo::new(120.0).expect("tempo");
+        project.signature_changes = vec![justice_core::SignatureChange {
+            bar: 1,
+            signature: justice_core::TimeSignature::new(7, 8).expect("signature"),
+        }];
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        // Seven eighths of a quarter second each.
+        handle.play_counted(3_840.0, 2);
+        let counted = run(&mut player, 2 * 7 * 12_000);
+        let starts = clicks(&counted);
+        assert_eq!(starts.len(), 14, "{starts:?}");
+        let apart = starts.windows(2).map(|pair| pair[1] - pair[0]);
+        assert!(apart.clone().all(|apart| apart.abs_diff(12_000) < 8));
+    }
+
+    #[test]
+    fn a_count_in_is_told_by_the_clock_and_ends_with_a_stop() {
+        let mut project = demo();
+        project.tempo = Tempo::new(120.0).expect("tempo");
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        handle.play_counted(960.0, 1);
+        let zero = Instant::now();
+        let at = |seconds: f64| zero + std::time::Duration::from_secs_f64(seconds);
+        let mut out = vec![0.0; 2 * 480];
+        // Callbacks of 10 ms, on time.
+        for callback in 0..250 {
+            let now = f64::from(callback) * 0.01;
+            player.process_at(&mut out, 2, at(now));
+            let left = handle.count_left_at(at(now + 0.004));
+            let playhead = handle.playhead_at(at(now + 0.004)).expect("applied");
+            let due = 2.0 - (now + 0.004);
+            if due > 0.0 {
+                assert!((left.expect("counting") - due).abs() < 0.002, "at {now}");
+                assert!((playhead - 960.0).abs() < 1.0e-6, "waits: {playhead}");
+            } else {
+                assert_eq!(left, None);
+                assert!(
+                    (playhead - (960.0 - due * 1_920.0)).abs() < 4.0,
+                    "{playhead}"
+                );
+                // A key struck just before the song started, told afterwards.
+                if due > -0.02 {
+                    let early = handle.count_left_at(at(1.97)).expect("counting then");
+                    assert!((early - 0.03).abs() < 0.002, "{early}");
+                }
+            }
+            if callback < 199 {
+                assert!(!handle.telemetry().is_playing());
+            }
+        }
+        assert!(handle.telemetry().is_playing());
+        handle.play_counted(0.0, 1);
+        player.process(&mut out, 2);
+        assert!(handle.count_left_at(Instant::now()).is_some());
+        assert!(!handle.telemetry().is_playing());
+        // A change of the song leaves the count alone; a stop ends it.
+        handle.set_project(&demo());
+        player.process(&mut out, 2);
+        assert!(handle.count_left_at(Instant::now()).is_some());
+        handle.stop();
+        let after = run(&mut player, 144_000);
+        assert!(!handle.telemetry().is_playing());
+        assert_eq!(handle.count_left_at(Instant::now()), None);
+        // The last second of three: the song's notes have rung out.
+        let loudest = after[2 * 96_000..]
+            .iter()
+            .fold(0.0_f32, |l, s| l.max(s.abs()));
+        assert!(loudest < 1.0e-4, "{loudest}");
+    }
+
+    #[test]
+    fn a_take_begins_when_the_count_in_is_through() {
+        let (mut handle, mut player) = EngineHandle::new(SampleRate::new(48_000).expect("rate"));
+        let mut project = monitoring_project(justice_core::Monitor::Off);
+        project.tempo = Tempo::new(120.0).expect("tempo");
+        handle.set_project(&project);
+        let (mut input, ring) = rtrb::RingBuffer::new(200_000);
+        for _ in 0..1_024 {
+            input.push(0.5).expect("room");
+        }
+        handle.set_input(Some(InputFeed::new(ring, 1, INTERNAL_BLOCK_FRAMES)));
+        let (take_ring, take) = rtrb::RingBuffer::new(200_000);
+        handle.record(Some(Recorder::new(take_ring, 1)));
+        handle.play_counted(960.0, 1);
+        let mut out = vec![0.0; 2 * INTERNAL_BLOCK_FRAMES];
+        let count = 96_000 / INTERNAL_BLOCK_FRAMES;
+        for block in 0..count + 10 {
+            for _ in 0..INTERNAL_BLOCK_FRAMES {
+                let _ = input.push(0.5);
+            }
+            player.process(&mut out, 2);
+            let recorded = (block + 1).saturating_sub(count) * INTERNAL_BLOCK_FRAMES;
+            assert_eq!(take.slots(), recorded, "block {block}");
+        }
+        // Tick 960 is half a second in.
+        assert_eq!(handle.telemetry().record_start(), Some(24_000));
     }
 
     #[test]

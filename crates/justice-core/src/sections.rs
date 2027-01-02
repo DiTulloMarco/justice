@@ -349,6 +349,7 @@ mod tests {
                 notes: Arc::new(notes),
                 muted: false,
                 swing: crate::Swing::default(),
+                controls: Vec::new(),
             })
         };
         let mut keys = Track::new(TrackId::new(1), "Keys", TrackKind::Instrument);

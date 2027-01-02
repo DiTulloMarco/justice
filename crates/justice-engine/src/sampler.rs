@@ -28,6 +28,8 @@ struct Voice {
     /// Read position in the sample, in frames.
     position: f64,
     rate: f64,
+    /// The rate without the pitch wheel.
+    straight: f64,
     gain: f32,
     /// Fade level, 0..=1.
     level: f32,
@@ -47,6 +49,8 @@ pub struct Sampler {
     attack_step: f32,
     release_step: f32,
     sample_rate: f32,
+    /// What the pitch wheel multiplies every rate by.
+    bend: f64,
     next_age: u64,
     /// Where notes start and stop, as fractions of the sample's length.
     start: f32,
@@ -85,6 +89,7 @@ impl Sampler {
             attack_step: 1.0,
             release_step: 1.0,
             sample_rate,
+            bend: 1.0,
             next_age: 1,
             start: 0.0,
             end: 1.0,
@@ -128,6 +133,14 @@ impl Sampler {
         self.release_step = step(settings.release_ms.max(2.0));
     }
 
+    /// Bends every voice, sounding or to come, by `semitones`.
+    pub(crate) fn set_bend(&mut self, semitones: f32) {
+        self.bend = f64::from(2.0_f32.powf(semitones / 12.0));
+        for voice in &mut self.voices {
+            voice.rate = voice.straight * self.bend;
+        }
+    }
+
     /// Starts a note.
     pub fn note_on(&mut self, note_id: NoteId, pitch: u8, velocity: u8) {
         let length = self.sample.as_deref().map_or(0, SampleBuffer::len);
@@ -168,13 +181,15 @@ impl Sampler {
                     .map_or(0, |(index, _)| index)
             });
         let start = (f64::from(from) * length as f64).floor();
+        let straight = f64::from(2.0_f32.powf(semitones / 12.0));
         self.voices[index] = Voice {
             note_id: Some(note_id),
             pitch,
             active: true,
             released: false,
             position: start,
-            rate: f64::from(2.0_f32.powf(semitones / 12.0)),
+            rate: straight * self.bend,
+            straight,
             gain: (f32::from(velocity.min(127)) / 127.0).powf(1.5),
             level: if self.attack_step >= 1.0 { 1.0 } else { 0.0 },
             age: self.next_age,

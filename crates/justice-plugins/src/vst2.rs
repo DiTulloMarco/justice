@@ -969,6 +969,11 @@ impl PluginProcessor for Vst2Processor {
                     }
                 }
                 PluginEvent::Param { .. } => {}
+                PluginEvent::Control {
+                    frame,
+                    control,
+                    value,
+                } => self.midi(frame, crate::midi_message(control, value)),
             }
         }
         let Some(effect) = self.effect.as_ref() else {

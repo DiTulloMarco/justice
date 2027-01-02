@@ -5,6 +5,7 @@
 
 use crate::app::Workspace;
 use gpui::Context;
+use justice_core::controls::{Control, ControlLane};
 use justice_core::{Clip, ClipId, Coalesce, MidiClip, Note, NoteId, Track, TrackId, TrackKind};
 use justice_i18n::{msg, tr, tr_plural};
 use std::{sync::Arc, time::Instant};
@@ -26,6 +27,8 @@ pub(crate) struct NoteTake {
     /// The armed instrument tracks.
     pub tracks: Vec<TrackId>,
     notes: Vec<Played>,
+    /// The wheels' and knobs' moves, in the order they came.
+    moves: Vec<Move>,
     /// When it began, and where the playhead was.
     begun: Instant,
     pub start: f64,
@@ -45,6 +48,16 @@ struct Played {
     at: Instant,
     /// Seconds held; `None` while it is down.
     held: Option<f64>,
+}
+
+/// A wheel or knob moved during the take.
+#[derive(Clone, Copy, Debug)]
+struct Move {
+    track: TrackId,
+    control: Control,
+    value: f32,
+    /// Where in the song it was heard, ticks.
+    tick: u64,
 }
 
 /// A recorded note, in the song's ticks.
@@ -104,6 +117,98 @@ fn recorded(
         start,
         length,
     })
+}
+
+/// Whether a take keeps a controller's moves: not the bank and the parameter numbers, which
+/// choose sounds, nor the pedal, which the notes' lengths hold already.
+fn is_kept(control: Control) -> bool {
+    !matches!(control, Control::Cc(0 | 6 | 32 | 38 | 64 | 96..))
+}
+
+/// A wheel still for longer than this stays where it is until it moves, instead of going
+/// there in a line, ticks.
+const STILL: u64 = justice_core::TICKS_PER_QUARTER / 8;
+/// How far from what was played a recorded line may be, of 1.
+const CLOSE: f32 = 0.004;
+
+/// Writes a control's `moves` (tick and value, in the order they came; a tick before the last
+/// one is the loop's next round) into the clips of `track` they were heard over. What was
+/// there is replaced from the first move on, to `until`, where the take ended (`round`, the
+/// loop's end, in the rounds before). Returns whether anything was written.
+fn with_moves(
+    track: &mut Track,
+    control: Control,
+    moves: &[(u64, f32)],
+    round: u64,
+    until: u64,
+) -> bool {
+    let mut wrote = false;
+    // Where the wheel was when the round began.
+    let mut before = None;
+    let mut rounds = moves.chunk_by(|a, b| a.0 <= b.0).peekable();
+    while let Some(moves) = rounds.next() {
+        let end = if rounds.peek().is_some() {
+            round
+        } else {
+            until
+        };
+        for clip in &mut track.clips {
+            let Clip::Midi(clip) = clip else { continue };
+            let (start, clip_end) = (clip.start_tick, clip.start_tick + clip.length_ticks);
+            let inside: Vec<_> = moves
+                .iter()
+                .filter(|(tick, _)| (start..clip_end).contains(tick))
+                .collect();
+            // Where the wheel was as the clip began to play.
+            let held = moves
+                .iter()
+                .rev()
+                .find(|(tick, _)| *tick < start)
+                .map(|(_, value)| *value)
+                .or(before);
+            let (from, mut value) = match (held, inside.first()) {
+                (Some(held), _) if held != control.rest() && start < end => (start, held),
+                (held, Some((tick, _))) => (*tick, held.unwrap_or_else(|| control.rest())),
+                _ => continue,
+            };
+            let to = end.max(from + 1).min(clip_end) - start;
+            let from = from - start;
+            let at = clip
+                .controls
+                .iter()
+                .position(|lane| lane.control == control);
+            let at = at.unwrap_or_else(|| {
+                clip.controls.push(ControlLane::new(control));
+                clip.controls.len() - 1
+            });
+            let lane = &mut clip.controls[at];
+            if let Some(tick) = from.checked_sub(1) {
+                value = lane.value_at(tick as f64).unwrap_or(value);
+                lane.put(tick, value);
+            }
+            lane.points.retain(|p| !(from..to).contains(&p.tick));
+            let mut last = from;
+            if inside.first().is_none_or(|(tick, _)| *tick > start + from) {
+                lane.put(from, value);
+            }
+            for (tick, moved) in inside {
+                let tick = tick - start;
+                if tick > last + STILL {
+                    lane.put(tick - 1, value);
+                }
+                lane.put(tick, *moved);
+                (last, value) = (tick, *moved);
+            }
+            // What is there after the take keeps its place.
+            if lane.points.last().is_some_and(|point| point.tick >= to) && to > last + 1 {
+                lane.put(to - 1, value);
+            }
+            lane.thin(CLOSE);
+            wrote = true;
+        }
+        before = moves.last().map(|(_, value)| *value);
+    }
+    wrote
 }
 
 /// `track` with `notes` in it: each in the clip that plays where it starts, the others in
@@ -253,9 +358,21 @@ impl Workspace {
             .loop_range
             .filter(|_| self.looping && self.loop_takes);
         self.transport.play_straight(looped.is_none());
+        // A wheel already turned is heard from the start.
+        let moves = self.midi.wheels().filter_map(|(track, control, value)| {
+            let track = self.project.tracks.get(track)?.id;
+            (tracks.contains(&track) && is_kept(control)).then_some(Move {
+                track,
+                control,
+                value,
+                tick: start.max(0.0).round() as u64,
+            })
+        });
+        let moves = moves.collect();
         self.note_take = Some(NoteTake {
             tracks,
             notes: Vec::new(),
+            moves,
             begun: Instant::now(),
             start,
             looped,
@@ -263,13 +380,10 @@ impl Workspace {
         });
     }
 
-    /// A key that moved at `at` on a track (velocity 0: up), for the take, if one records it.
-    pub(crate) fn record_key(&mut self, track: usize, pitch: u8, velocity: u8, at: Instant) {
-        if self.note_take.is_none() {
-            return;
-        }
-        let map = Arc::clone(self.transport.map());
-        let playing = self.transport.is_playing();
+    /// Where in the song what sounds at `at` is heard, ticks, while a take runs.
+    fn heard_at(&self, at: Instant) -> Option<f64> {
+        let take = self.note_take.as_ref()?;
+        let map = self.transport.map();
         // Exactly, at the moment of the press: the playhead on screen may be off by most of a
         // buffer, for a whole take.
         let playhead = self
@@ -284,6 +398,49 @@ impl Workspace {
                 + DEVICE_BUFFERS * f64::from(audio.stream.config.buffer_frames))
                 / f64::from(audio.stream.config.sample_rate.get())
         });
+        let lag = playhead - map.advance(playhead, -output);
+        let ran = map.advance(
+            take.start,
+            at.saturating_duration_since(take.begun).as_secs_f64(),
+        ) - take.start;
+        Some(heard(playhead, lag, take.start, ran, take.looped))
+    }
+
+    /// A wheel or knob that moved at `at` on a track, for the take, if one records it.
+    pub(crate) fn record_control(
+        &mut self,
+        track: usize,
+        control: Control,
+        value: f32,
+        at: Instant,
+    ) {
+        if !is_kept(control) || !self.transport.is_playing() {
+            return;
+        }
+        let Some(tick) = self.heard_at(at) else {
+            return;
+        };
+        let Some(track) = self.project.tracks.get(track).map(|track| track.id) else {
+            return;
+        };
+        if let Some(take) = self.note_take.as_mut()
+            && take.tracks.contains(&track)
+        {
+            take.moves.push(Move {
+                track,
+                control,
+                value,
+                tick: tick.max(0.0).round() as u64,
+            });
+        }
+    }
+
+    /// A key that moved at `at` on a track (velocity 0: up), for the take, if one records it.
+    pub(crate) fn record_key(&mut self, track: usize, pitch: u8, velocity: u8, at: Instant) {
+        let Some(start) = self.heard_at(at) else {
+            return;
+        };
+        let playing = self.transport.is_playing();
         let Some(id) = self.project.tracks.get(track).map(|track| track.id) else {
             return;
         };
@@ -301,16 +458,11 @@ impl Workspace {
         if velocity == 0 || !playing || !take.tracks.contains(&id) {
             return;
         }
-        let lag = playhead - map.advance(playhead, -output);
-        let ran = map.advance(
-            take.start,
-            at.saturating_duration_since(take.begun).as_secs_f64(),
-        ) - take.start;
         take.notes.push(Played {
             track: id,
             pitch,
             velocity: velocity.min(127),
-            start: heard(playhead, lag, take.start, ran, take.looped),
+            start,
             at,
             held: None,
         });
@@ -319,11 +471,12 @@ impl Workspace {
     /// Ends the take: its notes go into their tracks' clips, as one undo step. Returns
     /// whether there were any.
     pub(crate) fn end_note_take(&mut self, cx: &mut Context<'_, Self>) -> bool {
+        let now = Instant::now();
+        let until = self.heard_at(now).unwrap_or(0.0).max(0.0).round() as u64;
         let Some(take) = self.note_take.take() else {
             return false;
         };
         self.transport.play_straight(false);
-        let now = Instant::now();
         let map = Arc::clone(self.transport.map());
         let whole = |(from, to): (f64, f64)| (from.round() as u64, to.round() as u64);
         let span = take.looped.map(whole);
@@ -332,7 +485,7 @@ impl Workspace {
             let notes = track.clips.iter().filter_map(Clip::notes);
             notes.map(|notes| notes.len()).sum()
         };
-        let (mut count, mut lost) = (0, 0);
+        let (mut count, mut lost, mut moved) = (0, 0, false);
         for id in &take.tracks {
             let notes: Vec<Recorded> = take
                 .notes
@@ -352,10 +505,8 @@ impl Workspace {
             let Some(index) = tracks.iter().position(|track| track.id == *id) else {
                 continue;
             };
-            if notes.is_empty() {
-                continue;
-            }
-            let with = with_notes(&tracks[index], &notes, &map, span, || self.alloc_id());
+            let mut with = with_notes(&tracks[index], &notes, &map, span, || self.alloc_id());
+            moved |= place_moves(&mut with, &take, span.map_or(until, |(_, to)| to), until);
             let placed = total(&with) - total(&tracks[index]);
             count += placed;
             lost += notes.len() - placed;
@@ -370,7 +521,7 @@ impl Workspace {
                 ),
                 cx,
             );
-        } else if count == 0 {
+        } else if count == 0 && !moved {
             self.notify_user(
                 tr(
                     "No notes were recorded: play the armed track with a MIDI keyboard, or turn \
@@ -379,7 +530,7 @@ impl Workspace {
                 cx,
             );
         }
-        if count > 0 {
+        if count > 0 || moved {
             justice_core::groups::gather(&mut tracks);
             let before = self.project.tracks.clone();
             // As an audio take's: the clips that got the notes are selected, so Delete takes
@@ -390,8 +541,33 @@ impl Workspace {
             }
         }
         cx.notify();
-        count > 0
+        count > 0 || moved
     }
+}
+
+/// Writes what the take's wheels and knobs did on `track` into its clips, inside the punch
+/// range. Returns whether anything was written.
+fn place_moves(track: &mut Track, take: &NoteTake, round: u64, until: u64) -> bool {
+    let (from, to) = take.punch.unwrap_or((0, u64::MAX));
+    let mut controls: Vec<Control> = Vec::new();
+    for moved in take.moves.iter().filter(|moved| moved.track == track.id) {
+        if !controls.contains(&moved.control) {
+            controls.push(moved.control);
+        }
+    }
+    let mut wrote = false;
+    for control in controls {
+        let moves: Vec<(u64, f32)> = take
+            .moves
+            .iter()
+            .filter(|moved| moved.track == track.id && moved.control == control)
+            // What was turned before the punch is there as it begins.
+            .map(|moved| (moved.tick.max(from), moved.value))
+            .filter(|(tick, _)| *tick < to)
+            .collect();
+        wrote |= with_moves(track, control, &moves, round.min(to), until.min(to));
+    }
+    wrote
 }
 
 /// The clips of `after` that are not in `before`.
@@ -534,6 +710,49 @@ mod tests {
         assert!(recorded(&played(50.0), 100.0, 60.0, None, punch).is_none());
         let cut = recorded(&played(250.0), 500.0, 60.0, None, punch).expect("note");
         assert_eq!(cut.length, 50);
+    }
+
+    #[test]
+    fn wheels_are_written_into_the_clips_they_were_heard_over() {
+        let bend = Control::PitchBend;
+        let clip = |id, start| Clip::Midi(MidiClip::new(ClipId::new(id), "Notes", start, 3_840));
+        let mut track = empty_track();
+        track.clips = vec![clip(2, 0), clip(3, 3_840)];
+        let at = |track: &Track, tick: u64| {
+            let Clip::Midi(clip) = &track.clips[(tick / 3_840) as usize] else {
+                panic!("notes");
+            };
+            let lane = clip.controls.iter().find(|lane| lane.control == bend);
+            lane.and_then(|lane| lane.value_at((tick % 3_840) as f64))
+        };
+        // Up at 1000, held into the second clip, let go at 5000.
+        let moves = [(1_000, 1.0), (5_000, 0.0)];
+        assert!(with_moves(&mut track, bend, &moves, 7_680, 7_000));
+        for (tick, value) in [
+            (500, 0.0),
+            (1_000, 1.0),
+            (3_839, 1.0),
+            (3_840, 1.0),
+            (4_990, 1.0),
+            (5_000, 0.0),
+            (7_679, 0.0),
+        ] {
+            assert_eq!(at(&track, tick), Some(value), "{tick}");
+        }
+        // Over it again, round a loop of the first clip: the last round stays, and what
+        // the take did not reach.
+        let moves = [(2_000, 0.5), (200, -1.0), (1_500, 0.25)];
+        assert!(with_moves(&mut track, bend, &moves, 3_840, 2_000));
+        assert_eq!(
+            at(&track, 100),
+            Some(0.5),
+            "still turned from the round before"
+        );
+        assert_eq!(at(&track, 1_000), Some(-1.0));
+        assert_eq!(at(&track, 1_999), Some(0.25));
+        assert_eq!(at(&track, 5_000), Some(0.0));
+        // Nothing under it: nothing written.
+        assert!(!with_moves(&mut track, bend, &[(9_000, 1.0)], 9_999, 9_999));
     }
 
     #[test]

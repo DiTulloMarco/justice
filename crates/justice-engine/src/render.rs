@@ -11,7 +11,7 @@ use crate::sample::SampleCache;
 use justice_core::{Project, TrackKind};
 use justice_dsp::limiter::Limiter;
 use justice_dsp::loudness::Loudness;
-use justice_dsp::math::{db_to_linear, equal_power_pan};
+use justice_dsp::math::db_to_linear;
 use std::path::PathBuf;
 
 /// Internal processing block size. The device buffer is split into blocks of this size.
@@ -51,6 +51,7 @@ pub struct RenderedAudio {
 
 struct TrackRenderer {
     synth: Option<InstrumentPlayer>,
+    controls: crate::controls::Controlled,
     effects: crate::effects::EffectChain,
     audio: Vec<crate::audio_clips::AudioRegion>,
     gain: f32,
@@ -180,7 +181,7 @@ impl Renderer {
             } else {
                 0.0
             };
-            let (pan_left, pan_right) = equal_power_pan(track.pan);
+            let (pan_left, pan_right) = crate::sends::pan_gains(group, track.pan);
 
             let settings = match (&track.kind, &track.instrument) {
                 (TrackKind::Instrument, Some(instrument)) => Some(
@@ -197,6 +198,7 @@ impl Renderer {
             tracks.push(
                 (synth.is_some() || !audio.is_empty() || bus || group).then(|| TrackRenderer {
                     synth,
+                    controls: crate::controls::Controlled::new(track),
                     effects: crate::effects::EffectChain::with_plugins(
                         project.sample_rate.as_f64() as f32,
                         &track.effects,
@@ -315,6 +317,10 @@ impl Renderer {
             chain.set_settings(&self.master_effects);
         }
         for track in self.tracks.iter_mut().flatten() {
+            if let Some(synth) = track.synth.as_mut() {
+                let set = |control, value| synth.control(control, value);
+                track.controls.apply(Some(tick), set);
+            }
             if track.automation.is_empty() {
                 continue;
             }
@@ -341,7 +347,7 @@ impl Renderer {
                 } else {
                     0.0
                 };
-                (track.pan_left, track.pan_right) = equal_power_pan(track.pan);
+                (track.pan_left, track.pan_right) = crate::sends::pan_gains(track.group, track.pan);
             }
             if changes.instrument
                 && let (Some(synth), Some(settings)) = (track.synth.as_mut(), &track.settings)

@@ -11,6 +11,24 @@ use justice_core::{Project, Track, TrackId, TrackKind, TrackSend, groups};
 use justice_dsp::math::{db_to_linear, equal_power_pan};
 use justice_dsp::smooth::step;
 
+/// The gain per side of a pan as a balance: both sides whole in the centre, one turned down
+/// towards the other.
+fn balance(pan: f32) -> (f32, f32) {
+    let (left, right) = equal_power_pan(pan);
+    let loudest = left.max(right).max(f32::EPSILON);
+    (left / loudest, right / loudest)
+}
+
+/// The gain per side of a track's own pan. A group's is a balance: its members are panned
+/// already, and grouping them must not turn them down.
+pub(crate) fn pan_gains(group: bool, pan: f32) -> (f32, f32) {
+    if group {
+        balance(pan)
+    } else {
+        equal_power_pan(pan)
+    }
+}
+
 /// One send of a track, as the audio thread plays it.
 #[derive(Clone, Debug)]
 pub(crate) struct SendTap {
@@ -20,6 +38,9 @@ pub(crate) struct SendTap {
     pub bus: usize,
     pub level_db: f32,
     pub pre_fader: bool,
+    /// 1, but for a group: what the pan of its centred members took, since the return pans
+    /// again. A send on a group then gives what the same send on each of those would.
+    pub makeup: f32,
     /// Whether the track feeds this return at all: not muted, and not silenced by a solo
     /// elsewhere (a soloed return still hears its tracks).
     pub flows: bool,
@@ -38,14 +59,13 @@ impl SendTap {
         if !self.flows {
             return [0.0; 2];
         }
-        let level = TrackSend::gain(self.level_db);
+        let level = TrackSend::gain(self.level_db) * self.makeup;
         if self.pre_fader {
             [level; 2]
         } else {
             let gain = level * db_to_linear(volume_db);
-            let (left, right) = equal_power_pan(pan);
-            let loudest = left.max(right).max(f32::EPSILON);
-            [gain * left / loudest, gain * right / loudest]
+            let (left, right) = balance(pan);
+            [gain * left, gain * right]
         }
     }
 }
@@ -55,11 +75,22 @@ fn soloed_in(project: &Project, track: &Track, any_solo: bool) -> bool {
     !any_solo || groups::solo_lets_through(project, track)
 }
 
+/// Whether `track` sends to a soloed return.
+fn sends_to_solo(project: &Project, track: &Track) -> bool {
+    let mut returns = project.tracks.iter().filter(|bus| bus.solo);
+    returns.any(|bus| bus.kind == TrackKind::Bus && track.send_to(bus.id).is_some())
+}
+
 /// Whether a track other than a return sounds: soloed (itself or by its groups) while
-/// something is, else not muted.
+/// something is, else not muted. What a group around it sends to a soloed return goes on
+/// too: the group itself is silent then, so only the return is heard.
 pub(crate) fn track_audible(project: &Project, track: &Track, any_solo: bool) -> bool {
     if any_solo {
         groups::solo_lets_through(project, track)
+            || (!track.mute
+                && groups::groups_of(project, track)
+                    .iter()
+                    .any(|group| sends_to_solo(project, group)))
     } else {
         !track.mute
     }
@@ -98,6 +129,11 @@ pub(crate) fn taps(project: &Project, track: &Track, delay: u32) -> Vec<SendTap>
                 bus,
                 level_db: send.level_db,
                 pre_fader: send.pre_fader,
+                makeup: if track.kind == TrackKind::Group {
+                    1.0 / equal_power_pan(0.0).0
+                } else {
+                    1.0
+                },
                 flows,
                 current: [0.0; 2],
                 delay: crate::latency::Delay::new(delay),

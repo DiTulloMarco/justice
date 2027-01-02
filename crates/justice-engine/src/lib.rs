@@ -2,6 +2,7 @@
 
 pub mod audio_clips;
 mod automation;
+mod controls;
 pub mod drums;
 pub mod effects;
 pub mod error;

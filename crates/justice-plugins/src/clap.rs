@@ -377,12 +377,14 @@ fn note_port(handle: &mut PluginMainThreadHandle<'_>) -> Option<NotePort> {
             return Some(NotePort {
                 index: index as u16,
                 midi: false,
+                wheels: info.supported_dialects.intersects(NoteDialects::MIDI),
             });
         }
         if info.supported_dialects.intersects(NoteDialects::MIDI) {
             return Some(NotePort {
                 index: index as u16,
                 midi: true,
+                wheels: true,
             });
         }
     }

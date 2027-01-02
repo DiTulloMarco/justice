@@ -2,10 +2,12 @@
 
 use crate::handlers::JusticeHost;
 use clack_host::events::event_types::{
-    MidiEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent, TransportEvent, TransportFlags,
+    MidiEvent, NoteExpressionEvent, NoteExpressionType, NoteOffEvent, NoteOnEvent, ParamValueEvent,
+    TransportEvent, TransportFlags,
 };
 use clack_host::events::{Match, io::EventBuffer};
 use clack_host::prelude::*;
+use justice_core::controls::Control;
 use justice_engine::{INTERNAL_BLOCK_FRAMES, PluginEvent, PluginProcessor, Transport};
 
 /// Channel counts of a plugin's audio ports, and which is the main one.
@@ -24,6 +26,8 @@ pub struct NotePort {
     pub index: u16,
     /// MIDI 1.0 messages rather than CLAP note events.
     pub midi: bool,
+    /// Whether it takes MIDI messages too, which the wheels and pedals are sent as.
+    pub wheels: bool,
 }
 
 struct Ports {
@@ -70,6 +74,8 @@ pub struct ClapProcessor {
     params_out: rtrb::Producer<(u32, f64)>,
     /// Each parameter's (id, min, max), by id: automation comes normalized.
     ranges: Vec<(u32, f64, f64)>,
+    /// How far the notes of a plugin without MIDI messages are bent, semitones.
+    bend: f64,
     steady_time: u64,
 }
 
@@ -94,6 +100,7 @@ impl ClapProcessor {
             params_in,
             params_out,
             ranges,
+            bend: 0.0,
             steady_time: 0,
         }
     }
@@ -124,9 +131,34 @@ impl ClapProcessor {
         let Some(port) = self.note_port else {
             return;
         };
+        let bend = |frame, semitones| {
+            NoteExpressionEvent::new(
+                frame,
+                Pckn::new(port.index, Match::All, Match::All, Match::All),
+                NoteExpressionType::Tuning,
+                semitones,
+            )
+        };
         for event in events {
             match (*event, port.midi) {
                 (PluginEvent::Param { .. }, _) => {}
+                (
+                    PluginEvent::Control {
+                        frame,
+                        control,
+                        value,
+                    },
+                    _,
+                ) => {
+                    if port.wheels {
+                        let message = crate::midi_message(control, value);
+                        self.events_in
+                            .push(&MidiEvent::new(frame, port.index, message));
+                    } else if control == Control::PitchBend {
+                        self.bend = f64::from(value) * 2.0;
+                        self.events_in.push(&bend(frame, self.bend));
+                    }
+                }
                 (
                     PluginEvent::NoteOn {
                         frame,
@@ -134,11 +166,17 @@ impl ClapProcessor {
                         velocity,
                     },
                     false,
-                ) => self.events_in.push(&NoteOnEvent::new(
-                    frame,
-                    Pckn::new(port.index, 0u16, u16::from(pitch), Match::All),
-                    f64::from(velocity) / 127.0,
-                )),
+                ) => {
+                    self.events_in.push(&NoteOnEvent::new(
+                        frame,
+                        Pckn::new(port.index, 0u16, u16::from(pitch), Match::All),
+                        f64::from(velocity) / 127.0,
+                    ));
+                    // An expression reaches only the notes that sound.
+                    if self.bend != 0.0 {
+                        self.events_in.push(&bend(frame, self.bend));
+                    }
+                }
                 (PluginEvent::NoteOff { frame, pitch }, false) => {
                     self.events_in.push(&NoteOffEvent::new(
                         frame,

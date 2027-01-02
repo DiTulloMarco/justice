@@ -244,6 +244,7 @@ mod tests {
             notes: Arc::default(),
             muted: false,
             swing: crate::Swing::default(),
+            controls: Vec::new(),
         })
     }
 

@@ -45,6 +45,8 @@ struct Voice {
     released: bool,
     age: u64,
     phasors: [Phasor; PARTIALS * STRINGS],
+    /// Each phasor's angle a sample and decay, to turn it faster or slower.
+    turns: [(f32, f32); PARTIALS * STRINGS],
     count: usize,
     /// An upper bound of the partials' sum, and how fast the slowest of them decays.
     bound: f32,
@@ -69,6 +71,7 @@ impl Default for Voice {
             released: false,
             age: 0,
             phasors: [Phasor::default(); PARTIALS * STRINGS],
+            turns: [(0.0, 0.0); PARTIALS * STRINGS],
             count: 0,
             bound: 0.0,
             slowest: 0.0,
@@ -92,6 +95,8 @@ pub struct Piano {
     decay: f32,
     release_factor: f32,
     gain: justice_dsp::smooth::Smoothed,
+    /// Semitones the pitch wheel bends it by.
+    bend: f32,
     next_age: u64,
 }
 
@@ -115,6 +120,7 @@ impl Piano {
                 gain.set(1.0);
                 gain
             },
+            bend: 0.0,
             next_age: 1,
         };
         piano.set_settings(settings);
@@ -127,6 +133,14 @@ impl Piano {
         self.decay = settings.decay.clamp(0.05, 10.0);
         self.release_factor = decay_factor(settings.release_ms * 0.001, self.sample_rate);
         self.gain.set(db_to_linear(settings.gain_db));
+    }
+
+    /// Bends every string, sounding or to come, by `semitones`.
+    pub(crate) fn set_bend(&mut self, semitones: f32) {
+        self.bend = semitones;
+        for voice in self.voices.iter_mut().filter(|voice| voice.active) {
+            bend_voice(voice, semitones);
+        }
     }
 
     /// Starts a note.
@@ -163,6 +177,9 @@ impl Piano {
             pitch,
             velocity,
         );
+        if self.bend != 0.0 {
+            bend_voice(voice, self.bend);
+        }
         voice.note_id = Some(note_id);
         voice.age = age;
     }
@@ -264,6 +281,15 @@ impl Piano {
     }
 }
 
+fn bend_voice(voice: &mut Voice, semitones: f32) {
+    let ratio = 2.0_f32.powf(semitones / 12.0);
+    for (phasor, (angle, decay)) in voice.phasors.iter_mut().zip(voice.turns).take(voice.count) {
+        let angle = angle * ratio;
+        phasor.cr = decay * angle.cos();
+        phasor.ci = decay * angle.sin();
+    }
+}
+
 fn release_voice(voice: &mut Voice, factor: f32) {
     voice.released = true;
     if voice.pitch < NO_DAMPER {
@@ -332,6 +358,7 @@ fn strike(voice: &mut Voice, sample_rate: f32, tone: f32, decay: f32, pitch: u8,
                 cr: r * w.cos(),
                 ci: r * w.sin(),
             };
+            voice.turns[count] = (w, r);
             bound += amp;
             slowest = slowest.max(r);
             count += 1;

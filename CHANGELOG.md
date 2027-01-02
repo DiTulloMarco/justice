@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- The pitch wheel, the mod wheel, expression, volume and the other controllers of a MIDI keyboard play the selected track's instrument, plug-ins included, and are recorded into its clips with the notes. The synth, the sampler and the piano bend by two semitones; the mod wheel is vibrato on the synth and the sampler.
 - Freeze a track from its right-click menu: it plays a recording of itself and its plug-ins are unloaded, while its volume, pan, sends and their automation go on working. Unfreeze brings everything back. After an undo or a tempo change it is recorded again by itself.
 - Bounce a track, or the clips selected on one, to a new audio track; what it was made from is muted.
 - Automation follows clips: moving, duplicating or pasting a clip takes the automation under it along, and what is around both places keeps its values. On another track its volume, pan and sends go. A right-click on the automation button turns it off.
@@ -258,6 +259,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Stems add up to the mix again in songs with returns: a return's stem was silent, and what the tracks send to it was in no file. It now holds all that is sent to it.
 - The slice and mute tools' cursors no longer stay over a question, menu or floating panel that opens above the lanes.
 - Adding Drums no longer puts an empty pattern clip on the new track: the drum editor shows the track with its "New Pattern" button.
 - A selected track's instrument, volume and pan stay readable on its colour wash, and the top bar's "Key" is no longer drawn in the grey of something unavailable.

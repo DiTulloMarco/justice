@@ -923,3 +923,32 @@ pub fn render_host(
     host.settle();
     host
 }
+/// A control's move as a MIDI message on the first channel.
+fn midi_message(control: justice_core::controls::Control, value: f32) -> [u8; 3] {
+    use justice_core::controls::Control;
+    match control {
+        Control::PitchBend => {
+            let bend = (f32::from(0x2000_i16) * (value.clamp(-1.0, 1.0) + 1.0)).round();
+            let bend = (bend as u16).min(0x3fff);
+            [0xe0, (bend & 0x7f) as u8, (bend >> 7) as u8]
+        }
+        Control::Cc(number) => {
+            let value = (value.clamp(0.0, 1.0) * 127.0).round() as u8;
+            [0xb0, number & 0x7f, value]
+        }
+    }
+}
+
+#[cfg(test)]
+mod control_tests {
+    use justice_core::controls::Control;
+
+    #[test]
+    fn controls_are_midi_messages() {
+        let message = super::midi_message;
+        assert_eq!(message(Control::PitchBend, 0.0), [0xe0, 0, 64]);
+        assert_eq!(message(Control::PitchBend, 1.0), [0xe0, 127, 127]);
+        assert_eq!(message(Control::PitchBend, -1.0), [0xe0, 0, 0]);
+        assert_eq!(message(Control::SUSTAIN, 1.0), [0xb0, 64, 127]);
+    }
+}

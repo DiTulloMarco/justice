@@ -7,6 +7,7 @@
 //! outlives program swaps, so a plugin keeps its voices and tails through edits.
 
 use crate::INTERNAL_BLOCK_FRAMES;
+use justice_core::controls::Control;
 use justice_core::{EffectId, NoteId, TrackId};
 use std::collections::HashMap;
 use std::fmt;
@@ -42,6 +43,15 @@ pub enum PluginEvent {
         id: u32,
         /// The new value, normalized (0..=1); the host scales it to the parameter's range.
         value: f64,
+    },
+    /// The pitch wheel or a controller moves.
+    Control {
+        /// Frame in the block.
+        frame: u32,
+        /// Which.
+        control: Control,
+        /// Where to, in the control's range.
+        value: f32,
     },
 }
 
@@ -484,6 +494,16 @@ impl PluginInstrument {
         self.push(PluginEvent::Param { frame, id, value });
     }
 
+    /// Moves a control, at the frame a note queued now would play.
+    pub fn control(&mut self, control: Control, value: f32) {
+        let frame = self.frame();
+        self.push(PluginEvent::Control {
+            frame,
+            control,
+            value,
+        });
+    }
+
     /// Releases a note.
     pub fn note_off(&mut self, note_id: NoteId) {
         if let Some(index) = self.held.iter().position(|(id, _)| *id == note_id) {
@@ -563,6 +583,11 @@ impl PluginInstrument {
                         PluginEvent::Param { id, value, .. } => PluginEvent::Param {
                             frame: 0,
                             id,
+                            value,
+                        },
+                        PluginEvent::Control { control, value, .. } => PluginEvent::Control {
+                            frame: 0,
+                            control,
                             value,
                         },
                     }));
@@ -667,7 +692,7 @@ pub(crate) mod tests {
                         .push((pitch, 0.0, f32::from(velocity) / 127.0 * 0.2)),
                     PluginEvent::NoteOff { pitch, .. } => self.keys.retain(|k| k.0 != pitch),
                     PluginEvent::AllNotesOff => self.keys.clear(),
-                    PluginEvent::Param { .. } => {}
+                    PluginEvent::Param { .. } | PluginEvent::Control { .. } => {}
                 }
             }
             let [left, right] = io;

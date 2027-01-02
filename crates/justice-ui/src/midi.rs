@@ -1,7 +1,8 @@
 //! MIDI keyboards and controllers: every connected source plays the selected track, as the
 //! computer keyboard does. Notes go to the engine the moment they arrive (the input thread's
 //! channel is awaited, not polled per frame). The sustain pedal (CC 64) holds released notes
-//! until it is lifted.
+//! until it is lifted. The pitch wheel, the mod wheel and every controller no parameter is
+//! bound to go to the track's instrument, and into its clips while it records.
 //!
 //! MIDI Learn: right-click a knob, fader or selector, choose Learn MIDI, and move a control
 //! on the keyboard: its controller then sets that parameter across its range. Bindings are
@@ -9,6 +10,7 @@
 
 use crate::app::Workspace;
 use gpui::Context;
+use justice_core::controls::Control;
 use justice_core::{Coalesce, Edit, MidiMapping, Param};
 use justice_i18n::{msg, tr_format};
 use justice_midi::{LiveMidi, MidiEventKind, MidiMessage};
@@ -33,6 +35,8 @@ pub(crate) struct Midi {
     held: HashMap<(String, u8, u8), Held>,
     /// Whether the sustain pedal is down, per source.
     sustain: HashMap<String, bool>,
+    /// The wheels and knobs not at rest, by source: the track each one moves, and where it is.
+    wheels: HashMap<(String, Control), (usize, f32)>,
     /// The parameter waiting for a controller to be moved (MIDI Learn).
     pub learning: Option<Param>,
     /// Where the control last right-clicked is, as it was drawn: lit while it waits.
@@ -76,6 +80,12 @@ pub(crate) fn learn_outline(t: &crate::theme::Theme, midi: &Midi) -> Option<gpui
 }
 
 impl Midi {
+    /// The wheels and knobs not at rest: the track each moves, and where it is.
+    pub(crate) fn wheels(&self) -> impl Iterator<Item = (usize, Control, f32)> + '_ {
+        let all = self.wheels.iter();
+        all.map(|((_, control), (track, value))| (*track, *control, *value))
+    }
+
     /// Pitches sounding on a track from MIDI, one bit each.
     pub(crate) fn pressed_on(&self, track: usize) -> u128 {
         self.held
@@ -215,10 +225,53 @@ impl Workspace {
                 if let Some(param) = self.midi.learning.take() {
                     self.bind_midi(param, channel, controller, cx);
                 } else {
-                    self.apply_controller(channel, controller, value, cx);
+                    let bound =
+                        |m: &MidiMapping| (m.channel, m.controller) == (channel, controller);
+                    if self.project.midi_map.iter().any(bound) {
+                        self.apply_controller(channel, controller, value, cx);
+                    } else {
+                        let value = f32::from(value.min(127)) / 127.0;
+                        self.move_control(source, Control::Cc(controller), value, at);
+                    }
                 }
             }
-            MidiEventKind::PitchBend { .. } => {}
+            MidiEventKind::PitchBend { value, .. } => {
+                // One step further down than up, as MIDI has it.
+                let most = if value < 0 { 8_192.0 } else { 8_191.0 };
+                let value = f32::from(value) / most;
+                self.move_control(source, Control::PitchBend, value, at);
+            }
+        }
+    }
+
+    /// Moves a control of the selected track's instrument, as its keys play it, and records
+    /// it when a take runs.
+    fn move_control(&mut self, source: String, control: Control, value: f32, at: Instant) {
+        let plays = |index: &usize| {
+            let track = self.project.tracks.get(*index);
+            track.is_some_and(|track| track.instrument.is_some())
+        };
+        let Some(track) = self.selected_track.filter(plays) else {
+            return;
+        };
+        if !control.is_valid() {
+            return;
+        }
+        let was = self.midi.wheels.remove(&(source.clone(), control));
+        // Another track is selected since it moved last: that one lets go.
+        if let Some((old, _)) = was.filter(|(old, _)| *old != track) {
+            self.send_control(old, control, control.rest(), at);
+        }
+        if value != control.rest() {
+            self.midi.wheels.insert((source, control), (track, value));
+        }
+        self.send_control(track, control, value, at);
+    }
+
+    fn send_control(&mut self, track: usize, control: Control, value: f32, at: Instant) {
+        self.record_control(track, control, value, at);
+        if let Some(audio) = self.transport.audio_mut() {
+            audio.engine.control(track, control, value);
         }
     }
 
@@ -338,6 +391,18 @@ impl Workspace {
             }
         }
         self.midi.sustain.remove(source);
+        let wheels: Vec<_> = self
+            .midi
+            .wheels
+            .keys()
+            .filter(|(from, _)| from == source)
+            .cloned()
+            .collect();
+        for key in wheels {
+            if let Some((track, _)) = self.midi.wheels.remove(&key) {
+                self.send_control(track, key.1, key.1.rest(), Instant::now());
+            }
+        }
     }
 }
 

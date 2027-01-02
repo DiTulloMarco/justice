@@ -28,6 +28,8 @@ struct Voice {
     env_amount: f32,
     octave: i8,
     detune_cents: f32,
+    /// Semitones the pitch wheel bends it by.
+    bend: f32,
     waveform: Waveform,
     pulse_width: f32,
     mode: FilterMode,
@@ -56,6 +58,7 @@ impl Voice {
             env_amount: settings.filter.env_amount,
             octave: settings.oscillator.octave,
             detune_cents: settings.oscillator.detune_cents,
+            bend: 0.0,
             waveform: map_waveform(settings.oscillator.waveform),
             pulse_width: settings.oscillator.pulse_width,
             mode: map_filter_kind(settings.filter.kind),
@@ -69,7 +72,7 @@ impl Voice {
     }
 
     fn frequency(&self) -> f32 {
-        let midi = f32::from(self.pitch) + f32::from(self.octave) * 12.0;
+        let midi = f32::from(self.pitch) + f32::from(self.octave) * 12.0 + self.bend;
         midi_to_hz(midi) * 2.0_f32.powf(self.detune_cents / 1_200.0)
     }
 
@@ -223,6 +226,16 @@ impl Synth {
         self.gain.set(db_to_linear(settings.gain_db));
         for voice in &mut self.voices {
             voice.apply(settings);
+        }
+    }
+
+    /// Bends every voice, sounding or to come, by `semitones`.
+    pub(crate) fn set_bend(&mut self, semitones: f32) {
+        for voice in &mut self.voices {
+            voice.bend = semitones;
+            if voice.active {
+                voice.oscillator.set_frequency(voice.frequency());
+            }
         }
     }
 

@@ -1168,6 +1168,7 @@ mod tests {
             ),
             muted: false,
             swing: crate::Swing::default(),
+            controls: Vec::new(),
         })
     }
 
