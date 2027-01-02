@@ -21,7 +21,7 @@ pub(crate) fn of_settings(channels: InputChannels) -> TrackInput {
 }
 
 /// An input as its button says it: "In 1 + 2".
-fn name(input: TrackInput) -> SharedString {
+pub(crate) fn name(input: TrackInput) -> SharedString {
     match input {
         TrackInput::Off => tr("No input").into(),
         TrackInput::Mono(one) => tr_format!("In {channel}", channel = one + 1).into(),
