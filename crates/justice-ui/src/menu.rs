@@ -115,6 +115,8 @@ pub(crate) enum MenuAction {
     ResetClipGain(justice_core::ClipId),
     /// Split the selected clips at a tick.
     SplitAt(u64),
+    /// Loop from the first selected clip's start to the last one's end.
+    LoopSelectedClips,
     /// Mute (true) or unmute the selected clips.
     MuteSelected(bool),
     /// Split the selected audio clips at every hit.
@@ -441,6 +443,32 @@ impl Workspace {
                 };
                 let named = !items.is_empty();
                 items.extend([
+                    {
+                        // Already the loop: the same command stops it, as Ctrl+L does.
+                        let looped = self.looping && self.selection == self.selected_clips_range();
+                        MenuItem {
+                            swatch: None,
+                            label: if looped {
+                                tr("Stop looping")
+                            } else if several {
+                                tr("Loop selected clips")
+                            } else {
+                                tr("Loop this clip")
+                            }
+                            .into(),
+                            hint: (looped || (!self.looping && self.selection.is_none()))
+                                .then(|| "Ctrl+L".into()),
+                            checked: false,
+                            separated: named,
+                            enabled: true,
+                            command: true,
+                            action: if looped {
+                                MenuAction::Run(crate::palette::Command::ToggleLoop)
+                            } else {
+                                MenuAction::LoopSelectedClips
+                            },
+                        }
+                    },
                     MenuItem {
                         swatch: None,
                         label: if several {
@@ -453,7 +481,7 @@ impl Workspace {
                         .into(),
                         hint: Some("Ctrl+D".into()),
                         checked: false,
-                        separated: named,
+                        separated: true,
                         enabled: true,
                         command: true,
                         action: MenuAction::Run(crate::palette::Command::Duplicate),
@@ -735,14 +763,10 @@ impl Workspace {
                         Command::InsertBar,
                     ),
                     item(
-                        if self.looping {
-                            tr("Stop looping")
-                        } else {
-                            tr("Loop")
-                        },
+                        self.loop_label(),
                         "Ctrl+L",
                         true,
-                        self.looping || selected,
+                        self.can_toggle_loop(),
                         Command::ToggleLoop,
                     ),
                     MenuItem {
@@ -887,15 +911,7 @@ impl Workspace {
                 vec![
                     MenuItem {
                         hint: Some("Ctrl+L".into()),
-                        ..item(
-                            if self.looping {
-                                tr("Stop looping")
-                            } else {
-                                tr("Loop")
-                            },
-                            false,
-                            Command::ToggleLoop,
-                        )
+                        ..item(self.loop_label(), false, Command::ToggleLoop)
                     },
                     MenuItem {
                         separated: true,
@@ -1121,6 +1137,7 @@ impl Workspace {
                 let selection = (*self.clips.selection).clone();
                 self.mute_clips(&selection, muted, false, cx);
             }
+            MenuAction::LoopSelectedClips => self.loop_selected_clips(cx),
             MenuAction::SliceAtHits => self.slice_clips_at_hits(cx),
             MenuAction::SliceToSampler(id) => self.slice_to_sampler(id, cx),
             MenuAction::SplitAt(tick) => {

@@ -805,11 +805,8 @@ impl Workspace {
         match action {
             DrumAction::Step(size) => {
                 self.sequencer.step = size;
-                // The Fill Steps panel comes to its row again on the new grid, keeping what
-                // was done, so Start counts the steps the eye sees.
-                if let Some(pad) = self.fill.as_ref().map(|panel| panel.pad) {
-                    self.fill = self.fill_panel_on(pad);
-                }
+                // The Fill Steps panel comes to its row again, keeping what was done.
+                self.regrid_fill();
             }
             DrumAction::Kit(kit) => self.load_kit(kit, cx),
             DrumAction::LinkFolder => self.prompt_link_folder(cx),

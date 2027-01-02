@@ -32,7 +32,8 @@ impl Workspace {
     ///
     /// Contents are cached regions: moving or resizing a floating panel lays out its content
     /// again, but nothing else in the window.
-    fn panel_content(&self, id: PanelId, t: &Theme, view: gpui::EntityId) -> AnyElement {
+    fn panel_content(&self, id: PanelId, t: &Theme, cx: &Context<'_, Self>) -> AnyElement {
+        let view = cx.entity_id();
         let style = || StyleRefinement::default().flex_1().size_full();
         let regions = self.regions();
         match id {
@@ -80,13 +81,20 @@ impl Workspace {
                     self.transport.is_playing(),
                     &self.sequencer,
                 );
-                div()
+                let steps = div()
                     .relative()
                     .flex()
                     .flex_1()
-                    .size_full()
+                    .min_w(px(0.0))
+                    .h_full()
                     .child(region::cached(&regions.sequencer, style()))
-                    .child(overlay.absolute().inset_0())
+                    .child(overlay.absolute().inset_0());
+                div()
+                    .flex()
+                    .flex_1()
+                    .size_full()
+                    .child(steps)
+                    .children(self.side_view(id, t, cx))
                     .into_any_element()
             }
             PanelId::AudioClip => {
@@ -131,48 +139,60 @@ impl Workspace {
                     .child(self.piano_tools_row(t, &self.handle))
                     .child(
                         div()
-                            .relative()
                             .flex()
                             .flex_1()
                             .min_h(px(0.0))
                             .w_full()
-                            .on_mouse_down(
-                                MouseButton::Middle,
-                                self.handle.listener(|this, event: &MouseDownEvent, _, _| {
-                                    this.piano_pan = Some(event.position);
-                                }),
-                            )
-                            .on_mouse_up(
-                                MouseButton::Middle,
-                                self.handle.listener(|this, _: &gpui::MouseUpEvent, _, _| {
-                                    this.piano_pan = None;
-                                }),
-                            )
-                            .on_mouse_move(self.handle.listener(
-                                |this, event: &MouseMoveEvent, _, cx| {
-                                    this.pan_piano(event, cx);
-                                },
-                            ))
-                            .child(region::cached(&regions.piano, style()))
-                            .child(overlay.absolute().inset_0())
-                            .when(self.piano_clip().is_some(), |roll| {
-                                roll.child(
-                                    crate::tools::overlay(
-                                        self.piano.tool,
-                                        view,
-                                        &self.piano.bounds,
-                                        (
-                                            px(crate::piano_roll::RULER_HEIGHT),
-                                            px(crate::piano_roll::KEYS_WIDTH),
-                                            px(crate::piano_roll::VELOCITY_HEIGHT),
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .h_full()
+                                    .on_mouse_down(
+                                        MouseButton::Middle,
+                                        self.handle.listener(
+                                            |this, event: &MouseDownEvent, _, _| {
+                                                this.piano_pan = Some(event.position);
+                                            },
                                         ),
-                                        self.piano_cut(),
-                                        t,
                                     )
-                                    .absolute()
-                                    .inset_0(),
-                                )
-                            }),
+                                    .on_mouse_up(
+                                        MouseButton::Middle,
+                                        self.handle.listener(
+                                            |this, _: &gpui::MouseUpEvent, _, _| {
+                                                this.piano_pan = None;
+                                            },
+                                        ),
+                                    )
+                                    .on_mouse_move(self.handle.listener(
+                                        |this, event: &MouseMoveEvent, _, cx| {
+                                            this.pan_piano(event, cx);
+                                        },
+                                    ))
+                                    .child(region::cached(&regions.piano, style()))
+                                    .child(overlay.absolute().inset_0())
+                                    .when(self.piano_clip().is_some(), |roll| {
+                                        roll.child(
+                                            crate::tools::overlay(
+                                                self.piano.tool,
+                                                view,
+                                                &self.piano.bounds,
+                                                (
+                                                    px(crate::piano_roll::RULER_HEIGHT),
+                                                    px(crate::piano_roll::KEYS_WIDTH),
+                                                    px(crate::piano_roll::VELOCITY_HEIGHT),
+                                                ),
+                                                self.piano_cut(),
+                                                t,
+                                            )
+                                            .absolute()
+                                            .inset_0(),
+                                        )
+                                    }),
+                            )
+                            .children(self.side_view(id, t, cx)),
                     )
                     .into_any_element()
             }
@@ -270,7 +290,7 @@ impl Workspace {
                     .child(self.left_tabs(t, cx))
                     .child(self.panel_controls(PanelId::Browser, t, cx)),
             )
-            .child(self.panel_content(PanelId::Browser, t, cx.entity_id()))
+            .child(self.panel_content(PanelId::Browser, t, cx))
             .child(region::corners(t))
     }
 
@@ -361,7 +381,7 @@ impl Workspace {
                         .flex_1()
                         .min_h(px(0.0))
                         .overflow_hidden()
-                        .child(self.panel_content(active, t, cx.entity_id())),
+                        .child(self.panel_content(active, t, cx)),
                 )
                 .child(region::corners(t))
                 // The gap above resizes the dock: a thin strip with the row-resize cursor.
@@ -578,7 +598,7 @@ impl Workspace {
                     .flex_1()
                     .min_h(px(0.0))
                     .overflow_hidden()
-                    .child(self.panel_content(id, t, cx.entity_id())),
+                    .child(self.panel_content(id, t, cx)),
             )
             .child(
                 div()

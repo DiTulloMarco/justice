@@ -57,11 +57,31 @@ pub fn knob(
     normalized: f32,
     bipolar: bool,
 ) -> AnyElement {
+    knob_named(t, label.into(), value, normalized, bipolar, false)
+}
+
+/// A [`knob`] with its name between the ring and the value: the side panels' knobs.
+pub(crate) fn knob_over_name(
+    t: &Theme,
+    label: impl Into<SharedString>,
+    value: String,
+    normalized: f32,
+) -> AnyElement {
+    knob_named(t, label.into(), value, normalized, false, true)
+}
+
+fn knob_named(
+    t: &Theme,
+    label: SharedString,
+    value: String,
+    normalized: f32,
+    bipolar: bool,
+    name_under: bool,
+) -> AnyElement {
     let normalized = normalized.clamp(0.0, 1.0);
     let arc = icons::knob_arc(normalized, bipolar);
     let needle = icons::knob_pointer(normalized);
     let value = SharedString::from(value);
-    let label: SharedString = label.into();
     let (label_color, value_color) = (t.text_muted, t.text);
     // Knobs sit on device cards.
     let groove = t.knob_track(t.elevated);
@@ -76,6 +96,14 @@ pub fn knob(
                 family: theme::mono_font(),
                 ..ui.clone()
             };
+            // The value is at the foot either way; the name takes the top, or the line over
+            // the value with the ring moved up.
+            let top = bounds.origin.y;
+            let (name_y, ring_y) = if name_under {
+                (top + px(KNOB_SIZE + 3.0), top)
+            } else {
+                (top, top + px(13.0))
+            };
             paint_text(
                 window,
                 cx,
@@ -83,12 +111,12 @@ pub fn knob(
                 &ui,
                 crate::theme::FONT_SMALL,
                 label_color,
-                point(center_x, bounds.origin.y),
+                point(center_x, name_y),
                 Align::Center,
             );
 
             let ring = Bounds::new(
-                point(center_x - px(KNOB_SIZE / 2.0), bounds.origin.y + px(13.0)),
+                point(center_x - px(KNOB_SIZE / 2.0), ring_y),
                 size(px(KNOB_SIZE), px(KNOB_SIZE)),
             );
             let unit = TransformationMatrix::unit();
@@ -120,7 +148,7 @@ pub fn knob(
                 &mono,
                 crate::theme::FONT_SMALL,
                 value_color,
-                point(center_x, ring.bottom() + px(3.0)),
+                point(center_x, top + px(13.0 + KNOB_SIZE + 3.0)),
                 Align::Center,
             );
         },

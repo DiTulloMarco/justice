@@ -1163,8 +1163,6 @@ pub enum Drag {
     SliceNotes { at: u64, last_pitch: u8 },
     /// Muting notes with the mute tool: the state notes crossed take.
     MuteNotes { muted: bool },
-    /// Moving the Roll panel by its title: where in the panel it was grabbed.
-    RollPanel { grab: Point<Pixels> },
     /// A minimap's view box.
     Minimap {
         which: crate::minimap::Minimap,
@@ -1211,8 +1209,6 @@ pub enum Drag {
         start_y: Pixels,
         start: u64,
     },
-    /// Moving the Fill Steps panel by its title: where in the panel it was grabbed.
-    FillPanel { grab: Point<Pixels> },
     /// Resizing the bottom dock by its top edge.
     ResizeDock {
         /// Pointer y at the start.
@@ -1611,10 +1607,8 @@ pub struct Workspace {
     pub(crate) field_tick: Cell<Option<u64>>,
     /// The save panel, while open.
     pub(crate) save_panel: Option<crate::save_panel::SavePanel>,
-    /// The Roll panel, while open.
-    pub(crate) roll: Option<crate::roll::RollPanel>,
-    /// The open Fill Steps panel of the drum editor.
-    pub(crate) fill: Option<crate::fill_panel::FillPanel>,
+    /// The panel open beside an editor: Roll, Fill Steps.
+    pub(crate) side: Option<crate::side_panel::SidePanel>,
     pub(crate) preview_generation: u64,
     /// The last sample previewed, decoded: clicking it again restarts it at once.
     pub(crate) preview_cache: Option<(std::path::PathBuf, Arc<justice_engine::SampleBuffer>)>,
@@ -1836,12 +1830,9 @@ impl Workspace {
                 .update(cx, |this, cx| {
                     if this.text_key(&keystroke, window, cx) {
                         cx.stop_propagation();
-                    } else if this.roll.is_some() && keystroke.key == "enter" {
+                    } else if this.side.is_some() && keystroke.key == "enter" {
                         // Its highlighted Done.
-                        this.close_roll_panel(cx);
-                        cx.stop_propagation();
-                    } else if this.fill.is_some() && keystroke.key == "enter" {
-                        this.close_fill_panel(cx);
+                        this.close_side(true, cx);
                         cx.stop_propagation();
                     }
                 })
@@ -1858,6 +1849,8 @@ impl Workspace {
                 this.thumbnails_seen = listings;
                 this.request_thumbnails(cx);
             }
+            // Another clip or tab: the panel beside the editor was for the notes before.
+            this.end_stale_side();
             if this.regions.is_some() {
                 let position = this.transport.position();
                 this.sync_regions(position, cx);
@@ -1896,8 +1889,7 @@ impl Workspace {
             pending_open: None,
             after_save: None,
             tap: crate::tap::TapTempo::default(),
-            roll: None,
-            fill: None,
+            side: None,
             save_panel: None,
             backups: None,
             undo_history_open: false,
@@ -2300,6 +2292,41 @@ impl Workspace {
         cx.notify();
     }
 
+    /// What the loop commands say they do now: stop, or what [`Self::toggle_loop`] would loop.
+    pub(crate) fn loop_label(&self) -> &'static str {
+        if self.looping {
+            tr("Stop looping")
+        } else if self.selection.is_some() {
+            tr("Loop selected time")
+        } else if !self.clips.selection.is_empty() {
+            tr("Loop selected clips")
+        } else {
+            tr("Loop the whole song")
+        }
+    }
+
+    /// Whether the loop commands have anything to do: a loop to stop, or something to loop.
+    pub(crate) fn can_toggle_loop(&self) -> bool {
+        self.looping
+            || self.selection.is_some()
+            || !self.clips.selection.is_empty()
+            || self.transport.song.is_some()
+    }
+
+    /// Loops the selected clips, whatever loops or is selected now.
+    pub(crate) fn loop_selected_clips(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(range) = self.selected_clips_range() else {
+            return;
+        };
+        self.selection = Some(range);
+        // As when the loop button picks them: the range goes with the loop.
+        self.loop_picked_range = true;
+        self.range_active = false;
+        self.looping = true;
+        self.transport.set_loop(Some(range));
+        cx.notify();
+    }
+
     pub(crate) fn locate(&mut self, tick: f64, cx: &mut Context<'_, Self>) {
         if self.take.is_some() || self.note_take.is_some() {
             // Moving the playhead would end the take: only the marker moves.
@@ -2396,8 +2423,7 @@ impl Workspace {
         self.hosted.invalidate();
         self.transport.project_changed(&self.project, position);
         self.collect_wanted_processing();
-        self.end_stale_roll();
-        self.end_stale_fill();
+        self.end_stale_side();
         self.close_stale_editors();
         if self
             .selected_track
@@ -2801,10 +2827,8 @@ impl Workspace {
                     self.close_undo_history(cx);
                 } else if self.plugin_manager_open {
                     self.close_plugin_manager(cx);
-                } else if self.roll.is_some() {
-                    self.cancel_roll_panel(cx);
-                } else if self.fill.is_some() {
-                    self.cancel_fill_panel(cx);
+                } else if self.side.is_some() {
+                    self.close_side(false, cx);
                 } else if self.previewing.is_some() {
                     self.stop_preview(cx);
                 } else {
@@ -2951,7 +2975,7 @@ impl Workspace {
                     tr("Loop Selection").into()
                 },
                 Command::ToggleLoop,
-                self.looping || self.selection.is_some(),
+                self.can_toggle_loop(),
             ),
             entry(
                 "Transport",
@@ -3300,9 +3324,6 @@ impl Workspace {
                 self.drag_slice_notes(at, last_pitch, event, cx);
             }
             Drag::MuteNotes { muted } => self.drag_mute_notes(muted, event, cx),
-            Drag::RollPanel { grab } => {
-                self.move_roll_panel(event.position - grab, window.viewport_size(), cx);
-            }
             Drag::Automation {
                 lane,
                 param,
@@ -3336,9 +3357,6 @@ impl Workspace {
                 start_y,
                 start,
             } => self.drag_fill_knob(knob, (start_y, start), event, cx),
-            Drag::FillPanel { grab } => {
-                self.move_fill_panel(event.position - grab, window.viewport_size(), cx);
-            }
             Drag::ClipBox { .. } => self.drag_clip_box(event, cx),
             Drag::ResizeDock {
                 start_y,
@@ -3471,6 +3489,14 @@ impl Workspace {
                 name => name.to_owned().into(),
             },
             unsaved: self.history.is_dirty(),
+            keys: self.keys.enabled.then(|| {
+                format!(
+                    "{} · {}",
+                    crate::computer_keys::pitch_name(self.keys.base),
+                    self.keys.velocity
+                )
+                .into()
+            }),
             keyboard: self.keys.enabled.then(|| {
                 format!(
                     "{}–{} · {}",
@@ -3691,7 +3717,6 @@ impl Workspace {
                 .selected_track
                 .filter(|&index| self.is_drum_track(index)),
             list: self.sequencer.list.clone(),
-            rows: self.sequencer.rows.clone(),
             velocities: self.sequencer.velocities.clone(),
             pressed: self
                 .step_clip()
@@ -4353,8 +4378,6 @@ impl Render for Workspace {
             .children(self.effect_picker_view(t, cx))
             .children(self.typed_value_view(t))
             .children(self.tap_panel_view(t, cx))
-            .children(self.roll_panel_view(t, window, cx))
-            .children(self.fill_panel_view(t, window, cx))
             // Justice's resize cursor, over everything.
             .child(
                 crate::edge_cursor::overlay(
