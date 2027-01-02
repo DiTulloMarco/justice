@@ -1016,6 +1016,44 @@ pub struct Note {
     /// Kept, but not played.
     #[serde(default, skip_serializing_if = "is_false")]
     pub muted: bool,
+    /// How likely it plays on a pass, in percent: 100 always (a drum step's probability).
+    #[serde(default = "always", skip_serializing_if = "is_always")]
+    pub chance: u8,
+    /// How many even hits it plays in its length: 1 is a plain note (a drum step's ratchet).
+    #[serde(default = "once", skip_serializing_if = "is_once")]
+    pub ratchet: u8,
+    /// Ticks it plays early (negative) or late, off its place on the grid (a drum step's
+    /// nudge). The grid still shows it on its step.
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
+    pub offset: i32,
+}
+
+/// The most hits a ratchet can play.
+pub const MAX_RATCHET: u8 = 16;
+/// The furthest a note can be nudged off its place, in ticks: a 16th.
+pub const MAX_NOTE_OFFSET: i32 = 240;
+
+const fn always() -> u8 {
+    100
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_always(chance: &u8) -> bool {
+    *chance == 100
+}
+
+const fn once() -> u8 {
+    1
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_once(ratchet: &u8) -> bool {
+    *ratchet == 1
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_zero_i32(value: &i32) -> bool {
+    *value == 0
 }
 
 impl Note {
@@ -1035,6 +1073,9 @@ impl Note {
             start_tick,
             duration_ticks,
             muted: false,
+            chance: 100,
+            ratchet: 1,
+            offset: 0,
         }
     }
 }

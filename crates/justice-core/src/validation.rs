@@ -177,6 +177,9 @@ pub enum ValidationError {
         /// Invalid velocity.
         velocity: u8,
     },
+    /// A note's chance, ratchet or offset is out of its range.
+    #[error("note {0}: chance, ratchet or offset is out of range")]
+    NoteStepOutOfRange(NoteId),
     /// A note has zero duration.
     #[error("note {0} has zero duration")]
     ZeroLengthNote(NoteId),
@@ -838,6 +841,12 @@ fn validate_midi_clip(
                 note: note.id,
                 velocity: note.velocity,
             });
+        }
+        if note.chance > 100
+            || !(1..=crate::model::MAX_RATCHET).contains(&note.ratchet)
+            || note.offset.abs() > crate::model::MAX_NOTE_OFFSET
+        {
+            return Err(ValidationError::NoteStepOutOfRange(note.id));
         }
         if note.duration_ticks == 0 {
             return Err(ValidationError::ZeroLengthNote(note.id));

@@ -8,6 +8,7 @@
 use crate::{Note, NoteId};
 use std::collections::BTreeSet;
 
+pub mod steps;
 pub mod tools;
 
 /// Highest MIDI pitch.

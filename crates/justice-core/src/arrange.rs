@@ -1456,6 +1456,9 @@ mod tests {
             start_tick: start,
             duration_ticks: duration,
             muted: false,
+            chance: 100,
+            ratchet: 1,
+            offset: 0,
         };
         clip.notes = Arc::new(vec![note(1, 0, 960), note(2, 1000, 100)]);
         lane.clips.push(Clip::Midi(clip));
