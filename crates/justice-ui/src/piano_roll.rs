@@ -1105,7 +1105,7 @@ impl Workspace {
     }
 
     /// [`clip_meter`] for the clip the piano roll edits.
-    fn piano_meter(&self) -> (justice_core::TempoMap, u64) {
+    pub(crate) fn piano_meter(&self) -> (justice_core::TempoMap, u64) {
         let span = self.piano_clip().map_or((0, 0), |(_, clip)| {
             (clip.start_tick, clip.start_tick + clip.length_ticks)
         });

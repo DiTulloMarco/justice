@@ -147,6 +147,10 @@ pub(crate) enum NoteCommand {
     Duplicate,
     /// Open the Roll panel.
     Roll,
+    /// Open the Quantize panel.
+    QuantizePanel,
+    /// Open the Strum panel.
+    StrumPanel,
     Delete,
 }
 
@@ -414,6 +418,20 @@ impl Workspace {
                         false,
                         selected,
                         NoteCommand::Roll,
+                    ),
+                    item(
+                        tr("Quantize…").into(),
+                        "",
+                        false,
+                        true,
+                        NoteCommand::QuantizePanel,
+                    ),
+                    item(
+                        tr("Strum…").into(),
+                        "",
+                        false,
+                        true,
+                        NoteCommand::StrumPanel,
                     ),
                     item(
                         tr("Delete").into(),
@@ -1128,7 +1146,10 @@ impl Workspace {
                     this.update(cx, |this, cx| this.run_command(command, window, cx));
                 });
             }
-            MenuAction::Grid(MenuKind::PianoGrid, mode) => self.piano_grid = mode,
+            MenuAction::Grid(MenuKind::PianoGrid, mode) => {
+                self.piano_grid = mode;
+                self.requantize(cx);
+            }
             MenuAction::Grid(_, mode) => self.arrangement_grid = mode,
             MenuAction::ToggleSnap => self.toggle_snap(cx),
             MenuAction::LoadPreset(index) => self.load_preset(index, false, cx),
@@ -1189,6 +1210,8 @@ impl Workspace {
                     self.duplicate_selected_notes(cx);
                 }
                 NoteCommand::Roll => self.open_roll_panel(cx),
+                NoteCommand::QuantizePanel => self.open_quantize_panel(cx),
+                NoteCommand::StrumPanel => self.open_strum_panel(cx),
                 NoteCommand::Delete => self.delete_selected_notes(cx),
             },
         }

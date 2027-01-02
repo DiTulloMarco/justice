@@ -1218,6 +1218,18 @@ pub enum Drag {
         start_y: Pixels,
         start: u64,
     },
+    /// Turning a knob of the Quantize panel: pointer y and its value at the start.
+    QuantizeKnob {
+        knob: crate::quantize_panel::QuantizeKnob,
+        start_y: Pixels,
+        start: u8,
+    },
+    /// Turning a knob of the Strum panel: pointer y and its value at the start.
+    StrumKnob {
+        knob: crate::strum_panel::StrumKnob,
+        start_y: Pixels,
+        start: i32,
+    },
     /// Resizing the bottom dock by its top edge.
     ResizeDock {
         /// Pointer y at the start.
@@ -3373,6 +3385,16 @@ impl Workspace {
                 start_y,
                 start,
             } => self.drag_fill_knob(knob, (start_y, start), event, cx),
+            Drag::QuantizeKnob {
+                knob,
+                start_y,
+                start,
+            } => self.drag_quantize_knob(knob, (start_y, start), event, cx),
+            Drag::StrumKnob {
+                knob,
+                start_y,
+                start,
+            } => self.drag_strum_knob(knob, (start_y, start), event, cx),
             Drag::ClipBox { .. } => self.drag_clip_box(event, cx),
             Drag::ResizeDock {
                 start_y,

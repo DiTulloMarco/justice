@@ -30,13 +30,15 @@ const WIDTH: f32 = BODY_WIDTH + 2.0 * PAD + 2.0;
 pub(crate) enum SidePanel {
     Roll(RollPanel),
     FillSteps(FillPanel),
+    Quantize(crate::quantize_panel::QuantizePanel),
+    Strum(crate::strum_panel::StrumPanel),
 }
 
 impl SidePanel {
     /// The editor it stands in.
     fn editor(&self) -> PanelId {
         match self {
-            Self::Roll(_) => PanelId::PianoRoll,
+            Self::Roll(_) | Self::Quantize(_) | Self::Strum(_) => PanelId::PianoRoll,
             Self::FillSteps(_) => PanelId::Sequencer,
         }
     }
@@ -70,6 +72,8 @@ impl Workspace {
         match &self.side {
             Some(SidePanel::Roll(_)) => self.reset_roll(cx),
             Some(SidePanel::FillSteps(_)) => self.reset_fill(cx),
+            Some(SidePanel::Quantize(_)) => self.reset_quantize(cx),
+            Some(SidePanel::Strum(_)) => self.reset_strum(cx),
             None => {}
         }
     }
@@ -85,6 +89,8 @@ impl Workspace {
             || match side {
                 SidePanel::Roll(panel) => self.roll_is_stale(panel),
                 SidePanel::FillSteps(panel) => self.fill_is_stale(panel),
+                SidePanel::Quantize(panel) => self.quantize_is_stale(panel),
+                SidePanel::Strum(panel) => self.strum_is_stale(panel),
             };
         if stale {
             self.side = None;
@@ -114,6 +120,10 @@ impl Workspace {
         let ((title, detail), body) = match side {
             SidePanel::Roll(panel) => (self.roll_title(panel), self.roll_body(panel, t, cx)),
             SidePanel::FillSteps(panel) => (self.fill_title(panel), self.fill_body(panel, t, cx)),
+            SidePanel::Quantize(panel) => {
+                (self.quantize_title(panel), self.quantize_body(panel, t, cx))
+            }
+            SidePanel::Strum(panel) => (self.strum_title(panel), self.strum_body(panel, t, cx)),
         };
         // The second line is in the colour of the track the notes are on.
         let track = match editor {

@@ -1490,6 +1490,10 @@ msgstr ""
 msgid "Effects"
 msgstr ""
 
+#: crates/justice-ui/src/quantize_panel.rs
+msgid "End"
+msgstr ""
+
 #: crates/justice-ui/src/effect_picker.rs
 msgid "Enter or click: an instrument on a new track; select a track for effects.  ☆ keeps a plug-in in the browser.  Esc closes."
 msgstr ""
@@ -1785,6 +1789,10 @@ msgstr ""
 msgid "Grey"
 msgstr ""
 
+#: crates/justice-ui/src/quantize_panel.rs
+msgid "Grid"
+msgstr ""
+
 #: crates/justice-ui/src/arrangement.rs
 msgid "Grid and snapping: the step clips and notes move by; Alt while dragging goes off it"
 msgstr ""
@@ -1981,6 +1989,10 @@ msgstr ""
 
 #: crates/justice-ui/src/export.rs
 msgid "Keep both anyway"
+msgstr ""
+
+#: crates/justice-ui/src/strum_panel.rs
+msgid "Keep the chord's end"
 msgstr ""
 
 #: crates/justice-ui/src/topbar.rs
@@ -3253,6 +3265,10 @@ msgstr ""
 msgid "Purple"
 msgstr ""
 
+#: crates/justice-ui/src/quantize_panel.rs
+msgid "Quantize"
+msgstr ""
+
 #: crates/justice-ui/src/app.rs
 #: crates/justice-ui/src/piano_roll.rs
 msgid "Quantize Note Lengths"
@@ -3260,6 +3276,7 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 #: crates/justice-ui/src/piano_roll.rs
+#: crates/justice-ui/src/quantize_panel.rs
 msgid "Quantize Notes"
 msgstr ""
 
@@ -3289,6 +3306,10 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Quantize the selected notes (or all) to the grid"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Quantize…"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -4633,6 +4654,7 @@ msgstr ""
 
 #: crates/justice-ui/src/dock.rs
 #: crates/justice-ui/src/fill_panel.rs
+#: crates/justice-ui/src/quantize_panel.rs
 msgid "Start"
 msgstr ""
 
@@ -4733,6 +4755,18 @@ msgstr ""
 msgid "Stretch it: audio plays slower or faster at the same pitch, notes spread out"
 msgstr ""
 
+#: crates/justice-ui/src/strum_panel.rs
+msgid "Strum"
+msgstr ""
+
+#: crates/justice-ui/src/strum_panel.rs
+msgid "Strum Notes"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Strum…"
+msgstr ""
+
 #: crates/justice-ui/src/arrangement.rs
 #: crates/justice-ui/src/browser.rs
 #: crates/justice-ui/src/dock.rs
@@ -4740,6 +4774,7 @@ msgstr ""
 msgid "Subtractive"
 msgstr ""
 
+#: crates/justice-ui/src/quantize_panel.rs
 #: crates/justice-ui/src/step_grid.rs
 msgid "Swing"
 msgstr ""
@@ -5212,6 +5247,7 @@ msgstr ""
 
 #: crates/justice-ui/src/piano_roll.rs
 #: crates/justice-ui/src/step_grid.rs
+#: crates/justice-ui/src/strum_panel.rs
 msgid "Velocity"
 msgstr ""
 
