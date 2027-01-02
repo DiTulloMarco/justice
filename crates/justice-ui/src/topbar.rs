@@ -415,11 +415,7 @@ impl TopBarProps {
     ) -> Vec<AnyElement> {
         let row = |gap: f32| div().flex().flex_none().items_center().gap(px(gap));
         // A round transport button: `fill` is its background, `ink` its glyph.
-        let round = |id: &'static str,
-                     glyph: Icon,
-                     fill: Option<gpui::Rgba>,
-                     ink: gpui::Rgba,
-                     (tip, command): (&'static str, Command)| {
+        let round = |id: &'static str, glyph: Icon, fill: Option<gpui::Rgba>, ink: gpui::Rgba| {
             let hover = fill.map_or(t.control, |fill| widgets::mix_over(fill, t.text, 0.12));
             div()
                 .id(id)
@@ -433,7 +429,6 @@ impl TopBarProps {
                 .hover(move |style| style.bg(hover))
                 .cursor_pointer()
                 .child(icons::icon(glyph, 14.0, ink))
-                .hint(tip, Some(command))
         };
         // A mode toggle: tinted with its colour while on.
         let mode = |id: &'static str,
@@ -485,19 +480,14 @@ impl TopBarProps {
             .child(
                 // Filled at rest too: it is the bar's main action. Playing, the position
                 // turns the accent colour.
-                round(
-                    "play",
-                    Icon::Play,
-                    Some(t.accent),
-                    t.ink_on(t.accent),
-                    (
+                round("play", Icon::Play, Some(t.accent), t.ink_on(t.accent))
+                    .hint(
                         tr("Play: from the start marker; again to stop"),
-                        Command::PlayStop,
-                    ),
-                )
-                .on_click(ws.listener(|this, _, window, cx| {
-                    this.run_command(Command::PlayStop, window, cx);
-                })),
+                        Some(Command::PlayStop),
+                    )
+                    .on_click(ws.listener(|this, _, window, cx| {
+                        this.run_command(Command::PlayStop, window, cx);
+                    })),
             )
             .child(
                 // Always red; armed, it fills.
@@ -510,11 +500,18 @@ impl TopBarProps {
                     } else {
                         t.recording
                     },
-                    (
-                        tr("Record: onto the armed (●) tracks; again to stop [Right-click] count in"),
-                        Command::ToggleRecord,
-                    ),
                 )
+                // Without a tooltip while it records: it would lie over the count beside it.
+                .map(|button| {
+                    let text = tr(
+                        "Record: onto the armed (●) tracks; again to stop [Right-click] count in",
+                    );
+                    if self.record_armed {
+                        button.help(crate::help::with_keys(text, Command::ToggleRecord))
+                    } else {
+                        button.hint(text, Some(Command::ToggleRecord))
+                    }
+                })
                 .on_click(ws.listener(|this, _, window, cx| {
                     this.run_command(Command::ToggleRecord, window, cx);
                 }))
@@ -522,7 +519,12 @@ impl TopBarProps {
                     MouseButton::Right,
                     ws.listener(|this, event: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        this.open_menu_at(crate::menu::MenuKind::Record, event.position, window, cx);
+                        this.open_menu_at(
+                            crate::menu::MenuKind::Record,
+                            event.position,
+                            window,
+                            cx,
+                        );
                     }),
                 ),
             );
