@@ -424,10 +424,6 @@ msgid "Automate"
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
-msgid "Automated: {names}"
-msgstr ""
-
-#: crates/justice-ui/src/arrangement.rs
 msgid "Automation lane: how a control moves over time [Click] add a point [Drag] move it [Double-click] remove it [Shift+drag] bend the line"
 msgstr ""
 
@@ -2733,6 +2729,10 @@ msgstr ""
 msgid "No steps"
 msgstr ""
 
+#: crates/justice-ui/src/automation.rs
+msgid "No track has automation yet: open a lane with the curve on a track's header."
+msgstr ""
+
 #: crates/justice-ui/src/audio_sheet.rs
 #: crates/justice-ui/src/drum_pads.rs
 #: crates/justice-ui/src/export.rs
@@ -4470,10 +4470,6 @@ msgstr ""
 msgid "Sidechain: the track that turns this one down, such as the kick under a bass [Click] choose it"
 msgstr ""
 
-#: crates/justice-ui/src/tempo_lane.rs
-msgid "Signature"
-msgstr ""
-
 #: crates/justice-ui/src/controls.rs
 msgid "Sine: the pure tone, with nothing for the filter to cut"
 msgstr ""
@@ -4825,7 +4821,7 @@ msgstr ""
 msgid "Teal"
 msgstr ""
 
-#: crates/justice-ui/src/tempo_lane.rs
+#: crates/justice-ui/src/arrangement.rs
 msgid "Tempo"
 msgstr ""
 
@@ -4844,6 +4840,10 @@ msgstr ""
 
 #: crates/justice-ui/src/menu.rs
 msgid "Tempo lane"
+msgstr ""
+
+#: crates/justice-ui/src/arrangement.rs
+msgid "Tempo lane: the song's tempo and time signatures along it [Click] open or close it"
 msgstr ""
 
 #: crates/justice-ui/src/tempo_lane.rs

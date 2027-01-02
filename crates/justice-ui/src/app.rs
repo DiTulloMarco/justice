@@ -1625,7 +1625,7 @@ pub struct Workspace {
     lane_pictures: crate::automation::LanePictures,
     /// Tracks whose takes are folded away.
     pub(crate) folded_takes: crate::take_lanes::FoldedTakes,
-    pub(crate) moving_volumes: arrangement::MovingVolumes,
+    pub(crate) moving_knobs: arrangement::MovingKnobs,
     /// Where the browser is painted, to tell presses inside it from others.
     pub(crate) browser_bounds: crate::arrangement::BoundsCell,
     /// The browser's list: scrolled to keep the cursor in view.
@@ -1935,7 +1935,7 @@ impl Workspace {
             edge_cursor: crate::edge_cursor::EdgeCursor::default(),
             lane_pictures: crate::automation::LanePictures::default(),
             folded_takes: Default::default(),
-            moving_volumes: arrangement::MovingVolumes::default(),
+            moving_knobs: arrangement::MovingKnobs::default(),
             browser_bounds: crate::arrangement::BoundsCell::default(),
             browser_scroll: crate::browser::ListScroll::default(),
             browser_rows: crate::browser::RowIndex::default(),
@@ -3588,15 +3588,24 @@ impl Workspace {
             folded_takes: self.folded_takes.clone(),
             take_pick: self.take_pick(),
             presets: self.user_presets.clone(),
-            moving_volumes: self.moving_volumes.clone(),
+            moving_knobs: self.moving_knobs.clone(),
             meters: self.header_meters.clone(),
             tool: self.tool,
             lanes: self.automation.open.clone(),
             touched: self.automation.touched,
-            automation: self.shown_lanes(),
+            master_lane: self.master_lane(),
+            tempo: format!(
+                "{:.2}",
+                self.tempo_map()
+                    .tempo_at(self.transport.position().max(0.0))
+                    .bpm()
+            )
+            .into(),
             param_names: self.plugin_params.names.clone(),
             held_param: match self.drag {
-                Some(Drag::Param { param, .. }) => Some(param),
+                Some(Drag::Param { param, .. }) => self
+                    .param_value(param)
+                    .map(|value| (param, crate::names::param_value(param, value).into())),
                 _ => None,
             },
             project: self.project_ref(self.revisions.arrangement),
@@ -4334,11 +4343,7 @@ impl Render for Workspace {
                             .absolute()
                             .inset_0(),
                     )
-                    .child(
-                        self.moving_volumes_overlay(t, position)
-                            .absolute()
-                            .inset_0(),
-                    )
+                    .child(self.moving_knobs_overlay(t, position).absolute().inset_0())
                     .children(self.take_overlay(t, position))
                     // The slice and mute tools' cursors over the lanes: under every panel,
                     // sheet and menu, which bring the system's cursor back over them.
