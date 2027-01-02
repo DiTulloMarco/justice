@@ -192,43 +192,60 @@ pub(crate) fn row_lanes(project: &Project, row: usize) -> Option<&[AutomationLan
     }
 }
 
+fn has_points(lanes: &[AutomationLane], param: Param) -> bool {
+    find_lane(lanes, param).is_some_and(|lane| !lane.points.is_empty())
+}
+
+/// The automated parameters of `track` that a lane can show.
+pub(crate) fn automated(track: &Track) -> impl Iterator<Item = Param> {
+    track
+        .automation
+        .iter()
+        .filter(|lane| !lane.points.is_empty() && effect_is_there(&track.effects, lane.param))
+        .map(|lane| lane.param)
+}
+
 /// Whether the track has any automation.
 pub(crate) fn has_automation(track: &Track) -> bool {
-    track.automation.iter().any(|lane| !lane.points.is_empty())
+    automated(track).next().is_some()
 }
 
 /// The automated parameters of `track` without a lane among `open`.
 pub(crate) fn unopened(track: &Track, open: &[Param]) -> Vec<Param> {
-    track
-        .automation
-        .iter()
-        .filter(|lane| !lane.points.is_empty() && !open.contains(&lane.param))
-        .map(|lane| lane.param)
+    automated(track)
+        .filter(|param| !open.contains(param))
         .collect()
 }
 
-/// Whether `track` has `param` to automate: not that of an effect since deleted.
-fn is_there(track: &Track, param: Param) -> bool {
-    plugin_is_there(track.instrument.as_ref(), &track.effects, param)
-        || justice_core::automatable(track)
-            .iter()
-            .any(|(_, params)| params.contains(&param))
+/// Whether the effect `param` belongs to is among `effects`; true for what is no effect's.
+/// A deleted effect's points stay in the song, out of sight.
+fn effect_is_there(effects: &[justice_core::Effect], param: Param) -> bool {
+    match param {
+        Param::Effect(_, id, _) | Param::Plugin(_, Some(id), _) => {
+            effects.iter().any(|effect| effect.id == id)
+        }
+        _ => true,
+    }
 }
 
-/// Whether `param` is a parameter of a plug-in among `instrument` and `effects`.
-fn plugin_is_there(
-    instrument: Option<&justice_core::Instrument>,
-    effects: &[justice_core::Effect],
-    param: Param,
-) -> bool {
+/// Whether `track` has `param` to show in a lane: one of its controls, or automation that
+/// outlives its instrument. Not that of an effect since deleted.
+fn is_there(track: &Track, param: Param) -> bool {
     use justice_core::{EffectKind, Instrument};
-    match param {
-        Param::Plugin(_, None, _) => matches!(instrument, Some(Instrument::Plugin(_))),
-        Param::Plugin(_, Some(id), _) => effects
+    let plugin = match param {
+        Param::Plugin(_, None, _) => matches!(track.instrument, Some(Instrument::Plugin(_))),
+        Param::Plugin(_, Some(id), _) => track
+            .effects
             .iter()
             .any(|effect| effect.id == id && matches!(effect.kind, EffectKind::Plugin(_))),
         _ => false,
-    }
+    };
+    effect_is_there(&track.effects, param)
+        && (plugin
+            || has_points(&track.automation, param)
+            || justice_core::automatable(track)
+                .iter()
+                .any(|(_, params)| params.contains(&param)))
 }
 
 /// Whether `param` has automation points.
@@ -442,11 +459,9 @@ impl Workspace {
                 .extend(open.iter().map(|(id, lanes)| (*id, lanes.clone())));
             self.automation.master = false;
         } else {
-            self.automation.master = self
-                .project
-                .master_automation
-                .iter()
-                .any(|lane| !lane.points.is_empty());
+            self.automation.master = self.project.master_automation.iter().any(|lane| {
+                !lane.points.is_empty() && effect_is_there(&self.project.master.effects, lane.param)
+            });
             let tracks: Vec<usize> = (0..self.project.tracks.len())
                 .filter(|&index| has_automation(&self.project.tracks[index]))
                 .collect();
@@ -560,11 +575,9 @@ impl Workspace {
 
     /// Closes the lanes of tracks and parameters that are gone (a deleted effect's).
     pub(crate) fn drop_stale_lanes(&mut self) {
+        // The master always has its other controls: only an effect of it can go.
         if let Some(param) = self.automation.master_shown
-            && !plugin_is_there(None, &self.project.master.effects, param)
-            && !justice_core::automatable_on_master(&self.project)
-                .iter()
-                .any(|(_, params)| params.contains(&param))
+            && !effect_is_there(&self.project.master.effects, param)
         {
             self.automation.master_shown = None;
         }
@@ -624,11 +637,9 @@ impl Workspace {
     /// The parameter a track's lane shows when nothing else was open: its first automated
     /// one, else its volume.
     pub(crate) fn shown_param(&self, track: &Track) -> Param {
-        track
-            .automation
-            .iter()
-            .find(|lane| !lane.points.is_empty())
-            .map_or(Param::TrackVolume(track.id), |lane| lane.param)
+        automated(track)
+            .next()
+            .unwrap_or(Param::TrackVolume(track.id))
     }
 
     /// The parameter the master's lane shows, while it is open.
@@ -645,7 +656,10 @@ impl Workspace {
                 self.project
                     .master_automation
                     .iter()
-                    .find(|lane| !lane.points.is_empty())
+                    .find(|lane| {
+                        !lane.points.is_empty()
+                            && effect_is_there(&self.project.master.effects, lane.param)
+                    })
                     .map(|lane| lane.param)
             })
             .unwrap_or(Param::MasterVolume)
@@ -1220,6 +1234,23 @@ mod tests {
         assert_eq!(unopened(&track, &[volume]), [pan]);
         assert!(unopened(&track, &[pan]).is_empty());
         assert!(is_there(&track, pan));
+        // The automation of an instrument that was removed can still be shown.
+        let cutoff = Param::Synth(track.id, justice_core::SynthParam::Cutoff);
+        let mut lane = AutomationLane::new(cutoff);
+        lane.put(0, 0.5);
+        track.automation.push(lane);
+        track.instrument = None;
+        assert!(is_there(&track, cutoff));
+        // That of an effect that was deleted can not.
+        let mix = Param::Effect(
+            track.id,
+            justice_core::EffectId::new(77),
+            justice_core::EffectParam::ReverbMix,
+        );
+        let mut lane = AutomationLane::new(mix);
+        lane.put(0, 0.5);
+        track.automation = vec![lane];
+        assert!(!is_there(&track, mix) && !has_automation(&track));
         assert!(!is_there(&track, Param::TrackPan(TrackId::new(987_654))));
     }
 

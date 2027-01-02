@@ -76,6 +76,8 @@ pub(crate) enum Dragged {
     /// An installed plugin (CLAP, VST3, VST2).
     Hosted(justice_plugins::PluginInfo),
     Sample(SampleFile),
+    /// A MIDI file from the browser.
+    Midi(SampleFile),
 }
 
 impl Dragged {
@@ -83,7 +85,7 @@ impl Dragged {
         match self {
             Self::Plugin(kind) => tr(kind.name()).into(),
             Self::Hosted(info) => info.name.clone().into(),
-            Self::Sample(sample) => sample.name.clone().into(),
+            Self::Sample(file) | Self::Midi(file) => file.name.clone().into(),
         }
     }
 }
@@ -173,6 +175,9 @@ impl Workspace {
             (Dragged::Sample(sample), Some(index)) if self.is_drum_track(index) => {
                 self.add_sample_pad(index, sample, cx);
             }
+            (Dragged::Midi(file), _) => {
+                self.import_midi(std::slice::from_ref(&file.path), None, cx);
+            }
             (Dragged::Sample(sample), _) => {
                 self.add_sampler_tracks(std::slice::from_ref(sample), track, cx);
             }
@@ -189,6 +194,9 @@ impl Workspace {
         cx: &mut Context<'_, Self>,
     ) {
         match dragged {
+            Dragged::Midi(file) => {
+                self.drop_midi_on_timeline(std::slice::from_ref(&file.path), x, cx);
+            }
             Dragged::Sample(sample) => {
                 self.drop_samples_on_timeline(std::slice::from_ref(sample), lane, x, cx);
             }

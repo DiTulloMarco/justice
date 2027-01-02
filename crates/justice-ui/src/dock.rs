@@ -1866,7 +1866,9 @@ fn sampler_card(
         .overflow_hidden()
         .drag_over::<crate::drag::Dragged>(move |style, dragged, _, _| match dragged {
             crate::drag::Dragged::Sample(_) => style.border_color(accent),
-            crate::drag::Dragged::Plugin(_) | crate::drag::Dragged::Hosted(_) => style,
+            crate::drag::Dragged::Plugin(_)
+            | crate::drag::Dragged::Hosted(_)
+            | crate::drag::Dragged::Midi(_) => style,
         })
         .on_drop(
             ws.listener(move |this, dragged: &crate::drag::Dragged, _, cx| {
@@ -3291,7 +3293,7 @@ fn device_chain(
                     },
                 },
                 crate::drag::Dragged::Hosted(info) => this.load_hosted(info, selected, cx),
-                crate::drag::Dragged::Sample(_) => {}
+                crate::drag::Dragged::Sample(_) | crate::drag::Dragged::Midi(_) => {}
             },
         ))
 }

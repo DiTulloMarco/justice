@@ -39,6 +39,7 @@ mod loops;
 mod menu;
 mod meters;
 mod midi;
+mod midi_files;
 mod minimap;
 mod monitoring;
 mod names;

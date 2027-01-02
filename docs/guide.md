@@ -174,6 +174,9 @@ The top bar then shows the tempo and signature where the playhead is.
   folder: keep it whole when you move it.
 - **Ctrl+Shift+R** opens **Export**: choose the format (WAV, FLAC or MP3), the range (the
   whole song, or the loop), and whether to write each track as a separate file (stems).
+- **Import MIDI file…** in the settings menu adds a MIDI file to the song, each of its parts
+  on a track of its own; a .mid file can also be dragged in. **Export song as MIDI…** and,
+  in a clip's right-click menu, **Export clip as MIDI…** write the notes for other programs.
 - Justice keeps backups as you work (see **Preferences**, **Ctrl+.**). **Backups…** in the
   settings menu (the gear, top left) opens or restores one.
 

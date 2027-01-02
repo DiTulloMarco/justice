@@ -1586,8 +1586,18 @@ msgstr ""
 msgid "Export anyway"
 msgstr ""
 
+#: crates/justice-ui/src/menu.rs
+msgid "Export clip as MIDI…"
+msgstr ""
+
 #: crates/justice-ui/src/export.rs
+#: crates/justice-ui/src/midi_files.rs
 msgid "Export failed: {error}"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+#: crates/justice-ui/src/menu.rs
+msgid "Export song as MIDI…"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -1601,6 +1611,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: crates/justice-ui/src/export.rs
+#: crates/justice-ui/src/midi_files.rs
 msgid "Exported {first} to {place}"
 msgstr ""
 
@@ -1930,6 +1941,25 @@ msgstr ""
 #: crates/justice-ui/src/dock.rs
 msgid "INSTRUMENT"
 msgstr ""
+
+#: crates/justice-ui/src/midi_files.rs
+msgid "Import"
+msgstr ""
+
+#: crates/justice-ui/src/midi_files.rs
+msgid "Import MIDI File"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+#: crates/justice-ui/src/menu.rs
+msgid "Import MIDI file…"
+msgstr ""
+
+#: crates/justice-ui/src/midi_files.rs
+msgid "Imported {name}: {n} track."
+msgid_plural "Imported {name}: {n} tracks."
+msgstr[0] ""
+msgstr[1] ""
 
 #: crates/justice-ui/src/audio_sheet.rs
 msgid "Input channels"
@@ -2342,6 +2372,10 @@ msgstr ""
 
 #: crates/justice-midi/src/input.rs
 msgid "MIDI backend unavailable: {error}"
+msgstr ""
+
+#: crates/justice-ui/src/browser.rs
+msgid "MIDI file: notes to add to the song, each part on a track of its own [Double-click] add it at the playhead [Drag] onto the timeline"
 msgstr ""
 
 #: crates/justice-ui/src/midi.rs
@@ -5012,6 +5046,7 @@ msgstr ""
 msgid "The editor did not open: {error}"
 msgstr ""
 
+#: crates/justice-ui/src/midi_files.rs
 #: crates/justice-ui/src/projects.rs
 msgid "The file picker did not open ({error})."
 msgstr ""
@@ -5082,6 +5117,10 @@ msgstr ""
 
 #: crates/justice-ui/src/recording.rs
 msgid "The take was placed using an estimated latency. For accuracy, connect the output to the input and use Measure latency in Audio settings (Ctrl+,)."
+msgstr ""
+
+#: crates/justice-ui/src/midi_files.rs
+msgid "There are no notes to export."
 msgstr ""
 
 #: crates/justice-ui/src/drum_pads.rs
@@ -5791,6 +5830,10 @@ msgstr ""
 msgid "invalid project: {error}"
 msgstr ""
 
+#: crates/justice-ui/src/midi_files.rs
+msgid "it is too large for a MIDI file"
+msgstr ""
+
 #: crates/justice-plugins/src/lib.rs
 msgid "its editor could not open: {error}"
 msgstr ""
@@ -6163,6 +6206,10 @@ msgstr ""
 msgid "{file} is a loop at {made} BPM: stretched to {bpm} and following the tempo"
 msgstr ""
 
+#: crates/justice-ui/src/midi_files.rs
+msgid "{file} is there already: choose another name."
+msgstr ""
+
 #: crates/justice-ui/src/menu.rs
 msgid "{group} · automated"
 msgstr ""
@@ -6200,8 +6247,13 @@ msgstr ""
 msgid "{names} and {more} more"
 msgstr ""
 
+#: crates/justice-ui/src/midi_files.rs
 #: crates/justice-ui/src/places.rs
 msgid "{name} could not be read: {error}"
+msgstr ""
+
+#: crates/justice-ui/src/midi_files.rs
+msgid "{name} has no notes to import."
 msgstr ""
 
 #: crates/justice-ui/src/projects.rs

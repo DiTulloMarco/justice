@@ -165,7 +165,12 @@ impl Workspace {
 
     /// A sample double-clicked in the browser (or Enter on it): as Preferences say, an audio
     /// track playing it from the playhead, on the grid, or a new track's sampler.
+    /// A MIDI file's parts go on tracks of their own, from the playhead.
     pub(crate) fn add_sample_track(&mut self, sample: &SampleFile, cx: &mut Context<'_, Self>) {
+        if crate::midi_files::is_midi(&sample.path) {
+            self.import_midi(std::slice::from_ref(&sample.path), None, cx);
+            return;
+        }
         if self.app_settings.sample_double_click == crate::recovery::SampleDoubleClick::Sampler {
             self.add_sampler_tracks(std::slice::from_ref(sample), None, cx);
             return;

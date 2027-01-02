@@ -1013,6 +1013,12 @@ impl BrowserProps {
                 )
             });
         let (thumb_w, thumb_h) = size.thumbnail();
+        let midi = crate::midi_files::is_midi(&sample.path);
+        let dragged = if midi {
+            Dragged::Midi(sample.clone())
+        } else {
+            Dragged::Sample(sample.clone())
+        };
         let thumbnail = found.map(|found| found.peaks.clone());
         div()
             .id(SharedString::from(format!(
@@ -1069,7 +1075,7 @@ impl BrowserProps {
                     .text_color(t.text_muted)
                     .children(length),
             )
-            .on_drag(Dragged::Sample(sample.clone()), {
+            .on_drag(dragged, {
                 // Dragging a sample away ends its preview.
                 let stop = ws.listener(|this, _: &(), _, cx| {
                     if this.previewing.is_some() {
@@ -1087,7 +1093,7 @@ impl BrowserProps {
             })
             // The whole file name leads the help bar's text, as the row may leave it out.
             .help({
-                let (_, what) = crate::help::split(tr(SAMPLE_HELP));
+                let (_, what) = crate::help::split(tr(if midi { MIDI_HELP } else { SAMPLE_HELP }));
                 let file = sample
                     .path
                     .file_name()
@@ -1107,6 +1113,12 @@ const SAMPLE_HELP: &str = msg(
      [Double-click] add it as Preferences say: the drum editor's chosen pad, the arrangement \
      or a new sampler [Drag] onto the timeline, the track list or a drum pad [Enter] add the \
      chosen one",
+);
+
+/// The help bar over a MIDI file.
+const MIDI_HELP: &str = msg(
+    "MIDI file: notes to add to the song, each part on a track of its own [Double-click] add \
+     it at the playhead [Drag] onto the timeline",
 );
 
 /// A file's name without its extension.

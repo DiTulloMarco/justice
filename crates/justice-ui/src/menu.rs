@@ -100,6 +100,8 @@ pub(crate) enum MenuAction {
     Grid(MenuKind, GridMode),
     ToggleSnap,
     LoadPreset(usize),
+    /// Write a MIDI clip's notes as a file.
+    ExportClipMidi(justice_core::ClipId),
     /// Remove one take of an audio clip.
     DeleteTake(justice_core::ClipId, usize),
     /// Remove the takes the selected clips do not play.
@@ -1002,6 +1004,18 @@ impl Workspace {
                         action: MenuAction::Run(crate::palette::Command::LoopsFollowTempo),
                     });
                 }
+                if audio_shaped.is_none() {
+                    items.push(MenuItem {
+                        swatch: None,
+                        label: tr("Export clip as MIDI…").into(),
+                        hint: None,
+                        checked: false,
+                        separated: true,
+                        enabled: true,
+                        command: true,
+                        action: MenuAction::ExportClipMidi(id),
+                    });
+                }
                 if let Some(shaped) = audio_shaped {
                     items.push(MenuItem {
                         swatch: None,
@@ -1224,6 +1238,8 @@ impl Workspace {
                     },
                     item(tr("Save"), "Ctrl+S", true, Command::Save),
                     item(tr("Save as…"), "Ctrl+Shift+S", false, Command::SaveAs),
+                    item(tr("Import MIDI file…"), "", false, Command::ImportMidi),
+                    item(tr("Export song as MIDI…"), "", false, Command::ExportMidi),
                     item(tr("Export…"), "Ctrl+Shift+R", false, Command::Export),
                     item(tr("Backups…"), "", false, Command::Backups),
                     item(tr("Undo History…"), "", true, Command::UndoHistory),
@@ -1601,6 +1617,7 @@ impl Workspace {
                 self.mute_clips(&selection, muted, false, cx);
             }
             MenuAction::LoopSelectedClips => self.loop_selected_clips(cx),
+            MenuAction::ExportClipMidi(id) => self.export_clip_midi(id, cx),
             MenuAction::SliceAtHits => self.slice_clips_at_hits(cx),
             MenuAction::SliceToSampler(id) => self.slice_to_sampler(id, cx),
             MenuAction::SplitAt(tick) => {
