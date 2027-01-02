@@ -2332,9 +2332,8 @@ impl LivePlayer {
     }
 
     /// Renders `left.len()` frames from the current position, applying the events in them, and
-    /// advances the position while playing.
-    /// Renders up to the next stop. In a loop ending at `loop_end`, a hit nudged to before it
-    /// from after it is left out: it belongs to what the loop does not play.
+    /// advances the position while playing. In a loop ending at `loop_end`, a hit nudged to
+    /// before it from after it is left out: it belongs to what the loop does not play.
     fn render_span(&mut self, left: &mut [f32], right: &mut [f32], loop_end: Option<u64>) {
         let block_start = self.position;
         let block_end = block_start + left.len() as u64;
