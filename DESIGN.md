@@ -176,9 +176,17 @@ Both have:
 
 Both read from one table of shortcuts in `app.rs` (`SHORTCUTS`), so the palette's keycaps and the guide cannot drift apart. Every new feature adds its commands and shortcuts there.
 
-### Audio settings (Ctrl+,)
+### Settings window (Ctrl+, · Ctrl+.)
 
-A third sheet in the same frame (header with Esc keycap, dimmed window, click outside to close), with no search field since it is short:
+One window (`settings.rs`) holds what belongs to Justice rather than a project, in the sheet frame (header with Esc keycap, dimmed window, click outside to close), 880 × 640 px. A list of pages on its left, the chosen one lit with the accent bar: **Audio**, **MIDI**, **Look**, **Editing**, **Files & backups**, **Plug-ins**, **Keys**, **Language**. Audio settings… (Ctrl+,) opens it on Audio, Preferences… (Ctrl+.) on Look, Manage plug-ins… and Plug-in manager… on Plug-ins. Each page scrolls by itself and starts at its top.
+
+- **MIDI:** the keyboards and controllers connected ("Connected · plays the selected track"), or why MIDI input couldn't start; the **Computer keyboard** on or off (as Ctrl+M); and how many controls MIDI Learn has learned in the project.
+- **Look:** the browser's row height, and where the colours come from (the desktop's theme; `JUSTICE_THEME=builtin` or `JUSTICE_THEME_COLORS`).
+- **Editing:** what a double-click on a sample does. **Files & backups:** the save folder, the project name template and auto-backup. **Keys:** every shortcut by section (they can't be changed yet). **Language:** the language list.
+
+### Audio page
+
+The Settings window's first page:
 
 - **Output device:** "System default" (follows the system; shows which device that is now), then every device that plays 32-bit float stereo at a common rate, as radio rows with a mono id line. Devices are listed each time the sheet opens, on a background thread, so one plugged in since start appears. A chosen device that is unplugged stays chosen, shown by its last known name as "Not connected". Playback stops and a notice says why: Justice never moves to another output by itself, so speakers do not start unexpectedly, and Play and Record only repeat the notice. The list refreshes while the sheet is open. While the chosen device is away, the devices are listed every 2 s on a background thread, and Justice switches back to it, with a notice, as soon as it is plugged in again. The status line always names the device actually playing.
 - **Buffer size:** 64 to 2048 frames as segmented chips, each with its latency in ms at the running rate; sizes the device refuses are dimmed.

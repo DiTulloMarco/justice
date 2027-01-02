@@ -830,9 +830,9 @@ pub(crate) fn plugin_body(
                     ("plugin-manage", crate::dock::device_number(key)),
                     tr("Plug-in manager…"),
                 )
-                .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
+                .on_click(ws.listener(|this, _: &ClickEvent, window, cx| {
                     cx.stop_propagation();
-                    this.open_plugin_manager(cx);
+                    this.open_settings(crate::settings::SettingsPage::PlugIns, window, cx);
                 })),
             );
         }

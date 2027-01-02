@@ -1234,8 +1234,8 @@ impl Props for BrowserProps {
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
                     .child(tr("Manage plug-ins…"))
-                    .on_click(ws.listener(|this, _: &ClickEvent, _, cx| {
-                        this.open_plugin_manager(cx);
+                    .on_click(ws.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_settings(crate::settings::SettingsPage::PlugIns, window, cx);
                     }))
                     .into_any_element(),
             );

@@ -7,14 +7,11 @@
 
 use crate::{
     app::Workspace,
-    palette::{self, Dismiss},
+    palette,
     theme::{self, Theme},
     widgets,
 };
-use gpui::{
-    AnyElement, Context, Div, FontWeight, MouseButton, SharedString, Stateful, Window, div,
-    prelude::*, px,
-};
+use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px};
 use justice_audio::{AudioDeviceInfo, AudioError, BUFFER_CHOICES, InputChannels, InputDeviceInfo};
 use justice_i18n::{tr, tr_format, tr_plural};
 use std::time::{Duration, Instant};
@@ -71,7 +68,7 @@ pub(crate) fn output_trouble(
     match (error, settings.device.as_deref()) {
         (AudioError::DeviceNotFound(_), Some(id)) => tr_format!(
             "{device} is not connected: Justice stays silent until it is back, or until you \
-             choose another output in Audio settings (Ctrl+,).",
+             choose another output in Settings → Audio (Ctrl+,).",
             device = settings.name_of(id)
         ),
         _ => tr_format!(
@@ -113,7 +110,7 @@ impl Workspace {
         };
         let notice = tr_format!(
             "{device} is not available, so nothing would be heard. Connect it, or choose \
-             another output in Audio settings (Ctrl+,).",
+             another output in Settings → Audio (Ctrl+,).",
             device = self.audio_settings.name_of(id)
         );
         self.notify_device(notice, cx);
@@ -391,9 +388,9 @@ impl Workspace {
         .detach();
     }
 
-    /// Opens the sheet, listing the devices there are now (plugged in since start included).
-    pub(crate) fn open_audio_settings(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        self.palette = None;
+    /// Starts the Audio page's state, listing the devices there are now (plugged in since
+    /// start included).
+    pub(crate) fn start_audio_sheet(&mut self, cx: &mut Context<'_, Self>) {
         self.audio_sheet = Some(AudioSheet {
             devices: None,
             inputs: None,
@@ -402,16 +399,8 @@ impl Workspace {
             input_ids: None,
             input_ids_watch: DeviceWatch::default(),
         });
-        window.focus(&self.palette_focus);
-        cx.notify();
         self.list_devices(cx, |_, _, _| {});
         self.list_inputs(cx);
-    }
-
-    fn close_audio_settings(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        self.audio_sheet = None;
-        window.focus(&self.focus);
-        cx.notify();
     }
 
     /// Saves the settings and restarts the engine on them.
@@ -456,7 +445,8 @@ impl Workspace {
         self.apply_audio_settings(cx);
     }
 
-    pub(crate) fn audio_sheet_view(&self, t: &Theme, cx: &Context<'_, Self>) -> Option<Div> {
+    /// The Settings window's Audio page: its rows, and the status line under them.
+    pub(crate) fn audio_page(&self, t: &Theme, cx: &Context<'_, Self>) -> Option<(Div, Div)> {
         let sheet = self.audio_sheet.as_ref()?;
         let running = self.transport.audio();
         let config = running.map(|audio| audio.stream.config);
@@ -645,97 +635,26 @@ impl Workspace {
             ))
             .children(input_rows);
 
-        let body = crate::widgets::scroller("audio-settings-body", body);
-        let panel = div()
-            .id("audio-settings")
-            .key_context(palette::CONTEXT)
-            .track_focus(&self.palette_focus)
-            .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
-                this.close_audio_settings(window, cx);
-            }))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        let footer = div()
             .flex()
-            .flex_col()
-            .w(px(620.0))
-            .max_h(px(560.0))
-            .mt(px(56.0))
-            .rounded(theme::RADIUS_LARGE)
-            .overflow_hidden()
-            .bg(t.elevated)
-            .border_1()
+            .flex_none()
+            .items_center()
+            .h(px(30.0))
+            .px(px(16.0))
+            .border_t_1()
             .border_color(t.border)
-            .shadow(vec![gpui::BoxShadow {
-                color: gpui::hsla(0.0, 0.0, 0.0, 0.45),
-                offset: gpui::point(px(0.0), px(12.0)),
-                blur_radius: px(32.0),
-                spread_radius: px(0.0),
-            }])
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(10.0))
-                    .h(px(48.0))
-                    .px(px(16.0))
-                    .border_b_1()
-                    .border_color(t.border)
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(crate::theme::FONT_LARGE)
-                            .text_color(t.text)
-                            .child(tr("Audio")),
-                    )
-                    .child(palette::keycap(t, "Esc"))
-                    .child(palette::close_button(t, "audio-close").on_click(
-                        cx.listener(|this, _, window, cx| this.close_audio_settings(window, cx)),
-                    )),
-            )
-            .child(body)
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .h(px(30.0))
-                    .px(px(16.0))
-                    .border_t_1()
-                    .border_color(t.border)
-                    .bg(t.panel)
-                    .text_size(crate::theme::FONT_TEXT)
-                    .font_family(theme::mono_font())
-                    .text_color(if running.is_some() {
-                        t.text_muted
-                    } else {
-                        t.record
-                    })
-                    .gap(px(12.0))
-                    .child(div().flex_1().min_w(px(0.0)).truncate().child(status_name))
-                    .child(div().flex_none().child(status_numbers)),
-            );
-
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                // Nothing behind it takes clicks or scrolls.
-                .occlude()
-                .flex()
-                // A column: the sheet shrinks to a small window.
-                .flex_col()
-                .items_center()
-                .pb(px(16.0))
-                .bg(gpui::Rgba {
-                    a: 0.45,
-                    ..t.canvas
-                })
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| this.close_audio_settings(window, cx)),
-                )
-                .child(panel),
-        )
+            .bg(t.panel)
+            .text_size(crate::theme::FONT_TEXT)
+            .font_family(theme::mono_font())
+            .text_color(if running.is_some() {
+                t.text_muted
+            } else {
+                t.record
+            })
+            .gap(px(12.0))
+            .child(div().flex_1().min_w(px(0.0)).truncate().child(status_name))
+            .child(div().flex_none().child(status_numbers));
+        Some((body, footer))
     }
 }
 

@@ -1519,6 +1519,8 @@ pub struct Workspace {
     pub(crate) recent: crate::projects::RecentProjects,
     /// The Preferences sheet is open.
     pub(crate) preferences_open: bool,
+    /// The Settings window's page, when it is open.
+    pub(crate) settings_page: Option<crate::settings::SettingsPage>,
     /// The plug-in manager is open (`plugin_manager.rs`).
     pub(crate) plugin_manager_open: bool,
     /// Hosted plug-ins' parameters as the window knows them (`plugin_params.rs`).
@@ -1884,6 +1886,7 @@ impl Workspace {
             app_settings: crate::recovery::AppSettings::load(),
             recent: crate::projects::RecentProjects::load(),
             preferences_open: false,
+            settings_page: None,
             plugin_manager_open: false,
             plugin_params: crate::plugin_params::PluginParams::default(),
             strip_room: crate::dock::StripRoom::default(),
@@ -2707,8 +2710,12 @@ impl Workspace {
             }
             Command::OpenCommandPalette => self.open_palette(Mode::Commands, window, cx),
             Command::ShowShortcuts => self.open_palette(Mode::Shortcuts, window, cx),
-            Command::AudioSettings => self.open_audio_settings(window, cx),
-            Command::Preferences => self.open_preferences(window, cx),
+            Command::AudioSettings => {
+                self.open_settings(crate::settings::SettingsPage::Audio, window, cx);
+            }
+            Command::Preferences => {
+                self.open_settings(crate::settings::SettingsPage::Look, window, cx);
+            }
             Command::Export => self.open_export(window, cx),
             Command::OpenProject => self.prompt_open_project(cx),
             Command::NewProject => self.request_new_project(cx),
@@ -2719,7 +2726,9 @@ impl Workspace {
             Command::FillEditor => self.toggle_editor_fill(cx),
             Command::NextMarker => self.jump_to_marker(true, cx),
             Command::PreviousMarker => self.jump_to_marker(false, cx),
-            Command::PluginManager => self.open_plugin_manager(cx),
+            Command::PluginManager => {
+                self.open_settings(crate::settings::SettingsPage::PlugIns, window, cx);
+            }
             // Delete acts in the focused pane: the piano roll's selected notes; the
             // arrangement's selected clips, else its selected track.
             Command::DeleteNotes => match self.pane {
@@ -2799,8 +2808,8 @@ impl Workspace {
                     self.close_backups(cx);
                 } else if self.undo_history_open {
                     self.close_undo_history(cx);
-                } else if self.plugin_manager_open {
-                    self.close_plugin_manager(cx);
+                } else if self.settings_page.is_some() {
+                    self.close_settings(window, cx);
                 } else if self.roll.is_some() {
                     self.cancel_roll_panel(cx);
                 } else if self.fill.is_some() {
@@ -4341,12 +4350,10 @@ impl Render for Workspace {
             // MIDI Learn: the control it waits for, outlined (window coordinates).
             .children(crate::midi::learn_outline(t, &self.midi))
             .children(self.command_center(t, cx))
-            .children(self.audio_sheet_view(t, cx))
-            .children(self.preferences_view(t, cx))
+            .children(self.settings_view(t, cx))
             .children(self.export_view(t, cx))
             .children(self.backups_view(t, cx))
             .children(self.undo_history_view(t, cx))
-            .children(self.plugin_manager_view(t, cx))
             .children(self.save_panel_view(t, cx))
             .children(self.open_question_view(t, cx))
             .children(self.menu_view(t, cx))

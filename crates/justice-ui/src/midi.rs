@@ -26,6 +26,8 @@ const SUSTAIN: u8 = 64;
 pub(crate) struct Midi {
     /// Connected sources, by name.
     pub sources: Vec<String>,
+    /// Why MIDI input couldn't start, when it couldn't.
+    pub trouble: Option<String>,
     /// Notes held down, by source, channel and note: the track and pitch they sound on, and
     /// whether the key is up but the pedal holds the note.
     held: HashMap<(String, u8, u8), Held>,
@@ -87,8 +89,12 @@ impl Workspace {
     /// Opens the MIDI input and listens to it for the life of the window. Without a MIDI
     /// system Justice simply has no MIDI input.
     pub(crate) fn start_midi(&mut self, cx: &mut Context<'_, Self>) {
-        let Ok(midi) = LiveMidi::start() else {
-            return;
+        let midi = match LiveMidi::start() {
+            Ok(midi) => midi,
+            Err(error) => {
+                self.midi.trouble = Some(error.to_string());
+                return;
+            }
         };
         let messages = midi.messages;
         cx.spawn(async move |this, cx| {

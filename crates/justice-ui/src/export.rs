@@ -368,8 +368,7 @@ fn out_dir(store: Option<&Path>) -> PathBuf {
 impl Workspace {
     pub(crate) fn open_export(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.palette = None;
-        self.audio_sheet = None;
-        self.preferences_open = false;
+        self.end_settings(cx);
         let project = self.store.as_ref().map(|store| store.root().to_path_buf());
         if self.export_to.project != project {
             self.export_to = ExportTo {

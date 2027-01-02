@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- One Settings window (Ctrl+, or Ctrl+.) in place of the Audio, Preferences and Plug-in Manager sheets, which opened over each other: a list of pages on its left (Audio, MIDI, Look, Editing, Files & backups, Plug-ins, Keys, Language). The new MIDI page lists the keyboards connected, says why MIDI couldn't start, and turns the computer keyboard on or off; Keys lists every shortcut.
 - The audio clip panel zooms: Ctrl+Scroll around the pointer, down to the samples themselves, drawn as a smooth line; Scroll or a drag with the middle button moves along, and Show whole file goes back. A stereo file shows its two channels apart.
 - The save panel's preview shows the project's name once, instead of the folder and the file of the same name in it.
 - The arrangement's ruler numbers the beats when there is room (1, 1.2, 1.3, 1.4), so the middle of a bar is easy to find; zoomed out, it counts bars as before.

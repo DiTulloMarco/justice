@@ -60,6 +60,7 @@ mod sample_files;
 mod samples;
 mod save_panel;
 mod sends;
+mod settings;
 mod slicing;
 mod song_markers;
 mod spectrum;

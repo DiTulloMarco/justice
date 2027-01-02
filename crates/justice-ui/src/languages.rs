@@ -352,7 +352,7 @@ impl Workspace {
         let folder = folder().map_or_else(String::new, |folder| folder.display().to_string());
         let mut note = tr_format!(
             "What is not translated yet shows in English. To add or try a language, put its \
-             .po file in {folder} and open Preferences again.",
+             .po file in {folder} and open Settings → Language again.",
             folder = folder
         );
         for problem in &self.language_problems {
