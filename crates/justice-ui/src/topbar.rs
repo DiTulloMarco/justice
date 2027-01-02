@@ -174,9 +174,10 @@ impl Fit {
     }
 
     /// Whether the bar keeps all it shows when the time display grows from `usual` to `wide`.
+    /// Never in a bar too narrow for its names: there the buttons before it would move.
     fn keeps_all(width: f32, usual: f32, wide: f32) -> bool {
         let fit = Self::at(width, wide);
-        fit == Self::at(width, usual) && fit.needs(wide) <= width
+        fit.names && fit == Self::at(width, usual) && fit.needs(wide) <= width
     }
 }
 
@@ -1564,6 +1565,10 @@ mod tests {
         let (usual, wide) = (147.0, 215.0);
         assert!(Fit::keeps_all(1910.0, usual, wide));
         assert!(!Fit::keeps_all(700.0, usual, wide));
+        // Room for the words, but the names are gone already.
+        let bare = Fit::STEPS[6].needs(wide) + 1.0;
+        assert_eq!(Fit::at(bare, usual), Fit::at(bare, wide));
+        assert!(!Fit::keeps_all(bare, usual, wide));
         let edge = Fit::STEPS[0].needs(wide);
         assert!(Fit::keeps_all(edge, usual, wide));
         assert!(!Fit::keeps_all(edge - 1.0, usual, wide));
