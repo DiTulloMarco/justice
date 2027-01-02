@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Roll and Fill Steps open beside the notes or steps they change, no longer over them, so the editor stays in sight and in use. × keeps the change, as Done does; Esc undoes it.
+- The top bar says what is on: "Takes" beside Loop while each pass of the loop records a take, and the first note and velocity ("C4 · 100") beside the computer keyboard. Their room is always kept, so the bar does not move.
 - A clip's right-click menu loops it ("Loop this clip", or "Loop selected clips"), and the loop command in the ruler's and the loop button's menus says what it will loop: the selected time, the selected clips or the whole song.
 - The audio clip panel zooms: Ctrl+Scroll around the pointer, down to the samples themselves, drawn as a smooth line; Scroll or a drag with the middle button moves along, and Show whole file goes back. A stereo file shows its two channels apart.
 - The save panel's preview shows the project's name once, instead of the folder and the file of the same name in it.

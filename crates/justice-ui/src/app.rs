@@ -3489,6 +3489,14 @@ impl Workspace {
                 name => name.to_owned().into(),
             },
             unsaved: self.history.is_dirty(),
+            keys: self.keys.enabled.then(|| {
+                format!(
+                    "{} · {}",
+                    crate::computer_keys::pitch_name(self.keys.base),
+                    self.keys.velocity
+                )
+                .into()
+            }),
             keyboard: self.keys.enabled.then(|| {
                 format!(
                     "{}–{} · {}",

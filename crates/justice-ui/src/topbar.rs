@@ -34,8 +34,8 @@ const WHEEL_GESTURE: Duration = Duration::from_millis(700);
 /// Width of the left and right sections, so the transport stays centred.
 /// What the top bar keeps at a window width. Everything reads left to right from the
 /// name, the panel buttons at the right edge; the room left over is between the two. As
-/// the window narrows, in this order: the spacing between the groups tightens, the CPU
-/// load goes, then the Drum editor and Audio clip buttons (their panels open from a clip,
+/// the window narrows, in this order: the spacing between the groups tightens, the names
+/// beside Loop and the keyboard go (with the room kept for them), the CPU load goes, then the Drum editor and Audio clip buttons (their panels open from a clip,
 /// F8 and the palette), then the Punch button while it is off (it stays in the command
 /// palette), and last the name may shrink away. The name shortens with "…" all along. Stop, Play,
 /// Record, the position, Loop, the metronome, the keyboard, tempo, metre and key always stay.
@@ -44,6 +44,8 @@ struct Fit {
     /// Between the groups: the name, the transport, the position, the modes, the tempo,
     /// the metre and the key.
     gap: f32,
+    /// "Takes" beside Loop, "C4 · 100" beside the keyboard, and their room while off.
+    names: bool,
     cpu: bool,
     /// All six panel buttons, else the first four.
     all_panels: bool,
@@ -64,14 +66,18 @@ const STOP: f32 = 28.0;
 const ROUND: f32 = 30.0;
 /// A mode toggle: Loop, Punch, the metronome, the keyboard.
 const MODE: f32 = 26.0;
+/// Loop with "Takes" and its dot, and the keyboard with its longest "C-1 · 127".
+const LOOP_NAMED: f32 = 84.0;
+const KEYS_NAMED: f32 = 100.0;
 /// Within a group.
 const TIGHT: f32 = 4.0;
 
 impl Fit {
     /// Every step, from the roomiest.
-    const STEPS: [Self; 6] = [
+    const STEPS: [Self; 7] = [
         Self {
             gap: 22.0,
+            names: true,
             cpu: true,
             all_panels: true,
             punch: true,
@@ -79,6 +85,7 @@ impl Fit {
         },
         Self {
             gap: 12.0,
+            names: true,
             cpu: true,
             all_panels: true,
             punch: true,
@@ -86,6 +93,15 @@ impl Fit {
         },
         Self {
             gap: 12.0,
+            names: false,
+            cpu: true,
+            all_panels: true,
+            punch: true,
+            compact: false,
+        },
+        Self {
+            gap: 12.0,
+            names: false,
             cpu: false,
             all_panels: true,
             punch: true,
@@ -93,6 +109,7 @@ impl Fit {
         },
         Self {
             gap: 12.0,
+            names: false,
             cpu: false,
             all_panels: false,
             punch: true,
@@ -100,6 +117,7 @@ impl Fit {
         },
         Self {
             gap: 12.0,
+            names: false,
             cpu: false,
             all_panels: false,
             punch: false,
@@ -107,6 +125,7 @@ impl Fit {
         },
         Self {
             gap: 12.0,
+            names: false,
             cpu: false,
             all_panels: false,
             punch: false,
@@ -133,7 +152,12 @@ impl Fit {
     fn transport(self, clock: f32) -> f32 {
         let buttons = STOP + 2.0 * ROUND + 2.0 * TIGHT;
         let modes = if self.punch { 4.0 } else { 3.0 };
-        let modes = modes * MODE + (modes - 1.0) * TIGHT;
+        let names = if self.names {
+            LOOP_NAMED + KEYS_NAMED - 2.0 * MODE
+        } else {
+            0.0
+        };
+        let modes = modes * MODE + (modes - 1.0) * TIGHT + names;
         buttons + clock + modes + 100.0 + 60.0 + 56.0 + 6.0 * self.gap
     }
 
@@ -185,8 +209,10 @@ pub(crate) struct TopBarProps {
     /// The project's name, with a dot while it has unsaved changes.
     pub name: SharedString,
     pub unsaved: bool,
-    /// The computer keyboard's range and velocity while it plays notes ("C4 · 100").
+    /// The computer keyboard's range and velocity while it plays notes ("C4–E5 · 100").
     pub keyboard: Option<SharedString>,
+    /// The same as its button says it: its first note and the velocity ("C4 · 100").
+    pub keys: Option<SharedString>,
     pub playing: bool,
     pub record_armed: bool,
     /// A punch range is set: recording keeps only that range.
@@ -500,12 +526,36 @@ impl TopBarProps {
             StyleRefinement::default().flex_none().w(clock).h(px(32.0)),
         );
 
+        // A mode with a name beside its icon while on, in the same room on or off: nothing
+        // beside it moves.
+        let named = |button: Stateful<Div>, room: f32, name: Option<(Div, gpui::Rgba)>| {
+            let button = match name.filter(|_| fit.names) {
+                Some((name, color)) => button.w_auto().px(px(6.0)).gap(px(5.0)).child(
+                    name.flex_1()
+                        .min_w(px(0.0))
+                        .text_size(theme::FONT_TEXT)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(color),
+                ),
+                None => button,
+            };
+            div()
+                .flex()
+                .flex_none()
+                .when(fit.names, |slot| slot.w(px(room)))
+                .child(button.max_w_full())
+        };
+        let takes = self.looping && self.loop_takes;
         let modes = row(TIGHT)
-            .child(
+            .child(named(
                 mode(
                     "loop",
                     Icon::Loop,
-                    self.looping.then_some(t.accent),
+                    if takes && fit.names {
+                        Some(t.recording)
+                    } else {
+                        self.looping.then_some(t.accent)
+                    },
                     (
                         if self.loop_takes {
                             tr("Loop: the selected time or clips, else the whole song; \
@@ -521,8 +571,8 @@ impl TopBarProps {
                     ),
                 )
                 .relative()
-                // Loop Recording on: a small mark in its corner.
-                .when(self.loop_takes, |button| {
+                // No room for "Takes": a small mark in its corner.
+                .when(self.loop_takes && !fit.names, |button| {
                     button.child(
                         div()
                             .absolute()
@@ -543,7 +593,23 @@ impl TopBarProps {
                         this.open_menu_at(crate::menu::MenuKind::Loop, event.position, window, cx);
                     }),
                 ),
-            )
+                LOOP_NAMED,
+                takes.then(|| {
+                    let name = div()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0))
+                        .child(div().min_w(px(0.0)).truncate().child(tr("Takes")))
+                        .child(
+                            div()
+                                .flex_none()
+                                .size(px(7.0))
+                                .rounded_full()
+                                .bg(t.recording),
+                        );
+                    (name, t.text)
+                }),
+            ))
             // On, it always shows: it limits what gets recorded.
             .when(fit.punch || self.punch, |modes| {
                 modes.child(
@@ -576,7 +642,7 @@ impl TopBarProps {
                 })),
             )
             // Always there, so the bar keeps its shape when it goes on.
-            .child(
+            .child(named(
                 mode(
                     "computer-keys",
                     Icon::Keyboard,
@@ -602,7 +668,11 @@ impl TopBarProps {
                 .on_click(ws.listener(|this, _, window, cx| {
                     this.run_command(Command::ToggleComputerKeys, window, cx);
                 })),
-            );
+                KEYS_NAMED,
+                self.keys
+                    .clone()
+                    .map(|label| (div().truncate().child(label), t.accent)),
+            ));
 
         let tempo = div()
             .flex()
