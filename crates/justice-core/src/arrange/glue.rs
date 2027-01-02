@@ -121,7 +121,7 @@ pub fn glue_midi(
 
 /// One lane per control over all of `chosen`, their ticks from `start`. Where a clip lacks
 /// a control its value is the control's rest; each clip's first and last value is pinned by
-/// a point, so nothing slides across a seam.
+/// a point, so nothing slides across a seam; in the space between two clips it rests.
 fn glued_lanes(chosen: &[&MidiClip], start: u64) -> Vec<ControlLane> {
     let mut controls: Vec<Control> = Vec::new();
     for lane in chosen.iter().flat_map(|clip| clip.controls.iter()) {
@@ -133,8 +133,16 @@ fn glued_lanes(chosen: &[&MidiClip], start: u64) -> Vec<ControlLane> {
         .into_iter()
         .map(|control| {
             let mut out = ControlLane::new(control);
-            for clip in chosen {
+            for (index, clip) in chosen.iter().enumerate() {
                 let shift = clip.start_tick - start;
+                // Space before the next clip: the control rests there, as it did unglued.
+                if let Some(next) = chosen.get(index + 1) {
+                    let end = clip.start_tick + clip.length_ticks;
+                    if end < next.start_tick {
+                        out.put(end - start, control.rest());
+                        out.put(next.start_tick - 1 - start, control.rest());
+                    }
+                }
                 let last = clip.length_ticks.saturating_sub(1);
                 match clip.controls.iter().find(|lane| lane.control == control) {
                     Some(lane) => {
@@ -262,5 +270,22 @@ mod tests {
         assert_eq!(lanes[0].value_at(959.0), Some(0.5));
         assert_eq!(lanes[0].value_at(960.0), Some(Control::PitchBend.rest()));
         assert_eq!(lanes[0].value_at(1919.0), Some(Control::PitchBend.rest()));
+    }
+
+    #[test]
+    fn glued_lanes_rest_in_the_space_between_clips() {
+        let bent = |id, at| {
+            let mut clip = MidiClip::new(ClipId::new(id), "c", at, 960);
+            let mut bend = ControlLane::new(Control::PitchBend);
+            bend.put(0, 0.5);
+            clip.controls = vec![bend];
+            clip
+        };
+        let (a, b) = (bent(1, 0), bent(2, 1920));
+        let lanes = glued_lanes(&[&a, &b], 0);
+        let rest = Control::PitchBend.rest();
+        assert_eq!(lanes[0].value_at(959.0), Some(0.5));
+        assert_eq!(lanes[0].value_at(1440.0), Some(rest));
+        assert_eq!(lanes[0].value_at(1920.0), Some(0.5));
     }
 }
