@@ -5,6 +5,8 @@
 use crate::{Clip, ClipId, MidiClip, NoteId, Track, TrackId};
 use std::{collections::BTreeSet, sync::Arc};
 
+pub mod glue;
+
 /// The lane holding a clip, and the clip.
 #[must_use]
 pub fn find(tracks: &[Arc<Track>], id: ClipId) -> Option<(usize, &Clip)> {
