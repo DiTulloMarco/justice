@@ -10,7 +10,7 @@ At the same time, Rust now has a credible real-time audio ecosystem (`cpal`, `rt
 
 Justice is a native, open-source DAW for Linux with:
 
-- **A hybrid workflow.** A clip launcher for sketching and performing, plus a linear arrangement for finishing a track. Neither view is a bolt-on: both edit the same project model.
+- **One timeline.** Sketch, record and finish a track in the same linear arrangement, with song markers, loops and takes.
 - **A built-in instrument and effect suite.** A subtractive synth, drum machine, sampler, EQ, compressor, delay, reverb, filter, limiter, saturation and modulation effects. A new project should make sound in under a minute.
 - **A fast, keyboard-first interface.** GPU-rendered timeline, piano roll and mixer, designed for dense projects and low input latency.
 - **Self-contained projects.** A folder with a versioned JSON document, audio assets, renders, backups and a regenerable cache. No database lock-in, no proprietary blob.
@@ -31,7 +31,7 @@ Justice is a native, open-source DAW for Linux with:
 | Platform | Linux first: PipeWire, JACK and ALSA, Wayland and X11 |
 | UI | GPUI, GPU-rendered, single dockable window, keyboard-first |
 | Engine | Rust, fixed internal block, sample-accurate events, PDC from day one |
-| Workflow | Clip launcher and arrangement in the same project |
+| Workflow | One arrangement, from the first idea to the export |
 | Project | Folder + versioned `.jstc` JSON + audio pool + backups |
 | Rendering | Same graph online and offline, deterministic bounce |
 | Licensing | MIT/Apache-2.0, no telemetry, no account |
@@ -41,7 +41,7 @@ Justice is a native, open-source DAW for Linux with:
 - Windows and macOS as officially supported platforms. The engine is portable, but the UI and packaging target Linux first.
 - Video editing, scoring to picture, or post-production workflows.
 - Cloud collaboration, accounts, marketplaces or subscription features.
-- AI generation. Justice is a tool for making your own music.
+- AI generation. Justice is a tool for making your own music. Later it may analyse a song, to mark its sections for example; the user can turn off every AI feature.
 - A full modular patching environment. Routing is flexible, but the product is a DAW, not a modular synth.
 
 ## Product principles
@@ -69,7 +69,6 @@ These are targets, not guarantees, and will be refined as the engine matures:
 
 ## Open questions
 
-- How far should the clip launcher and arrangement share editing semantics?
 - Which time-stretch algorithm gives the best quality/CPU trade-off for v1? (Offline first, real-time later.)
 - Should the mixer support arbitrary bus routing in v1 or a fixed master + group hierarchy?
 - ~~Which plugin format order after CLAP?~~ VST3 and VST2 are hosted (the VST3 SDK is MIT-licensed since 3.8); LV2 is next.

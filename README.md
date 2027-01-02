@@ -26,7 +26,7 @@ Justice is a digital audio workstation for electronic music, songwriting and rec
 ## Not there yet
 
 - Warp markers in audio clips: planned.
-- A clip launcher with scenes: planned.
+- Finding a song's sections (verse, chorus…) by analysis and marking them: an idea for after Justice is finished. This and any other AI feature can be turned off.
 - LV2 plug-ins, an AppImage and a published AUR package: planned.
 
 ## Why another DAW?
@@ -147,7 +147,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, and [docs
 
 ## Roadmap
 
-The milestones are in [docs/roadmap.md](docs/roadmap.md). Foundations, the interface, live audio, MIDI editing, recording and editing, and the mixer are done. Plug-in hosting works for CLAP, VST3 and VST2. The clip launcher, LV2 and packaging are still to do.
+The milestones are in [docs/roadmap.md](docs/roadmap.md). Foundations, the interface, live audio, MIDI editing, recording and editing, and the mixer are done. Plug-in hosting works for CLAP, VST3 and VST2. Warp markers, LV2 and packaging are still to do.
 
 ## License
 

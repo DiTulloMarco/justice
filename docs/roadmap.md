@@ -129,19 +129,14 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 
 **Exit criterion:** a full track mixed and exported without leaving the app.
 
-## M7 — Clip launcher and arrangement
+## M7 — Arrangement
 
-**Goal:** the hybrid workflow.
+**Goal:** the whole song on one timeline. (A clip launcher was planned here; it was left out on purpose, so that the work goes into the arrangement.)
 
-- [ ] Clip grid, scenes and launch quantization
-- [ ] Follow actions and loop modes
-- [ ] Record from session into arrangement
-- [ ] Shared clip semantics between views
-- [ ] Global and per-track launch behavior
 - [x] Song markers (Intro, Verse, Drop) in the arrangement
 - [x] Tempo and time signature changes along the song
 
-**Exit criterion:** launch a scene, jam over it, record the performance into the arrangement, and export.
+**Exit criterion:** lay out a song with markers, tempo and time signature changes, jump between its sections, and export.
 
 ## M8 — Plugins
 
@@ -196,6 +191,19 @@ Bonus:
 - [ ] 1.0 release criteria and versioning policy
 
 **Exit criterion:** a user on a clean Arch install can install Justice from the AUR, open the tutorial, and export a track.
+
+## M10 — After Justice is finished: song sections by analysis
+
+**Goal:** Justice finds the parts of a song by itself. Work starts only when everything above is done.
+
+- [ ] Analyse the song and add a marker for each part it finds: intro, verse, chorus, bridge and so on
+- [ ] Click a marker to play that section
+- [ ] The markers it adds are ordinary ones: they can be renamed, moved and removed, and one undo takes them all back
+- [ ] A switch in Settings that turns off every AI feature, this one and any later one. Off means nothing is analysed and nothing of it shows in the interface
+
+The analysis runs on the user's computer: nothing is uploaded.
+
+**Exit criterion:** on a finished song, the parts are found and named well enough that only a few markers need a correction; with the switch off, Justice behaves as if the feature did not exist.
 
 ## Cross-cutting work
 

@@ -143,7 +143,7 @@ GPUI is pinned to an exact version because it is pre-1.0 and evolves quickly. Th
 
 - Top: transport, tempo, time signature, position, CPU/meter, project name.
 - Left: browser.
-- Center: track headers and the arrangement timeline or clip launcher.
+- Center: track headers and the arrangement timeline.
 - Bottom: dock with the selected track's device chain, the mixer, or the piano roll.
 
 Panels other than the arrangement are toggled from the toolbar and can be docked or float inside the window; commands live in a searchable command palette (Ctrl+P) instead of a menu bar, and Ctrl+K lists every shortcut.
@@ -195,5 +195,4 @@ Each plug-in runs in a helper process of its own and exchanges audio through sha
 
 - Snapshot swap vs. command queue for structural edits (track add/remove, graph changes). The likely answer is a hybrid: commands for parameters, snapshots for graph topology.
 - How to implement sample-rate conversion when the device rate differs from the project rate. v1 may require matching rates and warn otherwise.
-- Whether the clip launcher and arrangement share clip instances or copy-on-write references.
 - How to sandbox plugins without compromising low latency.

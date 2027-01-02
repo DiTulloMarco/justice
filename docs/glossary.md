@@ -12,8 +12,6 @@
 
 **Clip** — A container of musical or audio content placed on a track. MIDI clips contain notes; audio clips reference a file.
 
-**Clip launcher / session view** — A grid of clips organized by track and scene, used for jamming and live performance.
-
 **DAW** — Digital Audio Workstation. Software for recording, editing, arranging and mixing audio and MIDI.
 
 **dBFS** — Decibels relative to full scale. 0 dBFS is the digital maximum; values above it clip.
@@ -45,8 +43,6 @@
 **Render / bounce** — Producing an audio file from the project, either offline (faster than real time) or in real time.
 
 **Sample rate** — Frames per second, e.g. 44,100 or 48,000 Hz.
-
-**Scene** — A row of clips in the clip launcher that can be launched together.
 
 **Send** — A copy of a track's signal routed to a shared effect, typically reverb or delay.
 
