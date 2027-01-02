@@ -1721,24 +1721,10 @@ impl Workspace {
             self.processing.clear();
             return;
         };
-        let used = |key: &justice_engine::ProcessKey, project: &Project| {
-            project.tracks.iter().any(|track| {
-                track.clips.iter().any(|clip| match clip {
-                    Clip::Audio(audio) => {
-                        audio.pitch_semitones.to_bits() == key.semitones().to_bits()
-                            && audio.stretched_sources().any(|(source, stretch)| {
-                                stretch.to_bits() == key.stretch().to_bits()
-                                    && key.path.ends_with(source)
-                            })
-                    }
-                    Clip::Midi(_) => false,
-                })
-            })
-        };
         let Some((key, source)) = self.processing.pop() else {
             return;
         };
-        if !used(&key, &self.project) {
+        if !justice_engine::audio_clips::is_played(&key, &self.project) {
             cx.notify();
             return;
         }

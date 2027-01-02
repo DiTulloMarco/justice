@@ -476,11 +476,12 @@ impl SampleCache {
 
     /// Forgets processed samples no audio clip of `project` plays any more.
     pub fn keep_processed_for(&mut self, project: &justice_core::Project) {
+        let map = project.tempo_map();
         let mut used = Vec::new();
         for track in &project.tracks {
             for clip in &track.clips {
                 if let justice_core::Clip::Audio(audio) = clip {
-                    for (source, stretch) in audio.stretched_sources() {
+                    for (source, stretch) in crate::audio_clips::played_stretches(audio, &map) {
                         if stretch != 1.0 || audio.pitch_semitones != 0.0 {
                             used.push(ProcessKey::new(
                                 self.resolve(source),

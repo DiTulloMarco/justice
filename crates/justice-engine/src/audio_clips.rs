@@ -119,6 +119,62 @@ fn split_at_tempos<'a>(
     out
 }
 
+/// The tempo changes inside a clip that change its stretch on the way: where, and the new
+/// tempo. None for a clip that keeps its speed, and for a reversed one, which keeps the
+/// stretch it starts with.
+fn tempos_inside<'a>(
+    clip: &justice_core::AudioClip,
+    map: &'a justice_core::TempoMap,
+) -> impl Iterator<Item = (u64, f64)> + 'a {
+    let follows = clip.follow_tempo && !clip.reversed;
+    let (from, to) = (clip.start_tick, clip.start_tick + clip.length_ticks);
+    map.tempo_change_ticks()
+        .filter(move |tick| follows && *tick > from && *tick < to)
+        .map(|tick| (tick, map.tempo_at(tick as f64).bpm()))
+}
+
+/// The files `clip` can play, each at every stretch it plays them at: [`regions`] asks for
+/// these and no others.
+pub fn played_stretches<'a>(
+    clip: &'a justice_core::AudioClip,
+    map: &justice_core::TempoMap,
+) -> Vec<(&'a str, f64)> {
+    let mut tempos: Vec<f64> = tempos_inside(clip, map).map(|(_, bpm)| bpm).collect();
+    if tempos.is_empty() {
+        return clip.stretched_sources().collect();
+    }
+    let first = map.tempo_at(clip.start_tick as f64).bpm();
+    tempos.push(first);
+    clip.stretched_sources()
+        // As `split_at_tempos` computes it, to the bit: the files are kept by it.
+        .flat_map(|(source, stretch)| {
+            tempos
+                .iter()
+                .map(move |tempo| (source, stretch * first / tempo))
+        })
+        .collect()
+}
+
+/// Whether an audio clip of `project` plays the processed file `key`.
+#[must_use]
+pub fn is_played(key: &crate::ProcessKey, project: &Project) -> bool {
+    let map = project.tempo_map();
+    let clips = project.tracks.iter().flat_map(|track| track.clips.iter());
+    clips
+        .filter_map(|clip| match clip {
+            Clip::Audio(audio) => Some(audio),
+            Clip::Midi(_) => None,
+        })
+        .filter(|audio| audio.pitch_semitones.to_bits() == key.semitones().to_bits())
+        .any(|audio| {
+            played_stretches(audio, &map)
+                .iter()
+                .any(|(source, stretch)| {
+                    stretch.to_bits() == key.stretch().to_bits() && key.path.ends_with(source)
+                })
+        })
+}
+
 /// How long audio clips fade when playback stops, loops or jumps in the middle of them.
 pub const STOP_FADE_SECONDS: f64 = 0.003;
 
@@ -226,18 +282,12 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
         // A clip that follows the tempo plays at its stretch where it starts; past a tempo
         // change inside it, each stretch at that tempo's share, the file going on from where
         // it was. A reversed one keeps the stretch it starts with.
-        if clip.follow_tempo && !clip.reversed && !map.is_steady() {
-            let changes: Vec<(u64, f64)> = map
-                .tempo_change_ticks()
-                .filter(|tick| {
-                    *tick > clip.start_tick && *tick < clip.start_tick + clip.length_ticks
-                })
-                .map(|tick| (frames(tick) - start, map.tempo_at(tick as f64).bpm()))
-                .collect();
-            if !changes.is_empty() {
-                let first = map.tempo_at(clip.start_tick as f64).bpm();
-                pieces = split_at_tempos(&pieces, &changes, first);
-            }
+        let changes: Vec<(u64, f64)> = tempos_inside(clip, &map)
+            .map(|(tick, bpm)| (frames(tick) - start, bpm))
+            .collect();
+        if !changes.is_empty() {
+            let first = map.tempo_at(clip.start_tick as f64).bpm();
+            pieces = split_at_tempos(&pieces, &changes, first);
         }
         // Half of each inner boundary's crossfade, no more than half of either side.
         let half = |at: usize| -> u64 {
@@ -1041,6 +1091,36 @@ mod tests {
         // Frame 6001 of the stretched clip is halfway between the file's 3000 and 3001.
         assert!((left[6_001] - 3_000.5 / 48_000.0).abs() < 1.0e-5);
     }
+
+    #[test]
+    fn every_file_asked_for_counts_as_played_across_tempo_changes() {
+        let (mut project, mut samples) = neighbours(1.25);
+        // 97 is no neat share of 120: the stretches must agree to the bit.
+        for (tick, bpm) in [(240, 97.0), (700, 90.0)] {
+            project.tempo_changes.push(justice_core::TempoChange {
+                tick,
+                tempo: Tempo::new(bpm).expect("tempo"),
+            });
+        }
+        let track = Arc::make_mut(&mut project.tracks[0]);
+        for clip in &mut track.clips {
+            if let Clip::Audio(audio) = clip {
+                audio.follow_tempo = true;
+            }
+        }
+        samples.defer_processing();
+        let _ = regions(&project.tracks[0], &project, &mut samples);
+        // Dropped here, a file is never made and the clip stays at the wrong pitch.
+        samples.keep_processed_for(&project);
+        let wanted = samples.take_wanted();
+        assert_eq!(wanted.len(), 4, "{wanted:?}");
+        assert!(wanted.iter().all(|key| is_played(key, &project)));
+        // At one tempo the sections' files are not played any more.
+        project.tempo_changes.clear();
+        let played = wanted.iter().filter(|key| is_played(key, &project));
+        assert!(played.count() <= 1);
+    }
+
     /// Two clips end to end at 48 kHz and 120 bpm (a tick is 25 frames): "a" plays 1.0 over
     /// ticks 0..480 (frames 0..12 000), "b" plays 0.5 from there to tick 960.
     fn end_to_end(

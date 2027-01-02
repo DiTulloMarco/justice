@@ -273,6 +273,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- An audio clip that follows the tempo played at the wrong pitch after a tempo change inside it (exports were right).
 - VST2 plug-ins that come in a folder named .vst, as LSP's do on Arch, are found.
 - Stretched and pitched audio clips were silent after opening a song, or after changing the audio device, until the first edit. They play now as soon as they are ready.
 - A recording no longer gets a short silence, and everything after it late, when the audio input delivers a moment late.
