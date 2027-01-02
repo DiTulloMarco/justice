@@ -88,6 +88,9 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [x] Drum machine and drum editor (up to 16 pads with built-in sounds or samples, kits loaded from folders, steps of 1/16, 1/32 or 1/8 triplets, velocities, swing, choke groups)
 - [x] Built-in piano (modelled strings: stretched partials, detuned unison, hammer, dampers)
 - [x] Sampler mapping and slicing
+- [x] Piano roll tools: strum, humanize, arpeggio, chords, snap to scale, velocity ramp, paint mode, scale fold, and a strip for pitch bend and controllers
+- [x] Drum steps with chance, repeats and nudge
+- [x] MIDI file import and export
 
 **Exit criterion:** a user can create a two-bar melody and a drum pattern entirely in the UI and hear it immediately.
 
@@ -103,6 +106,9 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [x] Basic comping (select best take regions): the clip editor shows a clip's takes in lanes; click a lane to play that take for the section, drag to play it over a range, pick or remove takes in the list. The arrangement draws each section from its take. Passed the harness check.
 - [x] Import WAV, FLAC, MP3, OGG, M4A/AAC and AIFF (from the browser or dropped from the file manager) and copy assets into the project
 - [x] Stereo audio clips, and windowed-sinc resampling of files at another rate
+- [x] Crossfades between touching clips, glue (several clips recorded into one) and reverse
+- [x] Count-in in bars or seconds, and an input per audio track, several recording at once
+- [ ] Warp markers
 
 **Exit criterion:** record a 30-second vocal take, comp two takes, and export the result with correct timing.
 
@@ -114,7 +120,10 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 - [x] Built-in effects: EQ (eight bands, edited on a curve over the live spectrum in the Channel panel), compressor, delay, reverb, filter, limiter, saturation, chorus (all on tracks, the limiter on the master; saturation runs at four times the rate with antiderivative anti-aliasing: below −100 dB of fold-back on a C7 at full drive)
 - [x] Effect chain editing and bypass (add, move, remove, power, fold; power from the mixer strip too)
 - [x] Automation lanes for any parameter: built-in instruments', effects' and the mixer's, drawn in the arrangement, written by turning a knob, played live and in exports alike. Plug-in parameters too (CLAP, VST3, VST2). Curves between points (Shift and a drag bends a segment), and the master's volume and limiter, in a lane after the last track
-- [x] Sidechain routing
+- [x] Sidechain routing (the compressor, and plug-ins with a sidechain input)
+- [x] Group tracks, and effects on the master
+- [x] Freeze and bounce
+- [x] Templates
 - [~] Metering (peak, RMS, LUFS) (peak meters per track and master; short-term and integrated LUFS, true peak, limiter gain reduction and an RMS line on the master)
 - [x] PDC verification with latency-inducing devices (a 300-frame test plug-in lines up live and exported; LSP's Limiter lines up in an export)
 
@@ -158,7 +167,7 @@ Legend: `[ ]` planned, `[~]` in progress, `[x]` done.
 
 **Goal:** no work is lost, and a project that will not open can be rescued.
 
-- [~] Backups: every save keeps the previous document in the project's `backups/` folder (the newest 5), and `ProjectStore::restore_backup` can bring one back, also from the app (Backups…).
+- [x] Backups: every save keeps the previous document in the project's `backups/` folder (the newest 5), and `ProjectStore::restore_backup` can bring one back, also from the app (Backups…).
 - [x] **Auto-backup:** saves a backup copy of the open project in the background, at an interval the user chooses in settings (off, every 1, 2, 5, 10 or 30 minutes; 5 by default), only when something changed since the last one, never over the user's own save. Backups are kept per project with a limit the user sets (by count), oldest removed first. The audio thread never waits for it. Done: the interval, only when changed, never over the user's save, written in the background; Preferences → "Automatic backups kept" (1, 3, 5, 10 or 20; 3 by default).
 - [x] **Restore a backup in the app:** a list of a project's backups with their time and what changed (tracks, length), opened as a copy or restored over the project (which backs up the current state first). Done: gear menu → Backups…, with Open (as unsaved changes) and Restore.
 - [~] **Project repair helper** (`justice repair <project>` and, in the app, offered when a project fails to open or crashed Justice while open). Done: damaged documents are read as far as they go (tracks, effects, clips and instruments that cannot be read are left out and listed); `justice repair` lists what is left out, the plug-ins and the missing samples, and with `--remove-plugins [NAME…]` / `--drop-missing-samples` fixes them; the app offers Repair when a project cannot be opened (from the menu or at start); the result is saved as "<name> (repaired)" beside the original. Safe mode (`justice ui --safe`, "Without plug-ins" on the crash banner; after a crash plug-ins wait for the banner) and relinking (`--relink FOLDER…`, and automatically on opening) are done too. Missing: replacing a plug-in, fixing item by item in the app.
@@ -183,7 +192,7 @@ Bonus:
 - [x] Desktop entry and icon (`make install` adds a desktop entry with the icon, `packaging/justice.svg`, and makes Justice the default app for `.jstc` projects)
 - [ ] Signed releases and checksums
 - [ ] Crash reporting (opt-in, local-first)
-- [ ] Documentation and tutorial project
+- [~] Documentation and tutorial project (a getting-started guide, `docs/guide.md`; no tutorial project yet)
 - [ ] 1.0 release criteria and versioning policy
 
 **Exit criterion:** a user on a clean Arch install can install Justice from the AUR, open the tutorial, and export a track.
