@@ -427,16 +427,6 @@ impl Vst3Instance {
             latency: 0,
             has_sidechain: false,
         };
-        match state {
-            Some(state) => instance.restore(state)?,
-            // The controller starts from the component's state.
-            None => {
-                if let Some(bytes) = instance.component_state() {
-                    instance.controller_takes(&bytes);
-                }
-            }
-        }
-
         let processor = instance
             .component
             .cast::<IAudioProcessor>()
@@ -454,6 +444,19 @@ impl Vst3Instance {
             if processor.setupProcessing(&mut setup) != kResultOk {
                 return Err(fail("it does not run at this sample rate"));
             }
+        }
+        // Only now: LSP's plug-ins divide by the sample rate while they take their state.
+        match state {
+            Some(state) => instance.restore(state)?,
+            // The controller starts from the component's state.
+            None => {
+                if let Some(bytes) = instance.component_state() {
+                    instance.controller_takes(&bytes);
+                }
+            }
+        }
+        // SAFETY: as above.
+        unsafe {
             if instance.component.setActive(1) != kResultOk {
                 return Err(fail("it would not start processing"));
             }
