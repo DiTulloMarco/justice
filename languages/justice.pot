@@ -975,6 +975,14 @@ msgstr ""
 msgid "Couldn't be loaded"
 msgstr ""
 
+#: crates/justice-ui/src/menu.rs
+msgid "Count in 1 bar"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Count in 2 bars"
+msgstr ""
+
 #: crates/justice-ui/src/plugin_manager.rs
 msgid "Crashed the scan"
 msgstr ""
@@ -2981,6 +2989,10 @@ msgstr ""
 msgid "No colour"
 msgstr ""
 
+#: crates/justice-ui/src/menu.rs
+msgid "No count-in"
+msgstr ""
+
 #: crates/justice-ui/src/effect_picker.rs
 msgid "No effect fits. Esc closes the list."
 msgstr ""
@@ -3702,7 +3714,7 @@ msgid "Record on the armed tracks / stop recording"
 msgstr ""
 
 #: crates/justice-ui/src/topbar.rs
-msgid "Record: onto the armed (●) tracks; again to stop"
+msgid "Record: onto the armed (●) tracks; again to stop [Right-click] count in"
 msgstr ""
 
 #: crates/justice-ui/src/audio_sheet.rs

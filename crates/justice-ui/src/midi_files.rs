@@ -187,6 +187,7 @@ impl Workspace {
             let mut clip = MidiClip::new(ClipId::new(self.alloc_id()), name, start, length);
             let project = Arc::make_mut(&mut self.project);
             clip.notes = Arc::new(midi_file::clip_notes(part, 0, &mut project.next_id));
+            clip.controls.clone_from(&part.controls);
             track.clips.push(Clip::Midi(clip));
             after = arrange::insert_track(&after, first + offset, track);
         }

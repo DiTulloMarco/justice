@@ -96,6 +96,7 @@ The track's sound is in **Devices** (**F6**): turn the knobs on the synth's card
    then shows decides whether you hear yourself through the track: off, automatic (while
    armed) or always.
 4. Press **Ctrl+R** to record, and **Ctrl+R** again to stop. The recording becomes a clip.
+   Right-click the record button to have one or two bars counted in first.
 
 **Takes:** to sing a part several times, select it on the ruler (part 7), turn the loop on
 (**Ctrl+L**), and record. Each pass of the loop becomes a take while **A take each pass**
