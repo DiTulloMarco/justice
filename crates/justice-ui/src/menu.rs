@@ -54,6 +54,10 @@ pub(crate) enum MenuKind {
     Loop,
     /// A compressor's sidechain: Off, or the track it listens to.
     Sidechain(justice_core::TrackId, justice_core::EffectId),
+    /// Where a track plays: the master or a group.
+    Output(justice_core::TrackId),
+    /// The groups a track can go into.
+    AddToGroup(justice_core::TrackId),
 }
 
 /// An open menu, anchored in window coordinates at its top-left corner.
@@ -117,6 +121,10 @@ pub(crate) enum MenuAction {
         justice_core::EffectId,
         Option<justice_core::TrackId>,
     ),
+    /// A track plays into this group, or the master (`None`).
+    Output(justice_core::TrackId, Option<justice_core::TrackId>),
+    /// Opens another menu in this one's place.
+    Open(MenuKind),
     /// An audio clip's volume back to 0 dB.
     ResetClipGain(justice_core::ClipId),
     /// Split the selected clips at a tick.
@@ -259,6 +267,70 @@ impl Workspace {
                 room_right: x + px(width + RECENT_WIDTH) <= viewport.width,
                 max_height,
             });
+        }
+        cx.notify();
+    }
+
+    /// A track's menu: into a new group, into one that is there, out of its group, and where it
+    /// plays.
+    fn group_items(&self, index: usize) -> Vec<MenuItem> {
+        let Some(track) = self
+            .project
+            .tracks
+            .get(index)
+            .filter(|track| track.kind != justice_core::TrackKind::Bus)
+        else {
+            return Vec::new();
+        };
+        let item = |label: &'static str, hint: Option<&'static str>, enabled, action| MenuItem {
+            swatch: None,
+            label: label.into(),
+            hint: hint.map(Into::into),
+            checked: false,
+            separated: false,
+            enabled,
+            command: true,
+            action,
+        };
+        let id = track.id;
+        let others = !justice_core::groups::choices(&self.project, id).is_empty();
+        let inside = justice_core::groups::group_of(&self.project, track).is_some();
+        vec![
+            MenuItem {
+                separated: true,
+                ..item(
+                    tr("Group selected tracks"),
+                    Some("Ctrl+G"),
+                    true,
+                    MenuAction::Run(crate::palette::Command::GroupTracks),
+                )
+            },
+            item(
+                tr("Add to group"),
+                Some("▸"),
+                others,
+                MenuAction::Open(MenuKind::AddToGroup(id)),
+            ),
+            item(
+                tr("Remove from group"),
+                None,
+                inside,
+                MenuAction::Output(id, None),
+            ),
+            item(
+                tr("Output"),
+                Some("▸"),
+                true,
+                MenuAction::Open(MenuKind::Output(id)),
+            ),
+        ]
+    }
+
+    /// Opens `kind` where the open menu is, in its place.
+    fn swap_menu(&mut self, kind: MenuKind, cx: &mut Context<'_, Self>) {
+        let width = width_for(&self.menu_items(kind));
+        if let Some(menu) = &mut self.menu {
+            (menu.kind, menu.width, menu.max_height) = (kind, width, None);
         }
         cx.notify();
     }
@@ -654,6 +726,7 @@ impl Workspace {
                         action: MenuAction::DeleteTrack(index),
                     },
                 ];
+                items.extend(self.group_items(index));
                 items.extend(self.automation_item(index));
                 items.extend((0..justice_core::TRACK_COLORS).map(|color| MenuItem {
                     swatch: None,
@@ -895,6 +968,34 @@ impl Workspace {
             | MenuKind::DrumPad(_)
             | MenuKind::DrumChoke(_) => self.drum_menu(kind),
             MenuKind::Sidechain(track, effect) => self.sidechain_menu((track, effect)),
+            MenuKind::Output(track) | MenuKind::AddToGroup(track) => {
+                let current = self
+                    .project
+                    .track(track)
+                    .and_then(|track| justice_core::groups::group_of(&self.project, track))
+                    .map(|group| group.id);
+                let item = |label: SharedString, to| MenuItem {
+                    label,
+                    hint: None,
+                    checked: current == to,
+                    separated: false,
+                    enabled: true,
+                    command: false,
+                    action: MenuAction::Output(track, to),
+                    swatch: to,
+                };
+                let master = matches!(kind, MenuKind::Output(_));
+                master
+                    .then(|| item(tr("Master").into(), None))
+                    .into_iter()
+                    .chain(
+                        justice_core::groups::choices(&self.project, track)
+                            .into_iter()
+                            .filter_map(|id| self.project.track(id))
+                            .map(|group| item(group.name.clone().into(), Some(group.id))),
+                    )
+                    .collect()
+            }
             MenuKind::Loop => {
                 use crate::palette::Command;
                 let item = |label: &'static str, checked, command| MenuItem {
@@ -1085,6 +1186,10 @@ impl Workspace {
             cx.notify();
             return;
         }
+        if let MenuAction::Open(kind) = action {
+            self.swap_menu(kind, cx);
+            return;
+        }
         self.menu = None;
         match action {
             // After the click that chose it is done: a sheet the command opens takes the
@@ -1156,6 +1261,8 @@ impl Workspace {
             MenuAction::Sidechain(track, effect, source) => {
                 self.set_sidechain((track, effect), source, cx);
             }
+            MenuAction::Output(track, to) => self.set_track_output(track, to, cx),
+            MenuAction::Open(_) => {}
             MenuAction::ForgetMidi(param) => self.forget_midi(param, cx),
             MenuAction::ShowAutomation(param) => self.show_automation(param, cx),
             MenuAction::ChooseLane(index, place, param) => {

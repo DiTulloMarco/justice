@@ -33,6 +33,8 @@ pub(crate) struct ViewState {
     /// The tempo lane is shown; `None` in a view saved before it existed (it then shows for
     /// a song with changes).
     tempo_lane: Option<bool>,
+    /// The groups folded in the arrangement.
+    folded_groups: Vec<TrackId>,
 }
 
 impl ViewState {
@@ -77,6 +79,11 @@ impl ViewState {
             });
         self.track = self.track.filter(|id| project.track(*id).is_some());
         self.heights.retain(|(_, height)| height.is_finite());
+        self.folded_groups.retain(|id| {
+            project
+                .track(*id)
+                .is_some_and(|track| track.kind == justice_core::TrackKind::Group)
+        });
         let there = |target: &(TrackId, ClipId)| {
             project
                 .track(target.0)
@@ -127,6 +134,7 @@ impl Workspace {
             sequencer: target(self.sequencer.target),
             audio_clip: target(self.audio_editor.target),
             tempo_lane: Some(self.tempo_lane),
+            folded_groups: self.folded_groups.iter().copied().collect(),
         }
     }
 
@@ -141,6 +149,8 @@ impl Workspace {
 
     /// Goes back to how the project was looked at last.
     pub(crate) fn restore_view(&mut self) {
+        // Another project's: its ids mean other tracks here.
+        self.folded_groups = Default::default();
         let Some(state) = self
             .store
             .as_ref()
@@ -176,6 +186,7 @@ impl Workspace {
         self.piano.center_pending = self.piano.target.is_some();
         self.sequencer.target = target(state.sequencer);
         self.audio_editor.target = target(state.audio_clip);
+        self.folded_groups = std::sync::Arc::new(state.folded_groups.into_iter().collect());
         if let Some(shown) = state.tempo_lane {
             self.tempo_lane = shown;
         }

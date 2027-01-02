@@ -13,7 +13,7 @@
 //! the project's tracks, the master's lane last.
 
 use crate::{automation::OpenLanes, take_lanes::FoldedTakes, theme};
-use justice_core::{Track, TrackKind};
+use justice_core::{Track, TrackId, TrackKind};
 use std::{ops::Range, sync::Arc};
 
 /// Height of the "Add track" row under the tracks, and of "Add return" under the returns.
@@ -50,10 +50,12 @@ impl TrackRoom {
     }
 }
 
-/// The room each of the project's `tracks` needs, and the master's lane while it is open.
+/// The room each of the project's `tracks` needs, and the master's lane while it is open. What
+/// is inside a folded group needs none.
 pub(crate) fn rooms(
     tracks: &[Arc<Track>],
     folded: &FoldedTakes,
+    folded_groups: &std::collections::BTreeSet<TrackId>,
     open: &OpenLanes,
     master: bool,
 ) -> Vec<TrackRoom> {
@@ -61,20 +63,29 @@ pub(crate) fn rooms(
         clips: LANE,
         ..TrackRoom::default()
     });
+    let inside = justice_core::groups::inside_any(tracks, folded_groups);
+    let room = |track: &Arc<Track>| TrackRoom {
+        clips: if track.kind == TrackKind::Bus && !open.contains_key(&track.id) {
+            Rows::full() / 2.0
+        } else {
+            Rows::full()
+        },
+        takes: if folded.contains(&track.id) {
+            0.0
+        } else {
+            crate::take_lanes::most_takes(track) as f32 * crate::take_lanes::STRIP
+        },
+        lanes: open.get(&track.id).map_or(0, Vec::len),
+    };
     tracks
         .iter()
-        .map(|track| TrackRoom {
-            clips: if track.kind == TrackKind::Bus && !open.contains_key(&track.id) {
-                Rows::full() / 2.0
+        .zip(inside)
+        .map(|(track, hidden)| {
+            if hidden {
+                TrackRoom::default()
             } else {
-                Rows::full()
-            },
-            takes: if folded.contains(&track.id) {
-                0.0
-            } else {
-                crate::take_lanes::most_takes(track) as f32 * crate::take_lanes::STRIP
-            },
-            lanes: open.get(&track.id).map_or(0, Vec::len),
+                room(track)
+            }
         })
         .chain(master)
         .collect()
@@ -381,6 +392,37 @@ mod tests {
         assert!(rows.room(1).is_hidden());
         assert_eq!((rows.top(1), rows.top(2)), (56.0, 56.0));
         assert_eq!((rows.at(55.0), rows.at(56.0)), (Some(0), Some(2)));
+    }
+
+    #[test]
+    fn a_folded_group_hides_what_is_inside_it() {
+        let track = |id: u64, kind, output: Option<u64>| {
+            let mut track = Track::new(TrackId::new(id), "T", kind);
+            track.output = output.map(TrackId::new);
+            Arc::new(track)
+        };
+        let tracks = [
+            track(1, TrackKind::Group, None),
+            track(2, TrackKind::Group, Some(1)),
+            track(3, TrackKind::Instrument, Some(2)),
+            track(4, TrackKind::Instrument, None),
+        ];
+        let hidden = |folded: &[u64]| -> Vec<bool> {
+            let folded = folded.iter().map(|&id| TrackId::new(id)).collect();
+            rooms(
+                &tracks,
+                &Default::default(),
+                &folded,
+                &Default::default(),
+                false,
+            )
+            .into_iter()
+            .map(TrackRoom::is_hidden)
+            .collect()
+        };
+        assert_eq!(hidden(&[]), [false; 4]);
+        assert_eq!(hidden(&[2]), [false, false, true, false]);
+        assert_eq!(hidden(&[1]), [false, true, true, false]);
     }
 
     #[test]

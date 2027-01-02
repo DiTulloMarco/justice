@@ -150,7 +150,7 @@ fn shows_monitor(track: &Track) -> bool {
 /// track, and before them an audio track's monitor when it shows.
 pub(crate) fn header_chips(index: usize, track: &Track, t: &Theme, ws: &WorkspaceHandle) -> Div {
     let mute_solo = crate::dock::mute_solo(index, track, t, ws);
-    if track.kind == TrackKind::Bus {
+    if matches!(track.kind, TrackKind::Bus | TrackKind::Group) {
         return mute_solo;
     }
     let armed = track.armed;

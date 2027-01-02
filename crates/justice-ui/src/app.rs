@@ -112,6 +112,8 @@ actions!(
         /// Delete the selected track.
         DeleteTrack,
         DuplicateTrack,
+        /// Put the selected tracks into a new group.
+        GroupTracks,
         /// Clear the selection.
         ClearSelection,
         /// Move the selected notes, or all of them when none is selected, a semitone up.
@@ -223,6 +225,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-shift-t", AddAudioTrack, Some(CONTEXT)),
         KeyBinding::new("ctrl-delete", DeleteTrack, Some(CONTEXT)),
         KeyBinding::new("ctrl-shift-d", DuplicateTrack, Some(CONTEXT)),
+        KeyBinding::new("ctrl-g", GroupTracks, Some(CONTEXT)),
         KeyBinding::new("escape", ClearSelection, Some(CONTEXT)),
         KeyBinding::new("ctrl-up", OctaveUp, Some(CONTEXT)),
         KeyBinding::new("ctrl-down", OctaveDown, Some(CONTEXT)),
@@ -588,6 +591,12 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Ctrl+Shift+D",
         "Duplicate the selected tracks, with their clips and devices",
         Some(Command::DuplicateTrack),
+    ),
+    shortcut(
+        "Arrangement",
+        "Ctrl+G",
+        "Group the selected tracks: they play through one strip",
+        Some(Command::GroupTracks),
     ),
     shortcut(
         "Arrangement",
@@ -1632,6 +1641,8 @@ pub struct Workspace {
     lane_pictures: crate::automation::LanePictures,
     /// Tracks whose takes are folded away.
     pub(crate) folded_takes: crate::take_lanes::FoldedTakes,
+    /// The groups whose members the arrangement does not show.
+    pub(crate) folded_groups: crate::take_lanes::FoldedTakes,
     pub(crate) moving_knobs: arrangement::MovingKnobs,
     /// Where the browser is painted, to tell presses inside it from others.
     pub(crate) browser_bounds: crate::arrangement::BoundsCell,
@@ -1872,7 +1883,7 @@ impl Workspace {
             });
         // Returns are shown after the other tracks: older projects may have them between.
         let mut project = project;
-        justice_core::arrange::returns_last(&mut project.tracks);
+        justice_core::groups::gather(&mut project.tracks);
         // A song with changes shows them (a saved view can say otherwise).
         let has_changes =
             !project.tempo_changes.is_empty() || !project.signature_changes.is_empty();
@@ -1944,6 +1955,7 @@ impl Workspace {
             edge_cursor: crate::edge_cursor::EdgeCursor::default(),
             lane_pictures: crate::automation::LanePictures::default(),
             folded_takes: Default::default(),
+            folded_groups: Default::default(),
             moving_knobs: arrangement::MovingKnobs::default(),
             browser_bounds: crate::arrangement::BoundsCell::default(),
             browser_scroll: crate::browser::ListScroll::default(),
@@ -2221,6 +2233,20 @@ impl Workspace {
             self.reveal_track(index);
             self.hosted.invalidate();
             cx.notify();
+        }
+    }
+
+    /// Selects the track above or below, past those inside folded groups.
+    fn step_track(&mut self, down: bool, cx: &mut Context<'_, Self>) {
+        let hidden = justice_core::groups::inside_any(&self.project.tracks, &self.folded_groups);
+        let shown = |index: &usize| !hidden[*index];
+        let next = match self.selected_track.filter(|index| *index < hidden.len()) {
+            None => (0..hidden.len()).find(shown),
+            Some(index) if down => (index + 1..hidden.len()).find(shown),
+            Some(index) => (0..index).rev().find(shown),
+        };
+        if let Some(index) = next.or(self.selected_track) {
+            self.select_track(index, cx);
         }
     }
 
@@ -2829,6 +2855,7 @@ impl Workspace {
             Command::AddReturnTrack => self.add_return_track(cx),
             Command::DeleteTrack => self.delete_selected_track(cx),
             Command::DuplicateTrack => self.duplicate_selected_tracks(cx),
+            Command::GroupTracks => self.group_selected_tracks(cx),
             Command::ClearSelection => {
                 // Esc first answers "unsaved changes" with Cancel, then ends a sample's
                 // preview, then clears selections.
@@ -3238,6 +3265,12 @@ impl Workspace {
                 self.selected_track.is_some(),
             ),
             entry(
+                "Track",
+                tr("Group Selected Tracks").into(),
+                Command::GroupTracks,
+                self.selected_track.is_some(),
+            ),
+            entry(
                 "Edit",
                 tr("Select All Clips").into(),
                 Command::SelectAllClips,
@@ -3602,6 +3635,7 @@ impl Workspace {
             edge_cursor: self.edge_cursor.clone(),
             lane_pictures: self.lane_pictures.clone(),
             folded_takes: self.folded_takes.clone(),
+            folded_groups: self.folded_groups.clone(),
             take_pick: self.take_pick(),
             presets: self.user_presets.clone(),
             moving_knobs: self.moving_knobs.clone(),
@@ -4129,6 +4163,7 @@ impl Render for Workspace {
             .on_action(cx.listener(on_command!(AddAudioTrack, Command::AddAudioTrack)))
             .on_action(cx.listener(on_command!(DeleteTrack, Command::DeleteTrack)))
             .on_action(cx.listener(on_command!(DuplicateTrack, Command::DuplicateTrack)))
+            .on_action(cx.listener(on_command!(GroupTracks, Command::GroupTracks)))
             .on_action(cx.listener(on_command!(ClearSelection, Command::ClearSelection)))
             // Everything in the pane that has the keys: clips, or notes.
             .on_action(cx.listener(|this, _: &SelectAllNotes, window, cx| {
@@ -4256,10 +4291,7 @@ impl Render for Workspace {
                     this.move_selected_notes(0, 1, cx);
                     return;
                 }
-                let index = this
-                    .selected_track
-                    .map_or(0, |index| index.saturating_sub(1));
-                this.select_track(index, cx);
+                this.step_track(false, cx);
             }))
             .on_action(cx.listener(|this, _: &SelectNextTrack, _, cx| {
                 if this.browser_focused {
@@ -4270,9 +4302,7 @@ impl Render for Workspace {
                     this.move_selected_notes(0, -1, cx);
                     return;
                 }
-                let last = this.project.tracks.len().saturating_sub(1);
-                let index = this.selected_track.map_or(0, |index| (index + 1).min(last));
-                this.select_track(index, cx);
+                this.step_track(true, cx);
             }))
             .child(crate::help::listener(&self.handle))
             .child(self.drag_listener())

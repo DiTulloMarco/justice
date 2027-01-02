@@ -91,6 +91,8 @@ enum Row {
 pub(crate) enum AddButton {
     Channel,
     Devices,
+    /// A mixer strip's: this track's, or the master's.
+    Strip(justice_core::TrackId),
 }
 
 /// Where each of them was painted.
@@ -393,6 +395,8 @@ impl Workspace {
         let button = match from {
             AddButton::Channel => &self.effect_buttons.channel,
             AddButton::Devices => &self.effect_buttons.devices,
+            // At the pointer, on the strip that was pressed.
+            AddButton::Strip(_) => &BoundsCell::default(),
         };
         // Under the button, or above it when the window ends first.
         let viewport = window.viewport_size();

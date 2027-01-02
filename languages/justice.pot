@@ -240,6 +240,10 @@ msgstr ""
 msgid "Add an audio track, to record on"
 msgstr ""
 
+#: crates/justice-ui/src/dock.rs
+msgid "Add an effect here"
+msgstr ""
+
 #: crates/justice-ui/src/app.rs
 #: crates/justice-ui/src/arrangement.rs
 msgid "Add an instrument track"
@@ -263,6 +267,10 @@ msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
 msgid "Add return"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Add to group"
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
@@ -1783,6 +1791,10 @@ msgstr[1] ""
 msgid "Freq"
 msgstr ""
 
+#: crates/justice-ui/src/dock.rs
+msgid "GROUP · {count}"
+msgstr ""
+
 #: crates/justice-ui/src/audio_editor.rs
 #: crates/justice-ui/src/dock.rs
 #: crates/justice-ui/src/effects.rs
@@ -1812,11 +1824,32 @@ msgid "Grid and snapping: the step clips and notes move by; Alt while dragging g
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
+#: crates/justice-ui/src/dock.rs
 msgid "Group"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Group Selected Tracks"
+msgstr ""
+
+#: crates/justice-ui/src/clips.rs
+msgid "Group Tracks"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Group selected tracks"
+msgstr ""
+
+#: crates/justice-ui/src/app.rs
+msgid "Group the selected tracks: they play through one strip"
 msgstr ""
 
 #: crates/justice-ui/src/drum_pads.rs
 msgid "Group {n}"
+msgstr ""
+
+#: crates/justice-ui/src/arrangement.rs
+msgid "Group: [Click] show or hide the tracks inside it"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -2385,6 +2418,7 @@ msgstr ""
 #: crates/justice-ui/src/arrangement.rs
 #: crates/justice-ui/src/dock.rs
 #: crates/justice-ui/src/hosted.rs
+#: crates/justice-ui/src/menu.rs
 msgid "Master"
 msgstr ""
 
@@ -3047,11 +3081,16 @@ msgid "Out"
 msgstr ""
 
 #: crates/justice-ui/src/effects.rs
+#: crates/justice-ui/src/menu.rs
 msgid "Output"
 msgstr ""
 
 #: crates/justice-ui/src/audio_sheet.rs
 msgid "Output device"
+msgstr ""
+
+#: crates/justice-ui/src/dock.rs
+msgid "Output: the group this track plays through, or the master"
 msgstr ""
 
 #: crates/justice-ui/src/minimap.rs
@@ -3204,6 +3243,10 @@ msgstr ""
 
 #: crates/justice-ui/src/dock.rs
 msgid "Plays its audio clips"
+msgstr ""
+
+#: crates/justice-ui/src/dock.rs
+msgid "Plays its tracks together, through these effects"
 msgstr ""
 
 #: crates/justice-ui/src/dock.rs
@@ -3511,6 +3554,10 @@ msgstr ""
 
 #: crates/justice-ui/src/menu.rs
 msgid "Remove from card"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Remove from group"
 msgstr ""
 
 #: crates/justice-ui/src/menu.rs
@@ -4040,6 +4087,10 @@ msgstr ""
 msgid "Select the track below"
 msgstr ""
 
+#: crates/justice-ui/src/clips.rs
+msgid "Select the tracks to group first: Shift+click adds one."
+msgstr ""
+
 #: crates/justice-core/src/param.rs
 msgid "Send Level"
 msgstr ""
@@ -4278,6 +4329,10 @@ msgstr ""
 
 #: crates/justice-core/src/param.rs
 msgid "Set Octave"
+msgstr ""
+
+#: crates/justice-ui/src/clips.rs
+msgid "Set Output"
 msgstr ""
 
 #: crates/justice-core/src/param.rs
@@ -5706,6 +5761,10 @@ msgstr ""
 msgid "i/o error at {path}: {error}"
 msgstr ""
 
+#: crates/justice-ui/src/arrangement.rs
+msgid "in {group}"
+msgstr ""
+
 #: crates/justice-project/src/error.rs
 msgid "invalid project JSON: {error}"
 msgstr ""
@@ -6343,6 +6402,7 @@ msgid_plural "{n} taps"
 msgstr[0] ""
 msgstr[1] ""
 
+#: crates/justice-ui/src/arrangement.rs
 #: crates/justice-ui/src/backups.rs
 msgid "{n} track"
 msgid_plural "{n} tracks"
@@ -6441,6 +6501,10 @@ msgstr ""
 
 #: crates/justice-ui/src/roll.rs
 msgid "{ticks} ticks each"
+msgstr ""
+
+#: crates/justice-ui/src/arrangement.rs
+msgid "{tracks} · output {output}"
 msgstr ""
 
 #: crates/justice-ui/src/plugin_manager.rs

@@ -152,6 +152,8 @@ pub enum Command {
     DeleteTrack,
     /// Duplicate the selected tracks after themselves.
     DuplicateTrack,
+    /// Put the selected tracks into a new group.
+    GroupTracks,
     /// Duplicate the selected notes, or else clips, after themselves.
     Duplicate,
     /// Delete the selected clips.
