@@ -273,6 +273,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Closing Justice or opening another song while recording keeps the take: the recording ends, joins the song, and then Justice asks about saving.
 - LSP's VST3 plug-ins crashed when a saved song was opened or exported.
 - On an audio device at another sample rate than the song's, trimmed and cut audio clips started at the wrong place in their file. Exports were right.
 - A click on one of several selected clips selects it alone, as with notes, so Delete after splitting a clip removes only the piece clicked.

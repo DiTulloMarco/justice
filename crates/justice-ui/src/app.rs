@@ -1814,6 +1814,8 @@ pub struct Workspace {
     pub(crate) pending_open: Option<crate::projects::Opening>,
     /// What to do once the Save as under way has saved (quit, open another project…).
     pub(crate) after_save: Option<crate::projects::Opening>,
+    /// What goes on once the recording it ended is in the song.
+    pub(crate) after_take: Option<crate::projects::Opening>,
     pub(crate) autosave: crate::recovery::Autosave,
     /// A backup offered after Justice closed unexpectedly.
     pub(crate) recovery: Option<crate::recovery::Offer>,
@@ -2178,6 +2180,7 @@ impl Workspace {
             export_busy: false,
             pending_open: None,
             after_save: None,
+            after_take: None,
             tap: crate::tap::TapTempo::default(),
             side: None,
             save_panel: None,
@@ -2393,6 +2396,7 @@ impl Workspace {
         self.watch_chosen_device(cx);
         self.poll_audio_input(cx);
         self.poll_recording(cx);
+        self.go_on_after_take(cx);
         self.poll_track_inputs();
         self.poll_frozen(cx);
         // Here and not only after an edit: a song just opened, and an engine just started on

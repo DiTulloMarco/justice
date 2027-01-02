@@ -774,6 +774,8 @@ impl Workspace {
             return;
         }
         let Some(timed) = take.timed.take().or_else(|| self.time_take()) else {
+            // Not in the song: what waited for it stays, so that the message is read.
+            self.after_take = None;
             self.notify_user(
                 tr_format!(
                     "The take could not be placed in the song. It is in {file}.",
@@ -839,6 +841,8 @@ impl Workspace {
     /// Says what went wrong with a file of a take, long enough to read where it is.
     fn tell_trouble(&mut self, trouble: Option<String>, cx: &mut Context<'_, Self>) {
         if let Some(trouble) = trouble {
+            // What waited for the take stays, so that this is read.
+            self.after_take = None;
             self.notify_user_for(trouble, Duration::from_secs(8), cx);
         }
     }
@@ -1013,6 +1017,7 @@ impl Workspace {
             placed.insert(clip_id);
         }
         if placed.is_empty() {
+            self.after_take = None;
             self.notify_user(
                 tr_format!(
                     "Nothing of the take could be placed; it is in {file}.",

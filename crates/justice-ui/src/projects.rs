@@ -292,6 +292,9 @@ impl Workspace {
     }
 
     pub(crate) fn request_opening(&mut self, opening: Opening, cx: &mut Context<'_, Self>) {
+        if self.waits_for_take(&opening, cx) {
+            return;
+        }
         if !self.history.is_dirty() {
             // Nothing to ask: straight on (Restore writes before reopening).
             self.go_on(opening, cx);
@@ -307,6 +310,10 @@ impl Workspace {
             return;
         };
         cx.notify();
+        // Recording was started behind the question: asked again with the take in the song.
+        if !matches!(answer, Answer::Cancel) && self.waits_for_take(&opening, cx) {
+            return;
+        }
         match answer {
             Answer::Cancel => {
                 // A cancelled replace drops what waited on that save too.
@@ -333,6 +340,36 @@ impl Workspace {
                 self.after_save = Some(opening);
                 self.run_save_as(cx);
             }
+        }
+    }
+
+    /// Leaving the song while it records: ends the recording, and has `opening` wait until
+    /// the take is in the song, which then has unsaved changes to ask about. Without this
+    /// the take would be in neither the saved song nor the question.
+    fn waits_for_take(&mut self, opening: &Opening, cx: &mut Context<'_, Self>) -> bool {
+        if self.take.is_some() || self.note_take.is_some() {
+            self.toggle_recording(cx);
+        }
+        // Notes are placed at once; a take's file is finished and read back first.
+        if self.take.is_none() && self.takes_placing == 0 {
+            return false;
+        }
+        self.after_take = Some(opening.clone());
+        true
+    }
+
+    /// From the periodic audio poll: goes on with what waited for a take, once it is placed.
+    pub(crate) fn go_on_after_take(&mut self, cx: &mut Context<'_, Self>) {
+        if self.take.is_some() || self.takes_placing > 0 {
+            return;
+        }
+        match self.after_take.take() {
+            Some(Opening::Quit) => {
+                self.request_quit(cx);
+            }
+            Some(opening @ Opening::Replace(_)) => self.pending_open = Some(opening),
+            Some(opening) => self.request_opening(opening, cx),
+            None => {}
         }
     }
 
@@ -389,6 +426,9 @@ impl Workspace {
     /// Ctrl+Q, the window's close button: quits, asking first about unsaved changes.
     /// Returns whether it may close now.
     pub(crate) fn request_quit(&mut self, cx: &mut Context<'_, Self>) -> bool {
+        if self.waits_for_take(&Opening::Quit, cx) {
+            return false;
+        }
         if !self.history.is_dirty() {
             self.save_view();
             cx.quit();
