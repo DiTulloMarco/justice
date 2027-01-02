@@ -15,6 +15,7 @@ mod clap;
 mod denormals;
 pub mod editor;
 mod handlers;
+mod key;
 pub mod manager;
 mod processor;
 pub mod remote;
@@ -171,6 +172,12 @@ pub(crate) trait Instance {
     fn set_param(&mut self, id: u32, value: f64);
     /// Whether it has an editor Justice can open.
     fn has_editor(&mut self) -> bool;
+    /// Whether it has a sidechain input.
+    fn has_sidechain(&self) -> bool {
+        false
+    }
+    /// Tells it whether a track plays into its sidechain input (its latency may change).
+    fn set_sidechain(&mut self, _on: bool) {}
     /// Whether its editor is open.
     fn is_editor_open(&self) -> bool;
     /// Opens its editor, or raises it when open.
@@ -215,6 +222,18 @@ struct Loaded {
     path: PathBuf,
     format: PluginFormat,
     instance: Box<dyn Instance>,
+    /// A track plays into its sidechain input.
+    keyed: bool,
+}
+
+impl Loaded {
+    fn set_keyed(&mut self, keyed: bool) {
+        if self.keyed != keyed {
+            self.keyed = keyed;
+            self.instance.set_sidechain(keyed);
+            self.instance.slot().set_latency(self.instance.latency());
+        }
+    }
 }
 
 /// Runs the plugins of a project. Lives on the UI thread.
@@ -486,6 +505,12 @@ impl PluginHost {
                 }
             }
         }
+        for (key, device) in plugin_devices(project) {
+            if let Some(loaded) = self.loaded.get_mut(&key) {
+                let source = device.sidechain.filter(|_| key.1.is_some());
+                loaded.set_keyed(source.is_some_and(|id| project.track(id).is_some()));
+            }
+        }
         changed
     }
 
@@ -508,9 +533,11 @@ impl PluginHost {
         };
         let state = loaded.instance.save_state();
         let device = PluginDevice::new(loaded.plugin_id.clone(), loaded.name.clone());
+        let keyed = loaded.keyed;
         self.retire(key, false);
         match self.start(&device, state.as_deref()) {
-            Ok(loaded) => {
+            Ok(mut loaded) => {
+                loaded.set_keyed(keyed);
                 self.loaded.insert(key, loaded);
             }
             Err(error) => self.errors.push(format!("{}: {error}", device.name)),
@@ -558,6 +585,7 @@ impl PluginHost {
             path: info.path,
             format: info.format,
             instance,
+            keyed: false,
         })
     }
 
@@ -650,6 +678,14 @@ impl PluginHost {
         if let Some(loaded) = self.loaded.get_mut(&key) {
             loaded.instance.set_param(id, value);
         }
+    }
+
+    /// Whether the device's plugin has a sidechain input.
+    #[must_use]
+    pub fn has_sidechain(&self, key: DeviceKey) -> bool {
+        self.loaded
+            .get(&key)
+            .is_some_and(|loaded| loaded.instance.has_sidechain())
     }
 
     /// Whether the device's plugin has an editor Justice can open.

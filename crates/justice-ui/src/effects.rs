@@ -434,9 +434,9 @@ pub(crate) fn effect_body(
         )
 }
 
-/// A compressor's sidechain: "Off", or the track whose sound turns this one down, chosen
-/// from a menu.
-fn sidechain_chooser(
+/// An effect's sidechain: "Off", or the track it listens to (a compressor's turns this one
+/// down), chosen from a menu.
+pub(crate) fn sidechain_chooser(
     t: &Theme,
     ws: &WorkspaceHandle,
     project: &Project,
@@ -512,7 +512,7 @@ fn sidechain_chooser(
 }
 
 impl Workspace {
-    /// The Sidechain menu of a compressor: Off, then the tracks it may listen to, by name and
+    /// The Sidechain menu of a compressor or a plug-in: Off, then the tracks it may listen to, by name and
     /// colour (`justice_core::sidechain::sources`).
     pub(crate) fn sidechain_menu(
         &self,
@@ -523,10 +523,7 @@ impl Workspace {
             .project
             .track(track)
             .and_then(|reader| reader.effects.iter().find(|e| e.id == effect))
-            .and_then(|e| match &e.kind {
-                EffectKind::Compressor(settings) => settings.sidechain,
-                _ => None,
-            });
+            .and_then(|e| e.kind.sidechain());
         let item = |label: gpui::SharedString, source: Option<TrackId>, swatch| MenuItem {
             label,
             hint: None,
@@ -549,7 +546,7 @@ impl Workspace {
             .collect()
     }
 
-    /// Sets a compressor's sidechain, as one undo step.
+    /// Sets a compressor's or a plug-in's sidechain, as one undo step.
     pub(crate) fn set_sidechain(
         &mut self,
         (track, effect): (TrackId, EffectId),
@@ -561,18 +558,14 @@ impl Workspace {
             return;
         };
         let reader = Arc::make_mut(reader);
-        let Some(EffectKind::Compressor(settings)) = reader
+        let changed = reader
             .effects
             .iter_mut()
             .find(|e| e.id == effect)
-            .map(|e| &mut e.kind)
-        else {
-            return;
-        };
-        if settings.sidechain == source {
+            .is_some_and(|e| e.kind.set_sidechain(source));
+        if !changed {
             return;
         }
-        settings.sidechain = source;
         self.set_tracks(after, msg("Set Sidechain"), Coalesce::No, cx);
     }
 }

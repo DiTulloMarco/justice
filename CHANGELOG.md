@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Templates: keep a song with Save as template… and start others from it with New from template, in the app menu.
+- A plug-in effect with a sidechain input can listen to another track: choose it under Sidechain on its card.
 - The piano roll's strip under the notes shows pitch bend, the mod wheel, sustain, expression or any other controller of the clip, chosen at its left, in place of the velocities. Click to add a point, drag to move it, double-click to remove it.
 - Paint mode in the piano roll (Alt+4, or its button): drag over empty grid to lay notes, one per grid step.
 - Scale fold in the piano roll: with a scale chosen in the top bar, Fold shows only its rows.

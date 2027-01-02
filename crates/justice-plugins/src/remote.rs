@@ -96,6 +96,14 @@ struct Block {
     transport: Transport,
     events: [RawEvent; MAX_EVENTS],
     io: [[f32; INTERNAL_BLOCK_FRAMES]; 2],
+    key: KeyField,
+}
+
+/// The sidechain input's sound, when there is one for this block.
+#[repr(C)]
+struct KeyField {
+    given: u32,
+    sound: [[f32; INTERNAL_BLOCK_FRAMES]; 2],
 }
 
 /// A block's frame count, event count, events and audio.
@@ -186,6 +194,13 @@ impl Shared {
         }
     }
 
+    /// The block's sidechain sound, for the side whose turn it is.
+    #[allow(unsafe_code, clippy::mut_from_ref)]
+    fn key(&self) -> &mut KeyField {
+        // SAFETY: as `fields`; the key does not overlap them.
+        unsafe { &mut (*self.block).key }
+    }
+
     /// The block's transport, for the side whose turn it is.
     #[allow(unsafe_code, clippy::mut_from_ref)]
     fn transport(&self) -> &mut Transport {
@@ -256,6 +271,8 @@ enum Request {
     ParamValues(Vec<u32>),
     /// Read the plug-in's latency again into the shared block.
     Latency,
+    /// Whether a track plays into the sidechain input.
+    Sidechain(bool),
     SetParam {
         id: u32,
         value: f64,
@@ -271,7 +288,10 @@ enum Request {
 /// A helper's answer to a request.
 #[derive(Debug, Serialize, Deserialize)]
 enum Reply {
-    Started { has_editor: bool },
+    Started {
+        has_editor: bool,
+        has_sidechain: bool,
+    },
     Failed(String),
     State(Option<String>),
     Params(Vec<ParamView>),
@@ -334,6 +354,8 @@ struct RemoteProcessor {
     deadline: Option<Duration>,
     /// The helper's process id, to notice offline that it died (live, the host notices).
     pid: i32,
+    /// The next block has sound for the sidechain input.
+    keyed: bool,
 }
 
 /// Blocks a helper answered too late, since start (they were silent).
@@ -433,6 +455,7 @@ impl RemoteProcessor {
             written += 1;
         }
         *count = written as u32;
+        self.shared.key().given = u32::from(std::mem::take(&mut self.keyed));
         self.sequence = self.sequence.wrapping_add(1);
         block.request.store(self.sequence, Ordering::Release);
         futex_wake(&block.request);
@@ -482,6 +505,17 @@ impl RemoteProcessor {
 }
 
 impl PluginProcessor for RemoteProcessor {
+    fn key(&mut self, sound: [&[f32]; 2]) {
+        // Not ready: the block is silent, its key with it.
+        self.keyed = self.ready();
+        if self.keyed {
+            for (kept, given) in self.shared.key().sound.iter_mut().zip(sound) {
+                let frames = given.len().min(INTERNAL_BLOCK_FRAMES);
+                kept[..frames].copy_from_slice(&given[..frames]);
+            }
+        }
+    }
+
     fn process(&mut self, transport: &Transport, events: &[PluginEvent], io: [&mut [f32]; 2]) {
         let [left, right] = io;
         let frames = left.len().min(right.len()).min(INTERNAL_BLOCK_FRAMES);
@@ -539,6 +573,7 @@ pub(crate) struct RemoteInstance {
     shared: Arc<Shared>,
     slot: PluginSlot,
     has_editor: bool,
+    has_sidechain: bool,
     /// The plug-in's format: a VST3 one looks at its own state for changes.
     info_format: crate::PluginFormat,
     editor_open: bool,
@@ -610,6 +645,7 @@ impl RemoteInstance {
             sequence: 0,
             deadline,
             pid,
+            keyed: false,
         }));
         let mut instance = Self {
             name: info.name.clone(),
@@ -620,6 +656,7 @@ impl RemoteInstance {
             shared,
             slot,
             has_editor: false,
+            has_sidechain: false,
             editor_open: false,
             last_state: state.map(<[u8]>::to_vec),
             gone: None,
@@ -630,8 +667,12 @@ impl RemoteInstance {
             state: state.map(|state| BASE64.encode(state)),
         };
         match instance.request(&request, START_TIMEOUT) {
-            Some(Reply::Started { has_editor }) => {
+            Some(Reply::Started {
+                has_editor,
+                has_sidechain,
+            }) => {
                 instance.has_editor = has_editor;
+                instance.has_sidechain = has_sidechain;
                 Ok(instance)
             }
             Some(Reply::Failed(error)) => {
@@ -758,6 +799,17 @@ impl Instance for RemoteInstance {
 
     fn set_param(&mut self, id: u32, value: f64) {
         self.tell(&Request::SetParam { id, value });
+    }
+
+    fn has_sidechain(&self) -> bool {
+        self.has_sidechain
+    }
+
+    fn set_sidechain(&mut self, on: bool) {
+        if self.has_sidechain {
+            // Waited for: its latency is read next.
+            let _ = self.request(&Request::Sidechain(on), Duration::from_secs(8));
+        }
     }
 
     fn has_editor(&mut self) -> bool {
@@ -909,6 +961,7 @@ pub fn serve(on_audio_thread: fn(u32)) -> i32 {
         instance: None,
         info: None,
         rate: 48_000.0,
+        keyed: false,
         slot: Arc::new(Mutex::new(PluginSlot::silent())),
         audio: None,
         state_due: None,
@@ -934,6 +987,8 @@ struct Helper {
     instance: Option<Box<dyn Instance>>,
     info: Option<PluginInfo>,
     rate: f64,
+    /// A track plays into the sidechain input.
+    keyed: bool,
     /// The plug-in's audio side, swapped when it restarts.
     slot: Arc<Mutex<PluginSlot>>,
     audio: Option<std::thread::JoinHandle<()>>,
@@ -958,11 +1013,15 @@ impl Helper {
                 match crate::start_local(&mut self.libraries, &info, rate, state.as_deref()) {
                     Ok(mut instance) => {
                         let has_editor = instance.has_editor();
+                        let has_sidechain = instance.has_sidechain();
                         self.set_instance(instance, &info);
                         self.rate = rate;
                         self.info = Some(info);
                         self.start_audio(on_audio_thread);
-                        self.reply(Reply::Started { has_editor });
+                        self.reply(Reply::Started {
+                            has_editor,
+                            has_sidechain,
+                        });
                     }
                     Err(error) => self.reply(Reply::Failed(error.to_string())),
                 }
@@ -970,6 +1029,17 @@ impl Helper {
             Request::Latency => {
                 if let Some(instance) = self.instance.as_mut() {
                     instance.refresh_latency();
+                    self.shared
+                        .block()
+                        .latency
+                        .store(instance.latency(), Ordering::Relaxed);
+                }
+                self.reply(Reply::Done);
+            }
+            Request::Sidechain(on) => {
+                self.keyed = on;
+                if let Some(instance) = self.instance.as_mut() {
+                    instance.set_sidechain(on);
                     self.shared
                         .block()
                         .latency
@@ -1030,7 +1100,10 @@ impl Helper {
         }
     }
 
-    fn set_instance(&mut self, instance: Box<dyn Instance>, _info: &PluginInfo) {
+    fn set_instance(&mut self, mut instance: Box<dyn Instance>, _info: &PluginInfo) {
+        if self.keyed {
+            instance.set_sidechain(true);
+        }
         let slot = instance.slot();
         self.shared
             .block()
@@ -1102,11 +1175,17 @@ impl Helper {
                     let transport = *shared.transport();
                     let [left, right] = io;
                     match slot.try_lock() {
-                        Ok(slot) => slot.process(
-                            &transport,
-                            &events,
-                            [&mut left[..frames], &mut right[..frames]],
-                        ),
+                        Ok(slot) => {
+                            let io = [&mut left[..frames], &mut right[..frames]];
+                            let key = shared.key();
+                            if key.given == 0 {
+                                slot.process(&transport, &events, io);
+                            } else {
+                                let [key_l, key_r] = &key.sound;
+                                let key = [&key_l[..frames], &key_r[..frames]];
+                                slot.process_keyed(&transport, &events, io, key);
+                            }
+                        }
                         Err(_) => {
                             left.fill(0.0);
                             right.fill(0.0);

@@ -296,6 +296,110 @@ impl PluginStateImpl for MainThread<'_> {
     }
 }
 
+/// The test ducker's id.
+pub const DUCKER_ID: &str = "org.justice.test-ducker";
+
+/// A test effect with a sidechain input: its output is its input less the sidechain's sound.
+pub struct TestDucker;
+
+pub struct DuckerShared;
+impl PluginShared<'_> for DuckerShared {}
+pub struct DuckerMain;
+impl<'a> PluginMainThread<'a, DuckerShared> for DuckerMain {}
+pub struct DuckerProcessor;
+
+impl Plugin for TestDucker {
+    type AudioProcessor<'a> = DuckerProcessor;
+    type Shared<'a> = DuckerShared;
+    type MainThread<'a> = DuckerMain;
+
+    fn declare_extensions(
+        builder: &mut PluginExtensions<'_, Self>,
+        _shared: Option<&DuckerShared>,
+    ) {
+        builder.register::<PluginAudioPorts>();
+    }
+}
+
+impl DefaultPluginFactory for TestDucker {
+    fn get_descriptor() -> PluginDescriptor {
+        use clack_plugin::plugin::features::*;
+        PluginDescriptor::new(DUCKER_ID, "Test Ducker")
+            .with_vendor("Justice")
+            .with_features([AUDIO_EFFECT])
+    }
+
+    fn new_shared(_host: HostSharedHandle<'_>) -> Result<DuckerShared, PluginError> {
+        Ok(DuckerShared)
+    }
+
+    fn new_main_thread<'a>(
+        _host: HostMainThreadHandle<'a>,
+        _shared: &'a DuckerShared,
+    ) -> Result<DuckerMain, PluginError> {
+        Ok(DuckerMain)
+    }
+}
+
+impl<'a> PluginAudioProcessor<'a, DuckerShared, DuckerMain> for DuckerProcessor {
+    fn activate(
+        _host: HostAudioProcessorHandle<'a>,
+        _main_thread: &DuckerMain,
+        _shared: &'a DuckerShared,
+        _config: PluginAudioConfiguration,
+    ) -> Result<Self, PluginError> {
+        Ok(Self)
+    }
+
+    fn process(
+        &mut self,
+        _process: Process<'_>,
+        mut audio: Audio<'_>,
+        _events: Events<'_>,
+    ) -> Result<ProcessStatus, PluginError> {
+        const MISSING: PluginError = PluginError::Message("a port is missing");
+        for channel in 0..2 {
+            let mut sound = [[0.0_f32; 64]; 2];
+            let mut frames = 0;
+            for (index, sound) in sound.iter_mut().enumerate() {
+                let port = audio.input_port(index).ok_or(MISSING)?;
+                let channels = port.channels()?.into_f32().ok_or(MISSING)?;
+                let input = channels.channel(channel).ok_or(MISSING)?;
+                frames = input.len().min(64);
+                sound[..frames].copy_from_slice(&input[..frames]);
+            }
+            let mut port = audio.output_port(0).ok_or(MISSING)?;
+            let mut channels = port.channels()?.into_f32().ok_or(MISSING)?;
+            let out = channels.channel_mut(channel).ok_or(MISSING)?;
+            for (frame, out) in out[..frames].iter_mut().enumerate() {
+                *out = sound[0][frame] - sound[1][frame];
+            }
+        }
+        Ok(ProcessStatus::Continue)
+    }
+}
+
+impl PluginAudioPortsImpl for DuckerMain {
+    fn count(&self, is_input: bool) -> u32 {
+        1 + u32::from(is_input)
+    }
+
+    fn get(&self, index: u32, _is_input: bool, writer: &mut AudioPortInfoWriter<'_>) {
+        writer.set(&AudioPortInfo {
+            id: ClapId::new(index),
+            name: if index == 0 { b"main" } else { b"sidechain" },
+            channel_count: 2,
+            flags: if index == 0 {
+                AudioPortFlags::IS_MAIN
+            } else {
+                AudioPortFlags::empty()
+            },
+            port_type: Some(AudioPortType::STEREO),
+            in_place_pair: None,
+        });
+    }
+}
+
 #[allow(unsafe_code)]
 mod entry {
     use super::TestSynth;

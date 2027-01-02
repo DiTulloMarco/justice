@@ -3174,6 +3174,7 @@ fn instrument_card(
             .child(crate::hosted::plugin_body(
                 t,
                 ws,
+                project,
                 instrument_key,
                 device,
                 plugins.get(&instrument_key),
@@ -3310,6 +3311,7 @@ fn device_chain(
                 .child(crate::hosted::plugin_body(
                     t,
                     ws,
+                    project,
                     key,
                     device,
                     plugins.get(&key),

@@ -19,6 +19,14 @@ pub struct PortLayout {
     pub main: Option<usize>,
 }
 
+impl PortLayout {
+    /// The first input beside the main one: where a sidechain goes.
+    pub fn sidechain(&self) -> Option<usize> {
+        let main = self.main?;
+        (0..self.channels.len()).find(|port| *port != main && self.channels[*port] > 0)
+    }
+}
+
 /// How a plugin wants its notes.
 #[derive(Clone, Copy, Debug)]
 pub struct NotePort {
@@ -77,6 +85,8 @@ pub struct ClapProcessor {
     /// How far the notes of a plugin without MIDI messages are bent, semitones.
     bend: f64,
     steady_time: u64,
+    /// The sidechain input's sound.
+    key: crate::key::Key,
 }
 
 impl ClapProcessor {
@@ -102,6 +112,7 @@ impl ClapProcessor {
             ranges,
             bend: 0.0,
             steady_time: 0,
+            key: crate::key::Key::new(),
         }
     }
 
@@ -247,6 +258,10 @@ fn clap_transport(transport: &Transport) -> TransportEvent {
 }
 
 impl PluginProcessor for ClapProcessor {
+    fn key(&mut self, sound: [&[f32]; 2]) {
+        self.key.set(sound);
+    }
+
     fn process(&mut self, transport: &Transport, events: &[PluginEvent], io: [&mut [f32]; 2]) {
         let _no_denormals = crate::denormals::NoDenormals::new();
         let [left, right] = io;
@@ -258,8 +273,8 @@ impl PluginProcessor for ClapProcessor {
         }
         self.queue_events(events);
 
-        // The main input gets the track's signal (mixed down for a mono port); other inputs
-        // (side chains) are silent.
+        // The main input gets the track's signal (mixed down for a mono port), the sidechain
+        // another track's if one is chosen; other inputs are silent.
         for buffer in &mut self.inputs.buffers {
             buffer.fill(0.0);
         }
@@ -282,6 +297,9 @@ impl PluginProcessor for ClapProcessor {
                     }
                 }
             }
+        }
+        if let Some(side) = self.inputs.layout.sidechain() {
+            self.key.write(&mut self.inputs.buffers[side], frames);
         }
         for buffer in &mut self.outputs.buffers {
             buffer.fill(0.0);

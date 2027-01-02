@@ -2,10 +2,15 @@
 //! and handed to the host as if it had been loaded from a bundle.
 
 use clack_plugin::prelude::SinglePluginEntry;
-use justice_core::{Instrument, PluginDevice, Project, SampleRate, Tempo, Track, TrackId};
+use justice_core::{
+    Effect, EffectId, EffectKind, Instrument, PluginDevice, Project, SampleRate, Tempo, Track,
+    TrackId,
+};
 use justice_engine::{PluginEvent, PluginSlots, Transport};
 use justice_plugins::{PluginHost, PluginInfo, PluginKind};
-use justice_test_plugin::{HEARD_BEATS, HEARD_TEMPO, LEVEL, PLUGIN_ID, TestSynth};
+use justice_test_plugin::{
+    DUCKER_ID, HEARD_BEATS, HEARD_TEMPO, LEVEL, PLUGIN_ID, TestDucker, TestSynth,
+};
 use std::path::PathBuf;
 
 fn bundle() -> PathBuf {
@@ -180,4 +185,53 @@ fn a_new_sample_rate_restarts_plugins_with_their_state() {
     assert!(host.set_sample_rate(44_100.0));
     assert_ne!(host.slots()[&KEY].id(), before);
     assert!((host.params(KEY)[0].value - 0.3).abs() < 1.0e-6);
+}
+
+#[test]
+fn an_effect_hears_another_track_at_its_sidechain_input() {
+    let entry = clack_host::prelude::PluginEntry::load_from_clack::<SinglePluginEntry<TestDucker>>(
+        c"/test/TestDucker.clap",
+    )
+    .expect("entry");
+    let path = PathBuf::from("/test/TestDucker.clap");
+    let mut host = PluginHost::new(48_000.0);
+    host.insert_entry(path.clone(), entry);
+    host.set_catalog(vec![PluginInfo {
+        id: DUCKER_ID.into(),
+        name: "Test Ducker".into(),
+        vendor: "Justice".into(),
+        version: "1".into(),
+        path,
+        format: justice_plugins::PluginFormat::Clap,
+        kind: PluginKind::Effect,
+        features: vec!["audio-effect".into()],
+    }]);
+    let mut song = project(None);
+    let reader = std::sync::Arc::make_mut(&mut song.tracks[0]);
+    reader.instrument = None;
+    reader.effects.push(Effect::new(
+        EffectId::new(5),
+        EffectKind::Plugin(PluginDevice::new(DUCKER_ID, "Test Ducker")),
+    ));
+    assert!(host.sync(&song));
+    assert!(host.take_errors().is_empty());
+    let key = (TrackId::new(1), Some(EffectId::new(5)));
+    assert!(host.has_sidechain(key) && !host.has_sidechain(KEY));
+    let slots = host.slots();
+    let slot = slots.get(&key).expect("slot");
+    let (mut left, mut right) = (vec![0.5; 64], vec![0.25; 64]);
+    let side = [vec![0.125; 64], vec![0.5; 64]];
+    let transport = Transport::default();
+    slot.process_keyed(
+        &transport,
+        &[],
+        [&mut left, &mut right],
+        [&side[0], &side[1]],
+    );
+    assert!(left.iter().all(|s| *s == 0.375) && right.iter().all(|s| *s == -0.25));
+    // Without a sidechain the next block hears silence there, not the last one's sound.
+    left.fill(0.5);
+    right.fill(0.25);
+    slot.process(&transport, &[], [&mut left, &mut right]);
+    assert!(left.iter().all(|s| *s == 0.5) && right.iter().all(|s| *s == 0.25));
 }

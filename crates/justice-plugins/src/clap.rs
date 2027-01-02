@@ -36,6 +36,7 @@ pub(crate) struct ClapInstance {
     editor: Option<Editor>,
     /// Its latency, read when it starts and on every tick.
     latency: u32,
+    has_sidechain: bool,
 }
 
 impl ClapInstance {
@@ -86,6 +87,7 @@ impl ClapInstance {
                 note_port(&mut handle),
             )
         };
+        let has_sidechain = inputs.sidechain().is_some();
         let stopped = instance
             .activate(
                 |_, _| (),
@@ -117,6 +119,7 @@ impl ClapInstance {
             params_out,
             editor: None,
             latency,
+            has_sidechain,
         })
     }
 }
@@ -211,6 +214,10 @@ impl Instance for ClapInstance {
 
     fn set_param(&mut self, id: u32, value: f64) {
         let _ = self.params_in.push((id, value));
+    }
+
+    fn has_sidechain(&self) -> bool {
+        self.has_sidechain
     }
 
     fn has_editor(&mut self) -> bool {

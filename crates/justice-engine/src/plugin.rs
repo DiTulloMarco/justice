@@ -268,6 +268,10 @@ pub trait PluginProcessor: Send {
     /// [`crate::INTERNAL_BLOCK_FRAMES`] frames.
     fn process(&mut self, transport: &Transport, events: &[PluginEvent], io: [&mut [f32]; 2]);
 
+    /// Gives the sound the next [`PluginProcessor::process`] hears at the plugin's sidechain
+    /// input, which is silent otherwise. Ignored by a plugin without one.
+    fn key(&mut self, _sound: [&[f32]; 2]) {}
+
     /// Starts an instrument's block of `frames` frames without waiting for it, so several
     /// plugins work at once; [`PluginProcessor::finish`] collects it after
     /// [`Start::Started`].
@@ -338,6 +342,27 @@ impl PluginSlot {
     pub fn process(&self, transport: &Transport, events: &[PluginEvent], io: [&mut [f32]; 2]) {
         match self.0.try_lock() {
             Ok(mut processor) => processor.process(transport, events, io),
+            Err(_) => {
+                for channel in io {
+                    channel.fill(0.0);
+                }
+            }
+        }
+    }
+
+    /// [`PluginSlot::process`], with the sound of another track at the sidechain input.
+    pub fn process_keyed(
+        &self,
+        transport: &Transport,
+        events: &[PluginEvent],
+        io: [&mut [f32]; 2],
+        key: [&[f32]; 2],
+    ) {
+        match self.0.try_lock() {
+            Ok(mut processor) => {
+                processor.key(key);
+                processor.process(transport, events, io);
+            }
             Err(_) => {
                 for channel in io {
                     channel.fill(0.0);

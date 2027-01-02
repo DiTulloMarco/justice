@@ -619,6 +619,9 @@ pub struct PluginDevice {
     /// The plugin's own state (its parameters and anything else it saves), base64.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    /// The track it hears at its sidechain input, if it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidechain: Option<TrackId>,
 }
 
 impl PluginDevice {
@@ -631,6 +634,7 @@ impl PluginDevice {
             name: name.into(),
             vendor: String::new(),
             state: None,
+            sidechain: None,
         }
     }
 }

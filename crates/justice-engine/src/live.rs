@@ -4344,6 +4344,75 @@ mod tests {
         }
     }
 
+    /// Hears its key: what comes out is the sidechain's sound alone.
+    struct KeyOnly {
+        key: [Vec<f32>; 2],
+    }
+
+    impl crate::plugin::PluginProcessor for KeyOnly {
+        fn process(
+            &mut self,
+            _transport: &crate::plugin::Transport,
+            _events: &[crate::plugin::PluginEvent],
+            io: [&mut [f32]; 2],
+        ) {
+            for (out, key) in io.into_iter().zip(&mut self.key) {
+                let frames = out.len();
+                out.copy_from_slice(&key[..frames]);
+                key.fill(0.0);
+            }
+        }
+
+        fn key(&mut self, sound: [&[f32]; 2]) {
+            for (kept, given) in self.key.iter_mut().zip(sound) {
+                kept[..given.len()].copy_from_slice(given);
+            }
+        }
+    }
+
+    #[test]
+    fn a_plug_in_hears_its_sidechain_live_and_in_an_export() {
+        use crate::plugin::{PluginSlot, PluginSlots};
+        use justice_core::{Effect, EffectId, EffectKind, PluginDevice, TrackId};
+        let build = |source: Option<u64>| {
+            let mut project = ducked(None);
+            let mut device = PluginDevice::new("test.key", "Key");
+            device.sidechain = source.map(TrackId::new);
+            Arc::make_mut(&mut project.tracks[1]).effects =
+                vec![Effect::new(EffectId::new(60), EffectKind::Plugin(device))];
+            project
+        };
+        let slots = |project: &Project| {
+            let mut slots = PluginSlots::new();
+            slots.insert(
+                (project.tracks[1].id, Some(EffectId::new(60))),
+                PluginSlot::new(Box::new(KeyOnly {
+                    key: [
+                        vec![0.0; INTERNAL_BLOCK_FRAMES],
+                        vec![0.0; INTERNAL_BLOCK_FRAMES],
+                    ],
+                })),
+            );
+            slots
+        };
+        // The muted kick is heard only through the plug-in that listens to it.
+        let (off, on) = (build(None), build(Some(1)));
+        let peak = |sound: &[f32]| sound.iter().fold(0.0_f32, |peak, s| peak.max(s.abs()));
+        assert!(peak(&export(&off, &slots(&off))) < f32::EPSILON);
+        let keyed = export(&on, &slots(&on));
+        assert!(peak(&keyed) > 0.01);
+        let (mut handle, mut player) = EngineHandle::new(on.sample_rate);
+        handle.set_plugins(slots(&on));
+        handle.set_project(&on);
+        let live = play_from(&mut handle, &mut player, 96_000, 256);
+        let worst = live
+            .iter()
+            .zip(&keyed)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f32::max);
+        assert!(worst < 1.0e-5, "live is off by {worst}");
+    }
+
     /// The engine's cost with 16 tracks, keyed or not, printed: a measurement to run by hand
     /// (`cargo test -- --ignored --nocapture sixteen`), with no limit a busy machine could
     /// fail.

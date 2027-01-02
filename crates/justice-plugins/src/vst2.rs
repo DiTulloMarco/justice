@@ -659,6 +659,8 @@ pub(crate) struct Vst2Instance {
     parameters: i32,
     chunks: bool,
     has_editor: bool,
+    /// It has inputs after the first two.
+    has_sidechain: bool,
     window: Option<X11Window>,
     slot: PluginSlot,
 }
@@ -689,6 +691,7 @@ impl Vst2Instance {
             parameters: plugin.numParams.max(0),
             chunks: plugin.flags & flags::PROGRAM_CHUNKS != 0,
             has_editor: plugin.flags & flags::HAS_EDITOR != 0,
+            has_sidechain: inputs > 2,
             effect: Arc::clone(&effect),
             _library: Arc::clone(library),
             window: None,
@@ -812,6 +815,10 @@ impl Instance for Vst2Instance {
         self.effect.set_param(id as i32, value as f32);
     }
 
+    fn has_sidechain(&self) -> bool {
+        self.has_sidechain
+    }
+
     fn has_editor(&mut self) -> bool {
         self.has_editor
     }
@@ -902,6 +909,8 @@ struct Vst2Processor {
     events: SendEventBuffer,
     pending: Vec<MidiEvent>,
     held: [bool; 128],
+    /// The sound of the inputs after the first two: the sidechain.
+    key: crate::key::Key,
 }
 
 impl Vst2Processor {
@@ -915,6 +924,7 @@ impl Vst2Processor {
             events: SendEventBuffer::new(1_024),
             pending: Vec::with_capacity(1_024),
             held: [false; 128],
+            key: crate::key::Key::new(),
         }
     }
 
@@ -934,6 +944,10 @@ impl Vst2Processor {
 }
 
 impl PluginProcessor for Vst2Processor {
+    fn key(&mut self, sound: [&[f32]; 2]) {
+        self.key.set(sound);
+    }
+
     fn process(&mut self, transport: &Transport, events: &[PluginEvent], io: [&mut [f32]; 2]) {
         let _no_denormals = crate::denormals::NoDenormals::new();
         let [left, right] = io;
@@ -1013,6 +1027,9 @@ impl PluginProcessor for Vst2Processor {
                 self.inputs[INTERNAL_BLOCK_FRAMES..INTERNAL_BLOCK_FRAMES + frames]
                     .copy_from_slice(&right[..frames]);
             }
+        }
+        if let Some(side) = self.inputs.get_mut(2 * INTERNAL_BLOCK_FRAMES..) {
+            self.key.write(side, frames);
         }
         let mut ins = [ptr::null::<f32>(); MAX_CHANNELS];
         for (slot, channel) in ins
