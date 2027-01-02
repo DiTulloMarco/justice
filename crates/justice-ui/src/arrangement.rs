@@ -213,6 +213,41 @@ fn automated_names(
 }
 
 impl Props for ArrangementProps {
+    fn render(&self, t: &Theme, ws: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
+        div()
+            .flex()
+            .size_full()
+            .overflow_hidden()
+            .child(self.timeline_view(t, ws))
+            .into_any_element()
+    }
+}
+
+/// Props of the track headers, a region beside the timeline's: following playback scrolls
+/// the timeline on every frame, and the headers are most of the arrangement's elements.
+#[derive(Clone, PartialEq)]
+pub(crate) struct HeadersProps {
+    /// The arrangement's, without where the timeline is.
+    props: ArrangementProps,
+    /// The lanes' height the rows are placed for.
+    height: Option<Pixels>,
+}
+
+impl ArrangementProps {
+    /// The headers' props, and the timeline's without what only the headers show.
+    pub(crate) fn split(mut self) -> (HeadersProps, Self) {
+        let mut props = self.clone();
+        props.timeline = Timeline {
+            px_per_tick: 1.0,
+            scroll_tick: 0.0,
+        };
+        let height = self.bounds.0.get().map(|bounds| bounds.size.height);
+        self.tempo = SharedString::default();
+        (HeadersProps { props, height }, self)
+    }
+}
+
+impl Props for HeadersProps {
     fn render(
         &self,
         t: &Theme,
@@ -220,20 +255,18 @@ impl Props for ArrangementProps {
         window: &mut Window,
         _: &mut App,
     ) -> AnyElement {
-        let rows = self.rows();
+        let props = &self.props;
+        let rows = props.rows();
         // Tracks that can be on screen: enough to cover the window. Using the window and not
         // the region keeps this right on the frame a resize happens, before the region is
         // measured.
         let visible = rows.visible_tracks(f32::from(window.viewport_size().height));
         // The headers built again report theirs.
-        self.moving_knobs.0.borrow_mut().clear();
-        self.meters.clear();
-        div()
-            .flex()
-            .size_full()
-            .overflow_hidden()
-            .child(self.track_headers(t, ws, rows, visible))
-            .child(self.timeline_view(t, ws))
+        props.moving_knobs.0.borrow_mut().clear();
+        props.meters.clear();
+        props
+            .track_headers(t, ws, rows, visible)
+            .h_full()
             .into_any_element()
     }
 }
@@ -815,6 +848,7 @@ impl ArrangementProps {
         let scene = Rc::new(scene);
         let hit_scene = Rc::clone(&scene);
         let edge_cursor = self.edge_cursor.clone();
+        let resized = ws.clone();
 
         div()
             .id("timeline")
@@ -878,11 +912,13 @@ impl ArrangementProps {
             }))
             .child(
                 canvas(
-                    move |bounds, window, _| {
-                        // The rows were placed for the last height: once more for this one.
+                    move |bounds, window, cx| {
+                        // The rows were placed for the last height: once more for this one,
+                        // the headers' too.
                         let before = bounds_cell.replace(Some(bounds));
                         if before.is_none_or(|before| before.size.height != bounds.size.height) {
                             window.request_animation_frame();
+                            resized.after_frame(cx, |_, cx| cx.notify());
                         }
                         let strips = strip_hitboxes(&hit_scene, bounds, window);
                         let lanes = lane_hitboxes(&hit_scene, bounds, window);

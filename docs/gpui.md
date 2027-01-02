@@ -28,7 +28,8 @@ Before the window was split into cached regions, it was one view: about 350 elem
 ### 1. Every region of the window is a cached view
 
 - A region is a `Region<P>` (`region.rs`), drawn through `region::cached`, which uses GPUI's `AnyView::cached`.
-  - Examples: the top bar, the clock, the arrangement, the browser, the devices panel and the mixer.
+  - Examples: the top bar, the clock, the arrangement's timeline, its track headers, the browser, the devices panel and the mixer.
+  - The headers are apart from the timeline because Follow scrolls the timeline on every frame of playback, and nearly all the arrangement's elements are in the headers.
 - GPUI reuses a cached view's layout and paint until that view is notified, or until its bounds change.
 - The root `Workspace` renders only the chrome: panel frames, the palette, toasts and the playhead. Everything else is a region.
 - **A cached view that draws again draws everything inside it again**, cached or not (GPUI turns caching off for it). The mixer is therefore not cached itself: it lays out little more than its strips, and each strip in view is a cached region, so a hover costs one strip.

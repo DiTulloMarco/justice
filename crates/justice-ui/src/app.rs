@@ -1766,6 +1766,7 @@ impl Transport {
 pub(crate) struct Regions {
     pub top_bar: Entity<Region<TopBarProps>>,
     pub clock: Entity<Region<ClockProps>>,
+    pub headers: Entity<Region<arrangement::HeadersProps>>,
     pub arrangement: Entity<Region<ArrangementProps>>,
     pub browser: Entity<Region<BrowserProps>>,
     pub channel: Entity<Region<crate::channel::ChannelProps>>,
@@ -4102,7 +4103,7 @@ impl Workspace {
             Some(count) => ClockProps::counted(count, self.transport.map()),
             None => self.clock_props(position),
         };
-        let arrangement = self.arrangement_props();
+        let (headers, arrangement) = self.arrangement_props().split();
         let selected = self.selected_track;
         let browser = self.browser_props();
         let channel = self.channel_props();
@@ -4177,6 +4178,7 @@ impl Workspace {
                 let top_bar = self.top_bar_props(regions.clock.clone());
                 update_region(&regions.clock, clock, cx);
                 update_region(&regions.top_bar, top_bar, cx);
+                update_region(&regions.headers, headers, cx);
                 update_region(&regions.arrangement, arrangement, cx);
                 update_region(&regions.browser, browser, cx);
                 update_region(&regions.channel, channel, cx);
@@ -4194,6 +4196,7 @@ impl Workspace {
                 self.regions = Some(Regions {
                     top_bar,
                     clock,
+                    headers: new_region(headers, ws, cx),
                     arrangement: new_region(arrangement, ws, cx),
                     browser: new_region(browser, ws, cx),
                     channel: new_region(channel, ws, cx),
@@ -4742,13 +4745,28 @@ impl Render for Workspace {
                                     )
                                     .child(self.arrangement_tools(t))
                                     .child(self.arrangement_minimap(t, position))
-                                    .child(region::cached(
-                                        &regions.arrangement,
-                                        StyleRefinement::default()
+                                    .child(
+                                        div()
+                                            .flex()
                                             .flex_1()
                                             .min_w(px(0.0))
-                                            .min_h(px(0.0)),
-                                    ))
+                                            .min_h(px(0.0))
+                                            .overflow_hidden()
+                                            .child(region::cached(
+                                                &regions.headers,
+                                                StyleRefinement::default()
+                                                    .flex_none()
+                                                    .w(theme::TRACK_HEADER_WIDTH)
+                                                    .h_full(),
+                                            ))
+                                            .child(region::cached(
+                                                &regions.arrangement,
+                                                StyleRefinement::default()
+                                                    .flex_1()
+                                                    .min_w(px(0.0))
+                                                    .h_full(),
+                                            )),
+                                    )
                                     .child(region::corners(t)),
                             ),
                     )
