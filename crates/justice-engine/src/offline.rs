@@ -171,6 +171,7 @@ mod tests {
                 track.effects.push(Effect::new(effect, kind));
             }
         }
+        std::fs::create_dir_all(folder.path().join("samples/frozen")).expect("made");
         let tail = 2.0;
         let before = render_project_folder(&project, Some(folder.path()), tail).expect("render");
 
@@ -179,7 +180,7 @@ mod tests {
             let id = project.tracks[index].id;
             let audio =
                 record_track(&project, id, None, Some(folder.path()), &plugins).expect("recorded");
-            let name = format!("{index}.wav");
+            let name = format!("samples/frozen/{index}.wav");
             crate::write_audio(
                 folder.path().join(&name),
                 &audio,
