@@ -37,8 +37,8 @@ const WHEEL_GESTURE: Duration = Duration::from_millis(700);
 /// the window narrows, in this order: the spacing between the groups tightens, the names
 /// beside Loop and the keyboard go (with the room kept for them), the CPU load goes, then the Drum editor and Audio clip buttons (their panels open from a clip,
 /// F8 and the palette), then the Punch button while it is off (it stays in the command
-/// palette), and last the name may shrink away. The name shortens with "…" all along. Stop, Play,
-/// Record, the position, Loop, the metronome, the keyboard, tempo, metre and key always stay.
+/// palette), and last the gaps tighten again and the name may shrink away. The name shortens with "…" all along. Stop, Play,
+/// Record, the position, Loop, the metronome, Follow, the keyboard, tempo, metre and key always stay.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Fit {
     /// Between the groups: the name, the transport, the position, the modes, the tempo,
@@ -64,7 +64,7 @@ const PANEL_GROUP_GAP: f32 = 8.0;
 /// Stop is a plain button, Play and Record round ones a little larger.
 const STOP: f32 = 28.0;
 const ROUND: f32 = 30.0;
-/// A mode toggle: Loop, Punch, the metronome, the keyboard.
+/// A mode toggle: Loop, Punch, the metronome, Follow, the keyboard.
 const MODE: f32 = 26.0;
 /// Loop with "Takes" and its dot, and the keyboard with its longest "C-1 · 127".
 const LOOP_NAMED: f32 = 84.0;
@@ -124,7 +124,7 @@ impl Fit {
             compact: false,
         },
         Self {
-            gap: 12.0,
+            gap: 9.0,
             names: false,
             cpu: false,
             all_panels: false,
@@ -151,7 +151,7 @@ impl Fit {
     /// unit, the metre and the key, with a gap before each group.
     fn transport(self, clock: f32) -> f32 {
         let buttons = STOP + 2.0 * ROUND + 2.0 * TIGHT;
-        let modes = if self.punch { 4.0 } else { 3.0 };
+        let modes = if self.punch { 5.0 } else { 4.0 };
         let names = if self.names {
             LOOP_NAMED + KEYS_NAMED - 2.0 * MODE
         } else {
@@ -171,13 +171,6 @@ impl Fit {
             .into_iter()
             .find(|fit| fit.needs(clock) <= width)
             .unwrap_or(Self::STEPS[Self::STEPS.len() - 1])
-    }
-
-    /// Whether the bar keeps all it shows when the time display grows from `usual` to `wide`.
-    /// Never in a bar too narrow for its names: there the buttons before it would move.
-    fn keeps_all(width: f32, usual: f32, wide: f32) -> bool {
-        let fit = Self::at(width, wide);
-        fit.names && fit == Self::at(width, usual) && fit.needs(wide) <= width
     }
 }
 
@@ -210,36 +203,6 @@ fn clock_width(window: &Window, letters: (usize, usize)) -> gpui::Pixels {
     .ceil()
 }
 
-/// The longest countdown, "−1.12".
-const COUNTDOWN: usize = 5;
-
-/// How wide the time display is with `words` beside the countdown, where the window has room
-/// for them: nothing else in the bar may have to go. `letters` are those of the usual display.
-fn count_width(
-    window: &Window,
-    letters: (usize, usize),
-    words: &SharedString,
-) -> Option<gpui::Pixels> {
-    let run = gpui::TextRun {
-        len: words.len(),
-        font: window.text_style().font(),
-        color: gpui::black(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let words = window
-        .text_system()
-        .shape_line(words.clone(), theme::FONT_TEXT, &[run], None)
-        .width;
-    let usual = clock_width(window, letters);
-    let wide = (clock_width(window, (COUNTDOWN, 0)) + words)
-        .ceil()
-        .max(usual);
-    let window = f32::from(window.viewport_size().width);
-    Fit::keeps_all(window, f32::from(usual), f32::from(wide)).then_some(wide)
-}
-
 /// Props of the top bar region.
 #[derive(Clone, PartialEq)]
 pub(crate) struct TopBarProps {
@@ -260,6 +223,8 @@ pub(crate) struct TopBarProps {
     pub loop_takes: bool,
     /// Whether the metronome clicks.
     pub metronome: bool,
+    /// Whether the arrangement follows the cursor while playing.
+    pub follow: bool,
     pub tempo: SharedString,
     /// Tap tempo is on: its dot over "bpm" is filled.
     pub tapping: bool,
@@ -288,8 +253,6 @@ pub(crate) struct TopBarProps {
     pub clock: Entity<Region<ClockProps>>,
     /// How long its two texts are: it is as wide as they need.
     pub clock_text: (usize, usize),
-    /// What it says beside a count-in, where there is room.
-    pub count_words: Option<SharedString>,
 }
 
 impl Props for TopBarProps {
@@ -300,11 +263,7 @@ impl Props for TopBarProps {
         window: &mut Window,
         _: &mut App,
     ) -> AnyElement {
-        let clock = self
-            .count_words
-            .as_ref()
-            .and_then(|words| count_width(window, self.clock_text, words))
-            .unwrap_or_else(|| clock_width(window, self.clock_text));
+        let clock = clock_width(window, self.clock_text);
         let fit = Fit::at(f32::from(window.viewport_size().width), f32::from(clock));
         // Read left to right, no boxes: the groups part by space alone.
         div()
@@ -693,6 +652,24 @@ impl TopBarProps {
                     this.run_command(Command::ToggleMetronome, window, cx);
                 })),
             )
+            .child(
+                mode(
+                    "follow",
+                    Icon::Follow,
+                    self.follow.then_some(t.accent),
+                    (
+                        tr(
+                            "Follow: the arrangement moves with the cursor while playing; \
+                            scrolling by hand stops it until you play again",
+                        )
+                        .into(),
+                        Command::ToggleFollow,
+                    ),
+                )
+                .on_click(ws.listener(|this, _, window, cx| {
+                    this.run_command(Command::ToggleFollow, window, cx);
+                })),
+            )
             // Always there, so the bar keeps its shape when it goes on.
             .child(named(
                 mode(
@@ -940,24 +917,21 @@ pub(crate) struct ClockProps {
     /// The same position in the other format, small beside it.
     pub other: SharedString,
     pub playing: bool,
-    /// Counting in before a recording: it is red, and says the bars to go and the beat.
+    /// Counting in before a recording: it is red, and says the bars to go and the beat, or
+    /// the seconds.
     pub counting: bool,
-    /// Said instead of `other` where there is room, with the letters of the usual display.
-    pub words: Option<(SharedString, (usize, usize))>,
 }
 
 impl ClockProps {
-    /// The display while it counts in: "−1.3" on the third beat of the last bar,
-    /// and beside it the place where the recording starts. `usual` is the display otherwise.
-    pub(crate) fn counted(count: crate::app::Counting, map: &TempoMap, usual: &Self) -> Self {
-        let (bars, beat) = (count.bars, count.beat);
+    /// The display while it counts in: "−1.3" on the third beat of the last bar, or "3" three
+    /// seconds before, and beside it the place where the recording starts.
+    pub(crate) fn counted(count: crate::app::Counting, map: &TempoMap) -> Self {
         let place = format::bar_beat(count.start.max(0.0) as u64, map);
         Self {
-            time: format!("\u{2212}{bars}.{beat}").into(),
-            words: Some((
-                tr_format!("recording starts at {place}", place = place).into(),
-                usual.letters(),
-            )),
+            time: match count.seconds {
+                Some(seconds) => seconds.to_string().into(),
+                None => format!("\u{2212}{}.{}", count.bars, count.beat).into(),
+            },
             other: place.into(),
             playing: true,
             counting: true,
@@ -982,23 +956,12 @@ impl ClockProps {
             other: other.into(),
             playing,
             counting: false,
-            words: None,
         }
     }
 }
 
 impl Props for ClockProps {
-    fn render(
-        &self,
-        t: &Theme,
-        ws: &WorkspaceHandle,
-        window: &mut Window,
-        _: &mut App,
-    ) -> AnyElement {
-        let words = self.words.as_ref().and_then(|(words, letters)| {
-            count_width(window, *letters, words)
-                .map(|_| (words.clone(), window.text_style().font()))
-        });
+    fn render(&self, t: &Theme, ws: &WorkspaceHandle, _: &mut Window, _: &mut App) -> AnyElement {
         div()
             .id("time-display")
             .help(tr(
@@ -1033,10 +996,7 @@ impl Props for ClockProps {
                     .text_size(theme::FONT_TEXT)
                     .text_color(t.text_muted)
                     .whitespace_nowrap()
-                    .map(|small| match words {
-                        Some((words, font)) => small.font(font).child(words),
-                        None => small.child(self.other.clone()),
-                    }),
+                    .child(self.other.clone()),
             )
             .into_any_element()
     }
@@ -1558,20 +1518,6 @@ mod tests {
         for width in (600..2000).step_by(10) {
             assert!(step(width + 10) <= step(width), "at {width} px");
         }
-    }
-
-    #[test]
-    fn a_count_in_says_more_only_where_nothing_has_to_go() {
-        let (usual, wide) = (147.0, 215.0);
-        assert!(Fit::keeps_all(1910.0, usual, wide));
-        assert!(!Fit::keeps_all(700.0, usual, wide));
-        // Room for the words, but the names are gone already.
-        let bare = Fit::STEPS[6].needs(wide) + 1.0;
-        assert_eq!(Fit::at(bare, usual), Fit::at(bare, wide));
-        assert!(!Fit::keeps_all(bare, usual, wide));
-        let edge = Fit::STEPS[0].needs(wide);
-        assert!(Fit::keeps_all(edge, usual, wide));
-        assert!(!Fit::keeps_all(edge - 1.0, usual, wide));
     }
 
     #[test]

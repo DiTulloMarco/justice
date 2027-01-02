@@ -8,13 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Follow, in the top bar: while it is on, the cursor stays in the middle of the arrangement during playback and the song slides under it. Off, the view stays where you put it. Scrolling by hand stops it until you play again.
+- The count-in can count seconds (3, 5 or 10) instead of bars: right-click Record.
 - Templates: keep a song with Save as template… and start others from it with New from template, in the app menu.
 - A plug-in effect with a sidechain input can listen to another track: choose it under Sidechain on its card.
 - The piano roll's strip under the notes shows pitch bend, the mod wheel, sustain, expression or any other controller of the clip, chosen at its left, in place of the velocities. Click to add a point, drag to move it, double-click to remove it.
 - Paint mode in the piano roll (Alt+4, or its button): drag over empty grid to lay notes, one per grid step.
 - Scale fold in the piano roll: with a scale chosen in the top bar, Fold shows only its rows.
 - Glue (Ctrl+J) joins audio clips of one track too: they are recorded, as they sound with their fades, crossfades, gain and stretch, into one new clip. The track's effects, volume, pan and sends go on working on it; muted clips and gaps stay silent. Undo brings the clips back.
-- Drum steps have a chance, repeats and a nudge. Tabs beside the bars under the drum grid switch them from velocity to how likely each step of the chosen pad plays, how many even hits it plays in its step, or how early or late it plays; draw across the bars to set them. A step shows what it has: its percent, its hits, or its place off the grid.
+- Drum steps have a chance, repeats and a nudge. Tabs beside the bars under the drum grid switch them from velocity to how likely each step of the chosen pad plays, how many even hits it plays in its step, or how early or late it plays; draw across the bars to set them. The steps show what the open tab is about: their percent, their hits, or their place off the grid.
 - Each instrument track can choose the MIDI keyboard and the channel that play it, in the Channel panel. Such a track also plays while it is armed and not selected, so two keyboards play, and record, two tracks at once.
 - Each audio track has its own input, in the Channel panel: a pair of the audio input's channels, one of them, or none. Several tracks record at once, each its own file, and start together to the sample. A track that never chose follows the input in Settings.
 - The pitch wheel, the mod wheel, expression, volume and the other controllers of a MIDI keyboard play the selected track's instrument, plug-ins included, and are recorded into its clips with the notes. The synth, the sampler and the piano bend by two semitones; the mod wheel is vibrato on the synth and the sampler.

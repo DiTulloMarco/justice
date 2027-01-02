@@ -63,6 +63,8 @@ actions!(
         ToggleLoop,
         /// Turn the metronome on or off.
         ToggleMetronome,
+        /// Follow the cursor while playing, or keep the view where it is.
+        ToggleFollow,
         /// Open the command palette.
         OpenCommandPalette,
         /// Open the shortcuts guide.
@@ -1297,6 +1299,19 @@ pub enum Drag {
     },
 }
 
+/// How much is counted before a recording.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Lead {
+    Bars(u32),
+    Seconds(u32),
+}
+
+impl Lead {
+    pub(crate) fn is_none(self) -> bool {
+        matches!(self, Self::Bars(0) | Self::Seconds(0))
+    }
+}
+
 /// A count-in: clicks alone, and before a punch the song with clicks over it.
 #[derive(Clone, Copy, Debug)]
 struct CountIn {
@@ -1309,6 +1324,8 @@ struct CountIn {
     beat_ticks: f64,
     /// Where the recording starts, ticks.
     start: f64,
+    /// It counts seconds: each of its beats is one.
+    timed: bool,
 }
 
 /// What the clock shows of a count-in: the bars to go and the beat of the bar, both from 1, and
@@ -1318,6 +1335,8 @@ pub(crate) struct Counting {
     pub bars: u32,
     pub beat: u32,
     pub start: f64,
+    /// The seconds to go, when seconds are counted.
+    pub seconds: Option<u32>,
 }
 
 impl CountIn {
@@ -1335,6 +1354,42 @@ impl CountIn {
                 / TICKS_PER_QUARTER as f64,
             beat_ticks: beat as f64,
             start: at,
+            timed: false,
+        }
+    }
+
+    /// `seconds` seconds before `tick`.
+    fn timed(seconds: u32, tick: f64) -> Self {
+        Self {
+            beats: seconds,
+            song: 0.0,
+            per_bar: 1,
+            beat_seconds: 1.0,
+            beat_ticks: 1.0,
+            start: tick.max(0.0),
+            timed: true,
+        }
+    }
+
+    /// The `seconds` seconds before a punch at `punch`, and the tick the song starts from, as
+    /// the engine finds them.
+    fn timed_to_punch(punch: u64, seconds: u32, map: &justice_core::TempoMap) -> (f64, Self) {
+        let (from, lacking) = map.seconds_before(punch as f64, seconds);
+        let count = Self {
+            song: f64::from(seconds - lacking),
+            ..Self::timed(lacking, punch as f64)
+        };
+        (from, count)
+    }
+
+    /// The same for bars or seconds.
+    fn before(punch: u64, lead: Lead, map: &justice_core::TempoMap) -> (f64, Self) {
+        match lead {
+            Lead::Bars(bars) => {
+                let (from, count) = Self::to_punch(punch, bars, map);
+                (from as f64, count)
+            }
+            Lead::Seconds(seconds) => Self::timed_to_punch(punch, seconds, map),
         }
     }
 
@@ -1370,6 +1425,7 @@ impl CountIn {
             bars: (beats - 1) / self.per_bar + 1,
             beat: self.per_bar - (beats - 1) % self.per_bar,
             start: self.start,
+            seconds: self.timed.then_some(beats),
         }
     }
 }
@@ -1545,38 +1601,48 @@ impl Transport {
         predicted
     }
 
-    /// Plays from `tick` after counting `bars` bars in; the playhead waits there meanwhile.
-    pub(crate) fn play_counted(&mut self, tick: f64, bars: u32) {
+    /// Plays from `tick` after counting in; the playhead waits there meanwhile.
+    pub(crate) fn play_counted(&mut self, tick: f64, lead: Lead) {
         self.playing = true;
         self.started = Some(Instant::now());
         self.origin_tick = tick;
         self.anchor.set((tick, Instant::now()));
         // Without a device nothing clicks, so there is nothing to wait for.
-        self.count =
-            (bars > 0 && self.audio.is_some()).then(|| CountIn::new(bars, tick, &self.map));
+        self.count = (!lead.is_none() && self.audio.is_some()).then(|| match lead {
+            Lead::Bars(bars) => CountIn::new(bars, tick, &self.map),
+            Lead::Seconds(seconds) => CountIn::timed(seconds, tick),
+        });
         if let Some(audio) = &mut self.audio {
-            audio.engine.play_counted(tick, bars);
+            match lead {
+                Lead::Bars(bars) => audio.engine.play_counted(tick, bars),
+                Lead::Seconds(seconds) => audio.engine.play_counted_seconds(tick, seconds),
+            }
         }
     }
 
-    /// Plays the `bars` bars before a punch at `punch` with clicks over them, and on into it.
-    /// `from` is where the song starts ([`CountIn::to_punch`]).
-    pub(crate) fn play_to_punch(&mut self, punch: u64, bars: u32) {
-        let (from, count) = CountIn::to_punch(punch, bars, &self.map);
-        let from = from as f64;
+    /// Plays what comes before a punch at `punch` with clicks over it, and on into it.
+    pub(crate) fn play_to_punch(&mut self, punch: u64, lead: Lead) {
+        let (from, count) = CountIn::before(punch, lead, &self.map);
         self.playing = true;
         self.started = Some(Instant::now());
         self.origin_tick = from;
         self.anchor.set((from, Instant::now()));
         self.count = self.audio.is_some().then_some(count);
         if let Some(audio) = &mut self.audio {
-            audio.engine.play_to_punch(punch, bars);
+            match lead {
+                Lead::Bars(bars) => {
+                    audio.engine.play_to_punch(punch, bars);
+                }
+                Lead::Seconds(seconds) => {
+                    audio.engine.play_to_punch_seconds(punch, seconds);
+                }
+            }
         }
     }
 
-    /// Where the song starts to play `bars` bars before a punch at `punch`.
-    pub(crate) fn before_punch(&self, punch: u64, bars: u32) -> f64 {
-        CountIn::to_punch(punch, bars, &self.map).0 as f64
+    /// Where the song starts to play that long before a punch at `punch`.
+    pub(crate) fn before_punch(&self, punch: u64, lead: Lead) -> f64 {
+        CountIn::before(punch, lead, &self.map).0
     }
 
     /// The seconds of clicks alone left at `at`; `None` once the song plays.
@@ -1598,7 +1664,12 @@ impl Transport {
         if let Some(seconds) = self.count_left_at(Instant::now()) {
             return Some(count.at(seconds / count.beat_seconds + count.song));
         }
-        let left = (count.start - self.position()) / count.beat_ticks;
+        let position = self.position();
+        let left = if count.timed {
+            self.map.tick_to_seconds(count.start) - self.map.tick_to_seconds(position)
+        } else {
+            (count.start - position) / count.beat_ticks
+        };
         (left > 0.0).then(|| count.at(left))
     }
 
@@ -1608,7 +1679,7 @@ impl Transport {
     }
 
     pub(crate) fn play_from(&mut self, tick: f64) {
-        self.play_counted(tick, 0);
+        self.play_counted(tick, Lead::Bars(0));
     }
 
     fn stop(&mut self) {
@@ -1893,6 +1964,9 @@ pub struct Workspace {
     pub(crate) panels: Panels,
     pub(crate) time_format: TimeFormat,
     pub(crate) drag: Option<Drag>,
+    /// The arrangement was scrolled by hand during playback: it does not follow the cursor
+    /// until playback starts again.
+    pub(crate) follow_paused: bool,
     pub(crate) last_wheel: Option<(Field, Instant)>,
     pub(crate) tempo_gesture: Option<crate::topbar::TempoGesture>,
     /// Last scrolled parameter control, to make quick successive scrolls one undo step.
@@ -2184,6 +2258,7 @@ impl Workspace {
             panels: Panels::default(),
             time_format: TimeFormat::Clock,
             drag: None,
+            follow_paused: false,
             last_wheel: None,
             tempo_gesture: None,
             last_param_wheel: None,
@@ -2872,7 +2947,10 @@ impl Workspace {
             // The playhead goes back to the start marker: if following playback scrolled
             // that off screen, bring it back, a bar in from the left edge when possible.
             let marker = self.transport.marker_tick;
-            if let Some(width) = self.timeline_width() {
+            if self.app_settings.follow_cursor
+                && !self.follow_paused
+                && let Some(width) = self.timeline_width()
+            {
                 let visible = f64::from(width / self.timeline.px_per_tick);
                 let scroll = self.timeline.scroll_tick;
                 if marker < scroll || marker > scroll + visible {
@@ -2952,6 +3030,13 @@ impl Workspace {
                     },
                     cx,
                 );
+            }
+            Command::ToggleFollow => {
+                let on = !self.app_settings.follow_cursor;
+                self.app_settings.follow_cursor = on;
+                self.app_settings.save();
+                self.follow_paused = false;
+                cx.notify();
             }
             Command::TogglePanel(id) => {
                 self.panels.toggle(id);
@@ -3243,6 +3328,16 @@ impl Workspace {
                     tr("Metronome On").into()
                 },
                 Command::ToggleMetronome,
+                true,
+            ),
+            entry(
+                "Transport",
+                if self.app_settings.follow_cursor {
+                    tr("Stop Following the Cursor").into()
+                } else {
+                    tr("Follow the Cursor").into()
+                },
+                Command::ToggleFollow,
                 true,
             ),
         ];
@@ -3788,11 +3883,7 @@ impl Workspace {
         )
     }
 
-    fn top_bar_props(
-        &self,
-        clock: Entity<Region<ClockProps>>,
-        count_words: Option<SharedString>,
-    ) -> TopBarProps {
+    fn top_bar_props(&self, clock: Entity<Region<ClockProps>>) -> TopBarProps {
         // The tempo and signature at the playhead (or where a gesture on them began).
         let (time, tempo_segment, meter) = self.field_segments();
         let signature = time.signature_of(meter);
@@ -3808,7 +3899,6 @@ impl Workspace {
         let shown = self.clock_props(self.transport.position());
         TopBarProps {
             clock_text: shown.letters(),
-            count_words,
             // The example song goes by the J alone.
             name: match self.project.name.as_str() {
                 "Justice Demo" => SharedString::default(),
@@ -3841,6 +3931,7 @@ impl Workspace {
             looping: self.looping,
             loop_takes: self.loop_takes,
             metronome: self.transport.metronome,
+            follow: self.app_settings.follow_cursor,
             record_armed: self.record_armed,
             punch: self.project.punch.is_some(),
             tempo: format!("{:.2}", tempo.bpm()).into(),
@@ -4004,12 +4095,9 @@ impl Workspace {
         self.make_room_for_eq();
         let counting = self.transport.counting().filter(|_| self.record_armed);
         let clock = match counting {
-            Some(count) => {
-                ClockProps::counted(count, self.transport.map(), &self.clock_props(position))
-            }
+            Some(count) => ClockProps::counted(count, self.transport.map()),
             None => self.clock_props(position),
         };
-        let count_words = clock.words.as_ref().map(|(words, _)| words.clone());
         let arrangement = self.arrangement_props();
         let selected = self.selected_track;
         let browser = self.browser_props();
@@ -4082,7 +4170,7 @@ impl Workspace {
 
         match &self.regions {
             Some(regions) => {
-                let top_bar = self.top_bar_props(regions.clock.clone(), count_words);
+                let top_bar = self.top_bar_props(regions.clock.clone());
                 update_region(&regions.clock, clock, cx);
                 update_region(&regions.top_bar, top_bar, cx);
                 update_region(&regions.arrangement, arrangement, cx);
@@ -4098,7 +4186,7 @@ impl Workspace {
             None => {
                 let ws = &self.handle;
                 let clock = new_region(clock, ws, cx);
-                let top_bar = new_region(self.top_bar_props(clock.clone(), count_words), ws, cx);
+                let top_bar = new_region(self.top_bar_props(clock.clone()), ws, cx);
                 self.regions = Some(Regions {
                     top_bar,
                     clock,
@@ -4349,10 +4437,17 @@ impl Render for Workspace {
 
         let position = self.transport.position();
         if self.transport.is_playing() {
-            if let Some(width) = self.timeline_width() {
+            // Not while something is dragged: it would slide under the pointer.
+            if self.app_settings.follow_cursor
+                && !self.follow_paused
+                && self.drag.is_none()
+                && let Some(width) = self.timeline_width()
+            {
                 self.timeline.follow(position, width);
             }
             window.request_animation_frame();
+        } else {
+            self.follow_paused = false;
         }
 
         let metering = self.levels.update(
@@ -4404,6 +4499,7 @@ impl Render for Workspace {
             .on_action(cx.listener(on_command!(ToggleRecord, Command::ToggleRecord)))
             .on_action(cx.listener(on_command!(ToggleLoop, Command::ToggleLoop)))
             .on_action(cx.listener(on_command!(ToggleMetronome, Command::ToggleMetronome)))
+            .on_action(cx.listener(on_command!(ToggleFollow, Command::ToggleFollow)))
             .on_action(cx.listener(on_command!(
                 ToggleBrowser,
                 Command::TogglePanel(PanelId::Browser)
@@ -4901,6 +4997,24 @@ mod count_in_tests {
     }
 
     #[test]
+    fn seconds_are_counted_down_whatever_the_tempo() {
+        let tempo = Tempo::new(90.0).expect("tempo");
+        let map = justice_core::TempoMap::from_changes(&[(0, tempo)], &[]);
+        let three = CountIn::timed(3, 0.0);
+        assert!((three.seconds() - 3.0).abs() < 1e-9);
+        let said: Vec<_> = [3.01, 3.0, 2.1, 2.0, 1.0, 0.1]
+            .into_iter()
+            .map(|left| three.at(left).seconds)
+            .collect();
+        assert_eq!(said, [3, 3, 3, 2, 1, 1].map(Some));
+        // 1.5 s in (at 90 BPM, 2 160 ticks): one second of song, the other two counted.
+        let (from, count) = CountIn::timed_to_punch(2_160, 3, &map);
+        assert!((from - 720.0).abs() < 1e-6);
+        assert_eq!((count.beats, count.song), (2, 1.0));
+        assert_eq!(count.at(3.0).seconds, Some(3));
+    }
+
+    #[test]
     fn before_a_punch_the_song_plays_and_clicks_fill_what_it_lacks() {
         let map = justice_core::TempoMap::from_changes(&[], &[]);
         // Two bars before bar 4: all song.
@@ -4910,6 +5024,7 @@ mod count_in_tests {
             bars: 2,
             beat: 1,
             start: 11_520.0,
+            seconds: None,
         };
         assert_eq!(count.at(8.0), first);
         // Two bars before the third beat: two beats of song, the other six counted.

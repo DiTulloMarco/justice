@@ -1421,6 +1421,21 @@ impl EngineHandle {
         self.play_after(from_tick, beats, 0);
     }
 
+    /// [`EngineHandle::play_counted`], counting `seconds` seconds with a click on each.
+    pub fn play_counted_seconds(&mut self, from_tick: f64, seconds: u32) {
+        self.play_after_seconds(from_tick, seconds, 0);
+    }
+
+    /// Plays the `seconds` seconds of the song before a punch at `punch` (ticks) and on into
+    /// it, the metronome's clicks over them, on or off. What the song lacks before the punch
+    /// is counted in seconds first. Returns the tick the song starts from.
+    pub fn play_to_punch_seconds(&mut self, punch: u64, seconds: u32) -> f64 {
+        let (from, lacking) = self.map.seconds_before(punch as f64, seconds);
+        let clicked = self.tick_frame(punch as f64);
+        self.play_after_seconds(from, lacking, clicked);
+        from
+    }
+
     /// Plays the `bars` bars of the song before a punch at `punch` (ticks) and on into it, with
     /// clicks over them, the metronome on or off. What the song lacks before the punch is
     /// counted in with clicks alone. Returns the tick the song starts from.
@@ -1439,7 +1454,6 @@ impl EngineHandle {
 
     /// Plays from `from_tick` after counting `beats` beats, clicking up to frame `clicked`.
     fn play_after(&mut self, from_tick: f64, beats: u32, clicked: u64) {
-        let from = self.tick_frame(from_tick);
         let tick = from_tick.max(0.0);
         let beat = self.map.beat_length_at(tick as u64).max(1);
         let per_bar = (self.map.bar_length_at(tick as u64) / beat).max(1) as u32;
@@ -1447,6 +1461,18 @@ impl EngineHandle {
             let beat_frames = self.map.frames_per_tick_at(tick, self.sample_rate) * beat as f64;
             CountIn::new(beats, per_bar, beat_frames)
         });
+        self.send_play(from_tick, count, clicked);
+    }
+
+    /// The same after counting `seconds` seconds, all of them alike.
+    fn play_after_seconds(&mut self, from_tick: f64, seconds: u32, clicked: u64) {
+        let second = self.sample_rate.as_f64();
+        let count = (seconds > 0).then(|| CountIn::new(seconds, u32::MAX, second));
+        self.send_play(from_tick, count, clicked);
+    }
+
+    fn send_play(&mut self, from_tick: f64, count: Option<CountIn>, clicked: u64) {
+        let from = self.tick_frame(from_tick);
         self.sent += 1;
         self.requested = from;
         self.send(Command::Play {
@@ -5384,6 +5410,32 @@ mod tests {
             run(&mut player, 9_600);
             assert!(clicks(&run(&mut player, 48_000)).is_empty());
         }
+    }
+
+    #[test]
+    fn a_count_in_seconds_clicks_each_second_whatever_the_tempo() {
+        let mut project = demo();
+        project.tempo = Tempo::new(97.0).expect("tempo");
+        project.tracks.clear();
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        handle.play_counted_seconds(0.0, 3);
+        let sound = run(&mut player, 48_000 * 5);
+        let starts = clicks(&sound);
+        assert_eq!(starts.len(), 3, "{starts:?}");
+        for (second, start) in starts.iter().enumerate() {
+            assert!(start.abs_diff(second * 48_000 + master_latency()) < 72);
+        }
+        assert!(handle.telemetry().is_playing());
+        // Before a punch the song plays; what it lacks is counted, in whole seconds.
+        project.tempo = Tempo::new(120.0).expect("tempo");
+        handle.set_project(&project);
+        let bar = 3_840.0;
+        assert!((handle.play_to_punch_seconds(11_520, 3) - 1.5 * bar).abs() < 1e-3);
+        // At 1.5 s only one second of song fits: it starts at 0.5 s, two are counted.
+        assert!((handle.play_to_punch_seconds(2_880, 3) - 960.0).abs() < 1e-3);
+        let starts = clicks(&run(&mut player, 48_000 * 2 - 9_600));
+        assert_eq!(starts.len(), 2, "{starts:?}");
     }
 
     /// Where clicks start in stereo sound, by the quiet before them.

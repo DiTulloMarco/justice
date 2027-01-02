@@ -35,6 +35,8 @@ pub enum Icon {
     Search,
     /// Metronome: the click.
     Metronome,
+    /// The cursor with arrows at its sides: the arrangement follows it.
+    Follow,
     /// Two arrows chasing each other: loop.
     Loop,
     /// A dot between brackets: record only inside a range (punch in/out).
@@ -97,6 +99,7 @@ impl Icon {
             Self::Plus => "icons/plus.svg",
             Self::Search => "icons/search.svg",
             Self::Metronome => "icons/metronome.svg",
+            Self::Follow => "icons/follow.svg",
             Self::Loop => "icons/loop.svg",
             Self::Punch => "icons/punch.svg",
             Self::Play => "icons/play.svg",
@@ -430,6 +433,10 @@ const ASSETS: &[(&str, &[u8])] = &[
     (
         "icons/search.svg",
         include_bytes!("../assets/icons/search.svg"),
+    ),
+    (
+        "icons/follow.svg",
+        include_bytes!("../assets/icons/follow.svg"),
     ),
     (
         "icons/metronome.svg",

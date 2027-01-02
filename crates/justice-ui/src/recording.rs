@@ -504,30 +504,40 @@ impl Workspace {
         }
         // The bars counted in; before punching in they are the song's, with clicks over them,
         // and without a count-in there is a bar to play along to.
-        let bars = self.app_settings.count_in.min(2);
+        let lead = self.app_settings.lead();
+        let counts = !lead.is_none();
         let looped = self.transport.loop_range.is_some() && self.looping && self.loop_takes;
         let lead_in = self
             .project
             .punch
             .filter(|_| !looped && !self.transport.is_playing())
-            .map(|(from, _)| (from, self.transport.before_punch(from, bars.max(1))));
+            .map(|(from, _)| {
+                (from, {
+                    let lead = if counts {
+                        lead
+                    } else {
+                        crate::app::Lead::Bars(1)
+                    };
+                    self.transport.before_punch(from, lead)
+                })
+            });
         if !players.is_empty() {
             let position = self.transport.position();
             self.begin_note_take(players, lead_in.map_or(position, |(_, from)| from), cx);
         }
         self.record_armed = true;
-        let counted = bars > 0 && !self.transport.is_playing();
+        let counted = counts && !self.transport.is_playing();
         if let Some((punch, from)) = lead_in {
             self.audition(None);
-            if bars > 0 {
-                self.transport.play_to_punch(punch, bars);
+            if counts {
+                self.transport.play_to_punch(punch, lead);
             } else {
                 self.transport.play_from(from);
             }
         } else if !self.transport.is_playing() {
             self.audition(None);
             self.transport
-                .play_counted(self.transport.marker_tick, bars);
+                .play_counted(self.transport.marker_tick, lead);
         }
         if counted {
             self.note_take_counts(self.transport.count_seconds());

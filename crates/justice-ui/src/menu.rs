@@ -10,7 +10,7 @@ use gpui::{
     AnyElement, BoxShadow, ClickEvent, Context, FontWeight, MouseButton, Pixels, Point,
     SharedString, Window, div, hsla, point, prelude::*, px,
 };
-use justice_i18n::{tr, tr_format};
+use justice_i18n::{tr, tr_format, tr_plural};
 
 /// Which menu is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,7 +110,7 @@ pub(crate) enum MenuAction {
     /// Automation goes along with clips, or stays.
     AutomationFollows,
     /// Bars counted before a recording starts.
-    CountIn(u32),
+    CountIn(crate::app::Lead),
     Grid(MenuKind, GridMode),
     ToggleSnap,
     LoadPreset(usize),
@@ -1459,23 +1459,32 @@ impl Workspace {
                 action: MenuAction::AutomationFollows,
                 swatch: None,
             }],
-            MenuKind::Record => [
-                (0, tr("No count-in")),
-                (1, tr("Count in 1 bar")),
-                (2, tr("Count in 2 bars")),
-            ]
-            .into_iter()
-            .map(|(bars, label)| MenuItem {
-                label: label.into(),
-                hint: None,
-                checked: self.app_settings.count_in == bars,
-                separated: false,
-                enabled: true,
-                command: false,
-                action: MenuAction::CountIn(bars),
-                swatch: None,
-            })
-            .collect(),
+            MenuKind::Record => {
+                use crate::app::Lead;
+                let now = self.app_settings.lead();
+                let seconds = |n: u32| tr_plural!("{n} second", "{n} seconds", n as usize);
+                let bars = |n: u32| tr_plural!("{n} bar", "{n} bars", n as usize);
+                [
+                    (Lead::Bars(0), tr("No count-in").to_owned(), false),
+                    (Lead::Seconds(3), seconds(3), true),
+                    (Lead::Seconds(5), seconds(5), false),
+                    (Lead::Seconds(10), seconds(10), false),
+                    (Lead::Bars(1), bars(1), true),
+                    (Lead::Bars(2), bars(2), false),
+                ]
+                .into_iter()
+                .map(|(lead, label, separated)| MenuItem {
+                    label: label.into(),
+                    hint: None,
+                    checked: now == lead,
+                    separated,
+                    enabled: true,
+                    command: false,
+                    action: MenuAction::CountIn(lead),
+                    swatch: None,
+                })
+                .collect()
+            }
             MenuKind::Loop => {
                 use crate::palette::Command;
                 let item = |label: &'static str, checked, command| MenuItem {
@@ -1686,8 +1695,14 @@ impl Workspace {
                 *follows = !*follows;
                 self.app_settings.save();
             }
-            MenuAction::CountIn(bars) => {
+            MenuAction::CountIn(lead) => {
+                use crate::app::Lead;
+                let (bars, seconds) = match lead {
+                    Lead::Bars(bars) => (bars, 0),
+                    Lead::Seconds(seconds) => (0, seconds),
+                };
                 self.app_settings.count_in = bars;
+                self.app_settings.count_in_seconds = seconds;
                 self.app_settings.save();
             }
             MenuAction::Submenu(_) => {}

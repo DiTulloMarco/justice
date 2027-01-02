@@ -55,13 +55,16 @@ impl Timeline {
             (self.scroll_tick + f64::from(dx) / f64::from(self.px_per_tick)).max(0.0);
     }
 
-    /// Scrolls just enough to keep `tick` inside a view `width` pixels wide, paging forward
-    /// the way a follow-playhead view does.
+    /// Follows a cursor at `tick` in a view `width` pixels wide: it moves on its own up to the
+    /// middle and stays there, the song sliding under it. Before the view, the view goes back
+    /// to it. Whole pixels at a time, so the clips keep their edges sharp.
     pub fn follow(&mut self, tick: f64, width: f32) {
+        let middle = (width / 2.0).floor();
         let x = self.tick_to_x(tick);
-        if x < 0.0 || x > width * 0.9 {
-            self.scroll_tick =
-                (tick - f64::from(width * 0.1) / f64::from(self.px_per_tick)).max(0.0);
+        if x < 0.0 || x > middle {
+            let scale = f64::from(self.px_per_tick);
+            let left = (tick * scale - f64::from(middle)).round().max(0.0);
+            self.scroll_tick = left / scale;
         }
     }
 
@@ -177,13 +180,21 @@ mod tests {
     }
 
     #[test]
-    fn follow_pages_forward() {
+    fn following_keeps_the_cursor_in_the_middle() {
         let mut timeline = Timeline::new(48.0, TPQ);
         let width = 480.0; // ten quarter notes visible
-        timeline.follow(960.0 * 5.0, width);
+        timeline.follow(960.0 * 4.9, width);
+        assert_eq!(timeline.scroll_tick, 0.0, "on its own up to the middle");
+        for step in 0..500 {
+            let tick = 960.0 * 9.5 + f64::from(step) * 7.3;
+            timeline.follow(tick, width);
+            assert!((timeline.tick_to_x(tick) - 240.0).abs() <= 0.51);
+            let left = timeline.scroll_tick * f64::from(timeline.px_per_tick);
+            assert!((left - left.round()).abs() < 1e-6, "whole pixels");
+        }
+        // Back to the start of a loop that is out of view.
+        timeline.follow(960.0, width);
         assert_eq!(timeline.scroll_tick, 0.0);
-        timeline.follow(960.0 * 9.5, width);
-        assert!(timeline.tick_to_x(960.0 * 9.5) < width * 0.5);
     }
 
     #[test]

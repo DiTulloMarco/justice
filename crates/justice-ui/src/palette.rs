@@ -85,6 +85,8 @@ pub enum Command {
     ToggleLoop,
     /// Turn the metronome on or off.
     ToggleMetronome,
+    /// Follow the cursor while playing, or keep the view where it is.
+    ToggleFollow,
     /// Show or hide a panel.
     TogglePanel(PanelId),
     /// Dock or float a panel.
