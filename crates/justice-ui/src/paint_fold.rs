@@ -252,7 +252,8 @@ impl Workspace {
                         } else {
                             tr("Fold: choose a scale in the top bar first")
                         },
-                        Some(crate::palette::Command::ToggleFold),
+                        // It has no shortcut to show.
+                        None,
                     )
                     .on_click(ws.listener(|this, _: &gpui::ClickEvent, _, cx| {
                         this.toggle_fold(cx);
