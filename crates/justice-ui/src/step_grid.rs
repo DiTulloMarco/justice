@@ -919,7 +919,7 @@ impl Editor<'_> {
                     .child(steps_canvas(
                         row,
                         cells,
-                        (self.color, t.border, t.ink_on(self.color)),
+                        (self.color, t.border, t.text),
                         (heard, self.props.scroll_x),
                         step_ticks,
                     )),
@@ -1429,13 +1429,13 @@ fn mark_radius(beat: bool, width: f32, height: f32) -> f32 {
 }
 
 /// A pad's steps: dots that grow with the velocity, small marks where there is none. A step
-/// with a chance under 100 is a block with its percent, one with repeats that many thin bars,
+/// with a chance under 100 is a box filled from below as far, with its percent, one with repeats that many thin bars,
 /// and a nudged one sits off its place with a line back to it. One that is not heard is drawn
 /// faintly.
 fn steps_canvas(
     row: Vec<Option<StepMark>>,
     cells: Rc<Vec<Cell>>,
-    (color, line, ink_on): (Rgba, Rgba, Rgba),
+    (color, line, text): (Rgba, Rgba, Rgba),
     (heard, scroll): (bool, f32),
     step_ticks: u64,
 ) -> Canvas<()> {
@@ -1474,13 +1474,21 @@ fn steps_canvas(
                     .clamp(-width / 2.0, width / 2.0);
                 let center_x = width / 2.0 + shift;
                 if mark.offset != 0 {
-                    let (from, to) = (center_x.min(width / 2.0), center_x.max(width / 2.0));
+                    // A dot leaves the step's middle, a block its side.
+                    let (home, end) = if mark.chance >= 100 && mark.ratchet < 2 {
+                        (width / 2.0, center_x)
+                    } else if shift > 0.0 {
+                        (1.0, shift + 2.0)
+                    } else {
+                        (width - 1.0, width + shift - 2.0)
+                    };
+                    let (from, to) = (home.min(end), home.max(end));
                     window.paint_quad(fill(
                         Bounds::new(
                             origin + point(px(from), px(height / 2.0 - 0.5)),
                             size(px(to - from), px(1.0)),
                         ),
-                        faint(color),
+                        faint(text),
                     ));
                 }
                 let strength = 0.45 + 0.55 * f32::from(mark.velocity) / 127.0;
@@ -1489,9 +1497,27 @@ fn steps_canvas(
                         origin + point(px(center_x - width / 2.0 + 2.0), px(3.0)),
                         size(px((width - 4.0).max(2.0)), px((height - 6.0).max(2.0))),
                     );
-                    let mut ink = faint(color);
-                    ink.a *= 0.35 + 0.65 * f32::from(mark.chance) / 100.0;
-                    window.paint_quad(fill(block, ink).corner_radii(px(3.0)));
+                    let under = faint(color);
+                    window.paint_quad(gpui::quad(
+                        block,
+                        px(3.0),
+                        Rgba {
+                            a: under.a * 0.28,
+                            ..under
+                        },
+                        px(1.0),
+                        under,
+                        gpui::BorderStyle::default(),
+                    ));
+                    let empty = block.size.height * (1.0 - f32::from(mark.chance) / 100.0);
+                    let filled = Bounds::new(
+                        block.origin + point(px(0.0), empty),
+                        size(block.size.width, block.size.height - empty),
+                    );
+                    window
+                        .with_content_mask(Some(gpui::ContentMask { bounds: filled }), |window| {
+                            window.paint_quad(fill(block, under).corner_radii(px(3.0)))
+                        });
                     if width >= 28.0 && height >= 14.0 {
                         widgets::paint_text(
                             window,
@@ -1499,7 +1525,7 @@ fn steps_canvas(
                             &format!("{}%", mark.chance),
                             &font,
                             crate::theme::FONT_SMALL,
-                            ink_on,
+                            text,
                             point(
                                 block.origin.x + block.size.width / 2.0,
                                 block.origin.y + (block.size.height - px(12.0)) / 2.0,
