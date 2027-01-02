@@ -938,35 +938,35 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
             t.panel,
         ));
         window.paint_quad(fill(rect(o, 0.0, g.grid_bottom(), g.width, 1.0), t.border));
-        // The chooser: what the strip shows, and a press opens the list.
+        // The chooser (strip_chooser.png): a box over the keys' width, the name centred across
+        // it and a small arrow under the name; a press opens the list.
+        let (box_x, box_y, box_w) = ((KEYS_WIDTH - 52.0) / 2.0, g.grid_bottom() + 4.0, 52.0);
         window.paint_quad(quad(
-            rect(o, 4.0, g.grid_bottom() + 4.0, KEYS_WIDTH - 8.0, 16.0),
-            px(3.0),
+            rect(o, box_x, box_y, box_w, 32.0),
+            px(4.0),
             Rgba { a: 0.07, ..t.text },
             px(0.0),
             gpui::transparent_black(),
             gpui::BorderStyle::default(),
         ));
+        let centre = box_x + box_w / 2.0;
         paint_text(
             window,
             cx,
             &crate::control_strip::lane_name(scene.shown),
             &ui_font,
             crate::theme::FONT_SMALL,
-            t.text_muted,
-            point(o.x + px(8.0), o.y + px(g.grid_bottom() + 6.0)),
-            Align::Left,
-        );
-        paint_text(
-            window,
-            cx,
-            "\u{25be}",
-            &ui_font,
-            crate::theme::FONT_SMALL,
-            t.text_muted,
-            point(o.x + px(KEYS_WIDTH - 11.0), o.y + px(g.grid_bottom() + 6.0)),
+            t.text,
+            point(o.x + px(centre), o.y + px(box_y + 3.0)),
             Align::Center,
         );
+        // The arrow: a small V drawn in steps.
+        for step in 0..4 {
+            let dy = box_y + 21.0 + step as f32;
+            for dx in [-3.5 + step as f32, 2.5 - step as f32] {
+                window.paint_quad(fill(rect(o, centre + dx, dy, 1.2, 1.2), t.text_muted));
+            }
+        }
         window.with_content_mask(Some(ContentMask { bounds: lane_area }), |window| {
             // The time grid carries on under the stems, so a stem lines up with its note.
             for &(tick, mark) in &marks {
