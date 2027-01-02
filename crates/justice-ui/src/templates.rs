@@ -98,7 +98,9 @@ fn as_template(project: &Project, root: Option<&Path>, name: &str, keep_clips: b
 }
 
 /// Writes `template` with its samples as a folder in `folder`, in place of one of that name.
-fn write(folder: &Path, mut template: Project) -> Result<PathBuf, ProjectError> {
+/// `open` is the song it is made from: one started from the template being replaced reads its
+/// samples from there until it is saved, so those stay, where they are.
+fn write(folder: &Path, mut template: Project, open: &Project) -> Result<PathBuf, ProjectError> {
     let target = folder.join(&template.name);
     let io = |path: &Path| {
         let path = path.to_path_buf();
@@ -110,6 +112,18 @@ fn write(folder: &Path, mut template: Project) -> Result<PathBuf, ProjectError> 
         std::fs::remove_dir_all(&fresh).map_err(io(&fresh))?;
     }
     let store = ProjectStore::create(&fresh, &template)?;
+    for source in open.sample_sources() {
+        let Ok(inside) = Path::new(&source).strip_prefix(&target) else {
+            continue;
+        };
+        let (old, kept) = (target.join(inside), fresh.join(inside));
+        if old.is_file() {
+            if let Some(folder) = kept.parent() {
+                std::fs::create_dir_all(folder).map_err(io(folder))?;
+            }
+            std::fs::copy(&old, &kept).map_err(io(&kept))?;
+        }
+    }
     if !crate::sample_files::collect_into(&mut template, &fresh).is_empty() {
         store.save(&template)?;
     }
@@ -207,7 +221,7 @@ impl Workspace {
         let project = self.project.clone();
         let task = cx.background_executor().spawn(async move {
             let template = as_template(&project, root.as_deref(), &name, panel.keep_clips);
-            write(&folder, template).map(|_| name)
+            write(&folder, template, &project).map(|_| name)
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -403,7 +417,7 @@ mod tests {
         let folder = dir.path().join("templates");
 
         let template = as_template(&song(), Some(&root), "Band", true);
-        let path = write(&folder, template).expect("written");
+        let path = write(&folder, template, &song()).expect("written");
         // The song it came from goes; only what the template uses was copied.
         std::fs::remove_dir_all(&root).expect("removed");
         assert!(path.join("samples/Riff.wav").is_file());
@@ -416,13 +430,63 @@ mod tests {
 
         // Again under the same name, without its clips: it takes the old one's place.
         let template = as_template(&song(), Some(&root), "Band", false);
-        write(&folder, template).expect("written");
-        write(&folder, as_template(&song(), None, "a duo", false)).expect("written");
+        write(&folder, template, &song()).expect("written");
+        write(&folder, as_template(&song(), None, "a duo", false), &song()).expect("written");
         let names: Vec<String> = templates_in(&folder).iter().map(|p| name_of(p)).collect();
         assert_eq!(names, ["a duo", "Band"]);
         let new = new_from_template(&path).expect("opens");
         assert!(new.tracks[0].clips.is_empty());
         assert!((new.tracks[0].volume_db + 4.0).abs() < f32::EPSILON);
         assert!(!path.join("samples/Riff.wav").exists());
+    }
+
+    #[test]
+    fn a_recorded_take_goes_with_the_template() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("My song");
+        std::fs::create_dir_all(root.join("samples/recordings")).expect("dir");
+        std::fs::write(root.join("samples/recordings/Take 1.wav"), b"take").expect("write");
+        let mut song = song();
+        if let Clip::Audio(clip) = &mut Arc::make_mut(&mut song.tracks[0]).clips[0] {
+            clip.source = "samples/recordings/Take 1.wav".to_owned();
+            clip.takes = vec![justice_core::AudioTake::at(
+                "Take 1".to_owned(),
+                "samples/recordings/Take 1.wav",
+                0,
+            )];
+            clip.comp_range(0, 960, 0);
+        }
+        let folder = dir.path().join("templates");
+        let template = as_template(&song, Some(&root), "Band", true);
+        let path = write(&folder, template, &song).expect("written");
+        std::fs::remove_dir_all(&root).expect("removed");
+        let new = new_from_template(&path).expect("opens");
+        for source in new.sample_sources() {
+            assert_eq!(std::fs::read(&source).expect(&source), b"take");
+        }
+        let Clip::Audio(clip) = &new.tracks[0].clips[0] else {
+            panic!("audio");
+        };
+        assert_eq!(clip.takes[0].source, clip.source);
+    }
+
+    #[test]
+    fn a_song_from_a_template_keeps_its_samples_when_it_replaces_that_template() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("My song");
+        std::fs::create_dir_all(root.join("samples")).expect("dir");
+        std::fs::write(root.join("samples/Riff.wav"), b"riff").expect("write");
+        let folder = dir.path().join("templates");
+        let template = as_template(&song(), Some(&root), "Band", true);
+        let path = write(&folder, template, &song()).expect("written");
+
+        // Not saved yet, its samples are the template's; the new one has no clips.
+        let open = new_from_template(&path).expect("opens");
+        let again = as_template(&open, None, "Band", false);
+        write(&folder, again, &open).expect("written");
+        let source = &open.sample_sources()[0];
+        assert_eq!(std::fs::read(source).expect("still there"), b"riff");
+        let new = new_from_template(&path).expect("opens");
+        assert!(new.tracks[0].clips.is_empty(), "replaced");
     }
 }
