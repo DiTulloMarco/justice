@@ -112,7 +112,9 @@ pub fn lanes_take_clips(base: &[Arc<Track>], selected: &BTreeSet<ClipId>, lanes:
             usize::try_from(target)
                 .ok()
                 .and_then(|target| base.get(target))
-                .is_none_or(|track| track.kind != crate::TrackKind::Bus)
+                .is_none_or(|track| {
+                    !matches!(track.kind, crate::TrackKind::Bus | crate::TrackKind::Group)
+                })
         })
 }
 
@@ -933,13 +935,21 @@ pub fn move_tracks(
 /// Removes a track, and the other tracks' sends to it (with their automation).
 #[must_use]
 pub fn remove_track(base: &[Arc<Track>], id: TrackId) -> Vec<Arc<Track>> {
+    // A group's members play on where it played.
+    let output = base
+        .iter()
+        .find(|track| track.id == id)
+        .and_then(|track| track.output);
     base.iter()
         .filter(|track| track.id != id)
         .map(|track| {
-            if track.send_to(id).is_none() {
+            if track.send_to(id).is_none() && track.output != Some(id) {
                 return Arc::clone(track);
             }
             let mut track = (**track).clone();
+            if track.output == Some(id) {
+                track.output = output;
+            }
             track.sends.retain(|send| send.to != id);
             track
                 .automation

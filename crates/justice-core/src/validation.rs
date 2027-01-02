@@ -110,6 +110,14 @@ pub enum ValidationError {
         /// Invalid value.
         value: f32,
     },
+    /// A group has clips, or a track's output is a return's or leads back to the track.
+    #[error("track {track}: its group is invalid: {reason}")]
+    InvalidGroup {
+        /// The track.
+        track: TrackId,
+        /// What is wrong.
+        reason: &'static str,
+    },
     /// A send is out of range, sends to its own track, repeats a return, or is on a return.
     #[error("track {track}: send to {to} is invalid: {reason}")]
     InvalidSend {
@@ -278,6 +286,12 @@ pub fn validate_project(project: &Project) -> Result<(), ValidationError> {
         max_id = max_id.max(track.id.get());
         validate_track(track, project.sample_rate)?;
         validate_automation(track)?;
+        if let Some(reason) = crate::groups::fault(project, track) {
+            return Err(ValidationError::InvalidGroup {
+                track: track.id,
+                reason,
+            });
+        }
         for effect in &track.effects {
             max_id = max_id.max(effect.id.get());
         }
@@ -483,10 +497,10 @@ fn validate_track(track: &Track, sample_rate: SampleRate) -> Result<(), Validati
         (TrackKind::Instrument, Some(instrument)) => {
             validate_instrument(track.id, instrument, sample_rate)?;
         }
-        (TrackKind::Audio | TrackKind::Bus, Some(_)) => {
+        (TrackKind::Audio | TrackKind::Bus | TrackKind::Group, Some(_)) => {
             return Err(ValidationError::UnexpectedInstrument(track.id));
         }
-        (TrackKind::Audio | TrackKind::Bus, None) => {}
+        (TrackKind::Audio | TrackKind::Bus | TrackKind::Group, None) => {}
     }
 
     Ok(())

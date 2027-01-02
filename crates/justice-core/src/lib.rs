@@ -7,6 +7,7 @@ pub mod arrange;
 pub mod automation;
 pub mod demo;
 pub mod edit;
+pub mod groups;
 pub mod ids;
 pub mod markers;
 pub mod model;

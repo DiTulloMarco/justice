@@ -70,6 +70,10 @@ struct TrackRenderer {
     delay: crate::latency::Delay,
     /// A return track: it plays what tracks send it, after them.
     bus: bool,
+    /// A group track: it plays what its members play into it.
+    group: bool,
+    /// The place of the group it plays into; none for the master.
+    into: Option<usize>,
     sends: Vec<crate::sends::SendTap>,
     /// Its compressors' sidechains.
     links: Vec<crate::sidechain::Link>,
@@ -163,12 +167,11 @@ impl Renderer {
             .enumerate()
         {
             let bus = track.kind == TrackKind::Bus;
+            let group = track.kind == TrackKind::Group;
             let audible = if bus {
                 crate::sends::return_audible(project, track)
-            } else if any_solo {
-                track.solo
             } else {
-                !track.mute
+                crate::sends::track_audible(project, track, any_solo)
             };
             let gain = if audible {
                 db_to_linear(track.volume_db)
@@ -190,7 +193,7 @@ impl Renderer {
 
             let audio = crate::audio_clips::regions(track, project, &mut samples);
             tracks.push(
-                (synth.is_some() || !audio.is_empty() || bus).then(|| TrackRenderer {
+                (synth.is_some() || !audio.is_empty() || bus || group).then(|| TrackRenderer {
                     synth,
                     effects: crate::effects::EffectChain::with_plugins(
                         project.sample_rate.as_f64() as f32,
@@ -210,6 +213,8 @@ impl Renderer {
                     audible,
                     delay: crate::latency::Delay::new(delay),
                     bus,
+                    group,
+                    into: crate::sends::group_place(project, track),
                     sends: crate::sends::taps(project, track, send_delay),
                     links: std::mem::take(&mut links[index]),
                 }),
@@ -520,7 +525,12 @@ impl Renderer {
             let buffer = &mut track_buf[..frames];
             buffer.fill(0.0);
             let [effect_l, effect_r] = effect_buf;
-            let mut stereo_ready = false;
+            let mut stereo_ready = track.group;
+            if track.group {
+                let [input_l, input_r] = &inputs[index];
+                effect_l[..frames].copy_from_slice(&input_l[..frames]);
+                effect_r[..frames].copy_from_slice(&input_r[..frames]);
+            }
             if let Some(synth) = track.synth.as_mut() {
                 if synth.is_stereo() {
                     synth.render_stereo(&mut effect_l[..frames], &mut effect_r[..frames]);
@@ -546,7 +556,7 @@ impl Renderer {
             let target = [track.gain * track.pan_left, track.gain * track.pan_right];
             let delayed = track.delay.frames() > 0;
             let [delay_l, delay_r] = delay_buf;
-            let (out_l, out_r) = if delayed {
+            let (out_l, out_r) = if delayed || track.into.is_some() {
                 delay_l[..frames].fill(0.0);
                 delay_r[..frames].fill(0.0);
                 (&mut delay_l[..frames], &mut delay_r[..frames])
@@ -586,7 +596,9 @@ impl Renderer {
                     send_buf,
                 );
             }
-            if delayed {
+            if let Some([group_l, group_r]) = track.into.map(|group| &mut inputs[group]) {
+                add_delayed(&mut track.delay, delay_buf, frames, group_l, group_r);
+            } else if delayed {
                 add_delayed(&mut track.delay, delay_buf, frames, left, right);
             }
         }

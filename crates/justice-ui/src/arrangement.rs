@@ -1802,6 +1802,7 @@ pub(crate) fn sound_name(
     match (track.kind, &track.instrument) {
         (TrackKind::Audio, _) => tr("Audio").into(),
         (TrackKind::Bus, _) => tr("Return").into(),
+        (TrackKind::Group, _) => tr("Group").into(),
         (_, Some(Instrument::Subtractive(settings))) => presets
             .name_of(settings)
             .unwrap_or_else(|| tr("Subtractive").into()),

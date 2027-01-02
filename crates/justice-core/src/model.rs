@@ -21,6 +21,8 @@ pub enum TrackKind {
     Audio,
     /// A track that receives audio from other tracks.
     Bus,
+    /// A track its members play through on their way to the master ([`crate::groups`]).
+    Group,
 }
 
 /// The waveform produced by an oscillator.
@@ -1980,6 +1982,10 @@ pub struct Track {
     /// gets nothing from this track. Return tracks have none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sends: Vec<TrackSend>,
+    /// The group it plays into ([`crate::groups`]); none for the master. Return tracks have
+    /// none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<TrackId>,
     /// Whether the audio input is heard through this track (an audio track's).
     #[serde(default, skip_serializing_if = "Monitor::is_off")]
     pub monitor: Monitor,
@@ -2100,6 +2106,7 @@ impl Track {
             effects: Vec::new(),
             automation: Vec::new(),
             sends: Vec::new(),
+            output: None,
             monitor,
             armed: false,
             color: None,

@@ -6,9 +6,9 @@
 //! delays that line the source up in time with the reader's own sound at its compressor.
 //!
 //! Order: tracks before returns, as for sends; among each, sources before their readers.
-//! Sends and sidechains are one graph. A loop in it (which the interface does not offer, but
-//! a file can hold) is broken at the remaining track with the lowest id: the compressors on
-//! it read their sources' previous block. A track keyed by a return reads it a block late
+//! A group comes after its members. Sends, groups and sidechains are one graph. A loop in it (which the interface does not offer, but
+//! a file can hold) is broken at the remaining track with the lowest id, never at a group
+//! that still waits for a member: the compressors on it read their sources' previous block. A track keyed by a return reads it a block late
 //! too. Both are fixed by the project, so playback and export agree.
 //!
 //! Latency: a source reaches its tap as late as its own latency (and a return as late as
@@ -46,6 +46,9 @@ pub struct Plan {
     pub links: Vec<Vec<LinkSpec>>,
     /// Frames of latency each track's sidechains add, by track place.
     pub extra: Vec<u32>,
+    /// How late each group's input is, by track place: as late as its slowest member (0 for
+    /// other tracks).
+    pub input: Vec<u32>,
     /// Which tracks are read as a sidechain, by track place.
     pub sources: Vec<bool>,
 }
@@ -95,6 +98,16 @@ fn keys(project: &Project) -> Vec<(usize, usize, usize)> {
     keys
 }
 
+/// Each track that plays into a group: (its place, the group's place).
+fn members(project: &Project) -> Vec<(usize, usize)> {
+    project
+        .tracks
+        .iter()
+        .enumerate()
+        .filter_map(|(index, track)| Some((index, crate::sends::group_place(project, track)?)))
+        .collect()
+}
+
 /// The render order: tracks before returns; within each, every source before its readers
 /// and every track before the returns it sends to, a loop broken at the lowest track id.
 #[must_use]
@@ -108,6 +121,9 @@ pub fn order(project: &Project) -> Vec<usize> {
         .map(|(reader, _, source)| (source, reader))
         .filter(|&(source, reader)| is_bus(source) == is_bus(reader))
         .collect();
+    // A member before its group.
+    let members: Vec<(usize, usize)> = members(project);
+    edges.extend(&members);
     edges.sort_unstable();
     edges.dedup();
     let mut order = Vec::with_capacity(count);
@@ -124,7 +140,13 @@ pub fn order(project: &Project) -> Vec<usize> {
                 .position(|&node| !edges.iter().any(|&(_, to)| to == node));
             let at = ready.unwrap_or_else(|| {
                 // A loop: the remaining track with the lowest id goes next, its sources late.
+                // Not a group before its members: their sound would be lost, not late.
                 (0..left.len())
+                    .filter(|&at| {
+                        !members
+                            .iter()
+                            .any(|&(from, to)| to == left[at] && left.contains(&from))
+                    })
                     .min_by_key(|&at| project.tracks[left[at]].id.get())
                     .unwrap_or(0)
             });
@@ -141,8 +163,10 @@ pub fn order(project: &Project) -> Vec<usize> {
 pub fn plan(project: &Project, plugins: &PluginSlots) -> Plan {
     let count = project.tracks.len();
     let keys = keys(project);
+    let members = members(project);
+    let plain = keys.is_empty() && members.is_empty();
     let mut plan = Plan {
-        order: if keys.is_empty() {
+        order: if plain {
             (0..count)
                 .filter(|&index| project.tracks[index].kind != TrackKind::Bus)
                 .chain((0..count).filter(|&index| project.tracks[index].kind == TrackKind::Bus))
@@ -152,9 +176,10 @@ pub fn plan(project: &Project, plugins: &PluginSlots) -> Plan {
         },
         links: vec![Vec::new(); count],
         extra: vec![0; count],
+        input: vec![0; count],
         sources: vec![false; count],
     };
-    if keys.is_empty() {
+    if plain {
         return plan;
     }
     let own: Vec<u32> = project
@@ -174,10 +199,16 @@ pub fn plan(project: &Project, plugins: &PluginSlots) -> Plan {
     // counted with their sidechains as tracks are planned.
     let mut done = vec![false; count];
     for &reader in &plan.order {
+        plan.input[reader] = members
+            .iter()
+            .filter(|&&(_, group)| group == reader)
+            .map(|&(member, _)| own[member] + plan.extra[member] + plan.input[member])
+            .max()
+            .unwrap_or(0);
         // Returns hear the tracks after the slowest of them.
         let tracks_late = (0..count)
             .filter(|&index| !is_bus(index))
-            .map(|index| own[index] + plan.extra[index])
+            .map(|index| own[index] + plan.extra[index] + plan.input[index])
             .max()
             .unwrap_or(0);
         let mut added = 0;
@@ -185,6 +216,7 @@ pub fn plan(project: &Project, plugins: &PluginSlots) -> Plan {
             let late = !done[source] || place[source] > place[reader];
             let source_late = own[source]
                 + plan.extra[source]
+                + plan.input[source]
                 + if is_bus(source) { tracks_late } else { 0 }
                 + if late {
                     INTERNAL_BLOCK_FRAMES as u32
@@ -192,6 +224,7 @@ pub fn plan(project: &Project, plugins: &PluginSlots) -> Plan {
                     0
                 };
             let reader_late = latency_before(project, reader, unit, plugins)
+                + plan.input[reader]
                 + added
                 + if is_bus(reader) { tracks_late } else { 0 };
             let (key_delay, pre_delay) = if source_late > reader_late {

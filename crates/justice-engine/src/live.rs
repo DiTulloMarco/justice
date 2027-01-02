@@ -446,6 +446,10 @@ struct TrackProgram {
     audible: bool,
     /// A return track: it plays what tracks send it, after them.
     bus: bool,
+    /// A group track: it plays what its members play into it.
+    group: bool,
+    /// The place of the group it plays into; none for the master.
+    into: Option<usize>,
     sends: Vec<crate::sends::SendTap>,
     /// It plays the audio input through itself, on top of its clips.
     monitors: bool,
@@ -1359,12 +1363,11 @@ impl EngineHandle {
             .enumerate()
         {
             let bus = track.kind == TrackKind::Bus;
+            let group = track.kind == TrackKind::Group;
             let audible = if bus {
                 crate::sends::return_audible(project, track)
-            } else if any_solo {
-                track.solo
             } else {
-                !track.mute
+                crate::sends::track_audible(project, track, any_solo)
             };
             let (pan_left, pan_right) = equal_power_pan(track.pan);
             let settings = match (&track.kind, &track.instrument) {
@@ -1447,6 +1450,8 @@ impl EngineHandle {
                 pan: track.pan,
                 audible,
                 bus,
+                group,
+                into: crate::sends::group_place(project, track),
                 sends: crate::sends::taps(project, track, send_delay),
                 monitors: track.monitors(),
                 links: std::mem::take(&mut links[index]),
@@ -2423,6 +2428,7 @@ impl LivePlayer {
                 && track.tail.is_none()
                 && track.was.is_none()
                 && heard.is_none()
+                && !track.group
             {
                 // Nothing sounds, so nothing can click: a fader, mute or solo changed now
                 // is there at once, and playback does not start with a glide from before.
@@ -2436,7 +2442,12 @@ impl LivePlayer {
             let buffer = &mut self.track_buf[..frames];
             buffer.fill(0.0);
             let [effect_l, effect_r] = &mut self.effect_buf;
-            let mut stereo_ready = false;
+            let mut stereo_ready = track.group;
+            if track.group {
+                let [input_l, input_r] = &inputs[index];
+                effect_l[..frames].copy_from_slice(&input_l[..frames]);
+                effect_r[..frames].copy_from_slice(&input_r[..frames]);
+            }
             if let Some(synth) = synth.as_mut() {
                 if synth.is_stereo() {
                     synth.render_stereo(&mut effect_l[..frames], &mut effect_r[..frames]);
@@ -2520,7 +2531,7 @@ impl LivePlayer {
             let mut none = crate::effects::EffectChain::default();
             let delayed = track.delay.frames() > 0;
             let [delay_l, delay_r] = &mut *delay_buf;
-            let (out_l, out_r) = if delayed {
+            let (out_l, out_r) = if delayed || track.into.is_some() {
                 delay_l[..frames].fill(0.0);
                 delay_r[..frames].fill(0.0);
                 (&mut delay_l[..frames], &mut delay_r[..frames])
@@ -2562,7 +2573,9 @@ impl LivePlayer {
                     send_buf,
                 );
             }
-            if delayed {
+            if let Some([group_l, group_r]) = track.into.map(|group| &mut inputs[group]) {
+                crate::render::add_delayed(&mut track.delay, delay_buf, frames, group_l, group_r);
+            } else if delayed {
                 crate::render::add_delayed(&mut track.delay, delay_buf, frames, left, right);
             }
             if let Some(meter) = meters.peaks.get(index) {
@@ -3159,6 +3172,74 @@ mod tests {
         handle.set_project(&plain);
         player.process(&mut out, 2);
         assert!(player.state.master_chain.is_none());
+    }
+
+    #[test]
+    fn a_group_carries_its_members_live_as_in_an_export() {
+        use justice_core::{Effect, EffectId, EffectKind, Track, TrackId};
+        let plain = demo();
+        let frames = 48_000;
+        let export = |project: &Project| {
+            project.validate().expect("valid");
+            Renderer::new(project, frames as u64)
+                .expect("renderer")
+                .render()
+                .expect("render")
+                .samples
+        };
+        let rms = |s: &[f32]| (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).sqrt();
+        let outer = TrackId::new(200);
+        let inner = TrackId::new(201);
+        let mut project = plain.clone();
+        project.master.limiter_enabled = false;
+        let ungrouped = export(&project);
+        for (id, output) in [(outer, None), (inner, Some(outer))] {
+            let mut group = Track::new(id, "Group", TrackKind::Group);
+            group.output = output;
+            project.tracks.insert(0, Arc::new(group));
+        }
+        project.next_id = 300;
+        for track in &mut project.tracks[2..4] {
+            Arc::make_mut(track).output = Some(inner);
+        }
+        // At 0 dB in the centre each group only turns its members down by the pan law.
+        let centre = equal_power_pan(0.0).0;
+        let mut expected = plain.clone();
+        expected.master.limiter_enabled = false;
+        for track in &mut expected.tracks[..2] {
+            Arc::make_mut(track).volume_db += 2.0 * 20.0 * centre.log10();
+        }
+        let (grouped, expected) = (export(&project), export(&expected));
+        let off: Vec<f32> = grouped.iter().zip(&expected).map(|(a, b)| a - b).collect();
+        assert!(rms(&off) < rms(&expected) * 1.0e-4, "{}", rms(&off));
+        assert_ne!(grouped, ungrouped);
+
+        // Its effect, volume and mute act on the members together, live as exported.
+        let mut shaped = project.clone();
+        {
+            let group = shaped.track_mut(inner).expect("group");
+            group.volume_db = -6.0;
+            group.effects.push(Effect::new(
+                EffectId::new(250),
+                EffectKind::Saturation(justice_core::SaturationSettings::default()),
+            ));
+        }
+        let offline = export(&shaped);
+        assert_ne!(offline, grouped);
+        for buffer in [37, 256] {
+            assert_eq!(play(&shaped, frames, buffer), offline, "buffer {buffer}");
+        }
+        shaped.track_mut(outer).expect("group").mute = true;
+        let mut rest = plain.clone();
+        rest.master.limiter_enabled = false;
+        for track in &mut rest.tracks[..2] {
+            Arc::make_mut(track).mute = true;
+        }
+        assert_eq!(
+            export(&shaped),
+            export(&rest),
+            "only the third track is left"
+        );
     }
 
     #[test]

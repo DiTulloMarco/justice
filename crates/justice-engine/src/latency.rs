@@ -34,7 +34,7 @@ fn effects_latency(
 /// The compensating delays of a project's tracks.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Compensation {
-    /// Each track's delay on its way to the master, in project order.
+    /// Each track's delay on its way to the master or its group, in project order.
     pub master: Vec<u32>,
     /// Each track's delay on its way to the returns (its sends), in project order.
     pub sends: Vec<u32>,
@@ -49,7 +49,8 @@ pub struct Compensation {
 /// Tracks other than returns wait for the slowest of them (`A`), so their sends reach the
 /// returns together; a return then adds its own latency, so each waits for the slowest
 /// return (`B`), and the tracks' own way to the master waits `B` more. The mix is `A + B`
-/// late. Without returns this is each track waiting for the slowest. The master's own
+/// late. Without returns this is each track waiting for the slowest. A group's members wait
+/// for the slowest of them, and the group is as late as that and its own plugins. The master's own
 /// plugin effects delay everything alike: they only add to the mix's latency.
 #[must_use]
 pub fn compensation(project: &Project, plugins: &PluginSlots) -> Compensation {
@@ -58,7 +59,8 @@ pub fn compensation(project: &Project, plugins: &PluginSlots) -> Compensation {
         .tracks
         .iter()
         .zip(&plan.extra)
-        .map(|(track, extra)| track_latency(track, plugins) + extra)
+        .zip(&plan.input)
+        .map(|((track, extra), input)| track_latency(track, plugins) + extra + input)
         .collect();
     let is_bus = |index: usize| project.tracks[index].kind == justice_core::TrackKind::Bus;
     let most = |bus: bool| {
@@ -71,6 +73,11 @@ pub fn compensation(project: &Project, plugins: &PluginSlots) -> Compensation {
             .unwrap_or(0)
     };
     let (tracks, returns) = (most(false), most(true));
+    let groups: Vec<Option<u32>> = project
+        .tracks
+        .iter()
+        .map(|track| crate::sends::group_place(project, track).map(|group| plan.input[group]))
+        .collect();
     let mut compensation = Compensation {
         total: (tracks + returns).saturating_add(effects_latency(
             justice_core::TrackId::MASTER,
@@ -85,7 +92,10 @@ pub fn compensation(project: &Project, plugins: &PluginSlots) -> Compensation {
             compensation.master.push(returns - own);
             compensation.sends.push(0);
         } else {
-            compensation.master.push(tracks - own + returns);
+            compensation.master.push(match groups[index] {
+                Some(input) => input.saturating_sub(*own),
+                None => tracks - own + returns,
+            });
             compensation.sends.push(tracks - own);
         }
     }
