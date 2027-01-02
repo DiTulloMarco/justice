@@ -33,7 +33,7 @@ pub use live::{
     TrackMeters, TrackTap,
 };
 pub use offline::{
-    render_offline, render_offline_frames, render_project_folder, render_with_plugins,
+    record_track, render_offline, render_offline_frames, render_project_folder, render_with_plugins,
 };
 pub use plugin::{
     DeviceKey, PluginEvent, PluginInstrument, PluginProcessor, PluginSlot, PluginSlots, Start,

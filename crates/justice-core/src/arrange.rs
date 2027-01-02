@@ -980,6 +980,9 @@ pub fn duplicate_track(track: &Track, name: String, mut alloc: impl FnMut() -> u
     for clip in &mut copy.clips {
         *clip = copy_clip(clip, &mut alloc);
     }
+    if let Some(frozen) = &mut copy.frozen {
+        frozen.clip.id = ClipId::new(alloc());
+    }
     let mut renumbered = std::collections::HashMap::new();
     for effect in &mut copy.effects {
         let id = crate::EffectId::new(alloc());

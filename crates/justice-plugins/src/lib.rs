@@ -822,7 +822,8 @@ pub(crate) fn start_local(
 /// Every plugin device in a project.
 fn plugin_devices(project: &Project) -> Vec<(DeviceKey, &PluginDevice)> {
     let mut devices = Vec::new();
-    for track in &project.tracks {
+    // A frozen track plays its recording: its plug-ins need not run.
+    for track in project.tracks.iter().filter(|track| track.frozen.is_none()) {
         let id: TrackId = track.id;
         if let Some(Instrument::Plugin(device)) = &track.instrument {
             devices.push(((id, None), device));

@@ -43,6 +43,35 @@ pub fn render_with_plugins(
     renderer.render()
 }
 
+/// The longest sound after the song's end that [`record_track`] keeps.
+const RECORD_TAIL_SECONDS: f64 = 10.0;
+
+/// Records the sound of `track` alone, before its volume, pan and sends, from the song's start
+/// until it falls silent: what freezing and bouncing play in its place. With `clips`, only
+/// those of its clips sound.
+pub fn record_track(
+    project: &Project,
+    track: justice_core::TrackId,
+    clips: Option<&std::collections::BTreeSet<justice_core::ClipId>>,
+    folder: Option<&Path>,
+    plugins: &crate::plugin::PluginSlots,
+) -> Result<RenderedAudio, EngineError> {
+    let alone = justice_core::freeze::alone(project, track, clips);
+    let mut audio = render_with_plugins(&alone, folder, RECORD_TAIL_SECONDS, plugins)?;
+    // A centred track plays at cos 45°, and so will the recording.
+    let (centre, _) = justice_dsp::math::equal_power_pan(0.0);
+    for sample in &mut audio.samples {
+        *sample /= centre;
+    }
+    // Under -120 dB nothing is heard, not even turned up.
+    let end = audio
+        .samples
+        .chunks_exact(2)
+        .rposition(|pair| pair.iter().any(|sample| sample.abs() > 1.0e-6))
+        .map_or(0, |last| last as u64 + 1);
+    Ok(audio.frames(0, end))
+}
+
 /// Renders exactly `total_frames` frames offline.
 pub fn render_offline_frames(
     project: &Project,
@@ -124,6 +153,54 @@ mod tests {
         let after = &audio.samples[first_note_frame * 2..];
         assert!(is_silent(before, 1.0e-7));
         assert!(!is_silent(after, 1.0e-5));
+    }
+
+    #[test]
+    fn a_frozen_song_sounds_as_it_did() {
+        use justice_core::{AudioClip, ClipId, Effect, EffectId, EffectKind, freeze::Frozen};
+        let rate = SampleRate::new(48_000).expect("sample rate");
+        let mut project = demo_project("Freeze", rate, Tempo::new(120.0).expect("tempo"));
+        let folder = tempfile::tempdir().expect("a folder");
+        let effect = EffectId::new(project.alloc_id());
+        for (index, track) in project.tracks.iter_mut().enumerate() {
+            let track = std::sync::Arc::make_mut(track);
+            track.volume_db = -4.0;
+            track.pan = if index == 0 { -0.4 } else { 0.3 };
+            if index == 0 {
+                let kind = EffectKind::Saturation(justice_core::SaturationSettings::default());
+                track.effects.push(Effect::new(effect, kind));
+            }
+        }
+        let tail = 2.0;
+        let before = render_project_folder(&project, Some(folder.path()), tail).expect("render");
+
+        let plugins = crate::plugin::PluginSlots::new();
+        for index in 0..project.tracks.len() {
+            let id = project.tracks[index].id;
+            let audio =
+                record_track(&project, id, None, Some(folder.path()), &plugins).expect("recorded");
+            let name = format!("{index}.wav");
+            crate::write_audio(
+                folder.path().join(&name),
+                &audio,
+                crate::ExportFormat::WavFloat,
+            )
+            .expect("written");
+            let map = project.tempo_map();
+            let length = map.frame_to_tick(audio.stats.frames, rate) + 1;
+            let clip = AudioClip::new(ClipId::new(project.alloc_id()), "F", 0, length, &name);
+            std::sync::Arc::make_mut(&mut project.tracks[index]).frozen =
+                Some(Box::new(Frozen { clip, mark: 0 }));
+        }
+        let after = render_project_folder(&project, Some(folder.path()), tail).expect("render");
+        assert!(before.stats.peak > 0.05);
+        let apart = before
+            .samples
+            .iter()
+            .zip(&after.samples)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f32, f32::max);
+        assert!(apart < 2.0e-5, "{apart}");
     }
 
     #[test]

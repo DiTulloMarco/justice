@@ -150,6 +150,7 @@ impl Renderer {
         plugins: &crate::plugin::PluginSlots,
     ) -> Result<Self, EngineError> {
         project.validate()?;
+        let project = &*justice_core::freeze::playing(project);
         let mut samples = SampleCache::new(project.sample_rate.get());
         samples.set_base(folder);
 

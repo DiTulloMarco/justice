@@ -2031,6 +2031,9 @@ pub struct Track {
     /// none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<TrackId>,
+    /// The recording of itself it plays while frozen ([`crate::freeze`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen: Option<Box<crate::freeze::Frozen>>,
     /// Whether the audio input is heard through this track (an audio track's).
     #[serde(default, skip_serializing_if = "Monitor::is_off")]
     pub monitor: Monitor,
@@ -2152,6 +2155,7 @@ impl Track {
             automation: Vec::new(),
             sends: Vec::new(),
             output: None,
+            frozen: None,
             monitor,
             armed: false,
             color: None,

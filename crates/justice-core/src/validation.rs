@@ -233,6 +233,14 @@ pub enum ValidationError {
         /// Invalid pitch.
         semitones: f32,
     },
+    /// A frozen track's recording does not fit it.
+    #[error("track {track}: it cannot be frozen so: {reason}")]
+    InvalidFreeze {
+        /// Track identifier.
+        track: TrackId,
+        /// What is wrong.
+        reason: &'static str,
+    },
     /// An audio clip fade is negative or not finite.
     #[error("audio clip {clip}: fade {fade_ms} ms is invalid")]
     AudioFadeOutOfRange {
@@ -297,6 +305,19 @@ pub fn validate_project(project: &Project) -> Result<(), ValidationError> {
         }
         for effect in &track.effects {
             max_id = max_id.max(effect.id.get());
+        }
+        if let Some(reason) = crate::freeze::fault(track) {
+            return Err(ValidationError::InvalidFreeze {
+                track: track.id,
+                reason,
+            });
+        }
+        if let Some(frozen) = &track.frozen {
+            if !clip_ids.insert(frozen.clip.id) {
+                return Err(ValidationError::DuplicateClipId(frozen.clip.id));
+            }
+            max_id = max_id.max(frozen.clip.id.get());
+            validate_audio_clip(&frozen.clip)?;
         }
 
         for clip in &track.clips {

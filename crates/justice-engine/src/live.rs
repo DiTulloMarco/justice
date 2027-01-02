@@ -1329,6 +1329,8 @@ impl EngineHandle {
 
     /// Sends the project to the engine. Call after every change; cheap when little changed.
     pub fn set_project(&mut self, project: &Project) {
+        // Frozen tracks play their recordings.
+        let project = &*justice_core::freeze::playing(project);
         self.collect_garbage();
         self.samples.keep_processed_for(project);
         let rate = self.sample_rate;
