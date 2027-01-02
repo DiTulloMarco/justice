@@ -273,6 +273,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- VST2 plug-ins that come in a folder named .vst, as LSP's do on Arch, are found.
 - Stretched and pitched audio clips were silent after opening a song, or after changing the audio device, until the first edit. They play now as soon as they are ready.
 - A recording no longer gets a short silence, and everything after it late, when the audio input delivers a moment late.
 - The sustain pedal holds only notes on the tracks its own MIDI channel plays, so a keyboard split over two tracks keeps them apart.

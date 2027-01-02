@@ -145,8 +145,10 @@ pub fn find_bundles(paths: &SearchPaths) -> Vec<(PluginFormat, PathBuf)> {
                 out.push((format, path));
             } else if path.is_dir()
                 && depth < 4
-                // Other formats' bundles (an LV2 bundle holds a `.so` too).
-                && !["vst3", "lv2", "clap", "vst"].iter().any(|ext| has_extension(&path, ext))
+                // Other formats' bundles (an LV2 bundle holds a `.so` too). Some VST2 plug-ins
+                // come in a `.vst` folder.
+                && !["vst3", "lv2", "clap"].iter().any(|ext| has_extension(&path, ext))
+                && (format == PluginFormat::Vst2 || !has_extension(&path, "vst"))
             {
                 walk(format, &path, depth + 1, out);
             }
@@ -388,6 +390,10 @@ mod tests {
         let vst2 = dir.path().join("vst2");
         std::fs::create_dir_all(vst2.join("Vendor")).expect("mkdir");
         std::fs::write(vst2.join("Vendor/Old.so"), b"").expect("write");
+        std::fs::create_dir_all(vst2.join("Suite.vst")).expect("mkdir");
+        std::fs::write(vst2.join("Suite.vst/Suite.so"), b"").expect("write");
+        std::fs::create_dir_all(vst2.join("Other.lv2")).expect("mkdir");
+        std::fs::write(vst2.join("Other.lv2/Other.so"), b"").expect("write");
         let paths = SearchPaths {
             clap: vec![dir.path().to_path_buf(), dir.path().join("missing")],
             vst3: vec![vst3],
@@ -409,6 +415,7 @@ mod tests {
                 (PluginFormat::Clap, "Reverb.CLAP".to_owned()),
                 (PluginFormat::Clap, "Synth.clap".to_owned()),
                 (PluginFormat::Vst3, "Pad.vst3".to_owned()),
+                (PluginFormat::Vst2, "Suite.so".to_owned()),
                 (PluginFormat::Vst2, "Old.so".to_owned()),
             ]
         );
