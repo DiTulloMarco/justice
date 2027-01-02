@@ -15,6 +15,16 @@ pub fn bar_beat_sixteenth(ticks: u64, map: &TempoMap) -> String {
     format!("{}.{}.{sixteenth}", at.bar + 1, at.beat + 1)
 }
 
+/// A position as `bar.beat`, with its sixteenth only where it is not on the beat.
+#[must_use]
+pub fn bar_beat(ticks: u64, map: &TempoMap) -> String {
+    let place = bar_beat_sixteenth(ticks, map);
+    match place.strip_suffix(".1") {
+        Some(on_the_beat) => on_the_beat.to_owned(),
+        None => place,
+    }
+}
+
 /// Wall-clock time as `M:SS.cc`, hundredths last.
 #[must_use]
 pub fn clock(seconds: f64) -> String {
@@ -117,6 +127,13 @@ mod tests {
 
     fn four_four() -> TempoMap {
         TempoMap::from_changes(&[], &[])
+    }
+
+    #[test]
+    fn a_place_on_the_beat_has_no_sixteenth() {
+        assert_eq!(bar_beat(0, &four_four()), "1.1");
+        assert_eq!(bar_beat(8 * 3840 + 960, &four_four()), "9.2");
+        assert_eq!(bar_beat(240, &four_four()), "1.1.2");
     }
 
     #[test]
