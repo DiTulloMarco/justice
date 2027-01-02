@@ -2292,6 +2292,41 @@ impl Workspace {
         cx.notify();
     }
 
+    /// What the loop commands say they do now: stop, or what [`Self::toggle_loop`] would loop.
+    pub(crate) fn loop_label(&self) -> &'static str {
+        if self.looping {
+            tr("Stop looping")
+        } else if self.selection.is_some() {
+            tr("Loop selected time")
+        } else if !self.clips.selection.is_empty() {
+            tr("Loop selected clips")
+        } else {
+            tr("Loop the whole song")
+        }
+    }
+
+    /// Whether the loop commands have anything to do: a loop to stop, or something to loop.
+    pub(crate) fn can_toggle_loop(&self) -> bool {
+        self.looping
+            || self.selection.is_some()
+            || !self.clips.selection.is_empty()
+            || self.transport.song.is_some()
+    }
+
+    /// Loops the selected clips, whatever loops or is selected now.
+    pub(crate) fn loop_selected_clips(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(range) = self.selected_clips_range() else {
+            return;
+        };
+        self.selection = Some(range);
+        // As when the loop button picks them: the range goes with the loop.
+        self.loop_picked_range = true;
+        self.range_active = false;
+        self.looping = true;
+        self.transport.set_loop(Some(range));
+        cx.notify();
+    }
+
     pub(crate) fn locate(&mut self, tick: f64, cx: &mut Context<'_, Self>) {
         if self.take.is_some() || self.note_take.is_some() {
             // Moving the playhead would end the take: only the marker moves.
@@ -2940,7 +2975,7 @@ impl Workspace {
                     tr("Loop Selection").into()
                 },
                 Command::ToggleLoop,
-                self.looping || self.selection.is_some(),
+                self.can_toggle_loop(),
             ),
             entry(
                 "Transport",
