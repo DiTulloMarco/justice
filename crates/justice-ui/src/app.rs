@@ -3746,7 +3746,11 @@ impl Workspace {
         )
     }
 
-    fn top_bar_props(&self, clock: Entity<Region<ClockProps>>) -> TopBarProps {
+    fn top_bar_props(
+        &self,
+        clock: Entity<Region<ClockProps>>,
+        count_words: Option<SharedString>,
+    ) -> TopBarProps {
         // The tempo and signature at the playhead (or where a gesture on them began).
         let (time, tempo_segment, meter) = self.field_segments();
         let signature = time.signature_of(meter);
@@ -3761,7 +3765,8 @@ impl Workspace {
         });
         let shown = self.clock_props(self.transport.position());
         TopBarProps {
-            clock_text: (shown.time.chars().count(), shown.other.chars().count()),
+            clock_text: shown.letters(),
+            count_words,
             // The example song goes by the J alone.
             name: match self.project.name.as_str() {
                 "Justice Demo" => SharedString::default(),
@@ -3957,9 +3962,12 @@ impl Workspace {
         self.make_room_for_eq();
         let counting = self.transport.counting().filter(|_| self.record_armed);
         let clock = match counting {
-            Some(count) => ClockProps::counted(count, self.transport.map()),
+            Some(count) => {
+                ClockProps::counted(count, self.transport.map(), &self.clock_props(position))
+            }
             None => self.clock_props(position),
         };
+        let count_words = clock.words.as_ref().map(|(words, _)| words.clone());
         let arrangement = self.arrangement_props();
         let selected = self.selected_track;
         let browser = self.browser_props();
@@ -4031,7 +4039,7 @@ impl Workspace {
 
         match &self.regions {
             Some(regions) => {
-                let top_bar = self.top_bar_props(regions.clock.clone());
+                let top_bar = self.top_bar_props(regions.clock.clone(), count_words);
                 update_region(&regions.clock, clock, cx);
                 update_region(&regions.top_bar, top_bar, cx);
                 update_region(&regions.arrangement, arrangement, cx);
@@ -4047,7 +4055,7 @@ impl Workspace {
             None => {
                 let ws = &self.handle;
                 let clock = new_region(clock, ws, cx);
-                let top_bar = new_region(self.top_bar_props(clock.clone()), ws, cx);
+                let top_bar = new_region(self.top_bar_props(clock.clone(), count_words), ws, cx);
                 self.regions = Some(Regions {
                     top_bar,
                     clock,

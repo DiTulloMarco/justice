@@ -6253,6 +6253,10 @@ msgstr ""
 msgid "project name cannot be used as a file name: {name}"
 msgstr ""
 
+#: crates/justice-ui/src/topbar.rs
+msgid "recording starts at {place}"
+msgstr ""
+
 #: crates/justice-ui/src/help.rs
 msgid "removes what is above this frequency, such as hiss"
 msgstr ""
