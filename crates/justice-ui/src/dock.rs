@@ -2525,6 +2525,11 @@ fn channel_strip(
     };
     let drop_tint = widgets::menu_open(t);
     let fill = strip_control(t, selected);
+    // The buttons shared with the track headers take their fill from the theme.
+    let on_card = Theme {
+        control: fill,
+        ..t.clone()
+    };
     strip_frame(t, selected)
         // A group's card has a touch of its colour.
         .when(is_group && !selected, |strip| {
@@ -2625,11 +2630,11 @@ fn channel_strip(
         )
         // M S ●: a track that records has its arm button here too.
         .child(
-            mute_solo(index, track, t, ws).when(!is_return && !is_group, |row| {
+            mute_solo(index, track, &on_card, ws).when(!is_return && !is_group, |row| {
                 row.child(crate::monitoring::arm_chip(
                     ("strip-arm", index),
                     track,
-                    t,
+                    &on_card,
                     ws,
                 ))
             }),
