@@ -219,6 +219,8 @@ pub(crate) type Thumbnails = Arc<std::collections::HashMap<std::path::PathBuf, S
 #[derive(Clone, Copy)]
 pub(crate) struct WaveColors {
     pub ink: Rgba,
+    /// Drawn right to left: a reversed clip, its file read backwards from its start.
+    pub flip: bool,
 }
 
 impl WaveColors {
@@ -237,6 +239,7 @@ impl WaveColors {
         };
         Self {
             ink: tint(0.55, 0.95),
+            flip: false,
         }
     }
 
@@ -250,6 +253,7 @@ impl WaveColors {
             } else {
                 of(color, 1.0)
             },
+            flip: false,
         }
     }
 }
@@ -584,13 +588,28 @@ fn paint_columns(
     let right = f32::from(bounds.right().min(visible.right()) - bounds.left()).ceil() as usize;
     let origin = f32::from(bounds.origin.x);
     let mut wave = Columns::new(window.scale_factor());
+    // Flipped, column x shows what column (width - 1 - x) would, read backwards: past the
+    // file's end is the left, before its start the right, so both are skipped, not ended.
+    let width = f32::from(bounds.size.width).ceil().max(1.0) as usize;
+    let flip = colors.flip;
+    let column = |x: usize| {
+        if flip {
+            (width - 1 - x.min(width - 1)) as f64
+        } else {
+            x as f64
+        }
+    };
 
     // Deep zoom: the wave itself, a line from sample to sample, over both channels (a
     // stereo file's two lines as one shape, as wide as the columns either side of it).
     if frames_per_px < LINE_BELOW {
         let mut last: Option<(f32, f32)> = None;
         for x in left..right {
-            let Some((l, r)) = peaks.at(first_frame + x as f64 * frames_per_px) else {
+            let Some((l, r)) = peaks.at(first_frame + column(x) * frames_per_px) else {
+                if flip {
+                    last = None;
+                    continue;
+                }
                 break;
             };
             let (l, r) = match channel {
@@ -615,7 +634,10 @@ fn paint_columns(
     // channels, with the next frame so neighbours join; never a block over several pixels.
     if frames_per_px < FINE as f64 {
         for x in left..right {
-            let from = first_frame + x as f64 * frames_per_px;
+            let from = first_frame + column(x) * frames_per_px;
+            if flip && (from >= peaks.frames as f64 || from + frames_per_px < 0.0) {
+                continue;
+            }
             if from >= peaks.frames as f64 {
                 break;
             }
@@ -636,14 +658,20 @@ fn paint_columns(
         (peaks.levels(true, channel), BIN)
     };
     for x in left..right {
-        let from = first_frame + x as f64 * frames_per_px;
+        let from = first_frame + column(x) * frames_per_px;
         let to = from + frames_per_px;
+        if flip && (from >= peaks.frames as f64 || to < 0.0) {
+            continue;
+        }
         if from >= peaks.frames as f64 {
             break;
         }
         let first = (from / per_bin as f64).floor().max(0.0) as usize;
         let last = ((to / per_bin as f64).ceil() as usize).clamp(first + 1, bins.len());
         let Some(slice) = bins.get(first..last) else {
+            if flip {
+                continue;
+            }
             break;
         };
         let (lo, hi) = slice.iter().fold((f32::MAX, f32::MIN), |(l, h), (a, b)| {

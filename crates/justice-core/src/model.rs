@@ -1190,6 +1190,12 @@ pub struct AudioClip {
     /// this one's start, fading out as this one fades in. None by default.
     #[serde(default, skip_serializing_if = "Crossfade::is_none")]
     pub crossfade: Crossfade,
+    /// Plays its file backwards: `offset_frames` (and each take's) is then the frame it plays
+    /// at its start, and it reads one earlier each frame after, so trimming, cutting and
+    /// resizing work as on any clip. Its fades, volume line and crossfade stay in clip time.
+    /// [`AudioClip::set_reversed`] turns it around in place. The file is not changed.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub reversed: bool,
 }
 
 /// The crossfade from the clip before into an audio clip.
@@ -1629,9 +1635,65 @@ impl AudioClip {
         self.shift_start_by(ticks, frames);
     }
 
+    /// Turns the clip around in place, as long as it is: what it played last it plays first,
+    /// backwards, and the comp's order turns with it. Twice gives it back as it was.
+    pub fn set_reversed(&mut self, reversed: bool, time: &crate::Timing) {
+        if self.reversed == reversed {
+            return;
+        }
+        let end = self.start_tick + self.length_ticks;
+        let file = if self.follow_tempo {
+            self.length_ticks as f64 * time.frames_per_tick_at(self.start_tick)
+        } else {
+            time.frames_between(self.start_tick, end)
+        };
+        // Its other end in the file: the frame it plays last now, one past it backwards.
+        let span = |stretch: f64| ((file / stretch).round() as i64 - 1).max(0);
+        let turn = |at: i64, stretch: f64| {
+            if reversed {
+                at + span(stretch)
+            } else {
+                at - span(stretch)
+            }
+        };
+        self.offset_frames = turn(self.offset_frames as i64, self.stretch).max(0) as u64;
+        let stretches: Vec<f64> = self
+            .takes
+            .iter()
+            .map(|take| self.take_stretch(take))
+            .collect();
+        for (take, stretch) in self.takes.iter_mut().zip(stretches) {
+            let at = turn(take.frame_at_start(), stretch);
+            take.offset_frames = at.max(0) as u64;
+            take.delay_frames = (-at).max(0) as u64;
+        }
+        if !self.comp.is_empty() {
+            let length = self.length_ticks;
+            let mut bounds: Vec<(u64, u32)> = self
+                .comp
+                .iter()
+                .filter(|segment| segment.from_tick < length)
+                .map(|segment| (segment.from_tick, segment.take))
+                .collect();
+            let mut turned = Vec::with_capacity(bounds.len());
+            bounds.push((length, 0));
+            for pair in bounds.windows(2).rev() {
+                turned.push(CompSegment {
+                    from_tick: length - pair[1].0,
+                    take: pair[0].1,
+                });
+            }
+            self.comp = turned;
+        }
+        self.reversed = reversed;
+        self.sync_from_comp();
+    }
+
     /// [`AudioClip::shift_start`] by `ticks` in the arrangement and `frames` in a file at the
     /// clip's own stretch.
     pub fn shift_start_by(&mut self, ticks: i64, frames: i64) {
+        // Backwards, a later start plays an earlier frame of the file.
+        let frames = if self.reversed { -frames } else { frames };
         self.offset_frames = (self.offset_frames as i64 + frames).max(0) as u64;
         for take in &mut self.takes {
             let at = take.frame_at_start() + (frames as f64 / take.stretch).round() as i64;
@@ -1686,6 +1748,7 @@ impl AudioClip {
             takes: Vec::new(),
             comp: Vec::new(),
             crossfade: Default::default(),
+            reversed: false,
         }
     }
 

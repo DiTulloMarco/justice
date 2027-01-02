@@ -320,6 +320,7 @@ impl Workspace {
                 takes: Vec::new(),
                 comp: Vec::new(),
                 crossfade: Default::default(),
+                reversed: false,
             });
             match audio_lane.take() {
                 Some(index) => {

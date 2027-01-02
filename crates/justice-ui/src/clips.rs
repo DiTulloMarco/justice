@@ -534,6 +534,53 @@ impl Workspace {
 
     /// Glues the selected MIDI clips of one track into one clip, as one undo step; undo
     /// splits them again. Says why when they can't be glued.
+    /// Whether the selection holds audio clips, and whether all of them play backwards.
+    pub(crate) fn selected_audio_reversed(&self) -> (bool, bool) {
+        let mut audio = self
+            .project
+            .tracks
+            .iter()
+            .flat_map(|track| track.clips.iter())
+            .filter(|clip| self.clips.selection.contains(&clip.id()))
+            .filter_map(|clip| match clip {
+                Clip::Audio(audio) => Some(audio.reversed),
+                Clip::Midi(_) => None,
+            })
+            .peekable();
+        let any = audio.peek().is_some();
+        (any, audio.all(|reversed| reversed))
+    }
+
+    /// Turns the selected audio clips around where they are: all backwards when any plays
+    /// forwards, else all forwards again. One undo step.
+    pub(crate) fn reverse_selected_clips(&mut self, cx: &mut Context<'_, Self>) {
+        let (any, all) = self.selected_audio_reversed();
+        if !any {
+            return;
+        }
+        let time = justice_core::Timing::of(&self.project);
+        let selection = Arc::clone(&self.clips.selection);
+        let mut after = self.project.tracks.clone();
+        for track in &mut after {
+            if track.frozen.is_some()
+                || !track
+                    .clips
+                    .iter()
+                    .any(|clip| selection.contains(&clip.id()))
+            {
+                continue;
+            }
+            for clip in &mut Arc::make_mut(track).clips {
+                if let Clip::Audio(audio) = clip
+                    && selection.contains(&audio.id)
+                {
+                    audio.set_reversed(!all, &time);
+                }
+            }
+        }
+        self.set_tracks(after, msg("Reverse Clips"), Coalesce::No, cx);
+    }
+
     pub(crate) fn glue_selected_clips(&mut self, cx: &mut Context<'_, Self>) {
         use justice_core::arrange::glue::{GlueError, glue_midi};
         // Audio clips of one track, two or more: recorded into one.

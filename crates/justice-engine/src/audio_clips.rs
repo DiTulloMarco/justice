@@ -43,6 +43,23 @@ pub struct AudioRegion {
     /// crossfade, [`justice_core::FadeCurve::Linear`]).
     pub linear_in: bool,
     pub linear_out: bool,
+    /// A reversed clip's region: the frame of the (stretched) file it reads at its first
+    /// frame, reading one earlier each frame after; before the file's start is silence.
+    /// None plays forwards from `offset`.
+    pub reverse: Option<i64>,
+}
+
+impl AudioRegion {
+    /// Frames of the file after what the region plays, in the way it reads: what a
+    /// crossfade can play on with.
+    fn left_after(&self) -> u64 {
+        let span = self.end - self.start;
+        match self.reverse {
+            None => ((self.buffer.len() as f64 * self.draw_out) as u64)
+                .saturating_sub(self.offset + span),
+            Some(pivot) => (pivot - span as i64 + 1).max(0) as u64,
+        }
+    }
 }
 
 /// How long a comp crossfades from one take to the next, in seconds, centred on the
@@ -208,8 +225,8 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
         }
         // A clip that follows the tempo plays at its stretch where it starts; past a tempo
         // change inside it, each stretch at that tempo's share, the file going on from where
-        // it was.
-        if clip.follow_tempo && !map.is_steady() {
+        // it was. A reversed one keeps the stretch it starts with.
+        if clip.follow_tempo && !clip.reversed && !map.is_steady() {
             let changes: Vec<(u64, f64)> = map
                 .tempo_change_ticks()
                 .filter(|tick| {
@@ -239,7 +256,12 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
             let (lead, tail) = (half(index), half(index + 1));
             // In the stretched file: where the take's audio is at the clip's start.
             let at_start = (at_start * stretch).round() as i64;
-            let delay = (-at_start).max(0) as u64;
+            // Reversed, a take that begins later is silent at its reading's end instead.
+            let delay = if clip.reversed {
+                0
+            } else {
+                (-at_start).max(0) as u64
+            };
             let mut region_from = from - lead;
             let mut crossfade_in = 2 * lead;
             if region_from < delay {
@@ -252,11 +274,27 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
             if region_from >= region_to {
                 continue;
             }
-            let offset = (at_start + region_from as i64).max(0) as u64;
+            let ends = (buffer.len() as f64 * draw_out) as u64;
+            // Reversed: the file frame at the clip's start is read first, then one earlier
+            // each frame.
+            let reverse = clip.reversed.then(|| at_start - region_from as i64);
+            let offset = if reverse.is_some() {
+                0
+            } else {
+                (at_start + region_from as i64).max(0) as u64
+            };
+            // Whether it begins, or ends, inside the file rather than at its edge.
+            let (cut_in, cut_out) = match reverse {
+                None => (offset > 0, offset + (region_to - region_from) < ends),
+                Some(pivot) => (
+                    pivot + 1 < ends as i64,
+                    pivot - (region_to - region_from) as i64 + 1 > 0,
+                ),
+            };
             let (mut fade_in, mut fade_out) = (0, 0);
             if region_from == 0 {
                 fade_in = ms(clip.fade_in_ms);
-                if offset > 0 {
+                if cut_in {
                     fade_in = fade_in.max(edge);
                 }
             } else if crossfade_in == 0 {
@@ -266,8 +304,7 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
                 fade_out = edge;
             } else if region_to == length {
                 fade_out = ms(clip.fade_out_ms);
-                let ends = (buffer.len() as f64 * draw_out) as u64;
-                if offset + (region_to - region_from) < ends {
+                if cut_out {
                     fade_out = fade_out.max(edge);
                 }
             }
@@ -289,6 +326,7 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
                 crossfade_out: if cut { 0 } else { 2 * tail },
                 linear_in: false,
                 linear_out: false,
+                reverse,
             });
             crossfades.push(if region_from == 0 && clip.crossfade.ms > 0.0 {
                 Some((
@@ -315,8 +353,7 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
         if a.end != b.start || b.crossfade_in != 0 || a.crossfade_out != 0 {
             continue;
         }
-        let played = a.offset + (a.end - a.start);
-        let left = ((a.buffer.len() as f64 * a.draw_out) as u64).saturating_sub(played);
+        let left = a.left_after();
         let fade = frames.min(b.end - b.start).min(left);
         if fade == 0 {
             continue;
@@ -337,6 +374,7 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
             continue;
         };
         let next = a.offset + (a.end - a.start);
+        let span = (a.end - a.start) as i64;
         let touching = a.end == b.start
             && a.crossfade_out == 0
             && b.crossfade_in == 0
@@ -345,11 +383,17 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
         if !touching {
             continue;
         }
-        if Arc::ptr_eq(&a.buffer, &b.buffer)
-            && next.abs_diff(b.offset) <= 1
-            && a.draw_out == b.draw_out
-        {
+        let same_file = Arc::ptr_eq(&a.buffer, &b.buffer) && a.draw_out == b.draw_out;
+        let reversed_on = match (a.reverse, b.reverse) {
+            (Some(pa), Some(pb)) => (pa - span).abs_diff(pb) <= 1,
+            _ => false,
+        };
+        if same_file && a.reverse.is_none() && b.reverse.is_none() && next.abs_diff(b.offset) <= 1 {
             b.offset = next;
+            a.fade_out = 0;
+            b.fade_in = 0;
+        } else if same_file && reversed_on {
+            b.reverse = a.reverse.map(|pivot| pivot - span);
             a.fade_out = 0;
             b.fade_in = 0;
         } else if from_takes[index - 1] && from_takes[index] {
@@ -358,7 +402,7 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
             let fade = crossfade
                 .min((a.end - a.start) / 2)
                 .min((b.end - b.start) / 2);
-            let left = ((a.buffer.len() as f64 * a.draw_out) as u64).saturating_sub(next);
+            let left = a.left_after();
             if fade > 0 && left > fade {
                 a.end += fade;
                 a.fade_out = 0;
@@ -380,18 +424,24 @@ pub fn render_add(regions: &[AudioRegion], start: u64, left: &mut [f32], right: 
 /// Whether `before` at one frame and `after` at another are in the same place of the same
 /// files, with the same crossfades, so going from one to the other makes no jump.
 pub fn carries_on(before: (&[AudioRegion], u64), after: (&[AudioRegion], u64)) -> bool {
-    type Sounding = (usize, f64, (u64, u64, bool, bool));
+    type Sounding = (usize, f64, (u64, u64, bool, bool, bool));
     fn sounding((regions, frame): (&[AudioRegion], u64)) -> impl Iterator<Item = Sounding> {
         regions
             .iter()
             .filter(move |region| (region.start..region.end).contains(&frame))
             .map(move |region| {
-                let at = (frame - region.start + region.offset) as f64 / region.draw_out;
+                let into = frame - region.start;
+                let read = match region.reverse {
+                    None => (into + region.offset) as f64,
+                    Some(pivot) => (pivot - into as i64) as f64,
+                };
+                let at = read / region.draw_out;
                 let fades = (
                     region.crossfade_in,
                     region.crossfade_out,
                     region.linear_in,
                     region.linear_out,
+                    region.reverse.is_some(),
                 );
                 (Arc::as_ptr(&region.buffer) as usize, at, fades)
             })
@@ -481,10 +531,24 @@ pub fn render_add_where(
         let buffer = &region.buffer;
         for frame in from..to {
             let into_clip = frame - region.start;
-            let at = into_clip + region.offset;
+            let at = match region.reverse {
+                None => into_clip + region.offset,
+                Some(pivot) => {
+                    // Backwards: before the file's first frame there is nothing more.
+                    let at = pivot - into_clip as i64;
+                    if at < 0 {
+                        break;
+                    }
+                    at as u64
+                }
+            };
             let (value_l, value_r) = if region.draw_out == 1.0 {
                 let at = at as usize;
                 if at >= buffer.len() {
+                    // Backwards, the file comes later; forwards it is over.
+                    if region.reverse.is_some() {
+                        continue;
+                    }
                     break;
                 }
                 buffer.stereo_at(at)
@@ -493,6 +557,9 @@ pub fn render_add_where(
                 let place = at as f64 / region.draw_out;
                 let at = place as usize;
                 if at + 1 >= buffer.len() {
+                    if region.reverse.is_some() {
+                        continue;
+                    }
                     break;
                 }
                 let part = (place - at as f64) as f32;
@@ -886,6 +953,7 @@ mod tests {
             crossfade_out: 0,
             linear_in: false,
             linear_out: false,
+            reverse: None,
         };
         let (mut left, mut right) = (vec![0.0; 300], vec![0.0; 300]);
         render_add(std::slice::from_ref(&region), 0, &mut left, &mut right);
@@ -921,6 +989,7 @@ mod tests {
             crossfade_out: 0,
             linear_in: false,
             linear_out: false,
+            reverse: None,
         };
         let (mut left, mut right) = (vec![0.0; 64], vec![0.0; 64]);
         render_add(std::slice::from_ref(&region), 96, &mut left, &mut right);
@@ -1117,5 +1186,131 @@ mod tests {
         let (mut left, mut right) = (vec![0.0; 24_000], vec![0.0; 24_000]);
         render_add(&regions, 0, &mut left, &mut right);
         assert!(left.iter().all(|s| s.is_finite() && *s <= 1.0));
+    }
+
+    /// One track at 48 kHz and 120 bpm (a tick is 25 frames) over a ramp file (frame n plays
+    /// n / 48 000) with the clips `clips` makes, rendered from frame 0 for `frames`.
+    fn over_a_ramp(
+        clips: Vec<AudioClip>,
+        frames: usize,
+        defer: bool,
+    ) -> (Vec<AudioRegion>, Vec<f32>) {
+        let mut project = Project::new(
+            "Back",
+            SampleRate::new(48_000).expect("rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        let mut track = Track::new(TrackId::new(1), "Voice", TrackKind::Audio);
+        track.clips = clips.into_iter().map(Clip::Audio).collect();
+        project.tracks.push(Arc::new(track));
+        let mut samples = SampleCache::new(48_000);
+        if defer {
+            samples.defer_processing();
+        }
+        let ramp: Vec<f32> = (0..48_000).map(|frame| frame as f32 / 48_000.0).collect();
+        samples.insert("a.wav", Arc::new(SampleBuffer::stereo(ramp.clone(), ramp)));
+        let regions = regions(&project.tracks[0], &project, &mut samples);
+        let (mut left, mut right) = (vec![0.0; frames], vec![0.0; frames]);
+        render_add(&regions, 0, &mut left, &mut right);
+        (regions, left)
+    }
+
+    fn reversed(id: u64, start: u64, length: u64, offset: u64) -> AudioClip {
+        let mut clip = AudioClip::new(ClipId::new(id), "Back", start, length, "a.wav");
+        clip.offset_frames = offset;
+        clip.reversed = true;
+        clip
+    }
+
+    #[test]
+    fn a_reversed_clip_plays_its_part_of_the_file_backwards() {
+        // Ticks 0..480 are frames 0..12 000; from file frame 12 999 down to 1000.
+        let (_, left) = over_a_ramp(vec![reversed(2, 0, 480, 12_999)], 12_000, false);
+        let at = |frame: f32| frame / 48_000.0;
+        // Past the edge fades: frame 200 reads file frame 12 999 - 200.
+        assert!((left[200] - at(12_799.0)).abs() < 1.0e-6);
+        assert!((left[11_000] - at(1_999.0)).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn a_reversed_clip_cut_in_two_sounds_as_it_did_whole() {
+        let (_, whole) = over_a_ramp(vec![reversed(2, 0, 960, 23_999)], 24_000, false);
+        // Split at tick 480: the second piece starts 12 000 frames earlier in the file.
+        let (regions, cut) = over_a_ramp(
+            vec![reversed(2, 0, 480, 23_999), reversed(3, 480, 480, 11_999)],
+            24_000,
+            false,
+        );
+        assert_eq!(regions[0].fade_out, 0, "they play on across the cut");
+        for frame in 100..23_900 {
+            assert!((whole[frame] - cut[frame]).abs() < 1.0e-6, "frame {frame}");
+        }
+    }
+
+    #[test]
+    fn a_crossfade_out_of_a_reversed_clip_is_silent_before_the_file() {
+        // The reversed clip reads file frames 11 999 down to 0; its crossfade would read on
+        // below 0, where the file has nothing: the crossfade gets no room.
+        let mut after = AudioClip::new(ClipId::new(3), "After", 480, 480, "a.wav");
+        after.crossfade = justice_core::Crossfade {
+            ms: 50.0,
+            curve: justice_core::FadeCurve::EqualPower,
+        };
+        let (regions, left) =
+            over_a_ramp(vec![reversed(2, 0, 480, 0), after.clone()], 24_000, false);
+        assert_eq!(
+            regions[0].end, 12_000,
+            "nothing before the file to play on with"
+        );
+        assert!(left.iter().all(|value| value.is_finite()));
+        // With sound before its part of the file, it plays on backwards under the next.
+        let (regions, left) = over_a_ramp(vec![reversed(2, 0, 480, 17_999), after], 24_000, false);
+        assert_eq!(regions[0].end, 12_000 + 2_400, "50 ms");
+        // A moment into the crossfade the clip before reads file frame 17 999 - 12 100.
+        let before = regions[0].clone();
+        let (mut l, mut r) = (vec![0.0; 1], vec![0.0; 1]);
+        render_add(std::slice::from_ref(&before), 12_100, &mut l, &mut r);
+        let expected = 5_899.0 / 48_000.0;
+        assert!(l[0] > 0.0 && l[0] < expected, "faded down from {expected}");
+        assert!(left[12_100] > 0.0);
+    }
+
+    #[test]
+    fn a_stretched_reversed_clip_reads_its_stretched_file_backwards() {
+        let mut clip = reversed(2, 0, 480, 6_000);
+        clip.stretch = 2.0;
+        let (_, left) = over_a_ramp(vec![clip], 12_000, true);
+        // From stretched frame 12 000 (file 6000), drawn out twice: frame 1001 reads stretched
+        // 10 999, halfway between file frames 5499 and 5500.
+        assert!((left[1_001] - 5_499.5 / 48_000.0).abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn reversed_clips_play_the_same_in_blocks_of_64() {
+        let clips = vec![reversed(2, 0, 480, 20_000), reversed(3, 480, 480, 8_000)];
+        let (regions, whole) = over_a_ramp(clips, 24_000, false);
+        let (mut left, mut right) = (vec![0.0; 24_000], vec![0.0; 24_000]);
+        for start in (0..24_000).step_by(64) {
+            let end = (start + 64).min(24_000);
+            render_add(
+                &regions,
+                start as u64,
+                &mut left[start..end],
+                &mut right[start..end],
+            );
+        }
+        assert_eq!(left, whole);
+    }
+
+    #[test]
+    fn reversing_does_not_carry_on() {
+        let (forwards, _) = over_a_ramp(
+            vec![AudioClip::new(ClipId::new(2), "F", 0, 480, "a.wav")],
+            10,
+            false,
+        );
+        let (backwards, _) = over_a_ramp(vec![reversed(2, 0, 480, 12_000)], 10, false);
+        assert!(!carries_on((&forwards, 6_000), (&backwards, 6_000)));
+        assert!(carries_on((&backwards, 6_000), (&backwards, 6_000)));
     }
 }

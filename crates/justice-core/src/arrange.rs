@@ -226,6 +226,9 @@ pub fn trim_starts(
             let (start, end) = (clip.start_tick() as i64, clip.end_tick() as i64);
             // Earliest: the song's start, and for audio the file's start.
             let earliest = match clip {
+                // Backwards, an earlier start plays later in the file: on to its end, then
+                // silence.
+                Clip::Audio(audio) if audio.reversed => 0,
                 Clip::Audio(audio) => {
                     let before = (audio.offset_frames as f64 * audio.source_stretch()
                         / time
@@ -1390,6 +1393,7 @@ mod tests {
             takes: Vec::new(),
             comp: Vec::new(),
             crossfade: Default::default(),
+            reversed: false,
         };
         let mut small = song.clone();
         small.id = ClipId::new(20);
@@ -2059,5 +2063,41 @@ mod tests {
                 "trim at {song}"
             );
         }
+    }
+
+    #[test]
+    fn reversing_twice_gives_the_clip_back_and_a_cut_reads_on_backwards() {
+        let time = crate::Timing::steady(25.0);
+        let mut clip = AudioClip::new(ClipId::new(2), "a", 0, 960, "a.wav");
+        clip.offset_frames = 1_000;
+        let before = clip.clone();
+        clip.set_reversed(true, &time);
+        // 960 ticks are 24 000 frames: it starts on the last of them.
+        assert_eq!(clip.offset_frames, 1_000 + 23_999);
+        let mut back = clip.clone();
+        back.set_reversed(false, &time);
+        assert_eq!(back, before);
+        let mut lane = Track::new(TrackId::new(1), "t", TrackKind::Audio);
+        lane.clips.push(Clip::Audio(clip));
+        let mut next = 50;
+        let (after, _) = split_clips(
+            &[Arc::new(lane)],
+            &ids(&[2]),
+            480,
+            || {
+                next += 1;
+                next
+            },
+            &time,
+        );
+        let offsets: Vec<u64> = after[0]
+            .clips
+            .iter()
+            .map(|clip| match clip {
+                Clip::Audio(audio) => audio.offset_frames,
+                Clip::Midi(_) => unreachable!(),
+            })
+            .collect();
+        assert_eq!(offsets, vec![24_999, 24_999 - 12_000]);
     }
 }

@@ -4063,6 +4063,14 @@ msgstr ""
 msgid "Reverb Size"
 msgstr ""
 
+#: crates/justice-ui/src/menu.rs
+msgid "Reverse"
+msgstr ""
+
+#: crates/justice-ui/src/clips.rs
+msgid "Reverse Clips"
+msgstr ""
+
 #: crates/justice-ui/src/app.rs
 msgid "Right-click"
 msgstr ""
