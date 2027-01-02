@@ -522,11 +522,16 @@ fn controls(
     let info = peaks.map(|peaks| {
         let rate = f64::from(peaks.rate);
         let length = fpt.frames(audio.length_ticks as f64);
+        // Where the part it plays begins in the file, whichever way it plays it.
+        let from = if audio.reversed {
+            (audio.offset_frames as f64 + 1.0 - length).max(0.0)
+        } else {
+            audio.offset_frames as f64
+        };
         tr_format!(
             "Plays {length} s from {from} s, of {whole} s",
             length = format!("{:.2}", seconds(length, rate)),
-            // The file's moment it starts on (backwards: reading on towards the file's start).
-            from = format!("{:.2}", seconds(audio.offset_frames as f64, rate)),
+            from = format!("{:.2}", seconds(from, rate)),
             whole = format!("{:.2}", peaks.seconds()),
         )
     });
