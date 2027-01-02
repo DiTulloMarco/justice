@@ -18,7 +18,7 @@ use crate::instrument::{InstrumentPlayer, InstrumentSpec};
 use crate::render::INTERNAL_BLOCK_FRAMES;
 use crate::sample::{ProcessKey, SampleBuffer, SampleCache};
 use justice_core::controls::Control;
-use justice_core::{Clip, NoteId, Project, SampleRate, TrackId, TrackKind};
+use justice_core::{Clip, NoteId, Project, SampleRate, TrackId, TrackInput, TrackKind};
 use justice_dsp::limiter::{DEFAULT_CEILING_DB, Limiter};
 use justice_dsp::loudness::Loudness;
 use justice_dsp::math::db_to_linear;
@@ -464,6 +464,8 @@ struct TrackProgram {
     sends: Vec<crate::sends::SendTap>,
     /// It plays the audio input through itself, on top of its clips.
     monitors: bool,
+    /// The input it hears then, if not the feed's own.
+    input: Option<TrackInput>,
     /// Its compressors' sidechains (`crate::sidechain`).
     links: Vec<crate::sidechain::Link>,
 }
@@ -680,9 +682,8 @@ const RECORD_LAG_BLOCKS: u64 = 256;
 /// A take being recorded: the input, block by block while playing, into a ring a writer
 /// thread empties into a file. Built on the UI thread; the audio thread only pushes.
 pub struct Recorder {
-    ring: Producer<f32>,
-    /// Samples per frame: the input's width.
-    width: usize,
+    /// What each of its files gets.
+    lanes: Vec<Lane>,
     /// Whether the first block went in (and its playhead was stamped).
     started: bool,
     /// Whether playback keeps looping while it records (each pass a take): the file
@@ -690,13 +691,33 @@ pub struct Recorder {
     loops: bool,
 }
 
+/// What one file of a take gets: a track's input, or the feed's own (`None`), `width` samples
+/// a frame.
+struct Lane {
+    ring: Producer<f32>,
+    input: Option<TrackInput>,
+    width: usize,
+}
+
 impl Recorder {
-    /// A take of `width` (1 or 2) samples a frame into `ring`.
+    /// A take of `width` (1 or 2) samples a frame of the feed's own input into `ring`.
     #[must_use]
     pub fn new(ring: Producer<f32>, width: usize) -> Box<Self> {
-        Box::new(Self {
+        Self::onto(vec![(ring, None, width)])
+    }
+
+    /// A take of several inputs at once, each into its ring, `width` (1 or 2) samples a
+    /// frame: a track's own, or the feed's (`None`). All start on the same frame, and lose
+    /// the same ones if the disk cannot follow, so they stay in step.
+    #[must_use]
+    pub fn onto(lanes: Vec<(Producer<f32>, Option<TrackInput>, usize)>) -> Box<Self> {
+        let lanes = lanes.into_iter().map(|(ring, input, width)| Lane {
             ring,
+            input,
             width: width.clamp(1, 2),
+        });
+        Box::new(Self {
+            lanes: lanes.collect(),
             started: false,
             loops: false,
         })
@@ -722,18 +743,23 @@ impl Recorder {
             telemetry.record_lag[0].fetch_add(lag, Ordering::Relaxed);
             telemetry.record_lag[1].fetch_add(1, Ordering::Relaxed);
         }
-        let width = self.width;
-        if self.ring.slots() < INTERNAL_BLOCK_FRAMES * width {
+        let full = |lane: &Lane| lane.ring.slots() < INTERNAL_BLOCK_FRAMES * lane.width;
+        if self.lanes.iter().any(full) {
             telemetry
                 .record_dropped
                 .fetch_add(INTERNAL_BLOCK_FRAMES as u64, Ordering::Relaxed);
             return;
         }
-        let [left, right] = &input.block;
-        for frame in 0..INTERNAL_BLOCK_FRAMES {
-            let _ = self.ring.push(left[frame]);
-            if width == 2 {
-                let _ = self.ring.push(right[frame]);
+        let heard = input.whole();
+        for lane in &mut self.lanes {
+            let sides = heard.sides(lane.input);
+            for frame in 0..INTERNAL_BLOCK_FRAMES {
+                // A channel the device lacks records silence: the take keeps its length.
+                let [left, right] = sides.map_or([0.0; 2], |sides| sides.map(|s| s[frame]));
+                let _ = lane.ring.push(left);
+                if lane.width == 2 {
+                    let _ = lane.ring.push(right);
+                }
             }
         }
     }
@@ -744,8 +770,10 @@ impl Recorder {
 /// never allocates for it.
 pub struct InputFeed {
     ring: Consumer<f32>,
-    /// Samples per frame in the ring: 1 (mono) or 2 (stereo).
+    /// Samples per frame in the ring: the device's channels that are open.
     width: usize,
+    /// What a track that chose no input of its own hears.
+    own: TrackInput,
     /// Frames to gather before playing, and to come back to after skipping: what monitoring
     /// lags by, at least the input device's burst.
     target: usize,
@@ -753,8 +781,8 @@ pub struct InputFeed {
     high_water: usize,
     /// Whether enough has gathered to play; after running dry it gathers `target` again.
     primed: bool,
-    /// The current block of input, per side (a mono input fills both).
-    block: [[f32; INTERNAL_BLOCK_FRAMES]; 2],
+    /// The current block of input, per channel.
+    block: Box<[[f32; INTERNAL_BLOCK_FRAMES]]>,
     /// Frames of `block` already played.
     read: usize,
     /// How long the current block waited, frames: when, on average, its frames arrived,
@@ -771,6 +799,29 @@ pub struct InputFeed {
     /// mark lags are counted from. `None` before the first block. See [`OnTime`].
     ahead: Option<f64>,
     seen: OnTime,
+}
+
+/// A stretch of the input, for the tracks that hear it.
+#[derive(Clone, Copy)]
+struct Heard<'a> {
+    block: &'a [[f32; INTERNAL_BLOCK_FRAMES]],
+    own: TrackInput,
+    from: usize,
+    to: usize,
+}
+
+impl<'a> Heard<'a> {
+    /// What a track with `input` hears, per side; a mono input on both. None when it is off
+    /// or the device has no such channel.
+    fn sides(self, input: Option<TrackInput>) -> Option<[&'a [f32]; 2]> {
+        let (left, right) = match input.unwrap_or(self.own) {
+            TrackInput::Off => return None,
+            TrackInput::Mono(one) => (one, one),
+            TrackInput::Stereo(first) => (first, first.saturating_add(1)),
+        };
+        let side = |channel: u16| Some(&self.block.get(usize::from(channel))?[self.from..self.to]);
+        Some([side(left)?, side(right)?])
+    }
 }
 
 /// Finds how far ahead the input runs when its bursts are on time, from how far ahead it
@@ -845,19 +896,26 @@ impl OnTime {
 }
 
 impl InputFeed {
-    /// The input in `ring`, `width` samples (1 or 2) to a frame, lagging by about `target`
+    /// The input in `ring`, `width` samples to a frame (a mono input, or one whose first two
+    /// channels are heard; see [`InputFeed::hearing`]), lagging by about `target`
     /// frames: the input device's buffer, so it plays smoothly although it arrives in
     /// bursts. More than twice that waiting (devices on separate clocks drift) is skipped.
     #[must_use]
     pub fn new(ring: Consumer<f32>, width: usize, target: usize) -> Box<Self> {
         let target = target.max(INTERNAL_BLOCK_FRAMES);
+        let width = width.max(1);
         Box::new(Self {
             ring,
-            width: width.clamp(1, 2),
+            width,
+            own: if width == 1 {
+                TrackInput::Mono(0)
+            } else {
+                TrackInput::Stereo(0)
+            },
             target,
             high_water: 2 * target + INTERNAL_BLOCK_FRAMES,
             primed: false,
-            block: [[0.0; INTERNAL_BLOCK_FRAMES]; 2],
+            block: vec![[0.0; INTERNAL_BLOCK_FRAMES]; width].into_boxed_slice(),
             read: 0,
             lag: 0,
             consumed: 0,
@@ -866,6 +924,23 @@ impl InputFeed {
             ahead: None,
             seen: OnTime::new(),
         })
+    }
+
+    /// The same, a track without an input of its own hearing `own`.
+    #[must_use]
+    pub fn hearing(mut self: Box<Self>, own: TrackInput) -> Box<Self> {
+        self.own = own;
+        self
+    }
+
+    /// The current block, whole.
+    fn whole(&self) -> Heard<'_> {
+        Heard {
+            block: &self.block,
+            own: self.own,
+            from: 0,
+            to: INTERNAL_BLOCK_FRAMES,
+        }
     }
 
     /// An output callback starts, with `left` frames of the last block still to play.
@@ -912,8 +987,8 @@ impl InputFeed {
                 self.seen.restart(self.rendered);
                 telemetry.input_short.fetch_add(1, Ordering::Relaxed);
             }
-            for side in &mut self.block {
-                side.fill(0.0);
+            for channel in &mut self.block {
+                channel.fill(0.0);
             }
             self.lag = self.target as u64;
             return;
@@ -932,19 +1007,18 @@ impl InputFeed {
         // rendered than its index: the lag to now (the block's own start).
         let rendered = (self.rendered - INTERNAL_BLOCK_FRAMES as u64) as f64;
         self.lag = (rendered - (taken_at as f64 - ahead)).round().max(0.0) as u64;
-        if width == 1 {
-            let [left, right] = &mut self.block;
-            right.copy_from_slice(left);
-        }
     }
 
-    /// The next `frames` frames of the current block, per side.
-    fn take(&mut self, frames: usize) -> [&[f32]; 2] {
+    /// The next `frames` frames of the current block.
+    fn take(&mut self, frames: usize) -> Heard<'_> {
         let start = self.read.min(INTERNAL_BLOCK_FRAMES);
         let end = (start + frames).min(INTERNAL_BLOCK_FRAMES);
         self.read = end;
-        let [left, right] = &self.block;
-        [&left[start..end], &right[start..end]]
+        Heard {
+            from: start,
+            to: end,
+            ..self.whole()
+        }
     }
 }
 
@@ -1606,6 +1680,7 @@ impl EngineHandle {
                 into: crate::sends::group_place(project, track),
                 sends: crate::sends::taps(project, track, send_delay),
                 monitors: track.monitors(),
+                input: track.input,
                 links: std::mem::take(&mut links[index]),
             });
             summaries.push(summary);
@@ -2348,7 +2423,9 @@ impl LivePlayer {
                 telemetry.measure_lag[0].fetch_add(input.lag, Ordering::Relaxed);
                 telemetry.measure_lag[1].fetch_add(1, Ordering::Relaxed);
                 if measurer.ring.slots() >= INTERNAL_BLOCK_FRAMES {
-                    for &sample in &input.block[0] {
+                    let sides = input.whole().sides(None);
+                    for frame in 0..INTERNAL_BLOCK_FRAMES {
+                        let sample = sides.map_or(0.0, |[left, _]| left[frame]);
                         let _ = measurer.ring.push(sample);
                     }
                 }
@@ -2637,7 +2714,9 @@ impl LivePlayer {
             }
             let audio = frame.filter(|_| !track.audio.is_empty());
             // The input this track hears, playing or not.
-            let heard = input.filter(|_| track.monitors);
+            let heard = input
+                .filter(|_| track.monitors)
+                .and_then(|input| input.sides(track.input));
             // A track with effects runs on while stopped: its echoes and reverb ring out.
             if synth.is_none()
                 && audio.is_none()
@@ -5640,6 +5719,62 @@ mod tests {
                 (click - expected).abs() <= 1.0,
                 "pass {pass}: {click} vs {expected}"
             );
+        }
+    }
+
+    #[test]
+    fn tracks_hear_and_record_their_own_inputs_in_step() {
+        let mut project = monitoring_project(justice_core::Monitor::On);
+        let of = |id, input| {
+            let id = justice_core::TrackId::new(id);
+            let mut track = justice_core::Track::new(id, "In", justice_core::TrackKind::Audio);
+            track.monitor = justice_core::Monitor::On;
+            track.input = input;
+            Arc::new(track)
+        };
+        let level = equal_power_pan(0.0).0;
+        // Four channels at 0.1, 0.2, 0.3 and 0.4; the settings choose the second.
+        for (input, heard) in [
+            (None, [0.2, 0.2]),
+            (Some(TrackInput::Off), [0.0, 0.0]),
+            (Some(TrackInput::Mono(3)), [0.4, 0.4]),
+            (Some(TrackInput::Stereo(2)), [0.3, 0.4]),
+            (Some(TrackInput::Stereo(3)), [0.0, 0.0]),
+        ] {
+            project.tracks = vec![of(1, input)];
+            let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+            handle.set_project(&project);
+            let (mut device, ring) = rtrb::RingBuffer::new(48_000);
+            let feed = InputFeed::new(ring, 4, INTERNAL_BLOCK_FRAMES);
+            handle.set_input(Some(feed.hearing(TrackInput::Mono(1))));
+            let (one, mut first) = rtrb::RingBuffer::new(48_000);
+            let (two, mut second) = rtrb::RingBuffer::new(48_000);
+            handle.record(Some(Recorder::onto(vec![
+                (one, input, 2),
+                (two, Some(TrackInput::Mono(0)), 1),
+            ])));
+            handle.play(0.0);
+            let mut out = vec![0.0; 2 * INTERNAL_BLOCK_FRAMES];
+            for _ in 0..100 {
+                for _ in 0..INTERNAL_BLOCK_FRAMES {
+                    for sample in [0.1, 0.2, 0.3, 0.4] {
+                        let _ = device.push(sample);
+                    }
+                }
+                player.process(&mut out, 2);
+            }
+            for side in 0..2 {
+                let wanted = heard[side] * level;
+                assert!((out[side] - wanted).abs() < 1e-4, "{input:?}: {out:?}");
+            }
+            // As many frames in both files, each its own channels.
+            assert_eq!(first.slots(), 2 * second.slots(), "{input:?}");
+            let last = |ring: &mut rtrb::Consumer<f32>| {
+                let all: Vec<f32> = std::iter::from_fn(|| ring.pop().ok()).collect();
+                all[all.len() - 2..].to_vec()
+            };
+            assert_eq!(last(&mut first), heard, "{input:?}");
+            assert_eq!(last(&mut second), [0.1, 0.1], "{input:?}");
         }
     }
 

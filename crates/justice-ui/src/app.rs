@@ -925,7 +925,8 @@ impl Scope {
             // Headers show mute, solo, volume and pan; strips show everything but the synth.
             Edit::SetTrackMute { .. }
             | Edit::SetTrackSolo { .. }
-            | Edit::SetTrackMonitor { .. } => only(true, true, false),
+            | Edit::SetTrackMonitor { .. }
+            | Edit::SetTrackInput { .. } => only(true, true, false),
             Edit::SetParam { param, .. } => match param {
                 Param::TrackVolume(_) | Param::TrackPan(_) => only(true, true, false),
                 Param::MasterVolume | Param::MasterLimiter => only(false, true, true),
@@ -2148,6 +2149,7 @@ impl Workspace {
         self.watch_chosen_device(cx);
         self.poll_audio_input(cx);
         self.poll_recording(cx);
+        self.poll_track_inputs();
         self.poll_frozen(cx);
         let audio = self.transport.audio_mut()?;
         audio.engine.collect_garbage();

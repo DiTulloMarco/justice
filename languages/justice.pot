@@ -2091,6 +2091,26 @@ msgid_plural "Imported {name}: {n} tracks."
 msgstr[0] ""
 msgstr[1] ""
 
+#: crates/justice-ui/src/track_input.rs
+msgid "In {channel}"
+msgstr ""
+
+#: crates/justice-ui/src/track_input.rs
+msgid "In {channel} mono"
+msgstr ""
+
+#: crates/justice-ui/src/track_input.rs
+msgid "In {left} + {right}"
+msgstr ""
+
+#: crates/justice-ui/src/track_input.rs
+msgid "In {left} + {right} stereo"
+msgstr ""
+
+#: crates/justice-ui/src/track_input.rs
+msgid "Input"
+msgstr ""
+
 #: crates/justice-ui/src/audio_sheet.rs
 msgid "Input channels"
 msgstr ""
@@ -2125,6 +2145,10 @@ msgstr ""
 
 #: crates/justice-ui/src/audio_sheet.rs
 msgid "Input {name} is not connected; the input is off. Playback carries on."
+msgstr ""
+
+#: crates/justice-ui/src/track_input.rs
+msgid "Input: what this track hears and records [Click] choose its channels"
 msgstr ""
 
 #: crates/justice-ui/src/settings.rs
@@ -2971,6 +2995,10 @@ msgstr ""
 
 #: crates/justice-ui/src/slicing.rs
 msgid "No hits found inside the clip to cut at."
+msgstr ""
+
+#: crates/justice-ui/src/track_input.rs
+msgid "No input"
 msgstr ""
 
 #: crates/justice-ui/src/latency_check.rs
@@ -4513,6 +4541,10 @@ msgstr ""
 
 #: crates/justice-core/src/param.rs
 msgid "Set Highest Key"
+msgstr ""
+
+#: crates/justice-core/src/edit.rs
+msgid "Set Input"
 msgstr ""
 
 #: crates/justice-core/src/param.rs

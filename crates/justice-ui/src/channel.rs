@@ -46,6 +46,8 @@ pub(crate) struct ChannelProps {
     /// Where its button is painted.
     pub button: BoundsCell,
     pub eq: eq::EqSlot,
+    /// What a track without an input of its own hears.
+    pub input: Option<justice_core::TrackInput>,
     /// Where the track's meter is laid out.
     pub meter: MeterSlots,
 }
@@ -74,6 +76,9 @@ impl Props for ChannelProps {
             .p(px(8.0))
             .gap(px(8.0))
             .child(track_title(t, track, &self.sound))
+            .when(track.kind == justice_core::TrackKind::Audio, |panel| {
+                panel.child(crate::track_input::row(t, ws, track, self.input))
+            })
             .child(self.eq(t, ws, index, track))
             .child(
                 div()
@@ -469,6 +474,7 @@ impl Workspace {
             adding: self.adding_from(crate::effect_picker::AddButton::Channel),
             button: self.effect_buttons.channel.clone(),
             eq: self.eq_slot(self.eq_curve.clone()),
+            input: self.own_input(),
             meter: self.channel_meter.clone(),
         }
     }

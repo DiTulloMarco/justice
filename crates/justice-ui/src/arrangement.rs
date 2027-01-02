@@ -3299,6 +3299,34 @@ fn paint_fades(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_help_bar_tells_where_a_group_plays() {
+        use super::*;
+        let mut project = justice_core::demo_project(
+            "Groups",
+            justice_core::SampleRate::new(48_000).expect("rate"),
+            justice_core::Tempo::new(120.0).expect("tempo"),
+        );
+        let mut add = |id, name: &str, kind, output| {
+            let mut track = Track::new(justice_core::TrackId::new(id), name, kind);
+            track.output = output;
+            project.tracks.push(Arc::new(track));
+        };
+        let band = justice_core::TrackId::new(9_001);
+        add(9_001, "Band", TrackKind::Group, None);
+        add(9_002, "Strings", TrackKind::Group, Some(band));
+        add(9_003, "Viola", TrackKind::Audio, Some(band));
+        let help = |id| {
+            let track = project
+                .track(justice_core::TrackId::new(id))
+                .expect("there");
+            super::header_help(&project, track).to_string()
+        };
+        assert!(help(9_001).starts_with("Group: plays into Master ["));
+        assert!(help(9_002).starts_with("Group: plays into Band ["));
+        assert!(help(9_003).starts_with("Track: "));
+    }
+
+    #[test]
     fn a_preview_spreads_its_notes_by_pitch_over_its_height() {
         assert_eq!(super::preview_y(72, (60, 72), 30.0), 0.0);
         assert_eq!(super::preview_y(60, (60, 72), 30.0), 30.0);

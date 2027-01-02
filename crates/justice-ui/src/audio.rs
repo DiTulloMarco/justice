@@ -30,6 +30,8 @@ pub struct LiveAudio {
     pub input_error: Option<AudioError>,
     /// Whether `input_error` was shown to the user already.
     pub input_error_shown: bool,
+    /// How many of the input's channels the tracks' own inputs need open.
+    wanted: u16,
     /// Looking for the chosen input while it is unplugged.
     pub(crate) input_watch: crate::audio_sheet::DeviceWatch,
 }
@@ -71,17 +73,21 @@ impl LiveAudio {
         };
         let config = self.stream.config;
         let rate = config.sample_rate.get();
-        match CpalBackend::new().start_input(id, rate, config.buffer_frames, settings.channels) {
+        match CpalBackend::new().start_input(
+            id,
+            rate,
+            config.buffer_frames,
+            settings.channels,
+            self.wanted,
+        ) {
             Ok(mut input) => {
                 // Monitored tracks hear it: the engine reads its ring, lagging by one of its
                 // bursts (the output's buffer when it took that size).
                 if let Some(ring) = input.samples.take() {
                     let burst = input.buffer_frames.unwrap_or(INPUT_BURST_GUESS);
-                    self.engine.set_input(Some(InputFeed::new(
-                        ring,
-                        input.channels.width(),
-                        burst as usize,
-                    )));
+                    let feed = InputFeed::new(ring, usize::from(input.open), burst as usize);
+                    let own = crate::track_input::of_settings(input.channels);
+                    self.engine.set_input(Some(feed.hearing(own)));
                 }
                 self.input = Some(input);
                 Ok(())
@@ -90,6 +96,17 @@ impl LiveAudio {
                 self.input_error = Some(error.clone());
                 Err(error)
             }
+        }
+    }
+
+    /// Opens the input again when the tracks' own inputs need more of its channels than are
+    /// open, as far as the device has them.
+    pub fn want_channels(&mut self, needed: u16, settings: &InputSettings) {
+        self.wanted = needed;
+        let more = |input: &RunningInput| needed.min(input.device.channels) > input.open;
+        if self.input.as_ref().is_some_and(more) {
+            // Its trouble is kept and told like that of any input that will not open.
+            let _ = self.open_input(settings);
         }
     }
 
@@ -137,6 +154,7 @@ impl LiveAudio {
             input: None,
             input_error: None,
             input_error_shown: false,
+            wanted: 0,
             input_watch: crate::audio_sheet::DeviceWatch::default(),
         };
         // An input that will not open is reported later; the output plays regardless.

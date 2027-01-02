@@ -70,6 +70,8 @@ pub(crate) enum MenuKind {
     Output(justice_core::TrackId),
     /// The groups a track can go into.
     AddToGroup(justice_core::TrackId),
+    /// What an audio track hears and records.
+    TrackInput(justice_core::TrackId),
 }
 
 /// An open menu, anchored in window coordinates at its top-left corner.
@@ -144,6 +146,8 @@ pub(crate) enum MenuAction {
     ),
     /// A track plays into this group, or the master (`None`).
     Output(justice_core::TrackId, Option<justice_core::TrackId>),
+    /// An audio track hears and records this.
+    TrackInput(justice_core::TrackId, justice_core::TrackInput),
     /// Opens another menu in this one's place.
     Open(MenuKind),
     /// An audio clip's volume back to 0 dB.
@@ -1329,6 +1333,7 @@ impl Workspace {
             | MenuKind::DrumPad(_)
             | MenuKind::DrumChoke(_) => self.drum_menu(kind),
             MenuKind::Sidechain(track, effect) => self.sidechain_menu((track, effect)),
+            MenuKind::TrackInput(track) => self.track_input_menu(track),
             MenuKind::Output(track) | MenuKind::AddToGroup(track) => {
                 let current = self
                     .project
@@ -1646,6 +1651,7 @@ impl Workspace {
                 self.set_sidechain((track, effect), source, cx);
             }
             MenuAction::Output(track, to) => self.set_track_output(track, to, cx),
+            MenuAction::TrackInput(track, input) => self.set_track_input(track, input, cx),
             MenuAction::Open(_) => {}
             MenuAction::ForgetMidi(param) => self.forget_midi(param, cx),
             MenuAction::ShowAutomation(param) => self.show_automation(param, cx),

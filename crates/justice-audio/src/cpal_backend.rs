@@ -240,7 +240,8 @@ impl CpalBackend {
     }
 
     /// Opens input device `id` at `rate` (the output's), in blocks of `buffer_frames` (the
-    /// output's) when it takes that size, taking `channels` of it into a ring. `on_lost` runs, possibly on the device's thread, when it goes away.
+    /// output's) when it takes that size, its first channels into a ring: as many as
+    /// `channels` and the tracks (`wanted`) need.
     ///
     /// # Errors
     ///
@@ -253,6 +254,7 @@ impl CpalBackend {
         rate: u32,
         buffer_frames: u32,
         channels: InputChannels,
+        wanted: u16,
     ) -> Result<RunningInput, AudioError> {
         let handle = self
             .host
@@ -270,7 +272,8 @@ impl CpalBackend {
                 channels: channels.label(),
             });
         }
-        let needed = channels.first() + channels.width() as u16;
+        // What the tracks want beyond it is silent where the device ends.
+        let needed = (channels.first() + channels.width() as u16).max(wanted.min(info.channels));
         let ranges: Vec<_> = handle
             .supported_input_configs()
             .map_err(|e| AudioError::StreamStart(e.to_string()))?
@@ -301,7 +304,7 @@ impl CpalBackend {
             sample_rate: rate,
             buffer_size: buffer.map_or(BufferSize::Default, BufferSize::Fixed),
         };
-        let capacity = (rate * INPUT_RING_SECONDS) as usize * channels.width();
+        let capacity = (rate * INPUT_RING_SECONDS) as usize * usize::from(needed);
         let (mut producer, consumer) = rtrb::RingBuffer::new(capacity);
         let level = Arc::new(InputLevel::default());
         let lost = Arc::new(AtomicBool::new(false));
@@ -318,6 +321,7 @@ impl CpalBackend {
                         data,
                         usize::from(device_channels),
                         channels,
+                        usize::from(needed),
                         &mut producer,
                         &callback_level,
                     );
@@ -341,6 +345,7 @@ impl CpalBackend {
         Ok(RunningInput {
             device: info,
             channels,
+            open: needed,
             sample_rate: rate,
             buffer_frames: buffer,
             latency,

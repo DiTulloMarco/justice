@@ -82,6 +82,7 @@ mod time_edit;
 pub mod timeline;
 mod tools;
 mod topbar;
+mod track_input;
 mod typed_value;
 mod undo_history;
 mod user_file;
