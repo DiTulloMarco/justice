@@ -439,6 +439,9 @@ fn play(path: Option<PathBuf>, seconds: Option<f64>, looped: bool, every: f64) -
     let mut plugins = project_plugins(&project, true);
     audio.engine.set_plugins(plugins.slots());
     audio.engine.set_project(&project);
+    if audio.engine.make_wanted() {
+        audio.engine.set_project(&project);
+    }
     if looped {
         audio
             .engine

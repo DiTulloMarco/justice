@@ -2353,6 +2353,7 @@ impl Workspace {
         workspace.refresh_places();
         workspace.remember_project();
         workspace.find_moved_samples(cx);
+        workspace.collect_wanted_processing();
         if let Some(error) = audio_error {
             workspace.notify_device(error, cx);
         }
@@ -2393,6 +2394,9 @@ impl Workspace {
         self.poll_recording(cx);
         self.poll_track_inputs();
         self.poll_frozen(cx);
+        // Here and not only after an edit: a song just opened, and an engine just started on
+        // another device, wait for their stretched and pitched files too.
+        self.collect_wanted_processing();
         let audio = self.transport.audio_mut()?;
         audio.engine.collect_garbage();
         let telemetry = audio.engine.telemetry();

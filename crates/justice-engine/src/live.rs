@@ -1568,6 +1568,25 @@ impl EngineHandle {
             .collect()
     }
 
+    /// Makes them here and now, for a player with no UI to keep waiting, and says whether there
+    /// were any: then set the project again.
+    pub fn make_wanted(&mut self) -> bool {
+        let wanted = self.wanted_processing();
+        let any = !wanted.is_empty();
+        let rate = self.sample_rate.get();
+        for (key, source) in wanted {
+            let source = source.or_else(|| {
+                let read = crate::sample::load_sample(&key.path, rate);
+                read.ok().map(Arc::new)
+            });
+            if let Some(source) = source {
+                let made = crate::stretch::process(&source, rate, key.stretch(), key.semitones());
+                self.share_processed(key, Arc::new(made));
+            }
+        }
+        any
+    }
+
     /// Takes a processed sample made for [`EngineHandle::wanted_processing`].
     pub fn share_processed(&mut self, key: ProcessKey, buffer: Arc<SampleBuffer>) {
         self.samples.insert_processed(key, buffer);
@@ -5410,6 +5429,37 @@ mod tests {
             run(&mut player, 9_600);
             assert!(clicks(&run(&mut player, 48_000)).is_empty());
         }
+    }
+
+    #[test]
+    fn a_song_just_opened_plays_its_stretched_clip_once_it_is_made() {
+        let folder = tempfile::tempdir().expect("folder");
+        let file = folder.path().join("tone.wav");
+        crate::write_mono_wav(&file, 48_000, &vec![0.5; 48_000]).expect("write");
+        let mut project = demo();
+        project.tempo = Tempo::new(120.0).expect("tempo");
+        let mut track = justice_core::Track::new(TrackId::new(900), "Loop", TrackKind::Audio);
+        let mut clip = justice_core::AudioClip::new(
+            justice_core::ClipId::new(901),
+            "Loop",
+            0,
+            1_920,
+            "tone.wav",
+        );
+        clip.stretch = 1.25;
+        track.clips.push(Clip::Audio(clip));
+        project.tracks = vec![track.into()];
+        let peak = |sound: &[f32]| sound.iter().fold(0.0_f32, |peak, s| peak.max(s.abs()));
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_sample_folder(Some(folder.path().to_path_buf()));
+        handle.set_project(&project);
+        handle.play(0.0);
+        assert!(peak(&run(&mut player, 24_000)) < 1.0e-4, "not made yet");
+        assert!(handle.make_wanted(), "it waits for its file");
+        handle.set_project(&project);
+        handle.play(0.0);
+        assert!(peak(&run(&mut player, 24_000)) > 0.1, "it plays");
+        assert!(!handle.make_wanted(), "nothing more to make");
     }
 
     #[test]
