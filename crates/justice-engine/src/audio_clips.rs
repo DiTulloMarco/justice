@@ -5,7 +5,7 @@
 //! frame, so seeking, looping and any buffer size give the same samples.
 
 use crate::sample::{SampleBuffer, SampleCache};
-use justice_core::{Clip, Project, Track, TrackKind};
+use justice_core::{Clip, Project, SampleRate, Track, TrackKind};
 use justice_dsp::math::db_to_linear;
 use std::sync::Arc;
 
@@ -180,11 +180,22 @@ pub const STOP_FADE_SECONDS: f64 = 0.003;
 
 /// The regions of a track's audio clips whose files load. A clip plays up to where the next
 /// one starts, should it reach further (after a tempo change that made it longer in beats).
+/// They are timed at the rate of `samples`, whose files are at that rate; `project`'s own
+/// rate is what its clips' frames of a file count in.
 pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> Vec<AudioRegion> {
     if track.kind != TrackKind::Audio {
         return Vec::new();
     }
-    let rate = project.sample_rate;
+    let rate = SampleRate::new(samples.rate()).unwrap_or(project.sample_rate);
+    // A frame of the song's file in the files the engine plays (1 where they are the same).
+    let file_scale = rate.as_f64() / project.sample_rate.as_f64();
+    let in_files = |frame: f64| {
+        if rate == project.sample_rate {
+            frame
+        } else {
+            frame * file_scale
+        }
+    };
     let map = project.tempo_map();
     let frames = |ticks| map.tick_to_frame(ticks, rate);
     let ms = |ms: f32| (f64::from(ms.max(0.0)) / 1_000.0 * rate.as_f64()) as u64;
@@ -251,7 +262,7 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
                 0,
                 length,
                 &clip.source,
-                clip.offset_frames as f64,
+                in_files(clip.offset_frames as f64),
                 clip.stretch,
             ));
         } else {
@@ -273,7 +284,7 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
                         from,
                         to,
                         &take.source,
-                        take.frame_at_start() as f64,
+                        in_files(take.frame_at_start() as f64),
                         clip.take_stretch(take),
                     ));
                 }
@@ -1392,5 +1403,35 @@ mod tests {
         let (backwards, _) = over_a_ramp(vec![reversed(2, 0, 480, 12_000)], 10, false);
         assert!(!carries_on((&forwards, 6_000), (&backwards, 6_000)));
         assert!(carries_on((&backwards, 6_000), (&backwards, 6_000)));
+    }
+
+    #[test]
+    fn a_clip_starts_at_its_moment_of_the_file_on_a_device_at_another_rate() {
+        // The song at 44.1 kHz, the engine (and its files) at 48 kHz.
+        let mut project = Project::new(
+            "Rates",
+            SampleRate::new(44_100).expect("rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        let mut clip = AudioClip::new(ClipId::new(2), "Late", 0, 960, "a.wav");
+        // One second into the file, in the song's frames.
+        clip.offset_frames = 44_100;
+        let mut track = Track::new(TrackId::new(1), "Voice", TrackKind::Audio);
+        track.clips = vec![Clip::Audio(clip)];
+        project.tracks.push(Arc::new(track));
+        let mut samples = SampleCache::new(48_000);
+        let ramp: Vec<f32> = (0..96_000).map(|frame| frame as f32 / 96_000.0).collect();
+        samples.insert("a.wav", Arc::new(SampleBuffer::stereo(ramp.clone(), ramp)));
+        let regions = regions(&project.tracks[0], &project, &mut samples);
+        let (mut left, mut right) = (vec![0.0; 2_000], vec![0.0; 2_000]);
+        render_add(&regions, 0, &mut left, &mut right);
+        // Past the edge fade, frame 1000 at 48 kHz is one second and 1000 frames in.
+        assert!(
+            (left[1_000] - 49_000.0 / 96_000.0).abs() < 1.0e-5,
+            "{}",
+            left[1_000]
+        );
+        // And it lasts its beat at 120 bpm: half a second at the engine's rate.
+        assert_eq!(regions[0].end - regions[0].start, 24_000);
     }
 }

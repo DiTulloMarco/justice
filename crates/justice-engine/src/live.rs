@@ -1765,7 +1765,7 @@ impl EngineHandle {
                 delay: crate::latency::Delay::new(delay),
                 same_track: self.previous.iter().position(|old| old.id == track.id),
                 settings,
-                audio: crate::audio_clips::regions(track, &timed, &mut self.samples),
+                audio: crate::audio_clips::regions(track, project, &mut self.samples),
                 source,
                 effects: track.effects.clone(),
                 keep_chain,
