@@ -4064,6 +4064,7 @@ impl Workspace {
                 .map_or(0, |(track, _, _)| self.pressed_pitches_on(track)),
             bounds: self.sequencer.bounds.clone(),
             scroll_x: self.sequencer.scroll_x,
+            lane: self.sequencer.steps.lane,
         };
         let audio_clip = crate::audio_editor::AudioEditorProps {
             project: self.project_ref(self.revisions.arrangement),
