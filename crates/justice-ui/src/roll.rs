@@ -1,15 +1,16 @@
-//! Rolls: the selected notes of the piano roll split into fast repeats. A small panel over
-//! the piano roll holds one knob, Repeats (×1 to ×32); turning it re-splits the notes from
+//! Rolls: the selected notes of the piano roll split into fast repeats. A small panel beside
+//! the piano roll (`side_panel.rs`) holds one knob, Repeats (×1 to ×32); turning it re-splits the notes from
 //! how they were when the panel opened, heard and seen at once, as one undo step.
 
 use crate::{
     app::{Drag, Workspace},
     piano_roll::Target,
+    side_panel::SidePanel,
     theme::{self, Theme},
 };
 use gpui::{
-    AnyElement, Context, MouseButton, MouseMoveEvent, Pixels, Point, ScrollWheelEvent, Size,
-    Window, div, point, prelude::*, px,
+    AnyElement, Context, MouseButton, MouseMoveEvent, Pixels, ScrollWheelEvent, SharedString, div,
+    prelude::*, px,
 };
 use justice_core::{Coalesce, Note, NoteId, TICKS_PER_QUARTER, notes};
 use justice_i18n::{msg, tr, tr_format, tr_plural};
@@ -20,7 +21,6 @@ use std::sync::Arc;
 pub(crate) const MAX_REPEATS: u32 = 32;
 /// Pointer travel per repeat while dragging the knob.
 const PIXELS_PER_REPEAT: f32 = 8.0;
-const WIDTH: f32 = 216.0;
 
 /// The open roll panel.
 #[derive(Clone, Debug)]
@@ -47,50 +47,49 @@ impl Workspace {
             self.notify_user(tr("Select the notes to roll first."), cx);
             return;
         }
-        self.roll = Some(RollPanel {
+        let panel = RollPanel {
             target,
             base: Arc::clone(&clip.notes),
             left: Arc::clone(&clip.notes),
             chosen: (*self.piano.selection).clone(),
             repeats: 1,
             committed: false,
-        });
-        cx.notify();
+        };
+        self.open_side(SidePanel::Roll(panel), cx);
     }
 
-    pub(crate) fn close_roll_panel(&mut self, cx: &mut Context<'_, Self>) {
-        self.roll = None;
-        cx.notify();
+    /// The Roll panel, while it is the one open.
+    fn roll(&self) -> Option<&RollPanel> {
+        match &self.side {
+            Some(SidePanel::Roll(panel)) => Some(panel),
+            _ => None,
+        }
     }
 
-    /// Esc: puts the notes back as they were when the panel opened and closes it. Going back
-    /// to ×1 inside the panel's own undo step leaves no step behind.
-    pub(crate) fn cancel_roll_panel(&mut self, cx: &mut Context<'_, Self>) {
-        let Some(panel) = self.roll.clone() else {
+    /// ×1 and the notes selected at the start, as when the panel opened.
+    pub(crate) fn reset_roll(&mut self, cx: &mut Context<'_, Self>) {
+        let Some((chosen, turned)) = self
+            .roll()
+            .map(|panel| (panel.chosen.clone(), panel.repeats != 1))
+        else {
             return;
         };
-        if panel.repeats != 1 && self.piano.target == Some(panel.target) {
+        if turned {
             self.set_roll_repeats(1, cx);
-            self.piano.selection = Arc::new(panel.chosen);
+            self.piano.selection = Arc::new(chosen);
         }
-        self.close_roll_panel(cx);
     }
 
     /// Splits the chosen notes into `repeats` (1 puts them back), from their state when the
     /// panel opened. All the changes of one panel are one undo step.
     pub(crate) fn set_roll_repeats(&mut self, repeats: u32, cx: &mut Context<'_, Self>) {
-        self.end_stale_roll();
-        let Some(panel) = self.roll.clone() else {
+        self.end_stale_side();
+        let Some(panel) = self.roll().cloned() else {
             cx.notify();
             return;
         };
         let repeats = repeats.clamp(1, MAX_REPEATS);
         if repeats == panel.repeats {
-            return;
-        }
-        // The piano roll moved to another clip meanwhile: the panel is stale.
-        if self.piano.target != Some(panel.target) {
-            self.close_roll_panel(cx);
             return;
         }
         let mut next = self.project.next_id;
@@ -106,7 +105,7 @@ impl Workspace {
             Coalesce::No
         };
         // Out of the way meanwhile: the panel's own change is not someone else's.
-        self.roll = None;
+        self.side = None;
         let changed = self.set_piano_notes(after, msg("Roll Notes"), coalesce, cx);
         if changed {
             self.piano.selection = Arc::new(pieces);
@@ -115,25 +114,21 @@ impl Workspace {
             || Arc::clone(&panel.left),
             |(_, clip)| Arc::clone(&clip.notes),
         );
-        self.roll = Some(RollPanel {
+        self.side = Some(SidePanel::Roll(RollPanel {
             repeats,
             left,
             committed: panel.committed || changed,
             ..panel
-        });
+        }));
         cx.notify();
     }
 
-    /// Closes the panel once its notes were changed by anything else (an undo, another
-    /// command): it would put them back to how they were when it opened.
-    pub(crate) fn end_stale_roll(&mut self) {
-        let Some(panel) = &self.roll else {
-            return;
-        };
-        let current = self.piano_clip().map(|(_, clip)| &clip.notes);
-        if current.is_none_or(|notes| *notes != panel.left) {
-            self.roll = None;
-        }
+    /// Whether the piano roll shows another clip, or notes the panel did not leave.
+    pub(crate) fn roll_is_stale(&self, panel: &RollPanel) -> bool {
+        self.piano.target != Some(panel.target)
+            || self
+                .piano_clip()
+                .is_none_or(|(_, clip)| clip.notes != panel.left)
     }
 
     /// The knob's drag: up for more repeats, down for fewer.
@@ -151,33 +146,18 @@ impl Workspace {
         self.set_roll_repeats(repeats, cx);
     }
 
-    /// A drag of the panel's title: its corner goes to `at`, the panel staying in the window.
-    pub(crate) fn move_roll_panel(
-        &mut self,
-        at: Point<Pixels>,
-        window: Size<Pixels>,
-        cx: &mut Context<'_, Self>,
-    ) {
-        self.piano.roll_at = Some(kept_inside(at, window));
-        cx.notify();
+    /// The panel's title; it has no second line.
+    pub(crate) fn roll_title(&self, _: &RollPanel) -> (SharedString, Option<SharedString>) {
+        (tr("Roll").into(), None)
     }
 
-    /// The roll panel, over the piano roll's top left or where it was dragged, with a transparent backdrop that
-    /// closes it (keeping the roll).
-    pub(crate) fn roll_panel_view(
+    /// The knob, and what it makes of the notes.
+    pub(crate) fn roll_body(
         &self,
+        panel: &RollPanel,
         t: &Theme,
-        window: &Window,
-        cx: &mut Context<'_, Self>,
-    ) -> Option<AnyElement> {
-        let panel = self.roll.as_ref()?;
-        let (bounds, _) = self.piano_geometry()?;
-        let corner = self
-            .piano
-            .roll_at
-            .map_or(bounds.origin + point(px(56.0), px(12.0)), |at| {
-                kept_inside(at, window.viewport_size())
-            });
+        cx: &Context<'_, Self>,
+    ) -> AnyElement {
         let repeats = panel.repeats;
         // What each repeat is, as a note value, for the first chosen note.
         let first = panel
@@ -206,95 +186,45 @@ impl Workspace {
                 let dy = f32::from(event.delta.pixel_delta(px(15.0)).y);
                 if dy != 0.0 {
                     let step = if dy > 0.0 { 1 } else { -1 };
-                    let current = this.roll.as_ref().map_or(1, |panel| panel.repeats);
+                    let current = this.roll().map_or(1, |panel| panel.repeats);
                     this.set_roll_repeats(current.saturating_add_signed(step), cx);
                 }
             }))
-            .child(crate::widgets::knob(
+            .child(crate::widgets::knob_over_name(
                 t,
                 tr("Repeats"),
                 format!("×{repeats}"),
                 normalized,
-                false,
             ));
-        let button = |id: &'static str, label: &'static str, primary: bool| {
-            crate::floating::button(t, id, label, primary)
-        };
-        let card = crate::floating::card(t, "roll-panel", corner, WIDTH)
-            .child(
-                // The title moves the panel.
-                crate::floating::title(t, "roll-title", tr("Roll")).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        this.drag = Some(Drag::RollPanel {
-                            grab: event.position - corner,
-                        });
-                    }),
-                ),
-            )
-            .child(
-                div().flex().items_center().gap(px(12.0)).child(knob).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .text_size(crate::theme::FONT_TEXT)
-                        .text_color(t.text_muted)
-                        .child(tr_plural!(
-                            "{n} note into {repeats}",
-                            "{n} notes into {repeats}",
-                            panel.chosen.len(),
-                            repeats = repeats
-                        ))
-                        .when(!each.is_empty(), |column| {
-                            column.child(
-                                div()
-                                    .font_family(theme::mono_font())
-                                    .text_color(t.text)
-                                    .child(each),
-                            )
-                        }),
-                ),
-            )
-            .child(
-                div()
-                    .text_size(crate::theme::FONT_SMALL)
-                    .text_color(t.text_muted)
-                    .child(tr("Drag the knob or scroll over it.")),
-            )
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .child(knob)
             .child(
                 div()
                     .flex()
-                    .justify_end()
-                    .gap(px(6.0))
-                    .child(
-                        button("roll-reset", tr("Reset"), false)
-                            .on_click(cx.listener(|this, _, _, cx| this.set_roll_repeats(1, cx))),
-                    )
-                    .child(
-                        button("roll-done", tr("Done"), true)
-                            .on_click(cx.listener(|this, _, _, cx| this.close_roll_panel(cx))),
-                    ),
-            );
-        Some(
-            div()
-                .id("roll-backdrop")
-                .absolute()
-                .inset_0()
-                .occlude()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| this.close_roll_panel(cx)),
-                )
-                .child(card)
-                .into_any_element(),
-        )
+                    .flex_col()
+                    .gap(px(2.0))
+                    .text_size(theme::FONT_TEXT)
+                    .text_color(t.text_muted)
+                    .child(tr_plural!(
+                        "{n} note into {repeats}",
+                        "{n} notes into {repeats}",
+                        panel.chosen.len(),
+                        repeats = repeats
+                    ))
+                    .when(!each.is_empty(), |column| {
+                        column.child(
+                            div()
+                                .font_family(theme::mono_font())
+                                .text_color(t.text)
+                                .child(each),
+                        )
+                    }),
+            )
+            .into_any_element()
     }
-}
-
-fn kept_inside(at: Point<Pixels>, window: Size<Pixels>) -> Point<Pixels> {
-    crate::floating::kept_inside(at, window, WIDTH)
 }
 
 /// A length in ticks as a note value: "1/32 each", "1/24 each" (a triplet), or ticks.
