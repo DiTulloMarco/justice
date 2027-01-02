@@ -13,8 +13,9 @@ use std::{collections::BTreeSet, sync::Arc};
 pub(crate) enum Clipboard {
     #[default]
     Empty,
-    /// Clips, each with the track it was on.
-    Clips(Vec<(TrackId, Clip)>),
+    /// Clips, each with the track it was on; and the tracks as they were, whose automation
+    /// goes along.
+    Clips(Vec<(TrackId, Clip)>, Vec<Arc<Track>>),
     /// Notes, with their places in the clip they were in.
     Notes(Vec<Note>),
 }
@@ -90,7 +91,7 @@ impl Workspace {
             .map(|(track, clip)| (track, clip.clone()))
             .collect();
         let count = clips.len();
-        self.clipboard = Clipboard::Clips(clips);
+        self.clipboard = Clipboard::Clips(clips, self.project.tracks.clone());
         self.notify_user(
             tr_plural!(
                 "{n} clip copied: Ctrl+V pastes it at the playhead.",
@@ -107,7 +108,7 @@ impl Workspace {
         if self.copy_selected(cx) {
             match self.clipboard {
                 Clipboard::Notes(_) => self.delete_selected_notes(cx),
-                Clipboard::Clips(_) => self.delete_selected_clips(cx),
+                Clipboard::Clips(..) => self.delete_selected_clips(cx),
                 Clipboard::Empty => {}
             }
         }
@@ -121,15 +122,17 @@ impl Workspace {
             (Clipboard::Notes(copied), Pane::Panel(PanelId::PianoRoll)) => {
                 self.paste_notes(&copied, cx);
             }
-            (Clipboard::Clips(copied), Pane::Arrangement) => self.paste_clips(copied, cx),
+            (Clipboard::Clips(copied, tracks), Pane::Arrangement) => {
+                self.paste_clips(copied, &tracks, cx);
+            }
             (Clipboard::Notes(_), Pane::Arrangement) => {
                 self.notify_user(tr("Notes are copied: paste them in the piano roll."), cx);
             }
-            (Clipboard::Clips(_), Pane::Panel(PanelId::PianoRoll)) => {
+            (Clipboard::Clips(..), Pane::Panel(PanelId::PianoRoll)) => {
                 self.notify_user(tr("Clips are copied: paste them in the arrangement."), cx);
             }
             (Clipboard::Empty, _) => {}
-            (Clipboard::Clips(_), _) => {
+            (Clipboard::Clips(..), _) => {
                 self.notify_user(
                     tr("Click in the arrangement first, then paste the clips."),
                     cx,
@@ -144,7 +147,12 @@ impl Workspace {
         }
     }
 
-    fn paste_clips(&mut self, copied: Vec<(TrackId, Clip)>, cx: &mut Context<'_, Self>) {
+    fn paste_clips(
+        &mut self,
+        copied: Vec<(TrackId, Clip)>,
+        copied_from: &[Arc<Track>],
+        cx: &mut Context<'_, Self>,
+    ) {
         let Some(first) = copied.iter().map(|(_, clip)| clip.start_tick()).min() else {
             return;
         };
@@ -154,12 +162,15 @@ impl Workspace {
         let mut tracks = self.project.tracks.clone();
         let time = justice_core::Timing::of(&self.project);
         let (mut pasted, mut left_out, mut end) = (BTreeSet::new(), 0, at);
+        let mut pairs = Vec::new();
         for (from, clip) in &copied {
             let Some(lane) = lane_for(&tracks, *from, clip, selected) else {
                 left_out += 1;
                 continue;
             };
+            let original = clip.id();
             let mut clip = arrange::copy_clip(clip, || self.alloc_id());
+            pairs.push((original, clip.id()));
             let start = clip.start_tick() - first + at;
             match &mut clip {
                 Clip::Midi(midi) => midi.start_tick = start,
@@ -187,6 +198,7 @@ impl Workspace {
             return;
         }
         let after = self.clear_under(&tracks, &pasted);
+        let after = self.carry_automation(copied_from, after, &pairs, true);
         if self.set_tracks(after, msg("Paste Clips"), Coalesce::No, cx) {
             self.clips.selection = Arc::new(pasted);
             if !self.transport.is_playing() {

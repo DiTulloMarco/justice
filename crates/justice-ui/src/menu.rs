@@ -17,6 +17,8 @@ use justice_i18n::{tr, tr_format};
 pub(crate) enum MenuKind {
     /// The arrangement's grid.
     ArrangementGrid,
+    /// The automation button among the tools: whether it follows clips.
+    AutomationTool,
     /// The piano roll's grid.
     PianoGrid,
     /// The presets of the selected track's instrument.
@@ -78,6 +80,8 @@ pub(crate) struct OpenMenu {
 /// What choosing an item does.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum MenuAction {
+    /// Automation goes along with clips, or stays.
+    AutomationFollows,
     Grid(MenuKind, GridMode),
     ToggleSnap,
     LoadPreset(usize),
@@ -996,6 +1000,16 @@ impl Workspace {
                     )
                     .collect()
             }
+            MenuKind::AutomationTool => vec![MenuItem {
+                label: tr("Automation follows clips").into(),
+                hint: None,
+                checked: self.app_settings.automation_follows,
+                separated: false,
+                enabled: true,
+                command: true,
+                action: MenuAction::AutomationFollows,
+                swatch: None,
+            }],
             MenuKind::Loop => {
                 use crate::palette::Command;
                 let item = |label: &'static str, checked, command| MenuItem {
@@ -1197,6 +1211,11 @@ impl Workspace {
             MenuAction::OpenRecent(index) => self.open_recent(index, cx),
             MenuAction::OpenUnsaved(index) => self.open_unsaved(index, cx),
             MenuAction::RecentProjects => {}
+            MenuAction::AutomationFollows => {
+                let follows = &mut self.app_settings.automation_follows;
+                *follows = !*follows;
+                self.app_settings.save();
+            }
             MenuAction::SetScale(scale) => {
                 let before = self.project.scale;
                 self.commit(

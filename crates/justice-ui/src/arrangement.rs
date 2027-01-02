@@ -3070,13 +3070,20 @@ pub(crate) fn automation_button(t: &Theme, ws: &WorkspaceHandle, on: bool) -> im
         ))
         .hint(
             if on {
-                tr("Automation: lanes are open [Click] close them all")
+                tr("Automation: lanes are open [Click] close them all [Right-click] whether it follows clips")
             } else {
-                tr("Automation: how controls move over time [Click] open the lanes of every track that has some")
+                tr("Automation: how controls move over time [Click] open the lanes of every track that has some [Right-click] whether it follows clips")
             },
             Some(crate::palette::Command::ToggleAutomation),
         )
         .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.toggle_automation_view(cx)))
+        .on_mouse_down(
+            MouseButton::Right,
+            ws.listener(|this, event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                this.open_menu_at(MenuKind::AutomationTool, event.position, window, cx);
+            }),
+        )
 }
 
 /// The square that a fade is dragged by, centred on `x`, `y`.

@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Automation follows clips: moving, duplicating or pasting a clip takes the automation under it along, and what is around both places keeps its values. On another track its volume, pan and sends go. A right-click on the automation button turns it off.
 - Group tracks: Ctrl+G, or a track's right-click menu, puts the selected tracks into a group they play through on their way to the master, with its own effects, sends, volume, mute and solo. Groups go into groups. In the arrangement a group stands above its members, which are set in under it; its arrow folds them away, and its lane sums up their clips. In the mixer a group's strip follows its members, and a chip at every strip's foot says where it plays and changes it; a track dragged onto a group joins it, dragged out it leaves.
 - The master takes effects: a click on its strip selects it, and the Devices panel shows its chain, ahead of its volume and the limiter. The limiter's ceiling can be set (-12 to 0 dB) and automated.
 - A "+" under the effects on every mixer strip adds one there.

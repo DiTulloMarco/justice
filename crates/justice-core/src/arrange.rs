@@ -472,7 +472,7 @@ pub fn duplicate_after(
     selected: &BTreeSet<ClipId>,
     alloc: impl FnMut() -> u64,
     time: &crate::Timing,
-) -> (Vec<Arc<Track>>, BTreeSet<ClipId>) {
+) -> (Vec<Arc<Track>>, Vec<(ClipId, ClipId)>) {
     let chosen = || {
         base.iter()
             .flat_map(|track| track.clips.iter())
@@ -482,13 +482,13 @@ pub fn duplicate_after(
         chosen().map(Clip::start_tick).min(),
         chosen().map(Clip::end_tick).max(),
     ) else {
-        return (base.to_vec(), BTreeSet::new());
+        return (base.to_vec(), Vec::new());
     };
     let (tracks, pairs) = copy_in_place(base, selected, alloc);
     let copies: BTreeSet<ClipId> = pairs.iter().map(|(_, copy)| *copy).collect();
     (
         move_clips(&tracks, &copies, (end - start) as i64, 0, time),
-        copies,
+        pairs,
     )
 }
 

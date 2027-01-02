@@ -1365,7 +1365,7 @@ mod tests {
         let copy = copied[0]
             .clips
             .iter()
-            .find(|clip| copies.contains(&clip.id()))
+            .find(|clip| copies.iter().any(|(_, copy)| *copy == clip.id()))
             .expect("the copy");
         assert_eq!(copy.start_tick(), 3_840);
         let Clip::Audio(copy) = copy else {

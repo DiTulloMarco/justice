@@ -434,6 +434,10 @@ msgstr ""
 msgid "Automate"
 msgstr ""
 
+#: crates/justice-ui/src/menu.rs
+msgid "Automation follows clips"
+msgstr ""
+
 #: crates/justice-ui/src/arrangement.rs
 msgid "Automation lane: how a control moves over time [Click] add a point [Drag] move it [Double-click] remove it [Shift+drag] bend the line"
 msgstr ""
@@ -455,11 +459,11 @@ msgid "Automation: how a control of this track moves over time [Click] open or c
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
-msgid "Automation: how controls move over time [Click] open the lanes of every track that has some"
+msgid "Automation: how controls move over time [Click] open the lanes of every track that has some [Right-click] whether it follows clips"
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
-msgid "Automation: lanes are open [Click] close them all"
+msgid "Automation: lanes are open [Click] close them all [Right-click] whether it follows clips"
 msgstr ""
 
 #: crates/justice-ui/src/synth_graphs.rs

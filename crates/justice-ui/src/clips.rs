@@ -871,7 +871,11 @@ impl Workspace {
         // What the clips now cover is cleared, live: moving on gives it back, since every
         // move starts again from the tracks as they were when the drag began.
         let selection = Arc::clone(&self.clips.selection);
-        let after = self.clear_under(&after, &selection);
+        let mut after = self.clear_under(&after, &selection);
+        if mode == ClipDrag::Move {
+            let pairs: Vec<_> = selection.iter().map(|&id| (id, id)).collect();
+            after = self.carry_automation(&base, after, &pairs, self.clips.copying);
+        }
         let coalesce = if committed {
             Coalesce::WithPrevious
         } else {
@@ -1112,6 +1116,22 @@ impl Workspace {
         }
     }
 
+    /// `after` with the automation under clips gone along with them, unless the user turned
+    /// that off (`justice_core::carry`).
+    pub(crate) fn carry_automation(
+        &self,
+        base: &[Arc<Track>],
+        after: Vec<Arc<Track>>,
+        pairs: &[(ClipId, ClipId)],
+        copied: bool,
+    ) -> Vec<Arc<Track>> {
+        if self.app_settings.automation_follows {
+            justice_core::carry::carry(base, &after, pairs, copied)
+        } else {
+            after
+        }
+    }
+
     /// `arrange::clear_under` with ids from the project.
     pub(crate) fn clear_under(
         &mut self,
@@ -1138,7 +1158,7 @@ impl Workspace {
             return;
         }
         let mut next = self.project.next_id;
-        let (after, copies) = arrange::duplicate_after(
+        let (after, pairs) = arrange::duplicate_after(
             &self.project.tracks,
             &self.clips.selection,
             || {
@@ -1148,7 +1168,9 @@ impl Workspace {
             &justice_core::Timing::of(&self.project),
         );
         Arc::make_mut(&mut self.project).next_id = next;
+        let copies: BTreeSet<ClipId> = pairs.iter().map(|(_, copy)| *copy).collect();
         let after = self.clear_under(&after, &copies);
+        let after = self.carry_automation(&self.project.tracks, after, &pairs, true);
         if self.set_tracks(after, msg("Duplicate Clips"), Coalesce::No, cx) {
             // Scrolled just enough to show the copies.
             let span = self
