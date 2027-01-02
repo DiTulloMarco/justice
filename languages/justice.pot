@@ -922,6 +922,14 @@ msgstr ""
 msgid "Create a two-bar clip and edit it"
 msgstr ""
 
+#: crates/justice-ui/src/crossfades.rs
+msgid "Crossfade"
+msgstr ""
+
+#: crates/justice-ui/src/crossfades.rs
+msgid "Crossfade Curve"
+msgstr ""
+
 #: crates/justice-ui/src/menu.rs
 msgid "Ctrl+E at the playhead"
 msgstr ""
@@ -1554,6 +1562,10 @@ msgstr ""
 msgid "Equal"
 msgstr ""
 
+#: crates/justice-ui/src/menu.rs
+msgid "Equal power"
+msgstr ""
+
 #: crates/justice-ui/src/fill_panel.rs
 msgid "Every"
 msgstr ""
@@ -2153,6 +2165,10 @@ msgstr ""
 
 #: crates/justice-ui/src/dock.rs
 msgid "Limiter: keeps the song's peaks under -1 dB, so that it never distorts"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Linear"
 msgstr ""
 
 #: crates/justice-ui/src/places.rs
