@@ -64,6 +64,8 @@ pub(crate) enum MenuKind {
     DrumChoke(usize),
     /// The loop button's (right-click): loop, and Loop Recording.
     Loop,
+    /// The record button's (right-click): the count-in.
+    Record,
     /// A compressor's sidechain: Off, or the track it listens to.
     Sidechain(justice_core::TrackId, justice_core::EffectId),
     /// Where a track plays: the master or a group.
@@ -97,6 +99,8 @@ pub(crate) enum MenuAction {
     BounceClips,
     /// Automation goes along with clips, or stays.
     AutomationFollows,
+    /// Bars counted before a recording starts.
+    CountIn(u32),
     Grid(MenuKind, GridMode),
     ToggleSnap,
     LoadPreset(usize),
@@ -1367,6 +1371,23 @@ impl Workspace {
                 action: MenuAction::AutomationFollows,
                 swatch: None,
             }],
+            MenuKind::Record => [
+                (0, tr("No count-in")),
+                (1, tr("Count in 1 bar")),
+                (2, tr("Count in 2 bars")),
+            ]
+            .into_iter()
+            .map(|(bars, label)| MenuItem {
+                label: label.into(),
+                hint: None,
+                checked: self.app_settings.count_in == bars,
+                separated: false,
+                enabled: true,
+                command: false,
+                action: MenuAction::CountIn(bars),
+                swatch: None,
+            })
+            .collect(),
             MenuKind::Loop => {
                 use crate::palette::Command;
                 let item = |label: &'static str, checked, command| MenuItem {
@@ -1573,6 +1594,10 @@ impl Workspace {
             MenuAction::AutomationFollows => {
                 let follows = &mut self.app_settings.automation_follows;
                 *follows = !*follows;
+                self.app_settings.save();
+            }
+            MenuAction::CountIn(bars) => {
+                self.app_settings.count_in = bars;
                 self.app_settings.save();
             }
             MenuAction::Submenu(_) => {}

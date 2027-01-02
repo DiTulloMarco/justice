@@ -368,7 +368,12 @@ impl Workspace {
     /// input, instrument tracks the notes played on them.
     pub(crate) fn toggle_recording(&mut self, cx: &mut Context<'_, Self>) {
         if self.take.is_some() || self.note_take.is_some() {
+            // Still counting: there is no song playing to carry on with.
+            let counting = self.transport.counting().is_some();
             self.end_take(cx);
+            if counting {
+                self.toggle_playback();
+            }
             return;
         }
         if !self.output_is_here(cx) {
@@ -411,7 +416,11 @@ impl Workspace {
             self.audition(None);
             self.transport.play_from(from);
         } else if !self.transport.is_playing() {
-            self.toggle_playback();
+            self.audition(None);
+            let bars = self.app_settings.count_in.min(2);
+            self.transport
+                .play_counted(self.transport.marker_tick, bars);
+            self.note_take_counts(self.transport.count_seconds());
         }
         cx.notify();
     }
@@ -659,6 +668,10 @@ impl Workspace {
             return;
         };
         let (Some(timing), true) = (timed.timing, frames > 0) else {
+            if frames == 0 {
+                // Stopped while it counted in: nothing is in the file.
+                std::fs::remove_file(&take.path).ok();
+            }
             self.notify_user(tr("Nothing was recorded."), cx);
             return;
         };

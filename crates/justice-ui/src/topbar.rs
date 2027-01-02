@@ -511,13 +511,20 @@ impl TopBarProps {
                         t.recording
                     },
                     (
-                        tr("Record: onto the armed (●) tracks; again to stop"),
+                        tr("Record: onto the armed (●) tracks; again to stop [Right-click] count in"),
                         Command::ToggleRecord,
                     ),
                 )
                 .on_click(ws.listener(|this, _, window, cx| {
                     this.run_command(Command::ToggleRecord, window, cx);
-                })),
+                }))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    ws.listener(|this, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.open_menu_at(crate::menu::MenuKind::Record, event.position, window, cx);
+                    }),
+                ),
             );
 
         let position = region::cached(
@@ -888,9 +895,22 @@ pub(crate) struct ClockProps {
     /// The same position in the other format, small beside it.
     pub other: SharedString,
     pub playing: bool,
+    /// Counting in before a recording: it is red, and says the bars to go and the beat.
+    pub counting: bool,
 }
 
 impl ClockProps {
+    /// The display while it counts in to `position`: "−1.3" on the third beat of the last bar,
+    /// and beside it the place where the recording starts.
+    pub(crate) fn counted((bars, beat): (u32, u32), position: f64, map: &TempoMap) -> Self {
+        Self {
+            time: format!("\u{2212}{bars}.{beat}").into(),
+            other: format::bar_beat_sixteenth(position.max(0.0) as u64, map).into(),
+            playing: true,
+            counting: true,
+        }
+    }
+
     /// The display for a playhead position.
     pub(crate) fn at(position: f64, format: TimeFormat, map: &TempoMap, playing: bool) -> Self {
         let bars = format::bar_beat_sixteenth(position.max(0.0) as u64, map);
@@ -903,6 +923,7 @@ impl ClockProps {
             time: time.into(),
             other: other.into(),
             playing,
+            counting: false,
         }
     }
 }
@@ -929,7 +950,13 @@ impl Props for ClockProps {
             .child(
                 div()
                     .text_size(theme::FONT_DISPLAY)
-                    .text_color(if self.playing { t.accent } else { t.text })
+                    .text_color(if self.counting {
+                        t.recording
+                    } else if self.playing {
+                        t.accent
+                    } else {
+                        t.text
+                    })
                     .child(self.time.clone()),
             )
             .child(

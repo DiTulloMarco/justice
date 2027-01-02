@@ -8,11 +8,17 @@ use gpui::Context;
 use justice_core::controls::{Control, ControlLane};
 use justice_core::{Clip, ClipId, Coalesce, MidiClip, Note, NoteId, Track, TrackId, TrackKind};
 use justice_i18n::{msg, tr, tr_plural};
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 /// A note played this shortly before the loop comes round and held into it was meant for
 /// its first beat, seconds.
 const EARLY: f64 = 0.06;
+/// A note struck this shortly before the count-in is through was meant for the first beat,
+/// seconds. What came before was for trying.
+const EARLY_COUNTED: f64 = 0.1;
 /// The undo step of recorded notes; audio recorded with them joins it.
 pub(crate) const RECORD_NOTES: &str = msg("Record Notes");
 /// Buffers between a block's rendering and its sound. The callback runs outside the sound
@@ -380,6 +386,23 @@ impl Workspace {
         });
     }
 
+    /// The take that just began waits for a count-in of `seconds`.
+    pub(crate) fn note_take_counts(&mut self, seconds: f64) {
+        if let Some(take) = self.note_take.as_mut() {
+            take.begun += Duration::from_secs_f64(seconds.max(0.0));
+        }
+    }
+
+    /// Seconds from a block's rendering to its sound: the plug-ins' and the limiter's delay and
+    /// the device's buffers.
+    fn output_seconds(&self) -> f64 {
+        self.transport.audio().map_or(0.0, |audio| {
+            (audio.engine.telemetry().output_delay() as f64
+                + DEVICE_BUFFERS * f64::from(audio.stream.config.buffer_frames))
+                / f64::from(audio.stream.config.sample_rate.get())
+        })
+    }
+
     /// Where in the song what sounds at `at` is heard, ticks, while a take runs.
     fn heard_at(&self, at: Instant) -> Option<f64> {
         let take = self.note_take.as_ref()?;
@@ -391,13 +414,8 @@ impl Workspace {
             .audio()
             .and_then(|audio| audio.engine.playhead_at(at))
             .unwrap_or_else(|| map.advance(self.transport.position(), -at.elapsed().as_secs_f64()));
-        // The playhead is what the engine renders; it is heard after the plug-ins' and the
-        // limiter's delay and the device's buffers.
-        let output = self.transport.audio().map_or(0.0, |audio| {
-            (audio.engine.telemetry().output_delay() as f64
-                + DEVICE_BUFFERS * f64::from(audio.stream.config.buffer_frames))
-                / f64::from(audio.stream.config.sample_rate.get())
-        });
+        // The playhead is what the engine renders; it is heard a little later.
+        let output = self.output_seconds();
         let lag = playhead - map.advance(playhead, -output);
         let ran = map.advance(
             take.start,
@@ -441,6 +459,11 @@ impl Workspace {
             return;
         };
         let playing = self.transport.is_playing();
+        // While it counts in, the seconds until the first beat is heard.
+        let wait = self
+            .transport
+            .count_left_at(at)
+            .map_or(0.0, |left| left + self.output_seconds());
         let Some(id) = self.project.tracks.get(track).map(|track| track.id) else {
             return;
         };
@@ -455,7 +478,7 @@ impl Workspace {
         {
             note.held = Some(at.saturating_duration_since(note.at).as_secs_f64());
         }
-        if velocity == 0 || !playing || !take.tracks.contains(&id) {
+        if velocity == 0 || !playing || !take.tracks.contains(&id) || wait > EARLY_COUNTED {
             return;
         }
         take.notes.push(Played {
@@ -463,7 +486,8 @@ impl Workspace {
             pitch,
             velocity: velocity.min(127),
             start,
-            at,
+            // Its length counts from the first beat too.
+            at: at + Duration::from_secs_f64(wait),
             held: None,
         });
     }
@@ -473,10 +497,16 @@ impl Workspace {
     pub(crate) fn end_note_take(&mut self, cx: &mut Context<'_, Self>) -> bool {
         let now = Instant::now();
         let until = self.heard_at(now).unwrap_or(0.0).max(0.0).round() as u64;
-        let Some(take) = self.note_take.take() else {
+        let Some(mut take) = self.note_take.take() else {
             return false;
         };
         self.transport.play_straight(false);
+        // Stopped before the count-in was through: nothing was played in the song.
+        take.notes.retain(|note| note.at <= now);
+        if now < take.begun && take.notes.is_empty() {
+            cx.notify();
+            return false;
+        }
         let map = Arc::clone(self.transport.map());
         let whole = |(from, to): (f64, f64)| (from.round() as u64, to.round() as u64);
         let span = take.looped.map(whole);

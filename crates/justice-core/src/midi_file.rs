@@ -5,14 +5,16 @@
 //! file: a track with the tempo and the time signatures, then one for each part. [`of_song`]
 //! and [`of_clip`] say what is exported.
 //!
-//! Only notes are kept for now. Pitch bend and controllers belong beside [`Part::notes`]: the
-//! reader meets them in `read_track` (the events it skips), the writer in `part_events`.
+//! Pitch bend and controllers come along as lanes ([`ControlLane`]). In a file they jump from
+//! value to value; a lane goes in straight lines, so a value that was still for a while gets a
+//! point right before the next, and a line is written as small steps.
 
+use crate::controls::{Control, ControlLane};
 use crate::{
     Clip, MidiClip, NoteId, Project, SignatureChange, SongTime, TICKS_PER_QUARTER, Tempo,
     TempoChange, TempoMap, TimeSignature, Track, TrackKind,
 };
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 /// The channel of drums in General MIDI, counted from 0.
 pub const DRUM_CHANNEL: u8 = 9;
@@ -24,6 +26,14 @@ const LAST_TICK: u64 = 1_000 * 3_600 * 2 * TICKS_PER_QUARTER;
 const LONGEST_NAME: usize = 80;
 /// The largest number a file writes in its variable-length form.
 const LARGEST_DELTA: u64 = 0x0FFF_FFFF;
+
+/// A control still for longer than this stays where it is until it moves, instead of going
+/// there in a line, ticks: a 32nd.
+const STILL: u64 = TICKS_PER_QUARTER / 8;
+/// How far from the file's values a lane may be, of 1: less than half a controller's step.
+const CLOSE: f32 = 0.003;
+/// The shortest step a line is written in, ticks.
+const STEP: u64 = 10;
 
 /// Why a file could not be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -54,7 +64,7 @@ pub struct FileNote {
 }
 
 /// What one channel of one of the file's tracks plays.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Part {
     /// The track's name; empty when the file has none.
     pub name: String,
@@ -62,6 +72,8 @@ pub struct Part {
     pub channel: u8,
     /// By start, then pitch.
     pub notes: Vec<FileNote>,
+    /// Pitch bend and controllers, in ticks from the file's start.
+    pub controls: Vec<ControlLane>,
 }
 
 impl Part {
@@ -274,6 +286,30 @@ fn end_note(channels: &mut [Vec<FileNote>; 16], sounding: &mut Sounding, key: (u
     }
 }
 
+/// Whether a controller's moves are kept: not the bank and the parameter numbers, which choose
+/// sounds and settings.
+fn is_kept(number: u8) -> bool {
+    !matches!(number, 0 | 6 | 32 | 38 | 96..)
+}
+
+/// Moves one of a part's controls to `value` at `at`.
+fn move_control(lanes: &mut BTreeMap<Control, ControlLane>, control: Control, at: u64, value: f32) {
+    let lane = lanes
+        .entry(control)
+        .or_insert_with(|| ControlLane::new(control));
+    let last = lane.points.last().copied();
+    // Before its first move a control rests.
+    let (since, was) = last.map_or((0, control.rest()), |last| (last.tick, last.value));
+    if at > 0 && last.is_none() {
+        lane.put(0, was);
+    }
+    // A pedal is down or up, never on its way.
+    if at > since + 1 && (at - since > STILL || control == Control::SUSTAIN) {
+        lane.put(at - 1, was);
+    }
+    lane.put(at, value);
+}
+
 /// Reads one of the file's tracks: its tempos and signatures join the file's, and each channel
 /// with notes becomes a part.
 fn read_track(
@@ -283,6 +319,7 @@ fn read_track(
 ) -> Result<(), MidiFileError> {
     let mut name = String::new();
     let mut channels: [Vec<FileNote>; 16] = Default::default();
+    let mut controls: [BTreeMap<Control, ControlLane>; 16] = Default::default();
     // Of two notes on one pitch, the first to begin is the first to end.
     let mut sounding = Sounding::new();
     let mut file_tick = 0_u64;
@@ -315,12 +352,26 @@ fn read_track(
                         .push_back((now, velocity));
                 }
             }
-            // Not kept yet: a key's pressure, a controller, pitch bend.
-            0xA0..=0xBF | 0xE0..=0xEF => {
+            0xB0..=0xBF => {
+                let (number, value) = (input.data()?, input.data()?);
+                if is_kept(number) {
+                    let lanes = &mut controls[usize::from(channel)];
+                    let value = f32::from(value) / 127.0;
+                    move_control(lanes, Control::Cc(number), now, value);
+                }
+            }
+            0xE0..=0xEF => {
+                let (low, high) = (input.data()?, input.data()?);
+                let wheel = (u16::from(high) << 7 | u16::from(low)) as f32 - 8192.0;
+                let value = wheel / if wheel > 0.0 { 8191.0 } else { 8192.0 };
+                let lanes = &mut controls[usize::from(channel)];
+                move_control(lanes, Control::PitchBend, now, value);
+            }
+            // Not kept: a key's pressure, a program, a channel's pressure.
+            0xA0..=0xAF => {
                 input.data()?;
                 input.data()?;
             }
-            // Nor a program or a channel's pressure.
             0xC0..=0xDF => {
                 input.data()?;
             }
@@ -371,7 +422,7 @@ fn read_track(
             end_note(&mut channels, &mut sounding, key, now);
         }
     }
-    for (channel, mut notes) in channels.into_iter().enumerate() {
+    for (channel, (mut notes, lanes)) in channels.into_iter().zip(controls).enumerate() {
         if notes.is_empty() {
             continue;
         }
@@ -383,6 +434,17 @@ fn read_track(
             name: name.clone(),
             channel: channel as u8,
             notes,
+            controls: lanes
+                .into_values()
+                .filter(|lane| {
+                    let rest = lane.control.rest();
+                    lane.points.iter().any(|point| point.value != rest)
+                })
+                .map(|mut lane| {
+                    lane.thin(CLOSE);
+                    lane
+                })
+                .collect(),
         });
     }
     Ok(())
@@ -451,8 +513,63 @@ fn part_events(part: &Part) -> Vec<(u64, Vec<u8>)> {
             vec![0x80 | channel, pitch, 0x40],
         ));
     }
-    // On one tick, notes end before others begin: a repeated note is struck again.
-    events.sort_by_key(|(tick, event)| (*tick, event[0] & 0xF0));
+    for lane in &part.controls {
+        events.extend(control_events(lane, channel));
+    }
+    // On one tick, notes end before others begin: a repeated note is struck again, with the
+    // controls already where they belong.
+    events.sort_by_key(|(tick, event)| {
+        let order = match event[0] & 0xF0 {
+            0x80 => 0,
+            0x90 => 2,
+            _ => 1,
+        };
+        (*tick, order)
+    });
+    events
+}
+
+/// A lane as the values a file holds, a line in steps.
+fn control_events(lane: &ControlLane, channel: u8) -> Vec<(u64, Vec<u8>)> {
+    let event = |value: f32| match lane.control {
+        Control::PitchBend => {
+            let wheel = value * if value > 0.0 { 8191.0 } else { 8192.0 };
+            let wheel = (wheel.round() + 8192.0).clamp(0.0, 16_383.0) as u16;
+            vec![0xE0 | channel, (wheel & 0x7F) as u8, (wheel >> 7) as u8]
+        }
+        Control::Cc(number) => {
+            let value = (value * 127.0).round().clamp(0.0, 127.0) as u8;
+            vec![0xB0 | channel, number.min(127), value]
+        }
+    };
+    // As fine as it is heard: a controller's own steps, and 256 to each side of the wheel.
+    let fine = match lane.control {
+        Control::PitchBend => 256.0,
+        Control::Cc(_) => 127.0,
+    };
+    let mut events: Vec<(u64, Vec<u8>)> = Vec::new();
+    let mut add = |tick: u64, value: f32| {
+        let event = event(value);
+        if events.last().is_none_or(|(_, last)| *last != event) {
+            events.push((tick, event));
+        }
+    };
+    if let Some(first) = lane.points.first() {
+        add(first.tick, first.value);
+    }
+    for pair in lane.points.windows(2) {
+        let (from, to) = (pair[0], pair[1]);
+        let apart = to.tick - from.tick;
+        let steps = ((to.value - from.value).abs() * fine).ceil() as u64;
+        let steps = steps.clamp(1, (apart / STEP).max(1));
+        for step in 1..=steps {
+            let along = step as f32 / steps as f32;
+            add(
+                from.tick + apart * step / steps,
+                from.value + (to.value - from.value) * along,
+            );
+        }
+    }
     events
 }
 
@@ -522,7 +639,7 @@ pub fn of_song(project: &Project) -> MidiFile {
             })
             .flatten()
             .collect();
-        add_part(&mut file, track, notes);
+        add_part(&mut file, track, notes, song_controls(track));
     }
     file
 }
@@ -536,12 +653,64 @@ pub fn of_clip(project: &Project, track: &Track, clip: &MidiClip) -> MidiFile {
         signatures: vec![(0, map.signature_at(clip.start_tick))],
         parts: Vec::new(),
     };
-    add_part(&mut file, track, heard(clip, 0));
+    let controls = clip
+        .controls
+        .iter()
+        .map(|lane| lane.between(0, clip.length_ticks))
+        .collect();
+    add_part(&mut file, track, heard(clip, 0), controls);
     file
 }
 
+/// What the clips of `track` do to its controls, along the song: each rests where no clip moves
+/// it.
+fn song_controls(track: &Track) -> Vec<ControlLane> {
+    let mut clips: Vec<&MidiClip> = track
+        .clips
+        .iter()
+        .filter_map(|clip| match clip {
+            Clip::Midi(clip) if !clip.muted => Some(clip),
+            _ => None,
+        })
+        .collect();
+    clips.sort_by_key(|clip| clip.start_tick);
+    // Each control's lane, and where the last clip that moves it ends.
+    let mut lanes: BTreeMap<Control, (ControlLane, u64)> = BTreeMap::new();
+    for clip in clips {
+        for moves in clip.controls.iter().filter(|lane| !lane.points.is_empty()) {
+            let control = moves.control;
+            let (lane, end) = lanes
+                .entry(control)
+                .or_insert_with(|| (ControlLane::new(control), 0));
+            let start = clip.start_tick;
+            if start > *end {
+                if *end == 0 {
+                    lane.put(0, control.rest());
+                }
+                lane.put(start - 1, control.rest());
+            }
+            let moves = moves.between(0, clip.length_ticks);
+            for point in &moves.points {
+                lane.put(start + point.tick, point.value);
+            }
+            *end = start + clip.length_ticks;
+            // It holds to the clip's end, and rests at once after it.
+            if let (Some(last), Some(tick)) = (moves.points.last(), end.checked_sub(1)) {
+                lane.put(tick, last.value);
+            }
+            lane.put(*end, control.rest());
+        }
+    }
+    lanes.into_values().map(|(lane, _)| lane).collect()
+}
+
 /// Adds `track`'s notes: drums on their own channel, each other part on the next one.
-fn add_part(file: &mut MidiFile, track: &Track, mut notes: Vec<FileNote>) {
+fn add_part(
+    file: &mut MidiFile,
+    track: &Track,
+    mut notes: Vec<FileNote>,
+    controls: Vec<ControlLane>,
+) {
     if notes.is_empty() {
         return;
     }
@@ -561,6 +730,7 @@ fn add_part(file: &mut MidiFile, track: &Track, mut notes: Vec<FileNote>) {
         name: track.name.clone(),
         channel,
         notes,
+        controls,
     });
 }
 
@@ -671,11 +841,13 @@ mod tests {
                         note(64, 90, 240, 960),
                         note(127, 64, 1_000_000_000, 77),
                     ],
+                    controls: Vec::new(),
                 },
                 Part {
                     name: String::new(),
                     channel: DRUM_CHANNEL,
                     notes: vec![note(36, 100, 7, 3)],
+                    controls: Vec::new(),
                 },
             ],
             tempos: vec![
@@ -730,6 +902,7 @@ mod tests {
                 name: "Hi".to_owned(),
                 channel: 0,
                 notes: vec![note(60, 100, 0, 960), note(64, 90, 0, 960)],
+                controls: Vec::new(),
             }]
         );
         assert_eq!(read.song_time().tempo, Tempo::default());
@@ -748,6 +921,110 @@ mod tests {
         assert_eq!(parts.len(), 2);
         assert_eq!((parts[0].channel, parts[0].notes[0].pitch), (0, 60));
         assert_eq!((parts[1].channel, parts[1].notes[0].pitch), (9, 36));
+    }
+
+    /// A lane and its copy from a file agree all along, to a controller's step.
+    fn assert_same(was: &ControlLane, is: &ControlLane, to: u64) {
+        assert_eq!(was.control, is.control);
+        for tick in (0..to).step_by(7) {
+            let (a, b) = (was.value_at(tick as f64), is.value_at(tick as f64));
+            let (a, b) = (a.expect("a value"), b.expect("a value"));
+            assert!(
+                (a - b).abs() < 0.02,
+                "{:?} at {tick}: {a}, {b}",
+                was.control
+            );
+        }
+    }
+
+    #[test]
+    fn pitch_bend_and_controllers_are_read_back() {
+        let lane = |control, points: &[(u64, f32)]| {
+            let mut lane = ControlLane::new(control);
+            for &(tick, value) in points {
+                lane.put(tick, value);
+            }
+            lane
+        };
+        // A bend up and back, long still and then at once down; a swell; a pedal.
+        let controls = vec![
+            lane(
+                Control::PitchBend,
+                &[
+                    (0, 0.0),
+                    (480, 1.0),
+                    (960, 0.0),
+                    (5_999, 0.0),
+                    (6_000, -1.0),
+                ],
+            ),
+            lane(Control::EXPRESSION, &[(0, 0.1), (3_840, 0.9)]),
+            lane(
+                Control::SUSTAIN,
+                &[(0, 0.0), (99, 0.0), (100, 1.0), (199, 1.0), (200, 0.0)],
+            ),
+        ];
+        let file = MidiFile {
+            parts: vec![Part {
+                name: "Lead".to_owned(),
+                channel: 0,
+                notes: vec![note(60, 100, 0, 7_000)],
+                controls: controls.clone(),
+            }],
+            ..MidiFile::default()
+        };
+        let back = read(&write(&file))
+            .expect("readable")
+            .parts
+            .remove(0)
+            .controls;
+        assert_eq!(back.len(), 3);
+        for (was, is) in controls.iter().zip(&back) {
+            assert_same(was, is, 7_000);
+            assert!(is.points.len() < 20, "{} points", is.points.len());
+        }
+    }
+
+    #[test]
+    fn a_control_that_never_leaves_its_rest_is_left_out() {
+        let bytes = file(
+            1,
+            &[&[
+                0, 0xE0, 0, 64, 0, 0xB0, 1, 0, 0, 0xB0, 0, 5, 0, 0x90, 60, 100, 0x83, 0x60, 60, 0,
+                0, 0xFF, 0x2F, 0,
+            ]],
+        );
+        assert!(read(&bytes).expect("readable").parts[0].controls.is_empty());
+    }
+
+    #[test]
+    fn between_clips_a_control_rests_in_the_file() {
+        let mut project = song();
+        let track = Arc::make_mut(&mut project.tracks[0]);
+        track.clips.clear();
+        for (id, start) in [(900, 3_840), (901, 11_520)] {
+            let mut clip = MidiClip::new(ClipId::new(id), "Clip", start, 3_840);
+            clip.notes = Arc::new(vec![Note::new(NoteId::new(id + 10), 60, 100, 0, 960)]);
+            let mut lane = ControlLane::new(Control::PitchBend);
+            lane.put(0, 0.5);
+            clip.controls = vec![lane];
+            track.clips.push(Clip::Midi(clip));
+        }
+        let back = read(&write(&of_song(&project))).expect("readable");
+        let lane = &back.parts[0].controls[0];
+        let at = |tick: u64| lane.value_at(tick as f64).expect("a value");
+        for (tick, value) in [
+            (0, 0.0),
+            (3_838, 0.0),
+            (3_840, 0.5),
+            (7_679, 0.5),
+            (7_680, 0.0),
+            (11_518, 0.0),
+            (15_359, 0.5),
+            (15_360, 0.0),
+        ] {
+            assert!((at(tick) - value).abs() < 0.01, "{tick}: {}", at(tick));
+        }
     }
 
     #[test]

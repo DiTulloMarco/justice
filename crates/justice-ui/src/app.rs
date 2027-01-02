@@ -1274,6 +1274,41 @@ pub enum Drag {
     },
 }
 
+/// A count-in: its beats, those of a bar, and how long each takes.
+#[derive(Clone, Copy, Debug)]
+struct CountIn {
+    beats: u32,
+    per_bar: u32,
+    beat_seconds: f64,
+}
+
+impl CountIn {
+    /// `bars` bars at the tempo and the time signature at `tick`, as the engine counts them.
+    fn new(bars: u32, tick: f64, map: &justice_core::TempoMap) -> Self {
+        let at = tick.max(0.0);
+        let beat = map.beat_length_at(at as u64).max(1);
+        let per_bar = (map.bar_length_at(at as u64) / beat).max(1) as u32;
+        Self {
+            beats: bars.saturating_mul(per_bar),
+            per_bar,
+            beat_seconds: map.tempo_at(at).bpm().recip() * 60.0 * beat as f64
+                / TICKS_PER_QUARTER as f64,
+        }
+    }
+
+    fn seconds(self) -> f64 {
+        f64::from(self.beats) * self.beat_seconds
+    }
+
+    /// With `left` seconds to go: the bars to go, and the beat of the bar, both from 1.
+    fn at(self, left: f64) -> (u32, u32) {
+        let beats = (left / self.beat_seconds - 1e-6).ceil();
+        let beats = (beats.max(1.0) as u32).min(self.beats.max(1));
+        let to_go = (beats - 1) % self.per_bar;
+        ((beats - 1) / self.per_bar + 1, self.per_bar - to_go)
+    }
+}
+
 /// UI-side transport: play, stop and the playhead, driving the live engine.
 pub struct Transport {
     playing: bool,
@@ -1298,6 +1333,8 @@ pub struct Transport {
     song: Option<(f64, f64)>,
     /// Recording straight on: playback does not wrap, neither in the loop nor at the end.
     straight: bool,
+    /// The count-in playback began with, if it did.
+    count: Option<CountIn>,
     /// The song's tempo map, kept with the project: the playhead runs through it.
     map: Arc<justice_core::TempoMap>,
     /// The project folder: sample paths relative to it are read from there.
@@ -1316,6 +1353,7 @@ impl Transport {
             stopped_tick: 0.0,
             audio,
             anchor: Cell::new((0.0, Instant::now())),
+            count: None,
             loop_range: None,
             metronome: false,
             song: None,
@@ -1426,6 +1464,10 @@ impl Transport {
             self.anchor.set((reported, Instant::now()));
             return reported;
         }
+        if self.count_left_at(Instant::now()).is_some() {
+            self.anchor.set((self.origin_tick, Instant::now()));
+            return self.origin_tick;
+        }
         let (tick, at) = self.anchor.get();
         let predicted = self.wrap(tick, self.map.advance(tick, at.elapsed().as_secs_f64()));
         // Two device buffers of slack: more means the clocks disagree, so trust the engine.
@@ -1438,18 +1480,48 @@ impl Transport {
         predicted
     }
 
-    pub(crate) fn play_from(&mut self, tick: f64) {
+    /// Plays from `tick` after counting `bars` bars in; the playhead waits there meanwhile.
+    pub(crate) fn play_counted(&mut self, tick: f64, bars: u32) {
         self.playing = true;
         self.started = Some(Instant::now());
         self.origin_tick = tick;
         self.anchor.set((tick, Instant::now()));
+        // Without a device nothing clicks, so there is nothing to wait for.
+        self.count =
+            (bars > 0 && self.audio.is_some()).then(|| CountIn::new(bars, tick, &self.map));
         if let Some(audio) = &mut self.audio {
-            audio.engine.play(tick);
+            audio.engine.play_counted(tick, bars);
         }
+    }
+
+    /// The seconds of count-in left at `at`; `None` once the song plays.
+    pub(crate) fn count_left_at(&self, at: Instant) -> Option<f64> {
+        let (audio, count) = (self.audio.as_ref()?, self.count?);
+        if audio.engine.is_caught_up() {
+            audio.engine.count_left_at(at)
+        } else {
+            Some(count.seconds())
+        }
+    }
+
+    /// The bar and beat being counted: bars to go, and the beat of the bar from 1.
+    pub(crate) fn counting(&self) -> Option<(u32, u32)> {
+        let left = self.count_left_at(Instant::now())?;
+        Some(self.count?.at(left))
+    }
+
+    /// How long the count-in that just began takes, seconds.
+    pub(crate) fn count_seconds(&self) -> f64 {
+        self.count.map_or(0.0, CountIn::seconds)
+    }
+
+    pub(crate) fn play_from(&mut self, tick: f64) {
+        self.play_counted(tick, 0);
     }
 
     fn stop(&mut self) {
         self.stopped_tick = self.position();
+        self.count = None;
         self.playing = false;
         self.started = None;
         if let Some(audio) = &mut self.audio {
@@ -1490,6 +1562,7 @@ impl Transport {
     /// loop and playback. The old engine must already be gone: some devices open only once.
     fn replace_audio(&mut self, audio: Option<LiveAudio>, project: &Project, position: f64) {
         self.audio = audio;
+        self.count = None;
         let loop_range = self.wrap_range();
         if let Some(audio) = &mut self.audio {
             audio.engine.set_sample_folder(self.sample_folder.clone());
@@ -3813,7 +3886,10 @@ impl Workspace {
     /// Hands every region its props; each re-renders only if they changed.
     fn sync_regions(&mut self, position: f64, cx: &mut Context<'_, Self>) {
         self.make_room_for_eq();
-        let clock = self.clock_props(position);
+        let clock = match self.transport.counting() {
+            Some(count) => ClockProps::counted(count, position, self.transport.map()),
+            None => self.clock_props(position),
+        };
         let arrangement = self.arrangement_props();
         let selected = self.selected_track;
         let browser = self.browser_props();
@@ -4658,6 +4734,46 @@ pub(crate) fn range_after_leaving(
     looping: bool,
 ) -> (Option<(f64, f64)>, bool) {
     (selection.filter(|_| looping), false)
+}
+
+#[cfg(test)]
+mod count_in_tests {
+    use super::*;
+    use justice_core::{Tempo, TimeSignature};
+
+    #[test]
+    fn it_counts_bars_to_go_and_beats() {
+        let signature = TimeSignature::new(4, 4).expect("signature");
+        let tempo = Tempo::new(120.0).expect("tempo");
+        let map = justice_core::TempoMap::from_changes(&[(0, tempo)], &[(0, signature)]);
+        let two = CountIn::new(2, 0.0, &map);
+        assert!((two.seconds() - 4.0).abs() < 1e-9);
+        let said: Vec<(u32, u32)> = [4.01, 4.0, 3.6, 3.5, 2.1, 2.0, 0.9, 0.5, 0.01]
+            .into_iter()
+            .map(|left| two.at(left))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                (2, 1),
+                (2, 1),
+                (2, 1),
+                (2, 2),
+                (2, 4),
+                (1, 1),
+                (1, 3),
+                (1, 4),
+                (1, 4)
+            ]
+        );
+        // 7/8: seven beats of an eighth.
+        let signature = TimeSignature::new(7, 8).expect("signature");
+        let map = justice_core::TempoMap::from_changes(&[(0, tempo)], &[(0, signature)]);
+        let one = CountIn::new(1, 0.0, &map);
+        assert!((one.seconds() - 1.75).abs() < 1e-9);
+        assert_eq!(one.at(1.75), (1, 1));
+        assert_eq!(one.at(0.1), (1, 7));
+    }
 }
 
 #[cfg(test)]
