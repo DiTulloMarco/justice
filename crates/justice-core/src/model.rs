@@ -1199,9 +1199,6 @@ pub struct Crossfade {
 }
 
 impl Crossfade {
-    /// The longest crossfade, in milliseconds.
-    pub const MAX_MS: f32 = 10_000.0;
-
     /// Whether there is none: what a song saved without crossfades reads as.
     #[must_use]
     pub fn is_none(&self) -> bool {
@@ -1213,10 +1210,12 @@ impl Crossfade {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FadeCurve {
-    /// Sine in, cosine out: the loudness stays even across it. The default.
+    /// Sine in, cosine out: the loudness stays even between different material (the
+    /// default); the same material on both sides gets up to 3 dB louder in the middle.
     #[default]
     EqualPower,
-    /// Straight lines: a dip in the middle, for material that is the same on both sides.
+    /// Straight lines: the level stays even when both sides are the same material; between
+    /// different material it dips in the middle.
     Linear,
 }
 

@@ -936,7 +936,8 @@ fn validate_audio_clip(clip: &AudioClip) -> Result<(), ValidationError> {
         });
     }
     let crossfade = clip.crossfade.ms;
-    if !crossfade.is_finite() || !(0.0..=crate::Crossfade::MAX_MS).contains(&crossfade) {
+    // Any length: playback limits it by the clips and the file.
+    if !crossfade.is_finite() || crossfade < 0.0 {
         return Err(ValidationError::AudioFadeOutOfRange {
             clip: clip.id,
             fade_ms: crossfade,

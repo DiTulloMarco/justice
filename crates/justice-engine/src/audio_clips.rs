@@ -122,10 +122,17 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
     let mut from_takes = Vec::new();
     // For a clip's first region: its crossfade from the clip before (frames, linear).
     let mut crossfades: Vec<Option<(u64, bool)>> = Vec::new();
-    for clip in track.clips.iter().filter_map(|clip| match clip {
-        Clip::Audio(clip) if !clip.muted => Some(clip),
-        _ => None,
-    }) {
+    // In order of start: each clip's crossfade pairs it with the region before it.
+    let mut audio: Vec<&justice_core::AudioClip> = track
+        .clips
+        .iter()
+        .filter_map(|clip| match clip {
+            Clip::Audio(clip) if !clip.muted => Some(clip),
+            _ => None,
+        })
+        .collect();
+    audio.sort_by_key(|clip| (clip.start_tick, clip.id));
+    for clip in audio {
         let start = frames(clip.start_tick);
         let end = frames(clip.start_tick + clip.length_ticks);
         let length = end - start;
@@ -297,8 +304,8 @@ pub fn regions(track: &Track, project: &Project, samples: &mut SampleCache) -> V
     // going on, fading out as this one fades in. Inside the crossfade it replaces both clips'
     // own fades there (the earlier one's fade-out, this one's fade-in). Without one (0, every
     // song saved before crossfades) nothing changes.
-    for index in 1..regions.len() {
-        let Some((frames, linear)) = crossfades[index] else {
+    for (index, cross) in crossfades.iter().enumerate().skip(1) {
+        let Some((frames, linear)) = *cross else {
             continue;
         };
         let (before, after) = regions.split_at_mut(index);
@@ -1064,5 +1071,51 @@ mod tests {
         let (after, _) = end_to_end(|_, b| b.crossfade = crossfade(10.0, FadeCurve::Linear));
         assert!(carries_on((&before, 12_100), (&before, 12_100)));
         assert!(!carries_on((&before, 12_100), (&after, 12_100)));
+    }
+    #[test]
+    fn clips_pair_by_start_even_when_stored_out_of_order() {
+        use justice_core::FadeCurve;
+        let (regions, _) = end_to_end(|a, b| {
+            // Swap what they are: b first in the list, starting later.
+            std::mem::swap(a, b);
+            a.crossfade = crossfade(10.0, FadeCurve::EqualPower);
+        });
+        let later = regions.iter().find(|r| r.start == 12_000).expect("later");
+        assert_eq!(later.crossfade_in, 480);
+    }
+
+    #[test]
+    fn a_short_clip_with_a_crossfade_at_both_ends_keeps_them_apart() {
+        use justice_core::FadeCurve;
+        let mut project = Project::new(
+            "Short",
+            SampleRate::new(48_000).expect("rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        // a 0..480, b 480..500 (500 frames), c from 500; both crossfades 10 ms (480 frames).
+        let a = AudioClip::new(ClipId::new(2), "A", 0, 480, "a.wav");
+        let mut b = AudioClip::new(ClipId::new(3), "B", 480, 20, "b.wav");
+        let mut c = AudioClip::new(ClipId::new(4), "C", 500, 480, "a.wav");
+        b.crossfade = crossfade(10.0, FadeCurve::EqualPower);
+        c.crossfade = crossfade(10.0, FadeCurve::EqualPower);
+        let mut track = Track::new(TrackId::new(1), "Voice", TrackKind::Audio);
+        track.clips = vec![Clip::Audio(a), Clip::Audio(b), Clip::Audio(c)];
+        project.tracks.push(Arc::new(track));
+        let mut samples = SampleCache::new(48_000);
+        for name in ["a.wav", "b.wav"] {
+            samples.insert(
+                name,
+                Arc::new(SampleBuffer::stereo(vec![0.5; 48_000], vec![0.5; 48_000])),
+            );
+        }
+        let regions = regions(&project.tracks[0], &project, &mut samples);
+        let b = &regions[1];
+        // b fades in over its own 500 frames at most, and out after its end, into c.
+        assert_eq!(b.crossfade_in, 480);
+        assert_eq!((b.start, b.end - b.crossfade_out), (12_000, 12_500));
+        assert!(b.crossfade_in <= 12_500 - b.start);
+        let (mut left, mut right) = (vec![0.0; 24_000], vec![0.0; 24_000]);
+        render_add(&regions, 0, &mut left, &mut right);
+        assert!(left.iter().all(|s| s.is_finite() && *s <= 1.0));
     }
 }

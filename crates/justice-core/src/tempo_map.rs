@@ -472,6 +472,12 @@ impl Timing {
             |map| map.frames_exact_between(from, to, self.rate),
         )
     }
+
+    /// Milliseconds from tick `from` to `to`.
+    #[must_use]
+    pub fn ms_between(&self, from: u64, to: u64) -> f32 {
+        (self.frames_between(from, to) / self.rate.as_f64() * 1_000.0) as f32
+    }
 }
 
 /// Where an audio clip's file runs under the song's time, in frames of the project's rate
