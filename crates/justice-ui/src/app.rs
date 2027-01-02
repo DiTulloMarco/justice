@@ -4228,14 +4228,19 @@ impl Render for Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &NudgeLeft, _, cx| {
-                if this.browser_focused {
+                // With a menu open the arrows are the menu's: Left closes its submenu.
+                if this.menu.is_some() {
+                    this.close_submenu(cx);
+                } else if this.browser_focused {
                     this.browser_key(crate::places::BrowserKey::Left, cx);
                 } else if this.notes_have_keys() {
                     this.move_selected_notes(-1, 0, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &NudgeRight, _, cx| {
-                if this.browser_focused {
+                // Right opens the open menu's submenu.
+                if this.open_submenu_by_key(cx) {
+                } else if this.browser_focused {
                     this.browser_key(crate::places::BrowserKey::Right, cx);
                 } else if this.notes_have_keys() {
                     this.move_selected_notes(1, 0, cx);

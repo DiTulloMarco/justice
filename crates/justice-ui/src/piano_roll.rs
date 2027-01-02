@@ -14,8 +14,9 @@
 //! - Shift- or Ctrl-drag on empty grid: select the notes in a box instead of the old ones;
 //!   Ctrl+Shift-drag adds them. A click there with notes selected only deselects them
 //! - drag a note's right edge: resize (column-resize cursor over the edge)
-//! - right-click a note: delete it (the whole selection if it is selected); Delete removes the
-//!   selection; Ctrl+A selects every note
+//! - right-click a note: the note tools' menu (the note is selected first, unless it is in the
+//!   selection); middle-click a note: delete it (the whole selection if it is selected);
+//!   Delete removes the selection; Ctrl+A selects every note
 //! - drag a stem in the velocity lane: set velocity (the selection's, if the note is in it)
 //! - Alt: no snapping; Scroll: pitches; Shift+Scroll: time; Ctrl+Scroll: zoom
 //!
@@ -98,6 +99,10 @@ pub(crate) struct PianoRoll {
     pub copies: Vec<(NoteId, NoteId)>,
     /// A Ctrl+Shift-click on a selected note: deselect it on release, unless it was dragged.
     pub deselect_on_release: Option<NoteId>,
+    /// Velocity ramp chosen: the next drag across the velocity lane draws a line.
+    pub ramp_armed: bool,
+    /// Where the middle button went down: a release there (no drag) deletes the note.
+    pub middle_press: Option<Point<Pixels>>,
     /// A plain click on a note of a larger selection: if it is not dragged, the selection
     /// becomes that note alone when the button is let go.
     pub select_only_on_release: Option<NoteId>,
@@ -156,6 +161,8 @@ impl Default for PianoRoll {
             marquee_base: Arc::default(),
             copies: Vec::new(),
             deselect_on_release: None,
+            ramp_armed: false,
+            middle_press: None,
             select_only_on_release: None,
             fine: false,
             tool: crate::tools::Tool::default(),
@@ -408,7 +415,7 @@ impl Props for PianoProps {
         let edge_cursor = self.edge_cursor.clone();
         let help = if self.selection.is_empty() {
             tr(
-                "Notes: the clip's notes [Click] draw one [Drag] set its length [Drag a right end] change a length [Shift+drag] select [Right-click] delete [Scroll] pitches [Shift+scroll] time [Ctrl+scroll] zoom [Middle-drag] move the view",
+                "Notes: the clip's notes [Click] draw one [Drag] set its length [Drag a right end] change a length [Shift+drag] select [Right-click] note tools [Middle-click] delete [Scroll] pitches [Shift+scroll] time [Ctrl+scroll] zoom [Middle-drag] move the view",
             )
         } else {
             tr(
@@ -426,6 +433,17 @@ impl Props for PianoProps {
             .on_mouse_down(
                 MouseButton::Right,
                 ws.listener(Workspace::on_piano_right_down),
+            )
+            // A middle-click on a note deletes it; a middle-drag still moves the view.
+            .on_mouse_down(
+                MouseButton::Middle,
+                ws.listener(|this, event: &MouseDownEvent, _, _| {
+                    this.piano.middle_press = Some(event.position);
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Middle,
+                ws.listener(Workspace::on_piano_middle_up),
             )
             .on_scroll_wheel(ws.listener(Workspace::on_piano_scroll))
             .child(
@@ -957,6 +975,30 @@ pub(crate) enum NoteEdit {
     Velocity(i32),
 }
 
+/// A chord the menu builds on each chosen note.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChordKind {
+    /// A fixed shape: semitones over the note.
+    Shape(&'static [u8]),
+    /// Thirds of the project's scale, this many voices.
+    FromScale(usize),
+}
+
+/// The note tools of the right-click menu (`notes::tools`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NoteTool {
+    SnapToScale,
+    Chord(ChordKind),
+    Arpeggio(notes::tools::Arpeggio),
+    Humanize,
+    /// The next drag across the velocity lane draws a straight line of velocities.
+    VelocityRamp,
+}
+
+/// Humanize's reach: starts up to this many ticks either way, velocities this much.
+const HUMANIZE_TICKS: u64 = 10;
+const HUMANIZE_VELOCITY: u8 = 8;
+
 impl Workspace {
     /// Opens a MIDI clip in the piano roll, centred on its notes.
     pub(crate) fn open_piano_roll(
@@ -1397,20 +1439,57 @@ impl Workspace {
     pub(crate) fn on_piano_right_down(
         &mut self,
         event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(id) = self.piano_note_under(event.position) else {
+            return;
+        };
+        // The note joins nothing: a right-click on an unselected note selects it alone,
+        // one in the selection keeps it.
+        if !self.piano.selection.contains(&id) {
+            self.piano.selection = Arc::new(BTreeSet::from([id]));
+        }
+        self.open_menu_at(
+            crate::menu::MenuKind::NoteContext,
+            event.position,
+            window,
+            cx,
+        );
+    }
+
+    /// The note under a window position on the grid, if any.
+    fn piano_note_under(&self, at: Point<Pixels>) -> Option<NoteId> {
+        let (Some((bounds, g)), Some((_, clip))) = (self.piano_geometry(), self.piano_clip())
+        else {
+            return None;
+        };
+        let x = f32::from(at.x - bounds.origin.x);
+        let y = f32::from(at.y - bounds.origin.y);
+        if g.area(x, y) != Area::Grid {
+            return None;
+        }
+        notes::note_at(&clip.notes, g.tick_at(x) as u64, g.pitch_at(y)).map(|n| n.id)
+    }
+
+    /// A middle-click (released where it was pressed) on a note deletes it, or the whole
+    /// selection when it is in it.
+    pub(crate) fn on_piano_middle_up(
+        &mut self,
+        event: &gpui::MouseUpEvent,
         _: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let (Some((bounds, g)), Some((_, clip))) = (self.piano_geometry(), self.piano_clip())
-        else {
+        let Some(from) = self.piano.middle_press.take() else {
             return;
         };
-        let x = f32::from(event.position.x - bounds.origin.x);
-        let y = f32::from(event.position.y - bounds.origin.y);
-        if g.area(x, y) != Area::Grid {
+        let moved = f32::from((event.position.x - from.x).abs())
+            + f32::from((event.position.y - from.y).abs());
+        if moved > 4.0 {
             return;
         }
-        let Some(id) =
-            notes::note_at(&clip.notes, g.tick_at(x) as u64, g.pitch_at(y)).map(|n| n.id)
+        let (Some(id), Some((_, clip))) =
+            (self.piano_note_under(event.position), self.piano_clip())
         else {
             return;
         };
@@ -1536,6 +1615,101 @@ impl Workspace {
             self.piano.selection = Arc::new(copies);
         }
         true
+    }
+
+    /// Runs a note tool of the right-click menu on the selection (or every note), as one
+    /// undo step.
+    pub(crate) fn note_tool(&mut self, tool: NoteTool, cx: &mut Context<'_, Self>) {
+        use notes::tools;
+        let Some((_, clip)) = self.piano_clip() else {
+            return;
+        };
+        let notes = Arc::clone(&clip.notes);
+        let length = clip.length_ticks;
+        let selection = (*self.piano.selection).clone();
+        let mut next = self.project.next_id;
+        let mut alloc = || {
+            next += 1;
+            next - 1
+        };
+        let (after, label, added) = match tool {
+            NoteTool::SnapToScale => {
+                let Some(scale) = self.project.scale else {
+                    self.notify_user(tr("Choose a scale first, in the top bar."), cx);
+                    return;
+                };
+                (
+                    tools::snap_to_scale(&notes, &selection, scale),
+                    msg("Snap to Scale"),
+                    None,
+                )
+            }
+            NoteTool::Chord(kind) => {
+                let scale = self.project.scale;
+                if matches!(kind, ChordKind::FromScale(_)) && scale.is_none() {
+                    self.notify_user(tr("Choose a scale first, in the top bar."), cx);
+                    return;
+                }
+                let (after, added) = tools::chord(
+                    &notes,
+                    &selection,
+                    |note| match (kind, scale) {
+                        (ChordKind::Shape(shape), _) => shape.to_vec(),
+                        (ChordKind::FromScale(voices), Some(scale)) => {
+                            tools::scale_chord(scale, note.pitch, voices)
+                        }
+                        (ChordKind::FromScale(_), None) => vec![0],
+                    },
+                    &mut alloc,
+                );
+                (after, msg("Make Chords"), Some(added))
+            }
+            NoteTool::Arpeggio(order) => {
+                let (after, added) = tools::arpeggiate(
+                    &notes,
+                    &selection,
+                    self.piano_step(),
+                    order,
+                    100,
+                    &mut alloc,
+                );
+                (after, msg("Arpeggiate"), Some(added))
+            }
+            NoteTool::Humanize => (
+                tools::humanize(
+                    &notes,
+                    &selection,
+                    HUMANIZE_TICKS,
+                    HUMANIZE_VELOCITY,
+                    self.project.next_id,
+                    length,
+                ),
+                msg("Humanize"),
+                None,
+            ),
+            NoteTool::VelocityRamp => {
+                self.piano.ramp_armed = true;
+                self.notify_user(
+                    tr("Drag a line across the velocity lane to set the velocities."),
+                    cx,
+                );
+                cx.notify();
+                return;
+            }
+        };
+        // One more id used, so the next humanize rolls differently.
+        next = next.max(self.project.next_id + 1);
+        Arc::make_mut(&mut self.project).next_id = next;
+        if self.set_piano_notes(after, label, Coalesce::No, cx)
+            && let Some(added) = added
+            && !added.is_empty()
+            && !selection.is_empty()
+        {
+            let mut selected = selection;
+            selected.extend(added);
+            self.piano.selection = Arc::new(selected);
+        }
+        cx.notify();
     }
 
     /// Quantizes note starts to the piano roll's grid (Ctrl+U): the selection, or every note.

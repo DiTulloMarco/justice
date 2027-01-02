@@ -1695,7 +1695,9 @@ impl Workspace {
     /// Esc: drops the time range, unless the piano roll has the keys and notes are selected;
     /// then the note selection, then the clip selection. A range that loops stays as the loop.
     pub(crate) fn clear_selection(&mut self, cx: &mut Context<'_, Self>) {
-        if self.menu.take().is_some() {
+        if self.close_submenu(cx) {
+            // Escape closes an open submenu first, then its menu.
+        } else if self.menu.take().is_some() {
             // Escape closes an open menu first.
         } else if self.midi.learning.take().is_some() {
             self.notify_user(tr("MIDI Learn cancelled."), cx);

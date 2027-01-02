@@ -358,6 +358,14 @@ msgstr ""
 msgid "Arm: Record (Ctrl+R) records on this track"
 msgstr ""
 
+#: crates/justice-ui/src/piano_roll.rs
+msgid "Arpeggiate"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Arpeggio"
+msgstr ""
+
 #: crates/justice-ui/src/app.rs
 #: crates/justice-ui/src/recovery.rs
 msgid "Arrangement"
@@ -640,12 +648,20 @@ msgstr ""
 msgid "Choose Take"
 msgstr ""
 
+#: crates/justice-ui/src/piano_roll.rs
+msgid "Choose a scale first, in the top bar."
+msgstr ""
+
 #: crates/justice-ui/src/recording.rs
 msgid "Choose an input in Audio settings (Ctrl+,) to record."
 msgstr ""
 
 #: crates/justice-ui/src/latency_check.rs
 msgid "Choose an input to measure the latency."
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Chord"
 msgstr ""
 
 #: crates/justice-core/src/model.rs
@@ -1183,6 +1199,18 @@ msgstr ""
 msgid "Double: makes the pattern twice as long, the second half a copy of the first"
 msgstr ""
 
+#: crates/justice-ui/src/menu.rs
+msgid "Down"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Down a semitone"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Down an octave"
+msgstr ""
+
 #: crates/justice-ui/src/app.rs
 msgid "Drag"
 msgstr ""
@@ -1193,6 +1221,10 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Drag a clip's end"
+msgstr ""
+
+#: crates/justice-ui/src/piano_roll.rs
+msgid "Drag a line across the velocity lane to set the velocities."
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -1756,6 +1788,10 @@ msgstr[1] ""
 msgid "Freq"
 msgstr ""
 
+#: crates/justice-ui/src/menu.rs
+msgid "From the scale"
+msgstr ""
+
 #: crates/justice-ui/src/audio_editor.rs
 #: crates/justice-ui/src/dock.rs
 #: crates/justice-ui/src/effects.rs
@@ -1872,6 +1908,11 @@ msgstr ""
 
 #: crates/justice-ui/src/projects.rs
 msgid "How often a saved project with changes is backed up beside it, and how many backups it keeps (the oldest goes first). After a crash Justice offers the newest. Your own saves are never overwritten."
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+#: crates/justice-ui/src/piano_roll.rs
+msgid "Humanize"
 msgstr ""
 
 #: crates/justice-ui/src/dock.rs
@@ -2066,6 +2107,7 @@ msgid "Learning: move a control…"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
+#: crates/justice-ui/src/menu.rs
 #: crates/justice-ui/src/piano_roll.rs
 msgid "Legato"
 msgstr ""
@@ -2307,11 +2349,16 @@ msgid "MP3 needs lame or ffmpeg: sudo pacman -S lame"
 msgstr ""
 
 #: crates/justice-core/src/scale.rs
+#: crates/justice-ui/src/menu.rs
 msgid "Major"
 msgstr ""
 
 #: crates/justice-core/src/scale.rs
 msgid "Major pentatonic"
+msgstr ""
+
+#: crates/justice-ui/src/piano_roll.rs
+msgid "Make Chords"
 msgstr ""
 
 #: crates/justice-ui/src/dock.rs
@@ -2429,6 +2476,7 @@ msgid "Middle-drag"
 msgstr ""
 
 #: crates/justice-core/src/scale.rs
+#: crates/justice-ui/src/menu.rs
 msgid "Minor"
 msgstr ""
 
@@ -2814,7 +2862,7 @@ msgid "Notes: some are selected [Click beside them] let them go [Drag] draw a ne
 msgstr ""
 
 #: crates/justice-ui/src/piano_roll.rs
-msgid "Notes: the clip's notes [Click] draw one [Drag] set its length [Drag a right end] change a length [Shift+drag] select [Right-click] delete [Scroll] pitches [Shift+scroll] time [Ctrl+scroll] zoom [Middle-drag] move the view"
+msgid "Notes: the clip's notes [Click] draw one [Drag] set its length [Drag a right end] change a length [Shift+drag] select [Right-click] note tools [Middle-click] delete [Scroll] pitches [Shift+scroll] time [Ctrl+scroll] zoom [Middle-drag] move the view"
 msgstr ""
 
 #: crates/justice-ui/src/projects.rs
@@ -2884,6 +2932,7 @@ msgstr ""
 
 #: crates/justice-core/src/param.rs
 #: crates/justice-ui/src/dock.rs
+#: crates/justice-ui/src/menu.rs
 msgid "Octave"
 msgstr ""
 
@@ -3279,6 +3328,7 @@ msgstr ""
 msgid "Purple"
 msgstr ""
 
+#: crates/justice-ui/src/menu.rs
 #: crates/justice-ui/src/quantize_panel.rs
 msgid "Quantize"
 msgstr ""
@@ -4582,6 +4632,10 @@ msgstr ""
 msgid "Smaller buffers answer faster but need more CPU; raise it if you hear dropouts. Settings are kept per device."
 msgstr ""
 
+#: crates/justice-ui/src/piano_roll.rs
+msgid "Snap to Scale"
+msgstr ""
+
 #: crates/justice-ui/src/menu.rs
 msgid "Snap to grid"
 msgstr ""
@@ -4592,6 +4646,10 @@ msgstr ""
 
 #: crates/justice-ui/src/menu.rs
 msgid "Snap to grid on"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Snap to scale"
 msgstr ""
 
 #: crates/justice-core/src/model.rs
@@ -5110,6 +5168,10 @@ msgstr ""
 msgid "Transport"
 msgstr ""
 
+#: crates/justice-ui/src/menu.rs
+msgid "Transpose"
+msgstr ""
+
 #: crates/justice-ui/src/piano_roll.rs
 msgid "Transpose Notes"
 msgstr ""
@@ -5235,6 +5297,22 @@ msgstr ""
 msgid "Until silence"
 msgstr ""
 
+#: crates/justice-ui/src/menu.rs
+msgid "Up"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Up a semitone"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Up an octave"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Up and down"
+msgstr ""
+
 #: crates/justice-ui/src/monitoring.rs
 msgid "Use headphones: {input} hears {output}, and monitoring can howl."
 msgstr ""
@@ -5283,6 +5361,10 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Velocity down / up"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Velocity ramp"
 msgstr ""
 
 #: crates/justice-ui/src/computer_keys.rs
