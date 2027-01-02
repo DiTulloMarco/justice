@@ -132,14 +132,14 @@ pub(crate) fn paint(
         let mut x = x0.floor();
         while x <= x1 {
             let (out, into) = levels(curve, (x - x0) / (x1 - x0));
-            for (level, ink) in [(out, Rgba { a: 0.9, ..color }), (into, t.text)] {
+            for level in [out, into] {
                 let y = body_top + body_height * (1.0 - level);
                 window.paint_quad(fill(
                     Bounds::new(
                         point(origin_x + px(x), px(y - 0.75)),
                         size(px(1.0), px(1.5)),
                     ),
-                    ink,
+                    t.text,
                 ));
             }
             x += 1.0;
