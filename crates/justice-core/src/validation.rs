@@ -244,6 +244,9 @@ pub enum ValidationError {
     /// A track's input channel is beyond what a device can have.
     #[error("track {0}: its input channel is out of range")]
     InvalidTrackInput(TrackId),
+    /// A track is played from a MIDI channel there is none of.
+    #[error("track {0}: its MIDI channel is out of range")]
+    InvalidTrackMidi(TrackId),
     /// A frozen track's recording does not fit it.
     #[error("track {track}: it cannot be frozen so: {reason}")]
     InvalidFreeze {
@@ -322,6 +325,9 @@ pub fn validate_project(project: &Project) -> Result<(), ValidationError> {
             .is_some_and(|input| input.needs() > crate::TrackInput::MOST)
         {
             return Err(ValidationError::InvalidTrackInput(track.id));
+        }
+        if track.midi_from.channel.is_some_and(|channel| channel > 15) {
+            return Err(ValidationError::InvalidTrackMidi(track.id));
         }
         if let Some(reason) = crate::freeze::fault(track) {
             return Err(ValidationError::InvalidFreeze {

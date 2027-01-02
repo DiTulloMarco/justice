@@ -74,6 +74,10 @@ pub(crate) enum MenuKind {
     AddToGroup(justice_core::TrackId),
     /// What an audio track hears and records.
     TrackInput(justice_core::TrackId),
+    /// The keyboard that plays an instrument track.
+    TrackKeyboard(justice_core::TrackId),
+    /// The MIDI channel that plays an instrument track.
+    TrackMidiChannel(justice_core::TrackId),
 }
 
 /// An open menu, anchored in window coordinates at its top-left corner.
@@ -152,6 +156,10 @@ pub(crate) enum MenuAction {
     Output(justice_core::TrackId, Option<justice_core::TrackId>),
     /// An audio track hears and records this.
     TrackInput(justice_core::TrackId, justice_core::TrackInput),
+    /// An instrument track is played from this keyboard of those listed, or from any.
+    TrackKeyboard(justice_core::TrackId, Option<usize>),
+    /// An instrument track is played from this MIDI channel, or from any.
+    TrackMidiChannel(justice_core::TrackId, Option<u8>),
     /// Opens another menu in this one's place.
     Open(MenuKind),
     /// An audio clip's volume back to 0 dB.
@@ -1338,6 +1346,8 @@ impl Workspace {
             | MenuKind::DrumChoke(_) => self.drum_menu(kind),
             MenuKind::Sidechain(track, effect) => self.sidechain_menu((track, effect)),
             MenuKind::TrackInput(track) => self.track_input_menu(track),
+            MenuKind::TrackKeyboard(track) => self.track_keyboard_menu(track),
+            MenuKind::TrackMidiChannel(track) => self.track_midi_channel_menu(track),
             MenuKind::Output(track) | MenuKind::AddToGroup(track) => {
                 let current = self
                     .project
@@ -1677,6 +1687,10 @@ impl Workspace {
             }
             MenuAction::Output(track, to) => self.set_track_output(track, to, cx),
             MenuAction::TrackInput(track, input) => self.set_track_input(track, input, cx),
+            MenuAction::TrackKeyboard(track, place) => self.set_track_keyboard(track, place, cx),
+            MenuAction::TrackMidiChannel(track, channel) => {
+                self.change_track_midi(track, |from| from.channel = channel, cx);
+            }
             MenuAction::Open(_) => {}
             MenuAction::ForgetMidi(param) => self.forget_midi(param, cx),
             MenuAction::ShowAutomation(param) => self.show_automation(param, cx),

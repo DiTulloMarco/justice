@@ -79,6 +79,9 @@ impl Props for ChannelProps {
             .when(track.kind == justice_core::TrackKind::Audio, |panel| {
                 panel.child(crate::track_input::row(t, ws, track, self.input))
             })
+            .when(track.instrument.is_some(), |panel| {
+                panel.child(crate::track_input::midi_rows(t, ws, track))
+            })
             .child(self.eq(t, ws, index, track))
             .child(
                 div()

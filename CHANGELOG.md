@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Each instrument track can choose the MIDI keyboard and the channel that play it, in the Channel panel. Such a track also plays while it is armed and not selected, so two keyboards play, and record, two tracks at once.
 - Each audio track has its own input, in the Channel panel: a pair of the audio input's channels, one of them, or none. Several tracks record at once, each its own file, and start together to the sample. A track that never chose follows the input in Settings.
 - The pitch wheel, the mod wheel, expression, volume and the other controllers of a MIDI keyboard play the selected track's instrument, plug-ins included, and are recorded into its clips with the notes. The synth, the sampler and the piano bend by two semitones; the mod wheel is vibrato on the synth and the sampler.
 - Freeze a track from its right-click menu: it plays a recording of itself and its plug-ins are unloaded, while its volume, pan, sends and their automation go on working. Unfreeze brings everything back. After an undo or a tempo change it is recorded again by itself.

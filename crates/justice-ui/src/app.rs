@@ -926,7 +926,8 @@ impl Scope {
             Edit::SetTrackMute { .. }
             | Edit::SetTrackSolo { .. }
             | Edit::SetTrackMonitor { .. }
-            | Edit::SetTrackInput { .. } => only(true, true, false),
+            | Edit::SetTrackInput { .. }
+            | Edit::SetTrackMidi { .. } => only(true, true, false),
             Edit::SetParam { param, .. } => match param {
                 Param::TrackVolume(_) | Param::TrackPan(_) => only(true, true, false),
                 Param::MasterVolume | Param::MasterLimiter => only(false, true, true),

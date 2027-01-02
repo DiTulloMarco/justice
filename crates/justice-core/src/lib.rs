@@ -38,7 +38,7 @@ pub use model::{
     Crossfade, DelaySettings, DeviceSlot, DrumPad, DrumSettings, DrumSound, Effect, EffectKind,
     EnvelopeSettings, EqBand, EqBell, EqSettings, FIRST_SLICE_KEY, FadeCurve, FilterEffectSettings,
     FilterKind, FilterSettings, GAIN_POINT_CEILING_DB, GAIN_POINT_FLOOR_DB, GainPoint, Instrument,
-    LIMITER_CEILING_DB, MAX_DRUM_PADS, MAX_FIRST_SLICE_KEY, MAX_SLICES, Master, MidiClip,
+    LIMITER_CEILING_DB, MAX_DRUM_PADS, MAX_FIRST_SLICE_KEY, MAX_SLICES, Master, MidiClip, MidiFrom,
     MidiMapping, Monitor, Note, OscillatorSettings, PITCH_RANGE_SEMITONES, PianoSettings,
     PluginDevice, PluginFormat, Project, ReverbSettings, SEND_MAX_DB, SEND_OFF_DB, STRETCH_RANGE,
     SamplerSettings, SaturationSettings, SliceBy, SubtractiveSettings, TRACK_COLORS, Track,

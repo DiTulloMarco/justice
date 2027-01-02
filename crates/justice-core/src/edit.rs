@@ -70,6 +70,15 @@ pub enum Edit {
         /// Input after the edit.
         after: Option<crate::TrackInput>,
     },
+    /// Change the keyboard and the channel an instrument track is played from.
+    SetTrackMidi {
+        /// Target track.
+        track: TrackId,
+        /// Setting before the edit.
+        before: crate::MidiFrom,
+        /// Setting after the edit.
+        after: crate::MidiFrom,
+    },
     /// Set or clear the punch range.
     SetPunch {
         /// Range before the edit.
@@ -294,6 +303,16 @@ impl Edit {
                     .ok_or(EditError::MissingTrack(track))?
                     .input = pick(forward, before, after);
             }
+            Self::SetTrackMidi {
+                track,
+                ref before,
+                ref after,
+            } => {
+                project
+                    .track_mut(track)
+                    .ok_or(EditError::MissingTrack(track))?
+                    .midi_from = pick(forward, before, after).clone();
+            }
             Self::SetTrackMonitor {
                 track,
                 before,
@@ -457,6 +476,7 @@ impl Edit {
             | Self::SetTrackSolo { track, .. }
             | Self::SetTrackMonitor { track, .. }
             | Self::SetTrackInput { track, .. }
+            | Self::SetTrackMidi { track, .. }
             | Self::SetNotes { track, .. } => name(*track).map(Place::Track),
             Self::SetParam { param, .. } => param.track().and_then(name).map(Place::Track),
             Self::SetTracks { before, after, .. } => {
@@ -497,6 +517,7 @@ impl Edit {
             Self::SetTrackSolo { after: false, .. } => msg("Unsolo Track"),
             Self::SetTrackMonitor { .. } => msg("Set Monitoring"),
             Self::SetTrackInput { .. } => msg("Set Input"),
+            Self::SetTrackMidi { .. } => msg("Set MIDI Input"),
             Self::SetPunch { after: Some(_), .. } => msg("Set Punch Range"),
             Self::SetPunch { after: None, .. } => msg("Clear Punch Range"),
             Self::SetParam { param, .. } => param.label(),
@@ -651,6 +672,7 @@ impl Edit {
             }
             Self::SetTrackMonitor { before, after, .. } => before == after,
             Self::SetTrackInput { before, after, .. } => before == after,
+            Self::SetTrackMidi { before, after, .. } => before == after,
             Self::SetPunch { before, after } => before == after,
             Self::SetParam { before, after, .. } => before == after,
             Self::SetParams { changes, .. } => changes.iter().all(|(_, b, a)| b == a),
