@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Automation lanes open under their track, as many as you want, and no longer over its clips, which stay in sight and in use. The curve button on a track's header opens and closes them; each lane has a list to choose its parameter and a ×, which closes it and leaves its automation playing. The point you press shows its value in its unit. Returns have lanes too, and the master has one. Alt+A opens the lanes of every track that has automation, or closes them all.
+- Volume and pan are two small knobs on a track's header, in place of the numbers.
+- A Tempo button left of the ruler opens the tempo lane, with the tempo at the playhead beside it.
 - Roll and Fill Steps open beside the notes or steps they change, no longer over them, so the editor stays in sight and in use. × keeps the change, as Done does; Esc undoes it.
 - The top bar says what is on: "Takes" beside Loop while each pass of the loop records a take, and the first note and velocity ("C4 · 100") beside the computer keyboard. Their room is always kept, so the bar does not move.
 - A clip's right-click menu loops it ("Loop this clip", or "Loop selected clips"), and the loop command in the ruler's and the loop button's menus says what it will loop: the selected time, the selected clips or the whole song.
@@ -33,7 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The browser lists plug-ins as one flat list per tab, starred first, then built-in, then by name, with a maker or format tag and an always-visible +. A double-click, the + or Enter puts an instrument on a new track and an effect on the selected track; only a drag onto a track replaces an instrument. The Group by Type/Maker switch is gone, but the search still finds type and maker words. A new session opens every section.
 - A new EQ: a large graph in Devices with a coloured dot per band over the live spectrum, and one row of values for the band picked, instead of 17 knobs. Drag a dot for frequency and gain, scroll on it (or Alt+drag) for its width, double-click it to switch the band off or on, double-click empty space to add a band. The Channel panel has the same EQ, small. Existing projects sound the same.
 - The Devices dock can be made taller, and remembers it.
-- Track headers show a level meter, and volume and pan to drag or type (pan sideways too); the instrument's name has a line to itself.
+- Track headers show a level meter.
 - The ruler has three strips. Click the markers' lane to add a song marker. Drag the bar numbers to select a range, or click them to select a bar. The lower strip places the start marker and shows the loop's brace. The selected range is outlined in the accent colour and has a × that clears it. Selecting a track or clip drops it instead of leaving it dimmed; a loop that is on stays, shown by its brace. Each strip has its own cursor and help text.
 - Justice can be translated: Preferences has a Language list at its foot (searched by name when there are many), and languages are `.po` files that can be added without building Justice (`docs/translating.md`).
 - Song markers: named places such as Intro, Verse and Drop, flags in the arrangement's ruler. Alt+M adds one (named "Marker 1"… and ready for typing), Alt+Right and Alt+Left go to the next and previous one; drag a flag to move it, double-click it to select its section, right-click it to rename, colour, loop or delete it. Insert, Delete and Duplicate Time carry them along.
@@ -50,7 +53,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The Channel panel has the track's sends, pan, mute, solo and fader with its meter, so one track can be mixed without the Mixer.
 - A bar at the window's foot says what the control under the pointer is, what it does and how to use it.
 - Tooltips on mute, solo, arm, input monitoring and the limiter.
-- A red dot by the name of a track that has automation; its tooltip says of what. The header shows the automated volume as it moves.
 - Audio follows a tempo change: recordings stretch to stay on their beats, at the same pitch; other audio keeps its speed and its length in seconds. "Follow tempo" in the clip editor chooses for each clip.
 - Export warns before it starts when the song may not fit in the free memory.
 - The time shows hundredths of a second, and its display is as wide as its text.

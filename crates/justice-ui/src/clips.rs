@@ -1034,7 +1034,9 @@ impl Workspace {
             if lane >= rows.tracks {
                 break;
             }
-            let (top, bottom) = (rows.tops[lane], rows.tops[lane + 1]);
+            // Its clips and takes; its automation lanes hold none.
+            let top = rows.top(lane) + rows.scroll;
+            let bottom = top + rows.room(lane).lanes_from();
             if bottom <= y0 || top >= y1 {
                 continue;
             }

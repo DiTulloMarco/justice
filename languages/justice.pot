@@ -424,11 +424,15 @@ msgid "Automate"
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
-msgid "Automated: {names}"
+msgid "Automation lane: how a control moves over time [Click] add a point [Drag] move it [Double-click] remove it [Shift+drag] bend the line"
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
-msgid "Automated: {names} and {more} more"
+msgid "Automation lane: the control of this track it shows [Click] choose another"
+msgstr ""
+
+#: crates/justice-ui/src/arrangement.rs
+msgid "Automation of {names} [Click] open or close its lanes"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -436,15 +440,15 @@ msgid "Automation view: draw a parameter over each track; press to add a point, 
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
-msgid "Automation: a lane on every track, where you draw how its volume or another control moves over time [Click] show the lanes"
+msgid "Automation: how a control of this track moves over time [Click] open or close its lanes"
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
-msgid "Automation: how a control of each track moves over time; each lane shows the parameter chosen on its header [Click] add a point [Drag] move it [Alt+A] back to the clips"
+msgid "Automation: how controls move over time [Click] open the lanes of every track that has some"
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
-msgid "Automation: the lanes are shown [Click] hide them and edit clips again"
+msgid "Automation: lanes are open [Click] close them all"
 msgstr ""
 
 #: crates/justice-ui/src/synth_graphs.rs
@@ -769,6 +773,10 @@ msgstr ""
 
 #: crates/justice-ui/src/hosted.rs
 msgid "Close editor"
+msgstr ""
+
+#: crates/justice-ui/src/arrangement.rs
+msgid "Close the lane: its automation still plays"
 msgstr ""
 
 #: crates/justice-ui/src/side_panel.rs
@@ -2750,6 +2758,10 @@ msgstr ""
 msgid "No steps"
 msgstr ""
 
+#: crates/justice-ui/src/automation.rs
+msgid "No track has automation yet: open a lane with the curve on a track's header."
+msgstr ""
+
 #: crates/justice-ui/src/audio_sheet.rs
 #: crates/justice-ui/src/drum_pads.rs
 #: crates/justice-ui/src/export.rs
@@ -2891,6 +2903,7 @@ msgstr ""
 #: crates/justice-plugins/src/manager.rs
 #: crates/justice-ui/src/effects.rs
 #: crates/justice-ui/src/eq.rs
+#: crates/justice-ui/src/names.rs
 #: crates/justice-ui/src/plugin_manager.rs
 #: crates/justice-ui/src/projects.rs
 msgid "Off"
@@ -2907,6 +2920,7 @@ msgstr ""
 #: crates/justice-core/src/model.rs
 #: crates/justice-plugins/src/manager.rs
 #: crates/justice-ui/src/effects.rs
+#: crates/justice-ui/src/names.rs
 #: crates/justice-ui/src/plugin_manager.rs
 msgid "On"
 msgstr ""
@@ -4466,6 +4480,10 @@ msgstr ""
 msgid "Show Time as Minutes and Seconds"
 msgstr ""
 
+#: crates/justice-ui/src/arrangement.rs
+msgid "Show all: a lane for each control of this track that has automation"
+msgstr ""
+
 #: crates/justice-ui/src/menu.rs
 msgid "Show automation"
 msgstr ""
@@ -4492,10 +4510,6 @@ msgstr ""
 
 #: crates/justice-ui/src/effects.rs
 msgid "Sidechain: the track that turns this one down, such as the kick under a bass [Click] choose it"
-msgstr ""
-
-#: crates/justice-ui/src/tempo_lane.rs
-msgid "Signature"
 msgstr ""
 
 #: crates/justice-ui/src/controls.rs
@@ -4863,7 +4877,7 @@ msgstr ""
 msgid "Teal"
 msgstr ""
 
-#: crates/justice-ui/src/tempo_lane.rs
+#: crates/justice-ui/src/arrangement.rs
 msgid "Tempo"
 msgstr ""
 
@@ -4882,6 +4896,10 @@ msgstr ""
 
 #: crates/justice-ui/src/menu.rs
 msgid "Tempo lane"
+msgstr ""
+
+#: crates/justice-ui/src/arrangement.rs
+msgid "Tempo lane: the song's tempo and time signatures along it [Click] open or close it"
 msgstr ""
 
 #: crates/justice-ui/src/tempo_lane.rs
@@ -6075,6 +6093,7 @@ msgstr ""
 msgid "{ms} ms"
 msgstr ""
 
+#: crates/justice-ui/src/arrangement.rs
 #: crates/justice-ui/src/sample_files.rs
 msgid "{names} and {more} more"
 msgstr ""
@@ -6203,6 +6222,12 @@ msgstr[1] ""
 #: crates/justice-ui/src/sends.rs
 msgid "{n} more send below: click, or scroll between the knobs"
 msgid_plural "{n} more sends below: click, or scroll between the knobs"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/justice-ui/src/arrangement.rs
+msgid "{n} more: show all"
+msgid_plural "{n} more: show all"
 msgstr[0] ""
 msgstr[1] ""
 

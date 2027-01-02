@@ -109,19 +109,48 @@ pub(crate) fn pan_knob(
     project: &Project,
     param: Param,
 ) -> AnyElement {
-    let spec = param.spec();
-    let value = param.get(project).unwrap_or(spec.default);
+    let value = param.get(project).unwrap_or(param.spec().default);
+    small_knob(t, ws, project, param, widgets::pan_knob(t, value as f32))
+}
+
+/// A small volume knob for `param`, on the fader's scale: drag, scroll, double-click for its
+/// default.
+pub(crate) fn volume_knob(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    param: Param,
+) -> AnyElement {
+    let value = param.get(project).unwrap_or(param.spec().default);
+    let knob = widgets::volume_knob(t, travel_of(param, value) as f32);
+    small_knob(t, ws, project, param, knob)
+}
+
+/// `picture` as a small knob for `param`.
+pub(crate) fn small_knob(
+    t: &Theme,
+    ws: &WorkspaceHandle,
+    project: &Project,
+    param: Param,
+    picture: AnyElement,
+) -> AnyElement {
     bind(
         // The strip around it shows a hand; a knob keeps the default arrow.
-        div()
-            .cursor(gpui::CursorStyle::Arrow)
-            .child(widgets::pan_knob(t, value as f32)),
+        div().cursor(gpui::CursorStyle::Arrow).child(picture),
         ws,
         param,
         || KNOB_TRAVEL,
         marker(t, project, param),
         None,
     )
+}
+
+/// How a track header's knob for `param`, its volume or pan, looks at `value`.
+pub(crate) fn header_knob(t: &Theme, param: Param, value: f64) -> widgets::SmallKnob {
+    match param {
+        Param::TrackPan(_) => widgets::SmallKnob::pan(t, value as f32),
+        _ => widgets::SmallKnob::level(t, travel_of(param, value) as f32, t.accent),
+    }
 }
 
 /// A send's knob for `param` (a [`Param::Send`]): drag, scroll, double-click for off.

@@ -202,37 +202,94 @@ fn paint_pointer(
 /// Size of the mixer's pan knob.
 pub const PAN_KNOB_SIZE: f32 = 22.0;
 
-/// The mixer's pan knob: a small ring whose arc grows from the top towards the side the
-/// sound leans to, in one colour for left and another for right. `pan` is -1 (left) to 1.
-pub fn pan_knob(t: &Theme, pan: f32) -> AnyElement {
-    let pan = pan.clamp(-1.0, 1.0);
-    let normalized = (pan + 1.0) / 2.0;
-    let arc = icons::knob_arc(normalized, true);
-    let needle = icons::knob_pointer(normalized);
-    let groove = knob_ground(t);
-    // Left takes the accent, right the meters' amber: both read on every theme.
-    let fill = if pan < 0.0 { t.accent } else { t.meter_warn };
-    let pointer = if pan.abs() < 0.005 {
-        t.text_muted
-    } else {
-        t.text
-    };
-    canvas(
-        |_, _, _| {},
-        move |bounds, (), window, cx| {
-            let unit = TransformationMatrix::unit();
+/// How a small knob looks at a value.
+#[derive(Clone)]
+pub(crate) struct SmallKnob {
+    arc: Option<SharedString>,
+    needle: SharedString,
+    groove: Rgba,
+    fill: Rgba,
+    pointer: Rgba,
+}
+
+impl SmallKnob {
+    /// A pan: its arc grows from the top towards the side the sound leans to, in one colour
+    /// for left and another for right. `pan` is -1 (left) to 1.
+    pub fn pan(t: &Theme, pan: f32) -> Self {
+        let pan = pan.clamp(-1.0, 1.0);
+        let normalized = (pan + 1.0) / 2.0;
+        Self {
+            arc: icons::knob_arc(normalized, true),
+            needle: icons::knob_pointer(normalized),
+            groove: knob_ground(t),
+            // Left takes the accent, right the meters' amber: both read on every theme.
+            fill: if pan < 0.0 { t.accent } else { t.meter_warn },
+            pointer: if pan.abs() < 0.005 {
+                t.text_muted
+            } else {
+                t.text
+            },
+        }
+    }
+
+    /// A level: its arc fills from off. Off, only the groove shows.
+    pub fn level(t: &Theme, normalized: f32, fill: Rgba) -> Self {
+        let normalized = normalized.clamp(0.0, 1.0);
+        let on = normalized > 0.0;
+        Self {
+            arc: on.then(|| icons::knob_arc(normalized, false)).flatten(),
+            needle: icons::knob_pointer(normalized),
+            groove: knob_ground(t),
+            fill,
+            pointer: if on { t.text } else { t.text_disabled },
+        }
+    }
+
+    pub fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        let unit = TransformationMatrix::unit();
+        window
+            .paint_svg(
+                bounds,
+                icons::KNOB_TRACK.into(),
+                unit,
+                self.groove.into(),
+                cx,
+            )
+            .ok();
+        if let Some(arc) = self.arc.clone() {
             window
-                .paint_svg(bounds, icons::KNOB_TRACK.into(), unit, groove.into(), cx)
+                .paint_svg(bounds, arc, unit, self.fill.into(), cx)
                 .ok();
-            if let Some(arc) = arc.clone() {
-                window.paint_svg(bounds, arc, unit, fill.into(), cx).ok();
-            }
-            paint_pointer(window, cx, bounds.center(), SMALL_POINTER, &needle, pointer);
-        },
-    )
-    .flex_none()
-    .size(px(PAN_KNOB_SIZE))
-    .into_any_element()
+        }
+        paint_pointer(
+            window,
+            cx,
+            bounds.center(),
+            SMALL_POINTER,
+            &self.needle,
+            self.pointer,
+        );
+    }
+
+    fn element(self) -> AnyElement {
+        canvas(
+            |_, _, _| {},
+            move |bounds, (), window, cx| self.paint(bounds, window, cx),
+        )
+        .flex_none()
+        .size(px(PAN_KNOB_SIZE))
+        .into_any_element()
+    }
+}
+
+/// The mixer's pan knob.
+pub fn pan_knob(t: &Theme, pan: f32) -> AnyElement {
+    SmallKnob::pan(t, pan).element()
+}
+
+/// A track header's volume knob, the size of the pan knob.
+pub(crate) fn volume_knob(t: &Theme, normalized: f32) -> AnyElement {
+    SmallKnob::level(t, normalized, t.accent).element()
 }
 
 /// The ring of a small knob: a grey that reaches 3:1 even on a selected strip's `control`.
@@ -240,32 +297,11 @@ fn knob_ground(t: &Theme) -> Rgba {
     t.knob_track(t.control)
 }
 
-/// A send's knob, the size of the pan knob: its arc fills from off; amber when the send
-/// is taken before the fader, the accent after it. Off, only the groove shows.
+/// A send's knob, the size of the pan knob: amber when the send is taken before the fader,
+/// the accent after it.
 pub fn send_knob(t: &Theme, normalized: f32, pre_fader: bool) -> AnyElement {
-    let normalized = normalized.clamp(0.0, 1.0);
-    let on = normalized > 0.0;
-    let arc = on.then(|| icons::knob_arc(normalized, false)).flatten();
-    let needle = icons::knob_pointer(normalized);
-    let groove = knob_ground(t);
     let fill = if pre_fader { t.meter_warn } else { t.accent };
-    let pointer = if on { t.text } else { t.text_disabled };
-    canvas(
-        |_, _, _| {},
-        move |bounds, (), window, cx| {
-            let unit = TransformationMatrix::unit();
-            window
-                .paint_svg(bounds, icons::KNOB_TRACK.into(), unit, groove.into(), cx)
-                .ok();
-            if let Some(arc) = arc.clone() {
-                window.paint_svg(bounds, arc, unit, fill.into(), cx).ok();
-            }
-            paint_pointer(window, cx, bounds.center(), SMALL_POINTER, &needle, pointer);
-        },
-    )
-    .flex_none()
-    .size(px(PAN_KNOB_SIZE))
-    .into_any_element()
+    SmallKnob::level(t, normalized, fill).element()
 }
 
 /// A labelled discrete value (waveform, filter type) styled like a knob slot.
