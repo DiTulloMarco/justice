@@ -5,7 +5,8 @@
 //! steps. Click a step to turn it on or off; keep the button down and sweep to paint the same
 //! way; scroll over a step to change its velocity (brighter is louder). The pad whose name was
 //! clicked is the chosen one: its velocities stand under the grid as bars to draw, and its
-//! sound's fields under them. A step is a note on the pad's pitch, so a pattern is an ordinary
+//! sound's fields under them. Tabs beside the bars switch them to the steps' chance, repeats
+//! (even hits within the step) or nudge (early or late); a step shows each it has. A step is a note on the pad's pitch, so a pattern is an ordinary
 //! MIDI clip: it moves, loops and undoes like any other.
 //!
 //! What the menus and buttons do is in `drum_pads.rs`. A row's steps are painted by one canvas
@@ -122,6 +123,8 @@ pub(crate) struct SequencerProps {
     pub velocities: BoundsCell,
     /// How far the steps are scrolled sideways.
     pub scroll_x: f32,
+    /// What the bars under the grid show.
+    pub lane: StepLane,
 }
 
 impl Props for SequencerProps {
@@ -195,6 +198,102 @@ pub(crate) struct StepState {
     pub wheel: Option<(usize, usize, Instant)>,
     /// When the list of pads was last scrolled.
     pub scrolled: Option<Instant>,
+    /// What the bars under the grid show and draw.
+    pub lane: StepLane,
+}
+
+/// What the bars under the drum grid show and draw, picked by the tabs beside them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum StepLane {
+    #[default]
+    Velocity,
+    /// How likely a step plays on a pass.
+    Chance,
+    /// How many even hits it plays in the step (a ratchet).
+    Repeats,
+    /// How early or late it plays, off the grid.
+    Nudge,
+}
+
+impl StepLane {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Velocity => tr("Velocity"),
+            Self::Chance => tr("Chance"),
+            Self::Repeats => tr("Repeats"),
+            Self::Nudge => tr("Nudge"),
+        }
+    }
+
+    fn help(self) -> &'static str {
+        match self {
+            Self::Velocity => {
+                tr("Velocity: how hard each step of the chosen pad is hit [Drag] draw")
+            }
+            Self::Chance => tr("Chance: how likely each step plays on a pass [Drag] draw"),
+            Self::Repeats => {
+                tr("Repeats: how many even hits each step plays in its length [Drag] draw")
+            }
+            Self::Nudge => tr("Nudge: how early (down) or late (up) each step plays [Drag] draw"),
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Velocity => msg("Set Velocity"),
+            Self::Chance => msg("Set Chance"),
+            Self::Repeats => msg("Set Repeats"),
+            Self::Nudge => msg("Nudge Steps"),
+        }
+    }
+
+    /// The bar's share of the lane for a step, 0 to 1 (Nudge: 0.5 is on the grid).
+    fn share(self, mark: StepMark) -> f32 {
+        match self {
+            Self::Velocity => f32::from(mark.velocity) / 127.0,
+            Self::Chance => f32::from(mark.chance) / 100.0,
+            Self::Repeats => {
+                f32::from(mark.ratchet - 1) / f32::from(justice_core::model::MAX_RATCHET - 1)
+            }
+            Self::Nudge => {
+                (mark.offset as f32 / justice_core::model::MAX_NOTE_OFFSET as f32 + 1.0) / 2.0
+            }
+        }
+    }
+
+    /// Sets a note's value for this lane from a level, 0 to [`LEVELS`] up the lane.
+    fn set(self, note: &mut Note, level: u8) {
+        let share = f32::from(level) / f32::from(LEVELS);
+        match self {
+            Self::Velocity => note.velocity = (1.0 + 126.0 * share).round() as u8,
+            Self::Chance => note.chance = (100.0 * share).round() as u8,
+            Self::Repeats => {
+                note.ratchet =
+                    1 + (share * f32::from(justice_core::model::MAX_RATCHET - 1)).round() as u8;
+            }
+            Self::Nudge => {
+                let most = justice_core::model::MAX_NOTE_OFFSET as f32;
+                let offset = ((share * 2.0 - 1.0) * most).round() as i32;
+                // Near the middle is on the grid: it is easy to find again.
+                note.offset = if offset.abs() < NUDGE_SNAP { 0 } else { offset };
+            }
+        }
+    }
+}
+
+/// Levels a drawn lane is measured in, bottom to top.
+const LEVELS: u8 = 254;
+/// A nudge closer to the grid than this, ticks, is drawn back onto it.
+const NUDGE_SNAP: i32 = 10;
+
+/// What a set step holds besides being on: its loudest hit's velocity, chance, repeats and
+/// nudge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StepMark {
+    velocity: u8,
+    chance: u8,
+    ratchet: u8,
+    offset: i32,
 }
 
 /// The help bar's text over the steps, as `press_step`, `sweep_step` and `scroll_step` do.
@@ -301,10 +400,10 @@ fn follow(scroll: f32, at: f32, view: f32, steps: usize, just_scrolled: bool) ->
     ((at / view.max(1.0)).floor() * view).clamp(0.0, room)
 }
 
-/// The velocity at `y` in a lane `height` high.
-fn velocity_at(y: f32, height: f32) -> u8 {
+/// The level (0 to [`LEVELS`]) at `y` in a lane `height` high.
+fn level_at(y: f32, height: f32) -> u8 {
     let part = 1.0 - (y - VELOCITY_INSET) / (height - 2.0 * VELOCITY_INSET).max(1.0);
-    (1.0 + 126.0 * part.clamp(0.0, 1.0)).round() as u8
+    (f32::from(LEVELS) * part.clamp(0.0, 1.0)).round() as u8
 }
 
 /// Notes in a step's cell, by index.
@@ -315,8 +414,8 @@ fn in_cell(notes: &[Note], pitch: u8, at: usize, step: u64) -> impl Iterator<Ite
     })
 }
 
-/// The velocity shown in each step of each pad: the loudest note in it.
-fn velocities(clip: &MidiClip, drums: &DrumSettings, step: u64) -> Vec<Vec<Option<u8>>> {
+/// What each step of each pad shows: its loudest note's velocity, chance, repeats and nudge.
+fn step_marks(clip: &MidiClip, drums: &DrumSettings, step: u64) -> Vec<Vec<Option<StepMark>>> {
     let steps = step_count(clip.length_ticks, step);
     let mut grid = vec![vec![None; steps]; drums.pads.len()];
     for note in clip.notes.iter() {
@@ -324,7 +423,15 @@ fn velocities(clip: &MidiClip, drums: &DrumSettings, step: u64) -> Vec<Vec<Optio
             continue;
         };
         if let Some(cell) = grid[pad].get_mut((note.start_tick / step) as usize) {
-            *cell = Some(cell.map_or(note.velocity, |v: u8| v.max(note.velocity)));
+            if cell.is_some_and(|mark: StepMark| mark.velocity >= note.velocity) {
+                continue;
+            }
+            *cell = Some(StepMark {
+                velocity: note.velocity,
+                chance: note.chance,
+                ratchet: note.ratchet.max(1),
+                offset: note.offset,
+            });
         }
     }
     grid
@@ -433,7 +540,7 @@ impl Editor<'_> {
     fn view(&self) -> AnyElement {
         let (t, ws) = (self.t, self.ws);
         let step = self.props.step.ticks();
-        let grid = velocities(self.clip, self.drums, step);
+        let grid = step_marks(self.clip, self.drums, step);
         let marks = self.beats();
         // Whether a beat, or a bar, begins within a step.
         let begins = |tick: u64, bars_only: bool| {
@@ -522,7 +629,7 @@ impl Editor<'_> {
                         }),
                 ),
             )
-            .child(self.velocity_lane(chosen))
+            .child(self.lane(chosen))
             .child(self.fields())
             .into_any_element()
     }
@@ -736,10 +843,11 @@ impl Editor<'_> {
     }
 
     /// A pad: what it is on the left, its steps on the right.
-    fn row(&self, pad: usize, row: Vec<Option<u8>>, cells: Rc<Vec<Cell>>) -> Stateful<Div> {
+    fn row(&self, pad: usize, row: Vec<Option<StepMark>>, cells: Rc<Vec<Cell>>) -> Stateful<Div> {
         let (t, ws, index) = (self.t, self.ws, self.index);
         let accent = t.accent;
         let heard = self.drums.audible(pad);
+        let step_ticks = self.props.step.ticks();
         div()
             .id(("drum-row", pad))
             .relative()
@@ -811,9 +919,9 @@ impl Editor<'_> {
                     .child(steps_canvas(
                         row,
                         cells,
-                        self.color,
-                        t.border,
+                        (self.color, t.border, t.ink_on(self.color)),
                         (heard, self.props.scroll_x),
+                        step_ticks,
                     )),
             )
     }
@@ -999,14 +1107,54 @@ impl Editor<'_> {
             }))
     }
 
-    /// The chosen pad's velocities, a bar per step, drawn with the pointer.
-    fn velocity_lane(&self, row: Vec<Option<u8>>) -> Div {
+    /// The chosen pad's steps as bars, a value each (the tab picks which: velocity, chance,
+    /// repeats or nudge), drawn with the pointer; the tabs and the pad's name at its left.
+    fn lane(&self, row: Vec<Option<StepMark>>) -> Div {
         let (t, ws) = (self.t, self.ws);
         let cell = self.props.velocities.0.clone();
         let color = self.color;
         let ground = t.canvas;
+        let middle_line = t.border;
         let scroll = self.props.scroll_x;
+        let lane = self.props.lane;
         let empty = row.iter().all(Option::is_none);
+        let name: SharedString = self
+            .drums
+            .pads
+            .get(self.pad)
+            .map(|pad| pad.name.clone().into())
+            .unwrap_or_default();
+        let tab = |which: StepLane| {
+            let on = which == lane;
+            let hover = t.control;
+            div()
+                .id(("step-lane", which as usize))
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(64.0))
+                .h(px(20.0))
+                .rounded(theme::RADIUS_SMALL)
+                .text_size(crate::theme::FONT_TEXT)
+                .cursor_pointer()
+                .when(on, |tab| {
+                    tab.bg(Rgba {
+                        a: 0.18,
+                        ..t.accent
+                    })
+                    .text_color(t.accent)
+                })
+                .when(!on, |tab| {
+                    tab.bg(Rgba { a: 0.05, ..t.text })
+                        .text_color(t.text_muted)
+                        .hover(move |style| style.bg(hover))
+                })
+                .child(which.name())
+                .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.sequencer.steps.lane = which;
+                    cx.notify();
+                }))
+        };
         div()
             .flex()
             .flex_grow()
@@ -1019,12 +1167,33 @@ impl Editor<'_> {
             .child(
                 div()
                     .flex()
+                    .flex_col()
                     .flex_none()
                     .w(px(HEADER_WIDTH))
                     .px(px(12.0))
-                    .items_center()
-                    .justify_end()
-                    .child(caption(t, tr("Velocity"))),
+                    .py(px(6.0))
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(4.0))
+                            .child(tab(StepLane::Velocity))
+                            .child(tab(StepLane::Chance)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(4.0))
+                            .child(tab(StepLane::Repeats))
+                            .child(tab(StepLane::Nudge)),
+                    )
+                    .child(
+                        div()
+                            .text_size(crate::theme::FONT_TEXT)
+                            .text_color(t.text_muted)
+                            .whitespace_nowrap()
+                            .child(name),
+                    ),
             )
             .child(
                 div()
@@ -1033,9 +1202,7 @@ impl Editor<'_> {
                     .min_w(px(0.0))
                     .h_full()
                     .overflow_hidden()
-                    .help(tr(
-                        "Velocity: how hard each step of the chosen pad is hit [Drag] draw",
-                    ))
+                    .help(lane.help())
                     .on_scroll_wheel(ws.listener(|this, event: &ScrollWheelEvent, _, cx| {
                         this.scroll_steps_sideways(event, cx);
                     }))
@@ -1044,14 +1211,14 @@ impl Editor<'_> {
                         ws.listener(|this, event: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
                             this.sequencer.steps.drawing = None;
-                            this.draw_velocity(event.position, cx);
+                            this.draw_lane(event.position, cx);
                         }),
                     )
                     .on_mouse_move(ws.listener(|this, event: &MouseMoveEvent, _, cx| {
                         if event.pressed_button == Some(MouseButton::Left)
                             && this.sequencer.steps.drawing.is_some()
                         {
-                            this.draw_velocity(event.position, cx);
+                            this.draw_lane(event.position, cx);
                         }
                     }))
                     .child(
@@ -1060,12 +1227,29 @@ impl Editor<'_> {
                             move |b, (), window, _| {
                                 window.paint_quad(fill(b, ground));
                                 let room = f32::from(b.size.height) - 2.0 * VELOCITY_INSET;
-                                for (at, velocity) in row.iter().enumerate() {
-                                    let Some(velocity) = velocity else { continue };
-                                    let height = (f32::from(*velocity) / 127.0 * room).max(2.0);
+                                let foot = f32::from(b.size.height) - VELOCITY_INSET;
+                                let middle = foot - room / 2.0;
+                                if lane == StepLane::Nudge {
+                                    window.paint_quad(fill(
+                                        Bounds::new(
+                                            b.origin + point(px(0.0), px(middle.floor())),
+                                            size(b.size.width, px(1.0)),
+                                        ),
+                                        middle_line,
+                                    ));
+                                }
+                                for (at, mark) in row.iter().enumerate() {
+                                    let Some(mark) = mark else { continue };
+                                    let share = lane.share(*mark).clamp(0.0, 1.0);
                                     let (left, width) = step_span(&b, at, row.len(), scroll);
                                     let bar = width.clamp(2.0, 14.0);
-                                    let top = f32::from(b.size.height) - VELOCITY_INSET - height;
+                                    let (top, height) = if lane == StepLane::Nudge {
+                                        let y = foot - share * room;
+                                        (y.min(middle), (y - middle).abs().max(2.0))
+                                    } else {
+                                        let height = (share * room).max(2.0);
+                                        (foot - height, height)
+                                    };
                                     window.paint_quad(
                                         fill(
                                             Bounds::new(
@@ -1095,7 +1279,7 @@ impl Editor<'_> {
                                 .justify_center()
                                 .text_size(crate::theme::FONT_TEXT)
                                 .text_color(t.text_muted)
-                                .child(tr("Set a step above to see and draw how hard it is hit")),
+                                .child(tr("Set a step above to see and draw how it plays")),
                         )
                     }),
             )
@@ -1244,35 +1428,32 @@ fn mark_radius(beat: bool, width: f32, height: f32) -> f32 {
     (if beat { BEAT_MARK } else { MARK } * grown).min(width / 6.0)
 }
 
-/// A pad's steps: dots that grow with the velocity, small marks where there is none. One
-/// that is not heard is drawn faintly.
+/// A pad's steps: dots that grow with the velocity, small marks where there is none. A step
+/// with a chance under 100 is a block with its percent, one with repeats that many thin bars,
+/// and a nudged one sits off its place with a line back to it. One that is not heard is drawn
+/// faintly.
 fn steps_canvas(
-    row: Vec<Option<u8>>,
+    row: Vec<Option<StepMark>>,
     cells: Rc<Vec<Cell>>,
-    color: Rgba,
-    line: Rgba,
+    (color, line, ink_on): (Rgba, Rgba, Rgba),
     (heard, scroll): (bool, f32),
+    step_ticks: u64,
 ) -> Canvas<()> {
     canvas(
         |_, _, _| {},
-        move |bounds, (), window, _| {
-            for (at, (velocity, cell)) in row.iter().zip(cells.iter()).enumerate() {
+        move |bounds, (), window, cx| {
+            let font = window.text_style().font();
+            let faint = |ink: Rgba| Rgba {
+                a: ink.a * if heard { 1.0 } else { SILENT },
+                ..ink
+            };
+            for (at, (mark, cell)) in row.iter().zip(cells.iter()).enumerate() {
                 let (left, width) = step_span(&bounds, at, row.len(), scroll);
                 if left + width < 0.0 || left > f32::from(bounds.size.width) {
                     continue;
                 }
                 let height = f32::from(bounds.size.height);
                 let origin = bounds.origin + point(px(left), px(0.0));
-                let (radius, ink) = velocity.map_or(
-                    (mark_radius(cell.beat, width, height), cell.empty),
-                    |velocity| (dot_radius(velocity, width, height), color),
-                );
-                let ink = Rgba {
-                    a: ink.a * if heard { 1.0 } else { SILENT },
-                    ..ink
-                };
-                let center = origin + point(px(width / 2.0), px(height / 2.0));
-                window.paint_quad(widgets::disc(center, radius, ink));
                 if cell.bar && at > 0 {
                     window.paint_quad(fill(
                         Bounds::new(
@@ -1281,6 +1462,74 @@ fn steps_canvas(
                         ),
                         line,
                     ));
+                }
+                let Some(mark) = mark else {
+                    let center = origin + point(px(width / 2.0), px(height / 2.0));
+                    let radius = mark_radius(cell.beat, width, height);
+                    window.paint_quad(widgets::disc(center, radius, faint(cell.empty)));
+                    continue;
+                };
+                // Nudged: off its place by its share of the step, a line back to it.
+                let shift = (mark.offset as f32 / step_ticks.max(1) as f32 * width)
+                    .clamp(-width / 2.0, width / 2.0);
+                let center_x = width / 2.0 + shift;
+                if mark.offset != 0 {
+                    let (from, to) = (center_x.min(width / 2.0), center_x.max(width / 2.0));
+                    window.paint_quad(fill(
+                        Bounds::new(
+                            origin + point(px(from), px(height / 2.0 - 0.5)),
+                            size(px(to - from), px(1.0)),
+                        ),
+                        faint(color),
+                    ));
+                }
+                let strength = 0.45 + 0.55 * f32::from(mark.velocity) / 127.0;
+                if mark.chance < 100 {
+                    let block = Bounds::new(
+                        origin + point(px(center_x - width / 2.0 + 2.0), px(3.0)),
+                        size(px((width - 4.0).max(2.0)), px((height - 6.0).max(2.0))),
+                    );
+                    let mut ink = faint(color);
+                    ink.a *= 0.35 + 0.65 * f32::from(mark.chance) / 100.0;
+                    window.paint_quad(fill(block, ink).corner_radii(px(3.0)));
+                    if width >= 28.0 && height >= 14.0 {
+                        widgets::paint_text(
+                            window,
+                            cx,
+                            &format!("{}%", mark.chance),
+                            &font,
+                            crate::theme::FONT_SMALL,
+                            ink_on,
+                            point(
+                                block.origin.x + block.size.width / 2.0,
+                                block.origin.y + (block.size.height - px(12.0)) / 2.0,
+                            ),
+                            widgets::Align::Center,
+                        );
+                    }
+                } else if mark.ratchet > 1 {
+                    let count = f32::from(mark.ratchet);
+                    let room = (width - 4.0).max(2.0);
+                    let gap = if room / count >= 4.0 { 2.0 } else { 1.0 };
+                    let bar = ((room - gap * (count - 1.0)) / count).max(1.0);
+                    let tall = (height - 6.0) * strength.max(0.5);
+                    for hit in 0..mark.ratchet {
+                        let x = center_x - room / 2.0 + f32::from(hit) * (bar + gap);
+                        window.paint_quad(
+                            fill(
+                                Bounds::new(
+                                    origin + point(px(x), px((height - tall) / 2.0)),
+                                    size(px(bar), px(tall)),
+                                ),
+                                faint(color),
+                            )
+                            .corner_radii(px(1.0)),
+                        );
+                    }
+                } else {
+                    let center = origin + point(px(center_x), px(height / 2.0));
+                    let radius = dot_radius(mark.velocity, width, height);
+                    window.paint_quad(widgets::disc(center, radius, faint(color)));
                 }
             }
         },
@@ -1558,9 +1807,10 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The pointer in the velocity lane: the chosen pad's steps from where it was take the
-    /// velocities on its straight way here. Steps without a hit stay empty.
-    fn draw_velocity(&mut self, at: Point<Pixels>, cx: &mut Context<'_, Self>) {
+    /// The pointer in the lane under the grid: the chosen pad's steps from where it was take
+    /// the values (velocity, chance, repeats or nudge, as the tab says) on its straight way
+    /// here. Steps without a hit stay empty.
+    fn draw_lane(&mut self, at: Point<Pixels>, cx: &mut Context<'_, Self>) {
         let (Some(step), Some(bounds), Some(pad)) = (
             self.step_at(at),
             self.sequencer.velocities.0.get(),
@@ -1568,25 +1818,22 @@ impl Workspace {
         ) else {
             return;
         };
-        let velocity = velocity_at(
+        let level = level_at(
             f32::from(at.y - bounds.origin.y),
             f32::from(bounds.size.height),
         );
         let Some((_, clip, drums)) = self.step_clip() else {
             return;
         };
+        let lane = self.sequencer.steps.lane;
         let pitch = drums.pads[pad].pitch;
         let ticks = self.sequencer.step.ticks();
         let mut notes = clip.notes.as_ref().clone();
-        let (from, was, committed) = self
-            .sequencer
-            .steps
-            .drawing
-            .unwrap_or((step, velocity, false));
-        for (at, velocity) in velocities_between((from, was), (step, velocity)) {
+        let (from, was, committed) = self.sequencer.steps.drawing.unwrap_or((step, level, false));
+        for (at, level) in velocities_between((from, was), (step, level)) {
             let found: Vec<usize> = in_cell(&notes, pitch, at, ticks).collect();
             for index in found {
-                notes[index].velocity = velocity;
+                lane.set(&mut notes[index], level);
             }
         }
         let coalesce = if committed {
@@ -1594,8 +1841,8 @@ impl Workspace {
         } else {
             Coalesce::No
         };
-        let changed = self.set_step_notes(notes, msg("Set Velocity"), coalesce, cx);
-        self.sequencer.steps.drawing = Some((step, velocity, committed || changed));
+        let changed = self.set_step_notes(notes, lane.label(), coalesce, cx);
+        self.sequencer.steps.drawing = Some((step, level, committed || changed));
     }
 
     /// Scrolling over a step makes it louder or softer.
@@ -1803,12 +2050,12 @@ mod tests {
     }
 
     #[test]
-    fn the_velocity_lane_reaches_both_ends_before_its_edges() {
-        assert_eq!(velocity_at(VELOCITY_INSET, 60.0), 127);
-        assert_eq!(velocity_at(0.0, 60.0), 127);
-        assert_eq!(velocity_at(60.0 - VELOCITY_INSET, 60.0), 1);
-        assert_eq!(velocity_at(60.0, 60.0), 1);
-        assert_eq!(velocity_at(30.0, 60.0), 64);
+    fn the_lane_reaches_both_ends_before_its_edges() {
+        assert_eq!(level_at(VELOCITY_INSET, 60.0), LEVELS);
+        assert_eq!(level_at(0.0, 60.0), LEVELS);
+        assert_eq!(level_at(60.0 - VELOCITY_INSET, 60.0), 0);
+        assert_eq!(level_at(60.0, 60.0), 0);
+        assert_eq!(level_at(30.0, 60.0), LEVELS / 2);
     }
 
     #[test]
@@ -1833,9 +2080,9 @@ mod tests {
             Note::new(NoteId::new(4), kick, 70, step * 4, step),
             Note::new(NoteId::new(5), 99, 70, 0, step),
         ]);
-        let grid = velocities(&clip, &drums, step);
-        assert_eq!(grid[0][0], Some(90));
-        assert_eq!(grid[0][4], Some(70));
+        let grid = step_marks(&clip, &drums, step);
+        assert_eq!(grid[0][0].map(|mark| mark.velocity), Some(90));
+        assert_eq!(grid[0][4].map(|mark| mark.velocity), Some(70));
         assert_eq!(grid[0][1], None);
         assert!(grid[1..].iter().all(|row| row.iter().all(Option::is_none)));
     }
@@ -1873,5 +2120,31 @@ mod tests {
         assert_eq!(follow(300.0, 1_700.0, view, steps, true), 300.0);
         // Steps that fit never move.
         assert_eq!(follow(0.0, 100.0, 320.0, 16, false), 0.0);
+    }
+
+    #[test]
+    fn each_lane_sets_its_value_from_the_level_drawn() {
+        let mut note = Note::new(NoteId::new(1), 36, 100, 0, 120);
+        StepLane::Chance.set(&mut note, LEVELS / 2);
+        assert_eq!(note.chance, 50);
+        StepLane::Repeats.set(&mut note, LEVELS);
+        assert_eq!(note.ratchet, justice_core::model::MAX_RATCHET);
+        StepLane::Repeats.set(&mut note, 0);
+        assert_eq!(note.ratchet, 1);
+        StepLane::Nudge.set(&mut note, LEVELS);
+        assert_eq!(note.offset, justice_core::model::MAX_NOTE_OFFSET);
+        // Near the middle: back on the grid.
+        StepLane::Nudge.set(&mut note, LEVELS / 2 + 2);
+        assert_eq!(note.offset, 0);
+        StepLane::Velocity.set(&mut note, LEVELS);
+        assert_eq!(note.velocity, 127);
+        let mark = StepMark {
+            velocity: 127,
+            chance: 50,
+            ratchet: 1,
+            offset: 0,
+        };
+        assert!((StepLane::Chance.share(mark) - 0.5).abs() < 1e-6);
+        assert!((StepLane::Nudge.share(mark) - 0.5).abs() < 1e-6);
     }
 }

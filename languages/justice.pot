@@ -684,6 +684,14 @@ msgstr ""
 msgid "Ceiling"
 msgstr ""
 
+#: crates/justice-ui/src/step_grid.rs
+msgid "Chance"
+msgstr ""
+
+#: crates/justice-ui/src/step_grid.rs
+msgid "Chance: how likely each step plays on a pass [Drag] draw"
+msgstr ""
+
 #: crates/justice-ui/src/app.rs
 msgid "Change tempo or time signature"
 msgstr ""
@@ -3228,6 +3236,18 @@ msgstr ""
 msgid "Nothing was recorded."
 msgstr ""
 
+#: crates/justice-ui/src/step_grid.rs
+msgid "Nudge"
+msgstr ""
+
+#: crates/justice-ui/src/step_grid.rs
+msgid "Nudge Steps"
+msgstr ""
+
+#: crates/justice-ui/src/step_grid.rs
+msgid "Nudge: how early (down) or late (up) each step plays [Drag] draw"
+msgstr ""
+
 #: crates/justice-ui/src/projects.rs
 msgid "OK"
 msgstr ""
@@ -3902,7 +3922,12 @@ msgid "Repair"
 msgstr ""
 
 #: crates/justice-ui/src/roll.rs
+#: crates/justice-ui/src/step_grid.rs
 msgid "Repeats"
+msgstr ""
+
+#: crates/justice-ui/src/step_grid.rs
+msgid "Repeats: how many even hits each step plays in its length [Drag] draw"
 msgstr ""
 
 #: crates/justice-ui/src/export.rs
@@ -4455,6 +4480,10 @@ msgstr ""
 msgid "Set Amp Sustain"
 msgstr ""
 
+#: crates/justice-ui/src/step_grid.rs
+msgid "Set Chance"
+msgstr ""
+
 #: crates/justice-core/src/patterns.rs
 msgid "Set Choke Group"
 msgstr ""
@@ -4735,6 +4764,10 @@ msgstr ""
 msgid "Set Ratio"
 msgstr ""
 
+#: crates/justice-ui/src/step_grid.rs
+msgid "Set Repeats"
+msgstr ""
+
 #: crates/justice-core/src/param.rs
 msgid "Set Resonance"
 msgstr ""
@@ -4860,7 +4893,7 @@ msgid "Set Waveform"
 msgstr ""
 
 #: crates/justice-ui/src/step_grid.rs
-msgid "Set a step above to see and draw how hard it is hit"
+msgid "Set a step above to see and draw how it plays"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
