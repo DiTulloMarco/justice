@@ -204,6 +204,74 @@ pub(crate) fn span_at(
     })
 }
 
+/// The tracks after a crossfade's edge is dragged to `tick` (see
+/// [`Workspace::drag_crossfade`]). The clips are found by id, not through [`spans`], so a
+/// crossfade dragged down to nothing comes back when the drag goes on.
+pub(crate) fn dragged(
+    tracks: &[Arc<Track>],
+    timing: &Timing,
+    (clip, edge, fixed): (ClipId, CrossEdge, u64),
+    tick: u64,
+) -> Option<Vec<Arc<Track>>> {
+    let (lane, after) = tracks.iter().enumerate().find_map(|(lane, track)| {
+        track.clips.iter().find_map(|c| match c {
+            Clip::Audio(audio) if audio.id == clip => Some((lane, audio.clone())),
+            _ => None,
+        })
+    })?;
+    let before = tracks[lane].clips.iter().find_map(|c| match c {
+        Clip::Audio(audio)
+            if audio.id != clip && audio.start_tick + audio.length_ticks == after.start_tick =>
+        {
+            Some(audio.clone())
+        }
+        _ => None,
+    });
+    let after_end = after.start_tick + after.length_ticks;
+    let mut tracks = tracks.to_vec();
+    match edge {
+        CrossEdge::End => {
+            let end = tick.clamp(after.start_tick, after_end);
+            let ms = timing.ms_between(after.start_tick, end).max(0.0);
+            if let Some(Clip::Audio(audio)) = Arc::make_mut(&mut tracks[lane])
+                .clips
+                .iter_mut()
+                .find(|c| c.id() == clip)
+            {
+                audio.crossfade.ms = ms;
+            }
+        }
+        CrossEdge::Start => {
+            let before = before?;
+            let boundary = tick
+                .max(before.start_tick + 1)
+                .min(fixed.saturating_sub(1))
+                .min(after_end.saturating_sub(1));
+            let delta = boundary as i64 - after.start_tick as i64;
+            tracks = arrange::trim_starts(&tracks, &BTreeSet::from([clip]), delta, 1, timing);
+            let track = Arc::make_mut(&mut tracks[lane]);
+            let start = track
+                .clips
+                .iter()
+                .find(|c| c.id() == clip)
+                .map_or(boundary, Clip::start_tick);
+            for c in &mut track.clips {
+                match c {
+                    Clip::Audio(audio) if audio.id == before.id => {
+                        audio.length_ticks = start - audio.start_tick;
+                        audio.sync_from_comp();
+                    }
+                    Clip::Audio(audio) if audio.id == clip => {
+                        audio.crossfade.ms = timing.ms_between(start, fixed.max(start));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    Some(tracks)
+}
+
 impl Workspace {
     /// A drag of a crossfade's edge to `tick`: the end changes its length; the start moves the
     /// boundary between the clips (the clip before ends there, the later one starts there,
@@ -211,67 +279,15 @@ impl Workspace {
     /// per drag. Returns whether anything changed.
     pub(crate) fn drag_crossfade(
         &mut self,
-        (clip, edge, fixed): (ClipId, CrossEdge, u64),
+        drag: (ClipId, CrossEdge, u64),
         tick: u64,
         committed: bool,
         cx: &mut Context<'_, Self>,
     ) -> bool {
         let timing = Timing::of(&self.project);
-        let Some((lane, before, after)) =
-            self.project
-                .tracks
-                .iter()
-                .enumerate()
-                .find_map(|(lane, track)| {
-                    let span = spans(track, &timing)
-                        .into_iter()
-                        .find(|span| span.after.id == clip)?;
-                    Some((lane, span.before.clone(), span.after.clone()))
-                })
-        else {
+        let Some(tracks) = dragged(&self.project.tracks, &timing, drag, tick) else {
             return false;
         };
-        let after_end = after.start_tick + after.length_ticks;
-        let mut tracks = self.project.tracks.clone();
-        match edge {
-            CrossEdge::End => {
-                let end = tick.clamp(after.start_tick, after_end);
-                let ms = timing.ms_between(after.start_tick, end).max(0.0);
-                if let Some(Clip::Audio(audio)) = Arc::make_mut(&mut tracks[lane])
-                    .clips
-                    .iter_mut()
-                    .find(|c| c.id() == clip)
-                {
-                    audio.crossfade.ms = ms;
-                }
-            }
-            CrossEdge::Start => {
-                let boundary = tick
-                    .max(before.start_tick + 1)
-                    .min(fixed.saturating_sub(1))
-                    .min(after_end.saturating_sub(1));
-                let delta = boundary as i64 - after.start_tick as i64;
-                tracks = arrange::trim_starts(&tracks, &BTreeSet::from([clip]), delta, 1, &timing);
-                let track = Arc::make_mut(&mut tracks[lane]);
-                let start = track
-                    .clips
-                    .iter()
-                    .find(|c| c.id() == clip)
-                    .map_or(boundary, Clip::start_tick);
-                for c in &mut track.clips {
-                    match c {
-                        Clip::Audio(audio) if audio.id == before.id => {
-                            audio.length_ticks = start - audio.start_tick;
-                            audio.sync_from_comp();
-                        }
-                        Clip::Audio(audio) if audio.id == clip => {
-                            audio.crossfade.ms = timing.ms_between(start, fixed.max(start));
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
         let coalesce = if committed {
             Coalesce::WithPrevious
         } else {
@@ -343,5 +359,28 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].start, found[0].end), (960, 1008));
         assert_eq!(found[0].before.id, ClipId::new(2));
+    }
+
+    #[test]
+    fn a_crossfade_dragged_down_to_nothing_comes_back() {
+        let mut track = Track::new(
+            justice_core::TrackId::new(1),
+            "a",
+            justice_core::TrackKind::Audio,
+        );
+        let a = AudioClip::new(ClipId::new(2), "a", 0, 960, "a.wav");
+        let mut b = AudioClip::new(ClipId::new(3), "b", 960, 960, "b.wav");
+        b.crossfade.ms = 25.0;
+        track.clips = vec![Clip::Audio(a), Clip::Audio(b)];
+        let timing = Timing::steady(25.0);
+        let drag = (ClipId::new(3), CrossEdge::End, 960);
+        let tracks = vec![Arc::new(track)];
+        // Onto the left edge: no crossfade left.
+        let gone = dragged(&tracks, &timing, drag, 900).expect("found by id");
+        assert!(spans(&gone[0], &timing).is_empty());
+        // And on to the right again: it is back.
+        let back = dragged(&gone, &timing, drag, 1008).expect("still found");
+        let found = spans(&back[0], &timing);
+        assert_eq!((found[0].start, found[0].end), (960, 1008));
     }
 }
