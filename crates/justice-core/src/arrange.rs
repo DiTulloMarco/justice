@@ -178,13 +178,15 @@ pub fn move_clips(
     tracks
 }
 
-/// Changes the length of clips by `ticks`, each at least `min_length` long.
+/// Changes the length of clips by `ticks`, each at least `min_length` long. A reversed audio
+/// clip reads backwards from its start frame, so it grows only as far as its file's start.
 #[must_use]
 pub fn resize_clips(
     base: &[Arc<Track>],
     selected: &BTreeSet<ClipId>,
     ticks: i64,
     min_length: u64,
+    time: &crate::Timing,
 ) -> Vec<Arc<Track>> {
     let mut tracks = base.to_vec();
     for track in &mut tracks {
@@ -193,7 +195,18 @@ pub fn resize_clips(
         }
         for clip in &mut Arc::make_mut(track).clips {
             if selected.contains(&clip.id()) {
-                let length = (clip.length_ticks() as i64 + ticks).max(min_length as i64);
+                let mut length = (clip.length_ticks() as i64 + ticks).max(min_length as i64);
+                if let Clip::Audio(audio) = clip
+                    && audio.reversed
+                {
+                    // Frames up to and with its start frame, at its stretch, in ticks.
+                    let most = ((audio.offset_frames + 1) as f64 * audio.source_stretch()
+                        / time
+                            .frames_per_tick_at(audio.start_tick)
+                            .max(f64::MIN_POSITIVE))
+                    .floor() as i64;
+                    length = length.min(most.max(audio.length_ticks as i64));
+                }
                 set_length(clip, length as u64);
             }
         }
@@ -1546,7 +1559,13 @@ mod tests {
     #[test]
     fn resizing_keeps_a_minimum_length_and_removing_leaves_the_rest() {
         let base = tracks();
-        let shorter = resize_clips(&base, &ids(&[10]), -2_000, 240);
+        let shorter = resize_clips(
+            &base,
+            &ids(&[10]),
+            -2_000,
+            240,
+            &crate::Timing::steady(25.0),
+        );
         assert_eq!(shorter[0].clips[0].length_ticks(), 240);
         let removed = remove_clips(&base, &ids(&[20, 30]));
         assert_eq!(starts(&removed), [vec![(10, 0)], vec![]]);
@@ -2099,5 +2118,30 @@ mod tests {
             })
             .collect();
         assert_eq!(offsets, vec![24_999, 24_999 - 12_000]);
+    }
+
+    #[test]
+    fn a_reversed_clip_grows_only_to_its_file_s_start_and_turns_back_in_place() {
+        let time = crate::Timing::steady(25.0);
+        let mut clip = AudioClip::new(ClipId::new(2), "a", 0, 480, "a.wav");
+        clip.reversed = true;
+        // It starts on file frame 23 999: 24 000 frames, 960 ticks, reach back to frame 0.
+        clip.offset_frames = 23_999;
+        let mut lane = Track::new(TrackId::new(1), "t", TrackKind::Audio);
+        lane.clips.push(Clip::Audio(clip));
+        let after = resize_clips(&[Arc::new(lane)], &ids(&[2]), 2_000, 1, &time);
+        let Clip::Audio(grown) = &after[0].clips[0] else {
+            unreachable!()
+        };
+        assert_eq!(grown.length_ticks, 960);
+        let mut forwards = grown.clone();
+        forwards.set_reversed(false, &time);
+        assert_eq!(
+            forwards.offset_frames, 0,
+            "it plays the same frames, forwards"
+        );
+        let mut back = forwards.clone();
+        back.set_reversed(true, &time);
+        assert_eq!(back.offset_frames, 23_999);
     }
 }

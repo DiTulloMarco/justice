@@ -115,14 +115,15 @@ pub(crate) fn paint(
             let mut wave = crate::waveform::WaveColors::on(t, color);
             wave.ink.a *= 0.55;
             window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
-                crate::waveform::paint_timed(
+                // Reversed, it reads on backwards, as the engine plays it.
+                crate::waveform::paint_played(
                     window,
                     bounds,
                     peaks,
                     span.before.offset_frames as f64,
                     (ticks_per_px, span.before.stretch),
                     &span.before.clip_time(timing),
-                    wave,
+                    (wave, span.before.reversed),
                     &|_| 1.0,
                 );
             });

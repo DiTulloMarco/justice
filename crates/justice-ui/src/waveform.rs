@@ -504,6 +504,50 @@ fn catmull_rom(p0: f32, p1: f32, p2: f32, p3: f32, t: f32) -> f32 {
         + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t3)
 }
 
+/// A clip's file over `bounds` as the clip plays it: forwards from `start_frame` through
+/// `time` ([`paint_timed`]), or, reversed, backwards from it, drawn right to left at the
+/// stretch it starts with, as the engine plays it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_played(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    peaks: &Peaks,
+    start_frame: f64,
+    (ticks_per_px, stretch): (f64, f64),
+    time: &justice_core::ClipTime,
+    (colors, reversed): (WaveColors, bool),
+    gain: &dyn Fn(f32) -> f32,
+) {
+    if !reversed {
+        paint_timed(
+            window,
+            bounds,
+            peaks,
+            start_frame,
+            (ticks_per_px, stretch),
+            time,
+            colors,
+            gain,
+        );
+        return;
+    }
+    let per = time.pieces().first().map_or(1.0, |piece| piece.2);
+    let frames_per_px = ticks_per_px * per / stretch;
+    let span = f64::from(bounds.size.width) * frames_per_px;
+    paint_with_gain(
+        window,
+        bounds,
+        peaks,
+        start_frame - span + 1.0,
+        frames_per_px,
+        WaveColors {
+            flip: true,
+            ..colors
+        },
+        gain,
+    );
+}
+
 /// A clip's file in `bounds`, whose left edge is the clip's start: `first_frame` of the file
 /// is there, `ticks_per_px` the zoom, and `time` where the file runs (`ClipTime`, before
 /// `stretch`), a piece at a time when the clip keeps its speed across a tempo change. A file

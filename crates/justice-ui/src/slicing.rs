@@ -57,13 +57,20 @@ fn hits_in_clip(
     let mut hits = Vec::new();
     for (from, to, source, at_start, stretch) in parts(audio) {
         for frame in onsets(source)? {
-            let tick = time.tick_at((frame as f64 - at_start as f64) * stretch);
+            // Backwards, a frame plays as far into the clip as it is before the start frame.
+            let into = if audio.reversed {
+                at_start as f64 - frame as f64
+            } else {
+                frame as f64 - at_start as f64
+            };
+            let tick = time.tick_at(into * stretch);
             let tick = tick.round();
             if tick >= from as f64 && tick < to as f64 {
                 hits.push(tick as u64);
             }
         }
     }
+    hits.sort_unstable();
     let mut last = 0;
     hits.retain(|tick| {
         let keep = *tick >= last + near && *tick + near <= audio.length_ticks;

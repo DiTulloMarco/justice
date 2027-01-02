@@ -3001,13 +3001,16 @@ fn paint_clip(
     }
     let ink = if muted { t.text_muted } else { t.ink_on(color) };
     window.with_content_mask(Some(ContentMask { bounds: title }), |window| {
-        let name = if matches!(clip, Clip::Audio(audio) if audio.reversed) {
-            // Reversed: it says so before its name.
+        // Reversed: it says so before its name.
+        let shown = if matches!(clip, Clip::Audio(audio) if audio.reversed) {
             format!("\u{25c2} {}", clip.name())
-        } else if muted {
-            tr_format!("{name} · muted", name = clip.name())
         } else {
             clip.name().to_owned()
+        };
+        let name = if muted {
+            tr_format!("{name} · muted", name = shown)
+        } else {
+            shown
         };
         paint_text(
             window,
@@ -3059,37 +3062,17 @@ fn paint_clip(
         let Some(peaks) = waveforms.get(&audio.source) else {
             return;
         };
-        if audio.reversed {
-            // Backwards from its start frame: the file's part drawn right to left, at the
-            // stretch it starts with.
-            let per = time.pieces().first().map_or(1.0, |piece| piece.2);
-            let frames_per_px = ticks_per_px * per / audio.stretch;
-            let span = f64::from(bounds.size.width) * frames_per_px;
-            let first = audio.offset_frames as f64 - span + 1.0;
-            window.with_content_mask(Some(ContentMask { bounds: body }), |window| {
-                crate::waveform::paint_with_gain(
-                    window,
-                    body,
-                    peaks,
-                    first,
-                    frames_per_px,
-                    crate::waveform::WaveColors { flip: true, ..wave },
-                    &|x| audio.level_at(f64::from(x) * ticks_per_px),
-                );
-            });
-            return;
-        }
         window.with_content_mask(Some(ContentMask { bounds: body }), |window| {
             // The waveform shrinks and grows with the clip's gain and volume line (both set
             // in the audio clip editor).
-            crate::waveform::paint_timed(
+            crate::waveform::paint_played(
                 window,
                 body,
                 peaks,
                 audio.offset_frames as f64,
                 (ticks_per_px, audio.stretch),
                 &time,
-                wave,
+                (wave, audio.reversed),
                 &|x| audio.level_at(f64::from(x) * ticks_per_px),
             );
         });
