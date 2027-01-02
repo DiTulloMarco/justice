@@ -112,6 +112,8 @@ actions!(
         /// Delete the selected track.
         DeleteTrack,
         DuplicateTrack,
+        /// Put the selected tracks into a new group.
+        GroupTracks,
         /// Clear the selection.
         ClearSelection,
         /// Move the selected notes, or all of them when none is selected, a semitone up.
@@ -223,6 +225,7 @@ fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-shift-t", AddAudioTrack, Some(CONTEXT)),
         KeyBinding::new("ctrl-delete", DeleteTrack, Some(CONTEXT)),
         KeyBinding::new("ctrl-shift-d", DuplicateTrack, Some(CONTEXT)),
+        KeyBinding::new("ctrl-g", GroupTracks, Some(CONTEXT)),
         KeyBinding::new("escape", ClearSelection, Some(CONTEXT)),
         KeyBinding::new("ctrl-up", OctaveUp, Some(CONTEXT)),
         KeyBinding::new("ctrl-down", OctaveDown, Some(CONTEXT)),
@@ -588,6 +591,12 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
         "Ctrl+Shift+D",
         "Duplicate the selected tracks, with their clips and devices",
         Some(Command::DuplicateTrack),
+    ),
+    shortcut(
+        "Arrangement",
+        "Ctrl+G",
+        "Group the selected tracks: they play through one strip",
+        Some(Command::GroupTracks),
     ),
     shortcut(
         "Arrangement",
@@ -1872,7 +1881,7 @@ impl Workspace {
             });
         // Returns are shown after the other tracks: older projects may have them between.
         let mut project = project;
-        justice_core::arrange::returns_last(&mut project.tracks);
+        justice_core::groups::gather(&mut project.tracks);
         // A song with changes shows them (a saved view can say otherwise).
         let has_changes =
             !project.tempo_changes.is_empty() || !project.signature_changes.is_empty();
@@ -2829,6 +2838,7 @@ impl Workspace {
             Command::AddReturnTrack => self.add_return_track(cx),
             Command::DeleteTrack => self.delete_selected_track(cx),
             Command::DuplicateTrack => self.duplicate_selected_tracks(cx),
+            Command::GroupTracks => self.group_selected_tracks(cx),
             Command::ClearSelection => {
                 // Esc first answers "unsaved changes" with Cancel, then ends a sample's
                 // preview, then clears selections.
@@ -3235,6 +3245,12 @@ impl Workspace {
                 "Track",
                 tr("Duplicate Track").into(),
                 Command::DuplicateTrack,
+                self.selected_track.is_some(),
+            ),
+            entry(
+                "Track",
+                tr("Group Selected Tracks").into(),
+                Command::GroupTracks,
                 self.selected_track.is_some(),
             ),
             entry(
@@ -4120,6 +4136,7 @@ impl Render for Workspace {
             .on_action(cx.listener(on_command!(AddAudioTrack, Command::AddAudioTrack)))
             .on_action(cx.listener(on_command!(DeleteTrack, Command::DeleteTrack)))
             .on_action(cx.listener(on_command!(DuplicateTrack, Command::DuplicateTrack)))
+            .on_action(cx.listener(on_command!(GroupTracks, Command::GroupTracks)))
             .on_action(cx.listener(on_command!(ClearSelection, Command::ClearSelection)))
             // Everything in the pane that has the keys: clips, or notes.
             .on_action(cx.listener(|this, _: &SelectAllNotes, window, cx| {

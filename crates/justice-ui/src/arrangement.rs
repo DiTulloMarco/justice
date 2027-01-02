@@ -1967,9 +1967,13 @@ fn add_return_row(t: &Theme, ws: &WorkspaceHandle) -> gpui::Stateful<Div> {
         .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.add_return_track(cx)))
 }
 
-/// Whether a track is out of the mix: muted, or another track is soloed and it is not.
+/// Whether a track is out of the mix: muted, itself or with its group, or another track is
+/// soloed and neither it nor its group is.
 pub(crate) fn silenced(project: &Project, track: &Track) -> bool {
-    track.mute || (!track.solo && project.tracks.iter().any(|other| other.solo))
+    use justice_core::groups::{groups_of, solo_lets_through};
+    track.mute
+        || groups_of(project, track).iter().any(|group| group.mute)
+        || (project.tracks.iter().any(|other| other.solo) && !solo_lets_through(project, track))
 }
 
 /// A track's name, as wide as its text: double-click it (or press F2) to rename the track.

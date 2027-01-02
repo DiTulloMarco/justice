@@ -432,8 +432,8 @@ impl Workspace {
         coalesce: Coalesce,
         cx: &mut Context<'_, Self>,
     ) -> bool {
-        // Returns stay after the other tracks, whatever was moved.
-        arrange::returns_last(&mut after);
+        // Members stay under their group and returns after the others, whatever was moved.
+        justice_core::groups::gather(&mut after);
         let before = &self.project.tracks;
         if before.len() == after.len()
             && before
@@ -1403,7 +1403,7 @@ impl Workspace {
         };
         let mut ids: BTreeSet<TrackId> = self.also_selected.iter().copied().collect();
         ids.insert(main);
-        let Some(after) = arrange::move_tracks(&self.project.tracks, &ids, up) else {
+        let Some(after) = justice_core::groups::move_tracks(&self.project.tracks, &ids, up) else {
             return;
         };
         let quick = self
@@ -1482,6 +1482,66 @@ impl Workspace {
         self.set_tracks(after, msg("Track Colour"), Coalesce::No, cx);
     }
 
+    /// Puts the selected tracks into a new group, which is selected (Ctrl+G).
+    pub(crate) fn group_selected_tracks(&mut self, cx: &mut Context<'_, Self>) {
+        let ids = self.multi_selection().or_else(|| {
+            let track = self.project.tracks.get(self.selected_track?)?;
+            Some(BTreeSet::from([track.id]))
+        });
+        let groupable = |ids: &BTreeSet<TrackId>| {
+            self.project
+                .tracks
+                .iter()
+                .any(|track| ids.contains(&track.id) && track.kind != TrackKind::Bus)
+        };
+        let Some(ids) = ids.filter(groupable) else {
+            self.notify_user(
+                tr("Select the tracks to group first: Shift+click adds one."),
+                cx,
+            );
+            return;
+        };
+        let name = self.free_track_name("Group");
+        let id = TrackId::new(self.alloc_id());
+        let mut group = Track::new(id, name, TrackKind::Group);
+        // It carries its first member's colour, as they belong together.
+        group.color = self
+            .project
+            .tracks
+            .iter()
+            .find(|track| ids.contains(&track.id))
+            .and_then(|track| track.color);
+        let after = justice_core::groups::group_tracks(&self.project.tracks, &ids, group);
+        if self.set_tracks(after, msg("Group Tracks"), Coalesce::No, cx)
+            && let Some(index) = self.project.tracks.iter().position(|t| t.id == id)
+        {
+            self.select_track(index, cx);
+        }
+    }
+
+    /// Makes a track, and those selected with it, play into a group or the master.
+    pub(crate) fn set_track_output(
+        &mut self,
+        track: TrackId,
+        to: Option<TrackId>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let ids = self
+            .multi_selection()
+            .filter(|ids| ids.contains(&track))
+            .unwrap_or_else(|| BTreeSet::from([track]));
+        let selected = self
+            .selected_track
+            .and_then(|index| self.project.tracks.get(index))
+            .map(|track| track.id);
+        let after = justice_core::groups::set_output(&self.project.tracks, &ids, to);
+        if self.set_tracks(after, msg("Set Output"), Coalesce::No, cx) {
+            self.selected_track =
+                selected.and_then(|id| self.project.tracks.iter().position(|t| t.id == id));
+            cx.notify();
+        }
+    }
+
     /// The selected tracks when several are (the main one and the Shift-selected ones);
     /// `None` for one or none.
     pub(crate) fn multi_selection(&self) -> Option<BTreeSet<TrackId>> {
@@ -1507,13 +1567,18 @@ impl Workspace {
             }
             return;
         };
+        // By the strips as the mixer shows them: a group after its members.
+        let strips = justice_core::groups::mixer_order(&self.project.tracks);
+        let Some(place) = strips.iter().position(|&at| at == current) else {
+            return;
+        };
         let next = if right {
-            current + 1
+            strips.get(place + 1)
         } else {
-            let Some(next) = current.checked_sub(1) else {
-                return;
-            };
-            next
+            place.checked_sub(1).and_then(|place| strips.get(place))
+        };
+        let Some(&next) = next else {
+            return;
         };
         let (Some(here), Some(there)) = (
             self.project.tracks.get(current).map(|track| track.id),
@@ -1609,6 +1674,19 @@ impl Workspace {
     /// (plugins with their current sound), automation and mixer settings; names them "Bass 2"
     /// and so on. One undo step; selects the copies.
     pub(crate) fn duplicate_tracks(&mut self, indices: &[usize], cx: &mut Context<'_, Self>) {
+        // A group is copied with its members.
+        let indices: Vec<usize> = (0..self.project.tracks.len())
+            .filter(|at| {
+                let track = &self.project.tracks[*at];
+                indices.contains(at)
+                    || indices
+                        .iter()
+                        .filter_map(|&i| self.project.tracks.get(i))
+                        .any(|group| {
+                            justice_core::groups::is_inside(&self.project, track, group.id)
+                        })
+            })
+            .collect();
         let mut sources: Vec<Track> = indices
             .iter()
             .filter_map(|&i| {
@@ -1639,12 +1717,18 @@ impl Workspace {
         let mut after = self.project.tracks.clone();
         let mut names: Vec<String> = after.iter().map(|track| track.name.clone()).collect();
         let mut copies = Vec::new();
+        let mut copied = std::collections::HashMap::new();
         for source in sources {
             let name = copy_name(&source.name, &names);
             names.push(name.clone());
-            let copy = arrange::duplicate_track(&source, name, || {
+            let mut copy = arrange::duplicate_track(&source, name, || {
                 Arc::make_mut(&mut self.project).alloc_id()
             });
+            copied.insert(source.id, copy.id);
+            // A copied group's copied members are in the copy.
+            if let Some(group) = copy.output.and_then(|group| copied.get(&group)) {
+                copy.output = Some(*group);
+            }
             let at = after
                 .iter()
                 .position(|track| track.id == source.id)

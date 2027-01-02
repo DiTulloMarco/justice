@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Group tracks: Ctrl+G, or a track's right-click menu, puts the selected tracks into a group they play through on their way to the master, with its own effects, sends, volume, mute and solo. Groups go into groups. In the mixer a group's strip follows its members, and a chip at every strip's foot says where it plays and changes it; a track dragged onto a group joins it, dragged out it leaves.
+- The master takes effects: a click on its strip selects it, and the Devices panel shows its chain, ahead of its volume and the limiter. The limiter's ceiling can be set (-12 to 0 dB) and automated.
+- A "+" under the effects on every mixer strip adds one there.
 - One Settings window (Ctrl+, or Ctrl+.) in place of the Audio, Preferences and Plug-in Manager sheets, which opened over each other: a list of pages on its left (Audio, MIDI, Look, Editing, Files & backups, Plug-ins, Keys, Language). The new MIDI page lists the keyboards connected, says why MIDI couldn't start, and turns the computer keyboard on or off; Keys lists every shortcut.
 - Roll and Fill Steps open beside the notes or steps they change, no longer over them, so the editor stays in sight and in use. × keeps the change, as Done does; Esc undoes it.
 - The top bar says what is on: "Takes" beside Loop while each pass of the loop records a take, and the first note and velocity ("C4 · 100") beside the computer keyboard. Their room is always kept, so the bar does not move.

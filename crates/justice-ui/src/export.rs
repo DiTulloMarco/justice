@@ -263,21 +263,22 @@ fn run(mut job: Job) -> Result<Written, String> {
             )
         })?;
         // Each track alone, as the mixer has it (so the stems add up to the mix), but
-        // without the master limiter, which would shape each differently.
-        let playing: Vec<usize> = (0..job.project.tracks.len())
-            .filter(|index| {
-                let track = &job.project.tracks[*index];
-                let soloing = job.project.tracks.iter().any(|track| track.solo);
-                !track.mute && (!soloing || track.solo)
-            })
-            .collect();
+        // without the master effects and limiter, which would shape each differently.
+        let playing = stem_tracks(&job.project);
         for (number, index) in playing.into_iter().enumerate() {
             let mut alone = job.project.clone();
             alone.master.limiter_enabled = false;
+            alone.master.effects.clear();
+            // Through its groups, which have no stem of their own.
+            let through: Vec<_> =
+                justice_core::groups::groups_of(&job.project, &job.project.tracks[index])
+                    .iter()
+                    .map(|group| group.id)
+                    .collect();
             for (other, track) in alone.tracks.iter_mut().enumerate() {
                 let track = Arc::make_mut(track);
                 track.solo = false;
-                track.mute = other != index;
+                track.mute = other != index && !through.contains(&track.id);
             }
             let (audio, _) = render(&job, &alone)?;
             let track_name = sanitize(&job.project.tracks[index].name);
@@ -291,6 +292,18 @@ fn run(mut job: Job) -> Result<Written, String> {
         clear_old_stems(&dir, &names);
     }
     Ok(written)
+}
+
+/// The places of the tracks that get a stem: those heard in the mix, but not the groups, which
+/// only carry their members.
+fn stem_tracks(project: &Project) -> Vec<usize> {
+    (0..project.tracks.len())
+        .filter(|&index| {
+            let track = &project.tracks[index];
+            track.kind != justice_core::TrackKind::Group
+                && !crate::arrangement::silenced(project, track)
+        })
+        .collect()
 }
 
 /// The stems the last export wrote into a folder, one name a line.
@@ -1078,6 +1091,24 @@ mod tests {
         eprintln!("dry demo: until silence adds {tail:.3} s");
         // Only the instruments' own release rings on, never the 10 s cap.
         assert!(tail < 1.5, "{tail}");
+    }
+
+    #[test]
+    fn a_group_has_no_stem_and_its_members_follow_its_mute() {
+        use justice_core::{SampleRate, Tempo, Track, TrackId, TrackKind, demo_project};
+        let mut song = demo_project(
+            "Stems",
+            SampleRate::new(48_000).expect("sample rate"),
+            Tempo::new(120.0).expect("tempo"),
+        );
+        let id = TrackId::new(song.alloc_id());
+        let ids = [song.tracks[0].id, song.tracks[1].id].into();
+        let group = Track::new(id, "Group", TrackKind::Group);
+        let before = stem_tracks(&song).len();
+        song.tracks = justice_core::groups::group_tracks(&song.tracks, &ids, group);
+        assert_eq!(stem_tracks(&song).len(), before);
+        song.track_mut(id).expect("group").mute = true;
+        assert_eq!(stem_tracks(&song).len(), before - 2);
     }
 
     #[test]

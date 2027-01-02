@@ -5,9 +5,7 @@
 
 use crate::app::Workspace;
 use gpui::Context;
-use justice_core::{
-    Clip, ClipId, Coalesce, MidiClip, Note, NoteId, Track, TrackId, TrackKind, arrange,
-};
+use justice_core::{Clip, ClipId, Coalesce, MidiClip, Note, NoteId, Track, TrackId, TrackKind};
 use justice_i18n::{msg, tr, tr_plural};
 use std::{sync::Arc, time::Instant};
 
@@ -382,7 +380,7 @@ impl Workspace {
             );
         }
         if count > 0 {
-            arrange::returns_last(&mut tracks);
+            justice_core::groups::gather(&mut tracks);
             let before = self.project.tracks.clone();
             // As an audio take's: the clips that got the notes are selected, so Delete takes
             // them and not the track; unless a time range has the keys. A clip that was there

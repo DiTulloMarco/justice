@@ -936,8 +936,15 @@ pub fn place_tracks(
         None => tracks.len(),
     };
     tracks.splice(place..place, moved);
-    returns_last(&mut tracks);
-    tracks
+    // They join the group they land on or in; out of every group, they leave theirs.
+    let output = at.and_then(|at| base.get(at)).and_then(|target| {
+        if target.kind == crate::TrackKind::Group {
+            Some(target.id)
+        } else {
+            target.output
+        }
+    });
+    crate::groups::set_output(&tracks, ids, output)
 }
 
 /// Where the return tracks start: they come after the others ([`returns_last`]).

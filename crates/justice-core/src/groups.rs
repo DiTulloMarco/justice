@@ -6,6 +6,8 @@
 //! that names no group (a missing track, say) plays into the master.
 
 use crate::{Project, Track, TrackId, TrackKind};
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// The group `track` plays into; `None` for the master.
 #[must_use]
@@ -71,6 +73,186 @@ pub fn solo_lets_through(project: &Project, track: &Track) -> bool {
                         .any(|inner| inner.solo && is_inside(project, inner, track.id)))
 }
 
+/// The place among `tracks` of the group each one plays into.
+fn parents(tracks: &[Arc<Track>]) -> Vec<Option<usize>> {
+    tracks
+        .iter()
+        .map(|track| {
+            let output = track.output.filter(|_| track.kind != TrackKind::Bus)?;
+            tracks
+                .iter()
+                .position(|group| group.id == output && group.kind == TrackKind::Group)
+        })
+        .collect()
+}
+
+/// The places of `tracks` with each group's members beside it, in their order: after it, or
+/// before it when `group_last`. Return tracks are last.
+fn gathered(tracks: &[Arc<Track>], group_last: bool) -> Vec<usize> {
+    fn visit(
+        at: usize,
+        parents: &[Option<usize>],
+        group_last: bool,
+        seen: &mut [bool],
+        order: &mut Vec<usize>,
+    ) {
+        if std::mem::replace(&mut seen[at], true) {
+            return;
+        }
+        if !group_last {
+            order.push(at);
+        }
+        for inner in (0..parents.len()).filter(|&inner| parents[inner] == Some(at)) {
+            visit(inner, parents, group_last, seen, order);
+        }
+        if group_last {
+            order.push(at);
+        }
+    }
+    let parents = parents(tracks);
+    let mut seen = vec![false; tracks.len()];
+    let mut order = Vec::with_capacity(tracks.len());
+    let top = (0..tracks.len()).filter(|&at| parents[at].is_none());
+    // Groups that form a loop, in a damaged file, have no top: they come as they are.
+    for at in top.chain(0..tracks.len()) {
+        visit(at, &parents, group_last, &mut seen, &mut order);
+    }
+    order.sort_by_key(|&at| tracks[at].kind == TrackKind::Bus);
+    order
+}
+
+/// Puts each group's members right after it, and the return tracks last: the order tracks are
+/// kept in. Returns whether any moved.
+pub fn gather(tracks: &mut [Arc<Track>]) -> bool {
+    let order = gathered(tracks, false);
+    if order.is_sorted() {
+        return false;
+    }
+    let sorted: Vec<Arc<Track>> = order.iter().map(|&at| Arc::clone(&tracks[at])).collect();
+    tracks.clone_from_slice(&sorted);
+    true
+}
+
+/// The places of `tracks` in the mixer's order: a group comes after its members, as the sound
+/// flows.
+#[must_use]
+pub fn mixer_order(tracks: &[Arc<Track>]) -> Vec<usize> {
+    gathered(tracks, true)
+}
+
+/// Whether `track` is `group` or plays through it.
+fn within(tracks: &[Arc<Track>], parents: &[Option<usize>], track: usize, group: usize) -> bool {
+    std::iter::successors(Some(track), |&at| parents[at])
+        .take(tracks.len() + 1)
+        .any(|at| at == group)
+}
+
+/// The places of the tracks in `ids` that are not inside a group in `ids` too: moving those
+/// moves the others with them. Return tracks are left out.
+fn topmost(tracks: &[Arc<Track>], ids: &BTreeSet<TrackId>) -> Vec<usize> {
+    let parents = parents(tracks);
+    (0..tracks.len())
+        .filter(|&at| ids.contains(&tracks[at].id) && tracks[at].kind != TrackKind::Bus)
+        .filter(|&at| {
+            !std::iter::successors(parents[at], |&at| parents[at])
+                .take(tracks.len())
+                .any(|outer| ids.contains(&tracks[outer].id))
+        })
+        .collect()
+}
+
+/// Makes the tracks in `ids` play into group `to`, or the master, each after the members it
+/// has. A group goes with its members; one that would end up inside itself stays.
+#[must_use]
+pub fn set_output(
+    base: &[Arc<Track>],
+    ids: &BTreeSet<TrackId>,
+    to: Option<TrackId>,
+) -> Vec<Arc<Track>> {
+    let mut tracks = base.to_vec();
+    let place = to.and_then(|to| {
+        base.iter()
+            .position(|group| group.id == to && group.kind == TrackKind::Group)
+    });
+    if to.is_some() && place.is_none() {
+        return tracks;
+    }
+    let parents = parents(base);
+    for at in topmost(base, ids) {
+        if place.is_none_or(|group| !within(base, &parents, group, at)) && base[at].output != to {
+            Arc::make_mut(&mut tracks[at]).output = to;
+        }
+    }
+    gather(&mut tracks);
+    tracks
+}
+
+/// Puts the tracks in `ids` into `group`, a new group track, which takes the first one's
+/// place and plays where they all did (the master when they differed).
+#[must_use]
+pub fn group_tracks(
+    base: &[Arc<Track>],
+    ids: &BTreeSet<TrackId>,
+    mut group: Track,
+) -> Vec<Arc<Track>> {
+    let members = topmost(base, ids);
+    let Some(&first) = members.first() else {
+        return base.to_vec();
+    };
+    let parents = parents(base);
+    group.output = if members.iter().all(|&at| parents[at] == parents[first]) {
+        base[first].output
+    } else {
+        None
+    };
+    let id = group.id;
+    let mut tracks = base.to_vec();
+    for &at in &members {
+        Arc::make_mut(&mut tracks[at]).output = Some(id);
+    }
+    tracks.insert(first, Arc::new(group));
+    gather(&mut tracks);
+    tracks
+}
+
+/// Moves the tracks in `ids` one place up or down among those that play into the same group
+/// (or the master), a group with its members. None when one of them is already at the end.
+#[must_use]
+pub fn move_tracks(
+    base: &[Arc<Track>],
+    ids: &BTreeSet<TrackId>,
+    up: bool,
+) -> Option<Vec<Arc<Track>>> {
+    if !base.iter().any(|track| track.kind == TrackKind::Group) {
+        return crate::arrange::move_tracks(base, ids, up);
+    }
+    let parents = parents(base);
+    let is_return = |at: usize| base[at].kind == TrackKind::Bus;
+    let mut chosen = topmost(base, ids);
+    chosen.extend((0..base.len()).filter(|&at| is_return(at) && ids.contains(&base[at].id)));
+    let mut tracks = base.to_vec();
+    let beside: BTreeSet<(bool, Option<usize>)> = chosen
+        .iter()
+        .map(|&at| (is_return(at), parents[at]))
+        .collect();
+    if beside.is_empty() {
+        return None;
+    }
+    let chosen: BTreeSet<TrackId> = chosen.iter().map(|&at| base[at].id).collect();
+    for kin in beside {
+        let places: Vec<usize> = (0..base.len())
+            .filter(|&at| (is_return(at), parents[at]) == kin)
+            .collect();
+        let row: Vec<Arc<Track>> = places.iter().map(|&at| Arc::clone(&base[at])).collect();
+        let moved = crate::arrange::move_tracks(&row, &chosen, up)?;
+        for (at, track) in places.into_iter().zip(moved) {
+            tracks[at] = track;
+        }
+    }
+    gather(&mut tracks);
+    Some(tracks)
+}
+
 /// What is wrong with a track as a group or with its output, if anything.
 pub(crate) fn fault(project: &Project, track: &Track) -> Option<&'static str> {
     if track.kind == TrackKind::Group && !track.clips.is_empty() {
@@ -100,7 +282,6 @@ pub(crate) fn fault(project: &Project, track: &Track) -> Option<&'static str> {
 mod tests {
     use super::*;
     use crate::{SampleRate, Tempo};
-    use std::sync::Arc;
 
     /// Kick (1) and snare (2) in Drums (3), Drums in All (4), Bass (5) on its own.
     fn project() -> Project {
@@ -183,6 +364,96 @@ mod tests {
             serde_json::from_str::<Project>(&json).expect("read"),
             project
         );
+    }
+
+    fn set(ids: &[u64]) -> BTreeSet<TrackId> {
+        ids.iter().copied().map(TrackId::new).collect()
+    }
+
+    fn order(tracks: &[Arc<Track>]) -> Vec<u64> {
+        tracks.iter().map(|track| track.id.get()).collect()
+    }
+
+    #[test]
+    fn a_group_stands_above_its_members_and_after_them_in_the_mixer() {
+        let mut tracks = project().tracks;
+        assert!(!gather(&mut tracks), "4 All, 3 Drums, 1, 2, 5 Bass");
+        let strips: Vec<u64> = mixer_order(&tracks)
+            .into_iter()
+            .map(|at| tracks[at].id.get())
+            .collect();
+        assert_eq!(strips, [1, 2, 3, 4, 5]);
+        // Left anywhere, its members come back to it; a return stays last.
+        tracks.insert(
+            0,
+            Arc::new(Track::new(TrackId::new(9), "R", TrackKind::Bus)),
+        );
+        tracks.swap(1, 4);
+        assert!(gather(&mut tracks));
+        assert_eq!(order(&tracks), [4, 3, 2, 1, 5, 9]);
+    }
+
+    #[test]
+    fn tracks_join_leave_and_make_groups() {
+        let project = project();
+        let joined = set_output(&project.tracks, &set(&[5]), Some(TrackId::new(3)));
+        assert_eq!(order(&joined), [4, 3, 1, 2, 5]);
+        // Drums leaves All with its members; All never goes inside Drums.
+        let left = set_output(&project.tracks, &set(&[3, 1]), None);
+        assert_eq!(left[1].output, None, "Drums");
+        assert_eq!(
+            left[2].output,
+            Some(TrackId::new(3)),
+            "its kick stays in it"
+        );
+        let inside = set_output(&project.tracks, &set(&[4]), Some(TrackId::new(3)));
+        assert_eq!(inside, project.tracks);
+
+        let group = Track::new(TrackId::new(6), "New", TrackKind::Group);
+        let grouped = group_tracks(&project.tracks, &set(&[1, 2]), group.clone());
+        assert_eq!(order(&grouped), [4, 3, 6, 1, 2, 5]);
+        assert_eq!(
+            grouped[2].output,
+            Some(TrackId::new(3)),
+            "where they played"
+        );
+        let grouped = group_tracks(&project.tracks, &set(&[2, 5]), group);
+        assert_eq!(
+            grouped.iter().find(|t| t.id.get() == 6).unwrap().output,
+            None
+        );
+        let mut whole = project.clone();
+        whole.tracks = grouped;
+        whole.next_id = 7;
+        whole.validate().expect("valid");
+    }
+
+    #[test]
+    fn moving_up_and_down_stays_in_the_group_and_takes_a_group_whole() {
+        let project = project();
+        let down = move_tracks(&project.tracks, &set(&[1]), false).expect("moves");
+        assert_eq!(order(&down), [4, 3, 2, 1, 5]);
+        assert!(move_tracks(&project.tracks, &set(&[2]), false).is_none());
+        let down = move_tracks(&project.tracks, &set(&[4]), false).expect("moves");
+        assert_eq!(order(&down), [5, 4, 3, 1, 2]);
+    }
+
+    #[test]
+    fn a_dropped_track_joins_the_group_it_lands_in() {
+        let project = project();
+        let drop = |id, at| crate::arrange::place_tracks(&project.tracks, &set(&[id]), at);
+        // On the group's header, on a member, and out again on the bass.
+        assert_eq!(drop(5, Some(1))[1].id, TrackId::new(3));
+        for at in [1, 2] {
+            let after = drop(5, Some(at));
+            let bass = after.iter().find(|t| t.id.get() == 5).expect("bass");
+            assert_eq!(bass.output, Some(TrackId::new(3)), "{at}");
+        }
+        let after = drop(1, Some(4));
+        assert_eq!(order(&after), [4, 3, 2, 5, 1]);
+        assert_eq!(after[4].output, None);
+        // A group dropped on its own member changes nothing.
+        assert_eq!(drop(3, Some(2)), project.tracks);
     }
 
     #[test]

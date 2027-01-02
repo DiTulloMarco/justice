@@ -793,7 +793,12 @@ impl StripProps {
         ) else {
             return false;
         };
+        let output = |project: &Project, track: &Track| {
+            justice_core::groups::group_of(project, track).map(|group| group.name.clone())
+        };
         std::sync::Arc::ptr_eq(track, old)
+            && output(project, track) == output(before, old)
+            && group_line(project, Some(track)) == group_line(before, Some(old))
             && crate::arrangement::silenced(project, track)
                 == crate::arrangement::silenced(before, old)
             && effect_limits(project) == effect_limits(before)
@@ -928,6 +933,30 @@ fn effects_area(room: Option<f32>, most: usize, cap: usize) -> f32 {
     }
 }
 
+/// What the strips give their effects: the rows' height ([`effects_area`]), and whether the
+/// "+" under them fits as well. The same on every strip.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct StripArea {
+    rows: f32,
+    add: bool,
+}
+
+impl StripArea {
+    fn new(room: Option<f32>, most: usize, cap: usize) -> Self {
+        let rows = effects_area(room, most, cap);
+        let with = Self { rows, add: true };
+        Self {
+            rows,
+            add: room.is_none_or(|room| with.height() <= room + 0.5),
+        }
+    }
+
+    fn height(self) -> f32 {
+        let gap = if self.rows > 0.0 { EFFECT_GAP } else { 0.0 };
+        self.rows + if self.add { gap + EFFECT_ROW } else { 0.0 }
+    }
+}
+
 /// How many effect rows a strip shows at most, and the most effects a track or the master
 /// has.
 fn effect_limits(project: &Project) -> (usize, usize) {
@@ -990,10 +1019,10 @@ pub(crate) struct MasterProps {
 /// The height the strips give their effects, which the master leaves too so that its fader
 /// lines up; the mixer sets it as it is drawn.
 #[derive(Clone, Default)]
-pub(crate) struct EffectsArea(std::rc::Rc<std::cell::Cell<f32>>);
+pub(crate) struct EffectsArea(std::rc::Rc<std::cell::Cell<StripArea>>);
 
 impl EffectsArea {
-    fn get(&self) -> f32 {
+    fn get(&self) -> StripArea {
         self.0.get()
     }
 }
@@ -1012,7 +1041,7 @@ impl Props for MasterProps {
         let effects = &master.effects;
         let (cap, _) = effect_limits(&self.project);
         let area = self.area.get();
-        let rows = effect_rows(Some(area), effects.len(), cap);
+        let rows = effect_rows(Some(area.rows), effects.len(), cap);
         strip_frame(t, self.selected)
                     .id("strip-master")
                     .cursor_pointer()
@@ -1027,6 +1056,7 @@ impl Props for MasterProps {
                     .child(strip_name(
                         t,
                         tr("Master"),
+                        group_line(&self.project, None),
                         div()
                             .h(px(widgets::PAN_KNOB_SIZE))
                             .flex()
@@ -1042,14 +1072,20 @@ impl Props for MasterProps {
                     }))
                     .child(
                         gives_way(div())
-                            .h(px(area))
+                            .flex()
+                            .flex_col()
+                            .gap(px(EFFECT_GAP))
+                            .h(px(area.height()))
                             .w_full()
                             .overflow_hidden()
                             .when(rows > 0, |list| {
                                 list.child(strip_effects(t, ws, TrackId::MASTER, effects, rows))
                             })
-                            .when(effect_hint(Some(area), effects.len(), rows), |list| {
+                            .when(effect_hint(Some(area.rows), effects.len(), rows), |list| {
                                 list.child(effects_count(t, effects.len()))
+                            })
+                            .when(area.add, |list| {
+                                list.child(strip_add(t, ws, TrackId::MASTER))
                             }),
                     )
                     // The loudness readout sits beside the fader, at its foot.
@@ -1086,6 +1122,7 @@ impl Props for MasterProps {
                                 })),
                         ),
                     )
+                    .child(div().flex_none().h(px(OUTPUT_CHIP)))
         .into_any_element()
     }
 }
@@ -1112,6 +1149,8 @@ impl Props for MixerProps {
         } else {
             self.project.tracks.len()
         };
+        // A strip's place in the row, and its track's among the project's.
+        let order = justice_core::groups::mixer_order(&self.project.tracks);
         let view = self.scroll.bounds().size.width;
         let visible = if view > px(0.0) {
             let left = f32::from(-self.scroll.offset().x).max(0.0);
@@ -1125,26 +1164,28 @@ impl Props for MixerProps {
         };
         let spacer = |strips: usize| div().flex_none().w(px(strips as f32 * STRIP_WIDTH));
         // Strips out of view are dropped, and their meters' places with them.
-        let shown =
-            |index: usize| visible.contains(&index) || (count..tracks + returns).contains(&index);
-        self.meters.keep(shown);
-        let mut kept = self.strips.tracks.borrow_mut();
-        let ids: std::collections::HashSet<TrackId> = visible
+        let in_view: Vec<usize> = visible
             .clone()
             .chain(count..tracks + returns)
-            .map(|index| self.project.tracks[index].id)
+            .map(|place| order[place])
+            .collect();
+        let shown = |index: usize| in_view.contains(&index);
+        self.meters.keep(shown);
+        let mut kept = self.strips.tracks.borrow_mut();
+        let ids: std::collections::HashSet<TrackId> = in_view
+            .iter()
+            .map(|&index| self.project.tracks[index].id)
             .collect();
         kept.retain(|id, _| ids.contains(id));
         let master = {
             let (cap, most) = effect_limits(&self.project);
             // From a strip in view: one scrolled away kept the room it had when it was last
             // laid out.
-            let room = visible
-                .clone()
-                .chain(count..tracks + returns)
-                .filter_map(|index| self.project.tracks.get(index))
+            let room = in_view
+                .iter()
+                .filter_map(|&index| self.project.tracks.get(index))
                 .find_map(|track| self.room.room(track.id));
-            let area = effects_area(room, most, cap);
+            let area = StripArea::new(room, most, cap);
             let changed = self.strips.area.0.replace(area) != area;
             let mut master = self.strips.master.borrow_mut();
             let is_new = master.is_none();
@@ -1156,7 +1197,8 @@ impl Props for MixerProps {
             }
             master.clone()
         };
-        let mut strip = |index: usize| {
+        let mut strip = |place: usize| {
+            let index = order[place];
             let region = kept
                 .entry(self.project.tracks[index].id)
                 .or_insert_with(|| region::new_region(self.strip(index), ws, cx));
@@ -2339,6 +2381,7 @@ fn colour_cap(color: gpui::Rgba) -> Div {
 fn strip_name(
     t: &Theme,
     name: impl Into<SharedString>,
+    line: Option<SharedString>,
     pan: Div,
     dragged: Option<justice_core::TrackId>,
 ) -> Div {
@@ -2368,6 +2411,14 @@ fn strip_name(
                     })
                 }),
         )
+        .children(line.map(|line| {
+            div()
+                .h(px(13.0))
+                .text_size(crate::theme::FONT_SMALL)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.accent)
+                .child(line)
+        }))
         .child(
             div()
                 .text_size(crate::theme::FONT_SMALL)
@@ -2425,9 +2476,11 @@ fn channel_strip(
 ) -> gpui::Stateful<Div> {
     let (cap, most) = effect_limits(project);
     let count = track.effects.len();
-    let area = effects_area(room.room(track.id), most, cap);
-    let rows = effect_rows(Some(area), count, cap);
-    let hint = effect_hint(Some(area), count, rows);
+    let area = StripArea::new(room.room(track.id), most, cap);
+    let rows = effect_rows(Some(area.rows), count, cap);
+    let hint = effect_hint(Some(area.rows), count, rows);
+    let is_return = track.kind == justice_core::TrackKind::Bus;
+    let is_group = track.kind == justice_core::TrackKind::Group;
     // Measures, after layout, the room the effect rows had; renders again when that
     // fits another number of rows.
     let measure = |part: usize| {
@@ -2445,7 +2498,7 @@ fn channel_strip(
                 }
                 let now = entry.0 + entry.1.max(0.0);
                 drop(cells);
-                if effects_area(Some(now), most, cap) != area {
+                if StripArea::new(Some(now), most, cap) != area {
                     window.request_animation_frame();
                 }
             },
@@ -2456,6 +2509,10 @@ fn channel_strip(
     };
     let drop_tint = widgets::menu_open(t);
     strip_frame(t, selected)
+        // A group's card has a touch of its colour.
+        .when(is_group && !selected, |strip| {
+            strip.bg(widgets::mix_over(t.elevated, t.track_color(track), 0.08))
+        })
         .id(("strip", index))
         .cursor_pointer()
         .drag_over::<crate::drag::DraggedTrack>(move |style, _, _, _| style.bg(drop_tint))
@@ -2480,6 +2537,7 @@ fn channel_strip(
                 Some(letter) => SharedString::from(format!("{letter} · {}", track.name)),
                 None => SharedString::from(track.name.clone()),
             },
+            group_line(project, Some(track)),
             div()
                 .flex()
                 .items_center()
@@ -2531,14 +2589,16 @@ fn channel_strip(
                 .relative()
                 .flex()
                 .flex_col()
-                .h(px(area))
+                .gap(px(EFFECT_GAP))
+                .h(px(area.height()))
                 .overflow_hidden()
                 .w_full()
-                .when(most > 0, |extras| extras.child(measure(0)))
+                .child(measure(0))
                 .when(rows > 0, |extras| {
                     extras.child(strip_effects(t, ws, track.id, &track.effects, rows))
                 })
-                .when(hint, |extras| extras.child(effects_count(t, count))),
+                .when(hint, |extras| extras.child(effects_count(t, count)))
+                .when(area.add, |extras| extras.child(strip_add(t, ws, track.id))),
         )
         .child(
             fader_height(strip_fader(
@@ -2549,24 +2609,123 @@ fn channel_strip(
                 meters::slot(meters, index),
             ))
             .relative()
-            .when(most > 0, |fader| fader.child(measure(1))),
+            .child(measure(1)),
         )
         // M S ●: a track that records has its arm button here too.
-        .child(mute_solo(index, track, t, ws).when(
-            track.kind != justice_core::TrackKind::Bus,
-            |row| {
+        .child(
+            mute_solo(index, track, t, ws).when(!is_return && !is_group, |row| {
                 row.child(crate::monitoring::arm_chip(
                     ("strip-arm", index),
                     track,
                     t,
                     ws,
                 ))
-            },
-        ))
+            }),
+        )
+        // A return always plays into the master: it keeps the chip's room only.
+        .child(if is_return {
+            div().flex_none().h(px(OUTPUT_CHIP)).into_any_element()
+        } else {
+            output_chip(t, ws, project, track).into_any_element()
+        })
 }
 
 /// Effects shown on a strip, at most this many; the rest are counted.
 const STRIP_EFFECTS: usize = 3;
+
+/// The "+" under a strip's effects: lists the effects to add to `owner`.
+fn strip_add(t: &Theme, ws: &WorkspaceHandle, owner: TrackId) -> Stateful<Div> {
+    let hover = widgets::mix_over(t.control, t.text, 0.08);
+    div()
+        .id(("strip-add", owner.get()))
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(px(EFFECT_ROW))
+        .mx(px(6.0))
+        .px(px(4.0))
+        .rounded(theme::RADIUS_SMALL)
+        .bg(t.control)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .child(crate::icons::icon(Icon::Plus, 9.0, t.text_muted))
+        .hint(tr("Add an effect here"), None)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(ws.listener(move |this, event: &ClickEvent, window, cx| {
+            cx.stop_propagation();
+            match this.project.tracks.iter().position(|t| t.id == owner) {
+                Some(index) => this.select_track(index, cx),
+                None => this.select_master(cx),
+            }
+            let from = crate::effect_picker::AddButton::Strip(owner);
+            this.toggle_effect_picker(from, event.position(), window, cx);
+        }))
+}
+
+/// Height of the chip that says where a strip plays.
+const OUTPUT_CHIP: f32 = 18.0;
+
+/// "→ Drums ▾" at a strip's foot: where it plays; a click chooses another group or the master.
+fn output_chip(t: &Theme, ws: &WorkspaceHandle, project: &Project, track: &Track) -> Stateful<Div> {
+    let name = justice_core::groups::group_of(project, track).map_or_else(
+        || tr("Master").into(),
+        |group| SharedString::from(group.name.clone()),
+    );
+    let kind = crate::menu::MenuKind::Output(track.id);
+    let hover = widgets::mix_over(t.control, t.text, 0.08);
+    div()
+        .id(("strip-output", track.id.get()))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap(px(3.0))
+        .h(px(OUTPUT_CHIP))
+        .max_w(px(STRIP_WIDTH - 2.0 * CARD_GAP - 8.0))
+        .px(px(8.0))
+        .rounded_full()
+        .bg(t.control)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .text_size(crate::theme::FONT_SMALL)
+        .text_color(t.text)
+        .child(
+            div()
+                .min_w(px(0.0))
+                .truncate()
+                .child(SharedString::from(format!("→ {name}"))),
+        )
+        .child(crate::icons::icon(Icon::ChevronDown, 9.0, t.text_muted))
+        .hint(
+            tr("Output: the group this track plays through, or the master"),
+            None,
+        )
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(ws.listener(move |this, event: &ClickEvent, window, cx| {
+            cx.stop_propagation();
+            this.toggle_menu(kind, event, window, cx);
+        }))
+}
+
+/// What is under a strip's name in a song with groups, so that every strip has the line and
+/// the faders line up: a group's says how many tracks it has. None in a song without.
+fn group_line(project: &Project, track: Option<&Track>) -> Option<SharedString> {
+    let is_group = |track: &Track| track.kind == justice_core::TrackKind::Group;
+    if !project.tracks.iter().any(|track| is_group(track)) {
+        return None;
+    }
+    Some(match track.filter(|track| is_group(track)) {
+        Some(group) => {
+            let count = project
+                .tracks
+                .iter()
+                .filter(|track| track.output == Some(group.id))
+                .count();
+            tr_format!("GROUP · {count}", count = count).into()
+        }
+        None => SharedString::default(),
+    })
+}
 
 /// The line on a strip too short for its effects' rows: how many it has.
 fn effects_count(t: &Theme, count: usize) -> Div {
@@ -2948,6 +3107,11 @@ fn instrument_card(
             None if track.kind == justice_core::TrackKind::Audio => {
                 empty_slot(t, tr("Audio track"), tr("Plays its audio clips"))
             }
+            None if track.kind == justice_core::TrackKind::Group => empty_slot(
+                t,
+                tr("Group"),
+                tr("Plays its tracks together, through these effects"),
+            ),
             None if track.kind == justice_core::TrackKind::Bus => empty_slot(
                 t,
                 tr("Return track"),
