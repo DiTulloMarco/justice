@@ -2162,13 +2162,16 @@ impl Track {
 }
 
 /// Master bus settings.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Master {
     /// Master volume in decibels, -96..=24.
     pub volume_db: f32,
     /// Whether the master limiter is enabled.
     pub limiter_enabled: bool,
+    /// Effects on the whole mix, in signal order, before the master's volume and limiter.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<Effect>,
 }
 
 impl Default for Master {
@@ -2176,6 +2179,7 @@ impl Default for Master {
         Self {
             volume_db: -3.0,
             limiter_enabled: true,
+            effects: Vec::new(),
         }
     }
 }
@@ -2360,6 +2364,24 @@ impl Project {
             .iter_mut()
             .find(|track| track.id == id)
             .map(Arc::make_mut)
+    }
+
+    /// The effects of a track, or the master's for [`TrackId::MASTER`].
+    #[must_use]
+    pub fn effects(&self, owner: TrackId) -> Option<&[Effect]> {
+        if owner == TrackId::MASTER {
+            return Some(&self.master.effects);
+        }
+        self.track(owner).map(|track| track.effects.as_slice())
+    }
+
+    /// The effects of a track, or the master's for [`TrackId::MASTER`], to change.
+    #[must_use]
+    pub fn effects_mut(&mut self, owner: TrackId) -> Option<&mut Vec<Effect>> {
+        if owner == TrackId::MASTER {
+            return Some(&mut self.master.effects);
+        }
+        self.track_mut(owner).map(|track| &mut track.effects)
     }
 
     /// Returns a MIDI clip on a track.

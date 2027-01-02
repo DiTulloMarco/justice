@@ -14,13 +14,21 @@ pub fn track_latency(track: &Track, plugins: &PluginSlots) -> u32 {
         slot.latency()
             .saturating_add(crate::plugin::INSTRUMENT_LATENCY)
     });
-    track
-        .effects
+    instrument.saturating_add(effects_latency(track.id, &track.effects, plugins))
+}
+
+/// The latencies of the enabled plugin effects of `owner` (a track, or the master).
+fn effects_latency(
+    owner: justice_core::TrackId,
+    effects: &[justice_core::Effect],
+    plugins: &PluginSlots,
+) -> u32 {
+    effects
         .iter()
         .filter(|effect| effect.enabled)
-        .filter_map(|effect| plugins.get(&(track.id, Some(effect.id))))
+        .filter_map(|effect| plugins.get(&(owner, Some(effect.id))))
         .map(crate::plugin::PluginSlot::latency)
-        .fold(instrument, u32::saturating_add)
+        .fold(0, u32::saturating_add)
 }
 
 /// The compensating delays of a project's tracks.
@@ -41,7 +49,8 @@ pub struct Compensation {
 /// Tracks other than returns wait for the slowest of them (`A`), so their sends reach the
 /// returns together; a return then adds its own latency, so each waits for the slowest
 /// return (`B`), and the tracks' own way to the master waits `B` more. The mix is `A + B`
-/// late. Without returns this is each track waiting for the slowest.
+/// late. Without returns this is each track waiting for the slowest. The master's own
+/// plugin effects delay everything alike: they only add to the mix's latency.
 #[must_use]
 pub fn compensation(project: &Project, plugins: &PluginSlots) -> Compensation {
     let plan = crate::sidechain::plan(project, plugins);
@@ -63,7 +72,11 @@ pub fn compensation(project: &Project, plugins: &PluginSlots) -> Compensation {
     };
     let (tracks, returns) = (most(false), most(true));
     let mut compensation = Compensation {
-        total: tracks + returns,
+        total: (tracks + returns).saturating_add(effects_latency(
+            justice_core::TrackId::MASTER,
+            &project.master.effects,
+            plugins,
+        )),
         plan,
         ..Compensation::default()
     };

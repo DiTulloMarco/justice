@@ -297,6 +297,10 @@ pub fn validate_project(project: &Project) -> Result<(), ValidationError> {
         }
     }
 
+    for effect in &project.master.effects {
+        max_id = max_id.max(effect.id.get());
+    }
+
     validate_markers(&project.markers, &mut max_id)?;
 
     if project.next_id <= max_id {
@@ -492,22 +496,27 @@ fn validate_track(track: &Track, sample_rate: SampleRate) -> Result<(), Validati
 fn validate_settings(project: &Project) -> Result<(), ValidationError> {
     use crate::{EffectParam, Instrument, Param, PianoParam};
     let mut ids = HashSet::new();
-    for track in &project.tracks {
+    let chains = project
+        .tracks
+        .iter()
+        .map(|track| (track.id, track.instrument.as_ref(), &track.effects))
+        .chain([(TrackId::MASTER, None, &project.master.effects)]);
+    for (owner, instrument, effects) in chains {
         let mut params: Vec<Param> = Vec::new();
-        if let Some(Instrument::Piano(_)) = &track.instrument {
-            params.extend(PianoParam::ALL.map(|p| Param::Piano(track.id, p)));
+        if let Some(Instrument::Piano(_)) = instrument {
+            params.extend(PianoParam::ALL.map(|p| Param::Piano(owner, p)));
         }
-        for effect in &track.effects {
+        for effect in effects {
             if !ids.insert(effect.id) {
                 return Err(ValidationError::InvalidEffect(effect.id.get()));
             }
             if let crate::EffectKind::Plugin(plugin) = &effect.kind {
-                validate_plugin(track.id, plugin)?;
+                validate_plugin(owner, plugin)?;
             }
             params.extend(
                 EffectParam::of(&effect.kind)
                     .iter()
-                    .map(|p| Param::Effect(track.id, effect.id, *p)),
+                    .map(|p| Param::Effect(owner, effect.id, *p)),
             );
         }
         for param in params {
@@ -517,7 +526,7 @@ fn validate_settings(project: &Project) -> Result<(), ValidationError> {
             let slack = (spec.max - spec.min).abs() * 1.0e-6;
             if !(value >= spec.min - slack && value <= spec.max + slack) {
                 return Err(ValidationError::InvalidInstrumentParameter {
-                    track: track.id,
+                    track: owner,
                     parameter: param.label(),
                     value: value as f32,
                 });

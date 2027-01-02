@@ -90,6 +90,9 @@ pub struct Renderer {
     limiter_enabled: bool,
     /// The master's automation, which moves `master_gain` and `limiter_enabled`.
     master_automation: crate::automation::MasterAutomated,
+    /// The master's effects, before its volume and limiter, and their settings now.
+    master_chain: crate::effects::EffectChain,
+    master_effects: Vec<justice_core::Effect>,
     track_buf: Vec<f32>,
     /// A track's stereo signal, through its effects.
     effect_buf: [Vec<f32>; 2],
@@ -228,6 +231,16 @@ impl Renderer {
             limiter,
             limiter_enabled: project.master.limiter_enabled,
             master_automation: crate::automation::MasterAutomated::new(project),
+            master_chain: crate::effects::EffectChain::with_plugins(
+                project.sample_rate.as_f64() as f32,
+                &project.master.effects,
+                |effect| {
+                    plugins
+                        .get(&(justice_core::TrackId::MASTER, Some(effect)))
+                        .cloned()
+                },
+            ),
+            master_effects: project.master.effects.clone(),
             track_buf: vec![0.0; INTERNAL_BLOCK_FRAMES],
             effect_buf: [
                 vec![0.0; INTERNAL_BLOCK_FRAMES],
@@ -280,8 +293,16 @@ impl Renderer {
     /// Plays the tracks' automation at `frame`, the start of a block.
     fn automate(&mut self, frame: u64) {
         let tick = self.map.frame_to_tick_exact(frame as f64, self.rate);
-        self.master_automation
-            .apply(tick, &mut self.master_gain, &mut self.limiter_enabled);
+        let chain = &mut self.master_chain;
+        if self.master_automation.apply(
+            tick,
+            &mut self.master_gain,
+            &mut self.limiter_enabled,
+            &mut self.master_effects,
+            &mut |effect, id, value| chain.plugin_param(effect, id, value),
+        ) {
+            chain.set_settings(&self.master_effects);
+        }
         for track in self.tracks.iter_mut().flatten() {
             if track.automation.is_empty() {
                 continue;
@@ -360,6 +381,7 @@ impl Renderer {
                 .transport
                 .later(block_start as i64)
                 .in_time(&self.map, tick);
+            self.master_chain.set_transport(transport);
             for track in self.tracks.iter_mut().flatten() {
                 track.effects.set_transport(transport);
                 if let Some(synth) = track.synth.as_mut() {
@@ -396,6 +418,11 @@ impl Renderer {
                     &mut right[segment_start..block_len],
                     cursor,
                 );
+            }
+
+            if !self.master_chain.is_empty() {
+                self.master_chain
+                    .process(&mut left[..block_len], &mut right[..block_len]);
             }
 
             for index in 0..block_len {

@@ -729,8 +729,8 @@ impl Param {
             }
             Self::Effect(track, effect, param) => {
                 let effect = project
-                    .track(track)
-                    .and_then(|t| t.effects.iter().find(|e| e.id == effect))
+                    .effects(track)
+                    .and_then(|effects| effects.iter().find(|e| e.id == effect))
                     .ok_or_else(missing)?;
                 match (param, &effect.kind) {
                     (EffectParam::Enabled, _) => f64::from(u8::from(effect.enabled)),
@@ -776,6 +776,7 @@ impl Param {
     #[must_use]
     pub fn track(&self) -> Option<TrackId> {
         match *self {
+            Self::Effect(TrackId::MASTER, ..) | Self::Plugin(TrackId::MASTER, ..) => None,
             Self::TrackVolume(track)
             | Self::TrackPan(track)
             | Self::Send(track, _)
@@ -819,7 +820,7 @@ impl Param {
         match *self {
             // Nothing in the project: the host sends the value to the plug-in.
             Self::Plugin(track, _, _) => {
-                project.track(track).ok_or(missing)?;
+                project.effects(track).ok_or(missing)?;
             }
             Self::TrackVolume(track) => {
                 project.track_mut(track).ok_or(missing)?.volume_db = value as f32;
@@ -844,8 +845,8 @@ impl Param {
                 }
             }
             Self::Effect(track, _, _) => {
-                let track = project.track_mut(track).ok_or(missing)?;
-                if !self.set_on_effects(&mut track.effects, value) {
+                let effects = project.effects_mut(track).ok_or(missing)?;
+                if !self.set_on_effects(effects, value) {
                     return Err(missing);
                 }
             }

@@ -110,9 +110,18 @@ impl MasterAutomated {
         }
     }
 
-    /// Sets the master's volume (as a gain) and limiter from each lane's value at `tick`,
-    /// where it differs from the last one set.
-    pub fn apply(&mut self, tick: f64, gain: &mut f32, limiter: &mut bool) {
+    /// Sets the master's volume (as a gain), limiter and effects from each lane's value at
+    /// `tick`, where it differs from the last one set. Returns whether an effect's setting
+    /// changed.
+    pub fn apply(
+        &mut self,
+        tick: f64,
+        gain: &mut f32,
+        limiter: &mut bool,
+        effects: &mut [Effect],
+        plugin: &mut dyn FnMut(justice_core::EffectId, u32, f64),
+    ) -> bool {
+        let mut changed = false;
         for (lane, last) in &mut self.lanes {
             let Some(value) = lane.value_at(tick) else {
                 continue;
@@ -126,8 +135,11 @@ impl MasterAutomated {
                     *gain = justice_dsp::math::db_to_linear(value as f32);
                 }
                 Param::MasterLimiter => *limiter = value >= 0.5,
+                Param::Effect(..) => changed |= lane.param.set_on_effects(effects, value),
+                Param::Plugin(_, Some(effect), id) => plugin(effect, id, value),
                 _ => {}
             }
         }
+        changed
     }
 }

@@ -471,6 +471,12 @@ struct State {
     limiter_enabled: bool,
     /// The master's automation, which moves `master_gain` and `limiter_enabled`.
     master_automation: crate::automation::MasterAutomated,
+    /// The master's effects, before its volume and limiter (`None` without any), and their
+    /// settings now.
+    master_chain: Option<Box<crate::effects::EffectChain>>,
+    master_effects: Vec<justice_core::Effect>,
+    /// The previous program's master chain plays on, with these settings.
+    keep_master_chain: bool,
     meters: Arc<TrackMeters>,
     /// The returns' inputs, by track index (empty for other tracks).
     inputs: Vec<[Vec<f32>; 2]>,
@@ -971,6 +977,8 @@ pub struct EngineHandle {
     meters: Arc<TrackMeters>,
     sample_rate: SampleRate,
     previous: Vec<TrackSummary>,
+    /// The shape of the master's effects as last sent; `None` without any.
+    previous_master: Option<u64>,
     /// The song's time, as last sent: ticks to frames and back.
     map: Arc<justice_core::TempoMap>,
     /// Drum-pad samples, decoded at the engine's rate.
@@ -1014,6 +1022,9 @@ impl EngineHandle {
             master_gain: 1.0,
             limiter_enabled: false,
             master_automation: crate::automation::MasterAutomated::default(),
+            master_chain: None,
+            master_effects: Vec::new(),
+            keep_master_chain: false,
             meters: meters.clone(),
             inputs: Vec::new(),
             order: Vec::new(),
@@ -1065,6 +1076,7 @@ impl EngineHandle {
             meters,
             sample_rate,
             previous: Vec::new(),
+            previous_master: None,
             map: Arc::new(justice_core::TempoMap::from_changes(
                 &[(0, justice_core::Tempo::default())],
                 &[(0, justice_core::TimeSignature::default())],
@@ -1438,6 +1450,24 @@ impl EngineHandle {
             summaries.push(summary);
         }
 
+        let master_effects = project.master.effects.clone();
+        let plugin_of = |effect| {
+            self.plugins
+                .get(&(justice_core::TrackId::MASTER, Some(effect)))
+                .cloned()
+        };
+        let master_shape = (!master_effects.is_empty())
+            .then(|| crate::effects::chain_shape_with(&master_effects, plugin_of));
+        let keep_master_chain = master_shape.is_some() && master_shape == self.previous_master;
+        let master_chain = (master_shape.is_some() && !keep_master_chain).then(|| {
+            Box::new(crate::effects::EffectChain::with_plugins(
+                rate.as_f64() as f32,
+                &master_effects,
+                plugin_of,
+            ))
+        });
+        self.previous_master = master_shape;
+
         let events = build_events(&timed, u64::MAX);
         let spans = note_spans(&events);
         let swing_reach = events
@@ -1463,6 +1493,9 @@ impl EngineHandle {
             master_gain: db_to_linear(project.master.volume_db),
             limiter_enabled: project.master.limiter_enabled,
             master_automation: crate::automation::MasterAutomated::new(project),
+            master_chain,
+            master_effects,
+            keep_master_chain,
             meters: self.meters.clone(),
             inputs: crate::sends::inputs(project, INTERNAL_BLOCK_FRAMES),
             bank: crate::sidechain::KeyBank::new(&plan),
@@ -1817,6 +1850,12 @@ impl LivePlayer {
         if self.state.click_delay.frames() == next.click_delay.frames() {
             std::mem::swap(&mut self.state.click_delay, &mut next.click_delay);
         }
+        if next.keep_master_chain {
+            next.master_chain = self.state.master_chain.take();
+            if let Some(chain) = next.master_chain.as_mut() {
+                chain.set_settings(&next.master_effects);
+            }
+        }
         let first = self.programs == 0;
         self.programs = self.programs.saturating_add(1);
         for (index, track) in next.tracks.iter().enumerate() {
@@ -2007,10 +2046,25 @@ impl LivePlayer {
             master_gain,
             limiter_enabled,
             master_automation,
+            master_chain,
+            master_effects,
             ..
         } = &mut *self.state;
         let tick = map.frame_to_tick_exact(self.position as f64, *rate);
-        master_automation.apply(tick, master_gain, limiter_enabled);
+        let changed = master_automation.apply(
+            tick,
+            master_gain,
+            limiter_enabled,
+            master_effects,
+            &mut |effect, id, value| {
+                if let Some(chain) = master_chain.as_mut() {
+                    chain.plugin_param(effect, id, value);
+                }
+            },
+        );
+        if changed && let Some(chain) = master_chain.as_mut() {
+            chain.set_settings(master_effects);
+        }
         for ((track, synth), chain) in tracks
             .iter_mut()
             .zip(synths.iter_mut())
@@ -2099,6 +2153,9 @@ impl LivePlayer {
         for chain in self.state.chains.iter_mut().flatten() {
             chain.set_transport(transport);
         }
+        if let Some(chain) = self.state.master_chain.as_mut() {
+            chain.set_transport(transport);
+        }
         // Plugin instruments start on this block at once, and work while the rest renders.
         for synth in self.state.synths.iter_mut().flatten() {
             synth.prepare();
@@ -2166,6 +2223,15 @@ impl LivePlayer {
         }
 
         self.rendered += INTERNAL_BLOCK_FRAMES as u64;
+        if let Some(chain) = self.state.master_chain.as_mut() {
+            // A bad value would stay in an echo or a filter for good.
+            for sample in left.iter_mut().chain(right.iter_mut()) {
+                if !sample.is_finite() {
+                    *sample = 0.0;
+                }
+            }
+            chain.process(&mut left, &mut right);
+        }
         let target = self.state.master_gain;
         for index in 0..INTERNAL_BLOCK_FRAMES {
             let gain = justice_dsp::smooth::step(&mut self.master_current, target, self.glide);
@@ -3021,6 +3087,58 @@ mod tests {
             let live = play(&project, frames, buffer);
             assert_eq!(live, offline, "buffer {buffer}");
         }
+    }
+
+    #[test]
+    fn master_effects_shape_the_mix_live_as_in_an_export() {
+        use justice_core::{Effect, EffectId, EffectKind, EffectParam, Param, TrackId};
+        let plain = demo();
+        let mut project = plain.clone();
+        let echo = EffectId::new(project.alloc_id());
+        let drive = EffectId::new(project.alloc_id());
+        project.master.effects = vec![
+            Effect::new(
+                echo,
+                EffectKind::Delay(justice_core::DelaySettings::default()),
+            ),
+            Effect::new(
+                drive,
+                EffectKind::Saturation(justice_core::SaturationSettings::default()),
+            ),
+        ];
+        let param = Param::Effect(TrackId::MASTER, drive, EffectParam::SaturationDrive);
+        let mut lane = justice_core::AutomationLane::new(param);
+        lane.put(0, 0.0);
+        lane.put(justice_core::TICKS_PER_QUARTER * 4, 18.0);
+        project.master_automation = vec![lane];
+        project.validate().expect("valid");
+        let frames = 48_000 * 2;
+        let export = |project: &Project| {
+            Renderer::new(project, frames as u64)
+                .expect("renderer")
+                .render()
+                .expect("render")
+                .samples
+        };
+        let offline = export(&project);
+        assert_ne!(offline, export(&plain));
+        for buffer in [37, 64, 256, 1_000] {
+            let live = play(&project, frames, buffer);
+            assert_eq!(live, offline, "buffer {buffer}");
+        }
+
+        // An edit elsewhere keeps the echo's tail; taking the effects away ends it.
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        play_from(&mut handle, &mut player, 48_000, 256);
+        project.name = "Edited".to_owned();
+        handle.set_project(&project);
+        let mut out = vec![0.0; 512];
+        player.process(&mut out, 2);
+        assert!(player.state.keep_master_chain && player.state.master_chain.is_some());
+        handle.set_project(&plain);
+        player.process(&mut out, 2);
+        assert!(player.state.master_chain.is_none());
     }
 
     #[test]

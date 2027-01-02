@@ -932,6 +932,7 @@ impl Scope {
             | Edit::SetTime { .. }
             | Edit::SetMidiMap { .. }
             | Edit::SetScale { .. }
+            | Edit::SetMasterEffects { .. }
             | Edit::SetMasterAutomation { .. } => Self::ALL,
             // The arrangement previews the clip's notes.
             Edit::SetNotes { .. } => Self {

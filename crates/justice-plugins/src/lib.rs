@@ -611,6 +611,13 @@ impl PluginHost {
                 }
             }
         }
+        for effect in &mut project.master.effects {
+            if let EffectKind::Plugin(device) = &mut effect.kind
+                && let Some(state) = self.state((TrackId::MASTER, Some(effect.id)))
+            {
+                device.state = Some(state);
+            }
+        }
     }
 
     /// The device's parameters that can be automated and are not hidden.
@@ -826,6 +833,11 @@ fn plugin_devices(project: &Project) -> Vec<(DeviceKey, &PluginDevice)> {
             }
         }
     }
+    for effect in &project.master.effects {
+        if let EffectKind::Plugin(device) = &effect.kind {
+            devices.push(((TrackId::MASTER, Some(effect.id)), device));
+        }
+    }
     devices
 }
 
@@ -896,17 +908,7 @@ pub fn render_host(
     } else {
         PluginHost::isolated(rate, exe, realtime)
     };
-    let uses_plugins = project.tracks.iter().any(|track| {
-        track
-            .instrument
-            .as_ref()
-            .is_some_and(|instrument| instrument.plugin().is_some())
-            || track
-                .effects
-                .iter()
-                .any(|effect| matches!(effect.kind, justice_core::EffectKind::Plugin(_)))
-    });
-    if !uses_plugins {
+    if plugin_devices(project).is_empty() {
         return host;
     }
     let known = catalog.is_some();
