@@ -3671,6 +3671,75 @@ mod tests {
         assert!(worst < 1.0e-6, "live lines up: off by {worst}");
     }
 
+    #[test]
+    fn a_late_plugin_in_a_group_on_it_or_on_the_master_is_compensated() {
+        use crate::plugin::{PluginSlot, PluginSlots};
+        use justice_core::{Effect, EffectId, EffectKind, PluginDevice, Track, TrackId, TrackSend};
+        const LATE: u32 = 300;
+        // The second and third track in a group, the second also sending to a return.
+        let mut plain = demo();
+        plain.master.limiter_enabled = false;
+        let (group, bus) = (TrackId::new(200), TrackId::new(201));
+        for (id, kind) in [(group, TrackKind::Group), (bus, TrackKind::Bus)] {
+            plain.tracks.push(Arc::new(Track::new(id, "T", kind)));
+        }
+        let member = plain.tracks[1].id;
+        for track in &mut plain.tracks[1..3] {
+            Arc::make_mut(track).output = Some(group);
+        }
+        plain
+            .track_mut(member)
+            .expect("member")
+            .sends
+            .push(TrackSend {
+                to: bus,
+                level_db: -6.0,
+                pre_fader: false,
+            });
+        plain.next_id = 300;
+        let frames = 48_000;
+        let render = |project: &Project, plugins: &PluginSlots| {
+            Renderer::with_plugins(project, frames, None, plugins)
+                .expect("renderer")
+                .render()
+                .expect("render")
+                .samples
+        };
+        let worst = |a: &[f32], b: &[f32]| {
+            a.iter()
+                .zip(b)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0, f32::max)
+        };
+        let expected = render(&plain, &PluginSlots::new());
+        assert!(expected.iter().any(|s| s.abs() > 0.01));
+        for owner in [member, group, TrackId::MASTER] {
+            let effect = EffectId::new(250);
+            let mut project = plain.clone();
+            project.effects_mut(owner).expect("owner").push(Effect::new(
+                effect,
+                EffectKind::Plugin(PluginDevice::new("test.late", "Late")),
+            ));
+            let late = || {
+                let slot = PluginSlot::new(Box::new(LatePlugin {
+                    line: std::iter::repeat_n([0.0; 2], LATE as usize).collect(),
+                }));
+                slot.set_latency(LATE);
+                let mut slots = PluginSlots::new();
+                slots.insert((owner, Some(effect)), slot);
+                slots
+            };
+            let off = worst(&render(&project, &late()), &expected);
+            assert!(off < 1.0e-6, "export, on {owner}: off by {off}");
+            let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+            handle.set_plugins(late());
+            handle.set_project(&project);
+            let live = play_from(&mut handle, &mut player, frames as usize, 256);
+            let off = worst(&live[LATE as usize * 2..], &expected);
+            assert!(off < 1.0e-6, "live, on {owner}: off by {off}");
+        }
+    }
+
     /// A muted kick for the first second, a held pad for two, the pad's compressor keyed by
     /// the kick (`key` as its sidechain, its id 1).
     fn ducked(key: Option<u64>) -> Project {

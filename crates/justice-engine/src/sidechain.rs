@@ -414,6 +414,22 @@ mod tests {
     }
 
     #[test]
+    fn a_group_follows_its_members_even_in_a_loop() {
+        // 2 plays into group 1 and is keyed by it: the key is late, never 2's own sound.
+        let mut member = keyed(2, TrackKind::Instrument, Some(1));
+        member.output = Some(TrackId::new(1));
+        let song = project(vec![keyed(1, TrackKind::Group, None), member]);
+        assert_eq!(order(&song), [1, 0]);
+        let plan = plan(&song, &PluginSlots::new());
+        assert_eq!(plan.order, [1, 0]);
+        assert_eq!(
+            plan.input,
+            [INTERNAL_BLOCK_FRAMES as u32, 0],
+            "the group waits for its member's wait"
+        );
+    }
+
+    #[test]
     fn without_a_sidechain_nothing_is_planned() {
         let song = project(vec![
             keyed(1, TrackKind::Instrument, None),
