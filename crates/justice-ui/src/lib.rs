@@ -27,6 +27,7 @@ mod eq;
 mod export;
 mod fill_panel;
 pub mod format;
+mod freezing;
 mod grid;
 mod help;
 mod hosted;

@@ -70,7 +70,7 @@ pub(crate) fn rooms(
         } else {
             Rows::full()
         },
-        takes: if folded.contains(&track.id) {
+        takes: if folded.contains(&track.id) || track.frozen.is_some() {
             0.0
         } else {
             crate::take_lanes::most_takes(track) as f32 * crate::take_lanes::STRIP

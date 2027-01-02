@@ -535,6 +535,7 @@ impl ArrangementProps {
             .as_ref()
             .filter(|(param, _)| *param == volume || *param == pan)
             .map(|(_, value)| value.clone());
+        let turning = turned.is_some();
         let sound = turned
             .or_else(|| place_in_groups(project, track))
             .unwrap_or_else(|| sound_name(track, &self.presets));
@@ -558,7 +559,22 @@ impl ArrangementProps {
             height,
             indent(project, track),
             name,
-            widgets::line(sound).into_any_element(),
+            if track.frozen.is_some() && !turning {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .text_color(ice(t))
+                    .child(tr("Frozen"))
+                    .child(crate::icons::icon(
+                        crate::icons::Icon::Snowflake,
+                        12.0,
+                        ice(t),
+                    ))
+                    .into_any_element()
+            } else {
+                widgets::line(sound).into_any_element()
+            },
             crate::monitoring::header_chips(index, track, t, ws),
             controls,
             crate::meters::header_meter(t, &self.meters, index).into_any_element(),
@@ -1019,6 +1035,9 @@ fn clip_edge_hitboxes(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window
         let mut edges = Vec::new();
         for (track, index) in scene.project.tracks[visible.clone()].iter().zip(visible) {
             let top = top + px(rows.top(index));
+            if track.frozen.is_some() {
+                continue;
+            }
             for clip in &track.clips {
                 let x0 = scene.timeline.tick_to_x(clip.start_tick() as f64);
                 let x1 = scene.timeline.tick_to_x(clip.end_tick() as f64);
@@ -1493,6 +1512,11 @@ impl Workspace {
         let Some(lane) = self.lane_under(event.position.y) else {
             return;
         };
+        if self.project.tracks[lane].frozen.is_some() {
+            self.select_track(lane, cx);
+            self.open_menu_at(MenuKind::Track(lane), event.position, window, cx);
+            return;
+        }
         let tick = self.timeline.x_to_tick(x).max(0.0) as u64;
         let on_lane = self.on_lane(lane, event.position.y);
         let Some(clip) =
@@ -1590,6 +1614,21 @@ impl Workspace {
         {
             self.select_track(lane, cx);
             cx.notify();
+            return;
+        }
+
+        // A frozen track's clips are under its recording: a press picks the track, and a
+        // double-click says how to get at them.
+        if let Some(index) = lane
+            && let Some(track) = self.project.tracks.get(index)
+            && track.frozen.is_some()
+        {
+            let name = track.name.clone();
+            self.clips.selection = Arc::default();
+            self.select_track(index, cx);
+            if event.click_count >= 2 {
+                self.say_frozen(&name, cx);
+            }
             return;
         }
 
@@ -2502,6 +2541,30 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                         );
                         continue;
                     }
+                    if let Some(frozen) = &track.frozen {
+                        let mut clip = frozen.clip.clone();
+                        clip.name.clone_from(&track.name);
+                        let x1 = timeline.tick_to_x(clip.length_ticks as f64);
+                        let bounds = Bounds::from_corners(
+                            point(origin.x + px(timeline.tick_to_x(0.0) + 1.0), top + px(4.0)),
+                            point(origin.x + px(x1 - 1.0), top + row - px(5.0)),
+                        );
+                        if x1 > 0.0 {
+                            paint_clip(
+                                window,
+                                cx,
+                                t,
+                                &ui_font,
+                                &Clip::Audio(clip),
+                                track,
+                                bounds,
+                                false,
+                                &scene.waveforms,
+                                &timing,
+                            );
+                        }
+                        continue;
+                    }
                     let has_strips = rows.room(index).takes > 0.0;
                     for clip in &track.clips {
                         let x0 = timeline.tick_to_x(clip.start_tick() as f64);
@@ -2804,6 +2867,11 @@ fn grid_color(t: &Theme, mark: crate::grid::Mark) -> Rgba {
     }
 }
 
+/// The colour of what is frozen: the theme's text, turned to ice.
+fn ice(t: &Theme) -> Rgba {
+    widgets::mix_over(t.text, gpui::rgb(0x4f_9f_bf), 0.7)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn paint_clip(
     window: &mut Window,
@@ -2822,8 +2890,11 @@ fn paint_clip(
     }
     // A muted clip is grey: hatched, a dashed outline, its name with "· muted".
     let muted = clip.muted();
+    let frozen = track.frozen.is_some();
     let color = if muted {
         t.text_muted
+    } else if frozen {
+        ice(t)
     } else {
         t.track_color(track)
     };
@@ -2903,9 +2974,27 @@ fn paint_clip(
             font,
             crate::theme::FONT_TEXT,
             ink,
-            point(bounds.origin.x + px(6.0), bounds.origin.y + px(1.0)),
+            point(
+                bounds.origin.x + px(if frozen { 21.0 } else { 6.0 }),
+                bounds.origin.y + px(1.0),
+            ),
             Align::Left,
         );
+        if frozen {
+            let flake = Bounds::new(
+                point(bounds.origin.x + px(6.0), bounds.origin.y + px(2.0)),
+                size(px(12.0), px(12.0)),
+            );
+            window
+                .paint_svg(
+                    flake,
+                    crate::icons::Icon::Snowflake.path().into(),
+                    gpui::TransformationMatrix::unit(),
+                    ink.into(),
+                    cx,
+                )
+                .ok();
+        }
     });
     // Audio: the file's waveform, at the clip's zoom.
     if let Clip::Audio(audio) = clip {

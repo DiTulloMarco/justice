@@ -90,6 +90,27 @@ pub fn alone(project: &Project, track: TrackId, clips: Option<&BTreeSet<ClipId>>
     project
 }
 
+/// Gives `to` the volume, pan, sends and group of `from`, and their automation: with the
+/// sound of `from` as its clip, it is heard as `from` was.
+pub fn copy_mixer(from: &Track, to: &mut Track) {
+    to.volume_db = from.volume_db;
+    to.pan = from.pan;
+    to.sends = from.sends.clone();
+    to.output = from.output;
+    for lane in from
+        .automation
+        .iter()
+        .filter(|lane| still_works(lane.param))
+    {
+        if let Some(param) = crate::carry::on_track(lane.param, to) {
+            to.automation.push(crate::AutomationLane {
+                param,
+                points: lane.points.clone(),
+            });
+        }
+    }
+}
+
 /// What is wrong with a track's recording, if anything.
 pub(crate) fn fault(track: &Track) -> Option<&'static str> {
     let frozen = track.frozen.as_ref()?;

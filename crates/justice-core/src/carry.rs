@@ -22,7 +22,7 @@ struct Stretch {
 }
 
 /// The same control on another track, when it is one that every track has.
-fn on_track(param: Param, to: &Track) -> Option<Param> {
+pub(crate) fn on_track(param: Param, to: &Track) -> Option<Param> {
     match param {
         Param::TrackVolume(_) => Some(Param::TrackVolume(to.id)),
         Param::TrackPan(_) => Some(Param::TrackPan(to.id)),

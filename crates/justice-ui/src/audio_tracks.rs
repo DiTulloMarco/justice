@@ -94,6 +94,12 @@ impl Workspace {
     pub(crate) fn refresh_waveforms(&mut self) {
         let mut sources: Vec<&str> = Vec::new();
         for track in &self.project.tracks {
+            sources.extend(
+                track
+                    .frozen
+                    .iter()
+                    .map(|frozen| frozen.clip.source.as_str()),
+            );
             for clip in &track.clips {
                 if let Clip::Audio(clip) = clip {
                     sources.push(&clip.source);

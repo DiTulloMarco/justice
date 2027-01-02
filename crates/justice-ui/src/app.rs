@@ -1674,6 +1674,7 @@ pub struct Workspace {
     pub(crate) take: Option<crate::recording::Take>,
     /// Takes that ended and are being read back, before they are placed in the song.
     pub(crate) takes_placing: usize,
+    pub(crate) freezing: crate::freezing::Freezing,
     /// The played notes being recorded.
     pub(crate) note_take: Option<crate::note_take::NoteTake>,
     /// The clips or notes cut or copied last.
@@ -1973,6 +1974,7 @@ impl Workspace {
             take: None,
             note_take: None,
             takes_placing: 0,
+            freezing: Default::default(),
             clipboard: Default::default(),
             effect_picker: None,
             recent_effects: crate::effect_picker::RecentEffects::load(),
@@ -2070,6 +2072,7 @@ impl Workspace {
         }
         workspace.start_plugins(cx);
         workspace.restore_view();
+        workspace.look_at_frozen();
         cx.on_app_quit(|this, _| {
             this.save_view();
             async { crate::recovery::end_session() }
@@ -2117,6 +2120,7 @@ impl Workspace {
         self.watch_chosen_device(cx);
         self.poll_audio_input(cx);
         self.poll_recording(cx);
+        self.poll_frozen(cx);
         let audio = self.transport.audio_mut()?;
         audio.engine.collect_garbage();
         let telemetry = audio.engine.telemetry();
@@ -2432,6 +2436,10 @@ impl Workspace {
 
     /// Applies an edit to the project and records it for undo.
     pub(crate) fn commit(&mut self, edit: Edit, coalesce: Coalesce, cx: &mut Context<'_, Self>) {
+        if let Some(track) = crate::freezing::blocked(&self.project, &edit) {
+            self.say_frozen(&track, cx);
+            return;
+        }
         let position = self.transport.position();
         let scope = Scope::of(&edit);
         let result = self
@@ -2455,6 +2463,7 @@ impl Workspace {
         self.sound_names = sounds;
         self.revisions.bump(scope);
         self.refresh_waveforms();
+        self.look_at_frozen();
         self.sync_plugins();
         self.hosted.invalidate();
         self.transport.project_changed(&self.project, position);

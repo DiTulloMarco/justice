@@ -80,6 +80,11 @@ pub(crate) struct OpenMenu {
 /// What choosing an item does.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum MenuAction {
+    /// Freeze a track, or unfreeze it.
+    Freeze(usize),
+    /// Bounce a track, or the selected clips, to a new audio track.
+    BounceTrack(usize),
+    BounceClips,
     /// Automation goes along with clips, or stays.
     AutomationFollows,
     Grid(MenuKind, GridMode),
@@ -273,6 +278,58 @@ impl Workspace {
             });
         }
         cx.notify();
+    }
+
+    /// Freeze and bounce, in the menu of a track that makes a sound of its own.
+    fn freeze_items(&self, index: usize) -> Vec<MenuItem> {
+        use justice_core::TrackKind;
+        let Some(track) = self
+            .project
+            .tracks
+            .get(index)
+            .filter(|track| matches!(track.kind, TrackKind::Instrument | TrackKind::Audio))
+        else {
+            return Vec::new();
+        };
+        let frozen = track.frozen.is_some();
+        let can = justice_core::freeze::can_freeze(track);
+        let item = |label: &'static str, separated, enabled, action| MenuItem {
+            swatch: None,
+            label: label.into(),
+            hint: None,
+            checked: false,
+            separated,
+            enabled,
+            command: true,
+            action,
+        };
+        let mut items = vec![
+            item(
+                if frozen {
+                    tr("Unfreeze track")
+                } else {
+                    tr("Freeze track")
+                },
+                true,
+                frozen || can,
+                MenuAction::Freeze(index),
+            ),
+            item(
+                tr("Bounce to new audio track"),
+                false,
+                can,
+                MenuAction::BounceTrack(index),
+            ),
+        ];
+        if !self.clips.selection.is_empty() {
+            items.push(item(
+                tr("Bounce selected clips"),
+                false,
+                true,
+                MenuAction::BounceClips,
+            ));
+        }
+        items
     }
 
     /// A track's menu: into a new group, into one that is there, out of its group, and where it
@@ -609,6 +666,21 @@ impl Workspace {
                         }
                     },
                 ]);
+                items.push(MenuItem {
+                    swatch: None,
+                    label: if several {
+                        tr("Bounce selected clips")
+                    } else {
+                        tr("Bounce clip")
+                    }
+                    .into(),
+                    hint: Some(tr("new audio track").into()),
+                    checked: false,
+                    separated: true,
+                    enabled: true,
+                    command: true,
+                    action: MenuAction::BounceClips,
+                });
                 if !on_take {
                     items.extend(self.take_items(id));
                 }
@@ -730,6 +802,7 @@ impl Workspace {
                         action: MenuAction::DeleteTrack(index),
                     },
                 ];
+                items.extend(self.freeze_items(index));
                 items.extend(self.group_items(index));
                 items.extend(self.automation_item(index));
                 items.extend((0..justice_core::TRACK_COLORS).map(|color| MenuItem {
@@ -1211,6 +1284,9 @@ impl Workspace {
             MenuAction::OpenRecent(index) => self.open_recent(index, cx),
             MenuAction::OpenUnsaved(index) => self.open_unsaved(index, cx),
             MenuAction::RecentProjects => {}
+            MenuAction::Freeze(index) => self.toggle_freeze(index, cx),
+            MenuAction::BounceTrack(index) => self.bounce_track(index, cx),
+            MenuAction::BounceClips => self.bounce_selected_clips(cx),
             MenuAction::AutomationFollows => {
                 let follows = &mut self.app_settings.automation_follows;
                 *follows = !*follows;

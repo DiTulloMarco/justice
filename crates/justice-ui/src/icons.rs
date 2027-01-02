@@ -74,6 +74,8 @@ pub enum Icon {
     Split,
     ClipMute,
     AutomationCurve,
+    /// A snowflake: a frozen track.
+    Snowflake,
 }
 
 impl Icon {
@@ -117,6 +119,7 @@ impl Icon {
             Self::Split => "icons/split.svg",
             Self::ClipMute => "icons/clip-mute.svg",
             Self::AutomationCurve => "icons/automation-curve.svg",
+            Self::Snowflake => "icons/snowflake.svg",
         }
     }
 }
@@ -508,13 +511,14 @@ impl AssetSource for Assets {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 31] = [
+    const ALL: [Icon; 32] = [
         Icon::Headphones,
         Icon::HeadphonesAuto,
         Icon::Select,
         Icon::Split,
         Icon::ClipMute,
         Icon::AutomationCurve,
+        Icon::Snowflake,
         Icon::Gear,
         Icon::Magnet,
         Icon::Wave,

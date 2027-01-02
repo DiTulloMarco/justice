@@ -357,6 +357,10 @@ msgstr ""
 msgid "Analysis"
 msgstr ""
 
+#: crates/justice-ui/src/freezing.rs
+msgid "Another track is being recorded: a moment."
+msgstr ""
+
 #: crates/justice-ui/src/tap.rs
 msgid "Any key, a MIDI note, or the pad"
 msgstr ""
@@ -552,6 +556,40 @@ msgstr ""
 
 #: crates/justice-core/src/scale.rs
 msgid "Blues"
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "Bounce Clips"
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "Bounce Track"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Bounce clip"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Bounce selected clips"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Bounce to new audio track"
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "Bounced: {n} clip is muted."
+msgid_plural "Bounced: {n} clips are muted."
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "Bounced: {track} is muted."
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "Bouncing {track}…"
 msgstr ""
 
 #: crates/justice-ui/src/effects.rs
@@ -1533,6 +1571,10 @@ msgstr ""
 msgid "Effects"
 msgstr ""
 
+#: crates/justice-ui/src/freezing.rs
+msgid "End the recording first."
+msgstr ""
+
 #: crates/justice-ui/src/effect_picker.rs
 msgid "Enter or click: an instrument on a new track; select a track for effects.  ☆ keeps a plug-in in the browser.  Esc closes."
 msgstr ""
@@ -1791,8 +1833,24 @@ msgid_plural "Found {n} moved samples in your folders; save to keep them with th
 msgstr[0] ""
 msgstr[1] ""
 
+#: crates/justice-ui/src/freezing.rs
+msgid "Freeze Track"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Freeze track"
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "Freezing {track}…"
+msgstr ""
+
 #: crates/justice-ui/src/eq.rs
 msgid "Freq"
+msgstr ""
+
+#: crates/justice-ui/src/arrangement.rs
+msgid "Frozen"
 msgstr ""
 
 #: crates/justice-ui/src/dock.rs
@@ -4063,6 +4121,10 @@ msgstr ""
 msgid "Select all"
 msgstr ""
 
+#: crates/justice-ui/src/freezing.rs
+msgid "Select clips on one track to bounce them."
+msgstr ""
+
 #: crates/justice-ui/src/app.rs
 msgid "Select every clip"
 msgstr ""
@@ -4077,6 +4139,10 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Select that bar"
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "Select the clips to bounce first."
 msgstr ""
 
 #: crates/justice-ui/src/roll.rs
@@ -5104,6 +5170,14 @@ msgstr ""
 msgid "There is no room for a longer pattern: another clip starts before its end. Move that clip away first."
 msgstr ""
 
+#: crates/justice-ui/src/freezing.rs
+msgid "There is nothing to bounce: the track has no clips."
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "There is nothing to freeze: the track has no clips."
+msgstr ""
+
 #: crates/justice-ui/src/hosted.rs
 msgid "These plug-ins crashed while being scanned: {plugins}. The others were found. Block them in Settings → Plug-ins…."
 msgstr ""
@@ -5275,6 +5349,14 @@ msgstr ""
 
 #: crates/justice-ui/src/app.rs
 msgid "Undo {step}"
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "Unfreeze Track"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "Unfreeze track"
 msgstr ""
 
 #: crates/justice-ui/src/places.rs
@@ -5782,6 +5864,10 @@ msgstr ""
 msgid "invalid project: {error}"
 msgstr ""
 
+#: crates/justice-ui/src/freezing.rs
+msgid "it makes no sound"
+msgstr ""
+
 #: crates/justice-plugins/src/lib.rs
 msgid "its editor could not open: {error}"
 msgstr ""
@@ -5870,6 +5956,10 @@ msgstr ""
 
 #: crates/justice-ui/src/export.rs
 msgid "needs lame"
+msgstr ""
+
+#: crates/justice-ui/src/menu.rs
+msgid "new audio track"
 msgstr ""
 
 #: crates/justice-ui/src/recovery.rs
@@ -6517,6 +6607,38 @@ msgstr ""
 
 #: crates/justice-ui/src/plugin_manager.rs
 msgid "{track} (instrument)"
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "{track} bounced"
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "{track} changed: freezing it again…"
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "{track} could not be frozen again and plays its old sound: {error}. Unfreeze it to hear it as it is now."
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "{track} is frozen: its plug-ins are off."
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "{track} is frozen: right-click its header and choose Unfreeze to edit it."
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "{track} was not bounced: {error}"
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "{track} was not frozen: it is being recorded."
+msgstr ""
+
+#: crates/justice-ui/src/freezing.rs
+msgid "{track} was not frozen: {error}"
 msgstr ""
 
 #: crates/justice-ui/src/effects.rs

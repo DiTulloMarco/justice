@@ -444,16 +444,15 @@ impl Workspace {
             return false;
         }
         let before = before.clone();
-        self.commit(
-            Edit::SetTracks {
-                label,
-                before,
-                after,
-            },
-            coalesce,
-            cx,
-        );
-        true
+        let edit = Edit::SetTracks {
+            label,
+            before,
+            after,
+        };
+        let allowed = crate::freezing::blocked(&self.project, &edit).is_none();
+        // It says why when it is not.
+        self.commit(edit, coalesce, cx);
+        allowed
     }
 
     pub(crate) fn alloc_id(&mut self) -> u64 {
