@@ -249,6 +249,7 @@ pub fn trim_starts(
                 Clip::Midi(midi) => {
                     midi.start_tick = new_start as u64;
                     midi.length_ticks = (end - new_start) as u64;
+                    midi.controls = trimmed_lanes(&midi.controls, moved, midi.length_ticks);
                     midi.notes = Arc::new(
                         midi.notes
                             .iter()
@@ -321,6 +322,18 @@ pub fn stretch_clips(
                 }
                 Clip::Midi(midi) => {
                     midi.length_ticks = wanted;
+                    midi.controls = midi
+                        .controls
+                        .iter()
+                        .map(|lane| {
+                            let mut out = crate::controls::ControlLane::new(lane.control);
+                            for point in &lane.points {
+                                // Two on one tick: the later stays (put replaces).
+                                out.put((point.tick as f64 * factor).round() as u64, point.value);
+                            }
+                            out
+                        })
+                        .collect();
                     midi.notes = Arc::new(
                         midi.notes
                             .iter()
@@ -492,6 +505,31 @@ pub fn duplicate_after(
     )
 }
 
+/// A MIDI clip's lanes after its start moved `moved` ticks (later when positive), `length`
+/// ticks long now: they keep their place in the song. Moved earlier, the first value holds
+/// over the uncovered part.
+fn trimmed_lanes(
+    lanes: &[crate::controls::ControlLane],
+    moved: i64,
+    length: u64,
+) -> Vec<crate::controls::ControlLane> {
+    lanes
+        .iter()
+        .map(|lane| {
+            if moved >= 0 {
+                let from = moved as u64;
+                lane.between(from, from + length.max(1))
+            } else {
+                let mut out = lane.clone();
+                for point in &mut out.points {
+                    point.tick += moved.unsigned_abs();
+                }
+                out
+            }
+        })
+        .collect()
+}
+
 /// The part of a MIDI clip from `cut` ticks into it onwards, as a clip of its own starting
 /// there: notes that began before the cut are left out, the rest move with it.
 fn tail(clip: &MidiClip, cut: u64) -> MidiClip {
@@ -508,6 +546,11 @@ fn tail(clip: &MidiClip, cut: u64) -> MidiClip {
         start_tick: clip.start_tick + cut,
         length_ticks: clip.length_ticks.saturating_sub(cut),
         notes: Arc::new(notes),
+        controls: clip
+            .controls
+            .iter()
+            .map(|lane| lane.between(cut, clip.length_ticks.max(cut + 1)))
+            .collect(),
         ..clip.clone()
     }
 }
@@ -545,6 +588,11 @@ pub fn split_clips(
                 Clip::Midi(midi) => {
                     let mut first = midi.clone();
                     first.length_ticks = into;
+                    first.controls = midi
+                        .controls
+                        .iter()
+                        .map(|lane| lane.between(0, into))
+                        .collect();
                     first.notes = Arc::new(
                         midi.notes
                             .iter()
@@ -1952,5 +2000,64 @@ mod tests {
         // Past the longest stretch it ends early.
         let slow = clip(&follow_tempo(&base, tempo(120.0), tempo(24.0)));
         assert_eq!((slow.stretch, slow.length_ticks), (4.0, 3_072));
+    }
+
+    #[test]
+    fn a_split_and_a_trim_keep_a_bend_where_it_was_in_the_song() {
+        use crate::controls::{Control, ControlLane};
+        let mut clip = MidiClip::new(ClipId::new(1), "c", 960, 1920);
+        let mut bend = ControlLane::new(Control::PitchBend);
+        bend.put(0, -1.0);
+        bend.put(1920, 1.0);
+        clip.controls = vec![bend.clone()];
+        let mut lane = Track::new(TrackId::new(1), "t", TrackKind::Instrument);
+        lane.clips.push(Clip::Midi(clip));
+        let base = vec![Arc::new(lane)];
+        let heard = |tracks: &[Arc<Track>], song: u64| -> f32 {
+            tracks[0]
+                .clips
+                .iter()
+                .find_map(|clip| match clip {
+                    Clip::Midi(m)
+                        if (m.start_tick..m.start_tick + m.length_ticks).contains(&song) =>
+                    {
+                        m.controls[0].value_at((song - m.start_tick) as f64)
+                    }
+                    _ => None,
+                })
+                .expect("a clip there")
+        };
+        let mut next = 50;
+        let (split, _) = split_clips(
+            &base,
+            &BTreeSet::from([ClipId::new(1)]),
+            1920,
+            || {
+                next += 1;
+                next
+            },
+            &crate::Timing::steady(25.0),
+        );
+        for song in [960, 1440, 1919, 1920, 2400, 2879] {
+            let before = bend.value_at((song - 960) as f64).unwrap();
+            assert!(
+                (heard(&split, song) - before).abs() < 1e-3,
+                "split at {song}"
+            );
+        }
+        let trimmed = trim_starts(
+            &base,
+            &BTreeSet::from([ClipId::new(1)]),
+            480,
+            1,
+            &crate::Timing::steady(25.0),
+        );
+        for song in [1440, 1920, 2879] {
+            let before = bend.value_at((song - 960) as f64).unwrap();
+            assert!(
+                (heard(&trimmed, song) - before).abs() < 1e-3,
+                "trim at {song}"
+            );
+        }
     }
 }
