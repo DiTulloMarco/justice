@@ -868,7 +868,39 @@ pub fn clear_under(
         track.clips = clips;
         sort(track);
     }
+    drop_loose_crossfades(&mut tracks);
     tracks
+}
+
+/// Clears the crossfade of an audio clip that no clip ends at the start of any more (the one
+/// before it moved away): it would do nothing now, and would come back as a surprise when a
+/// clip is put there later.
+fn drop_loose_crossfades(tracks: &mut [Arc<Track>]) {
+    for track in tracks {
+        let loose = |clip: &Clip| match clip {
+            Clip::Audio(audio) if !audio.crossfade.is_none() => !track
+                .clips
+                .iter()
+                .any(|other| other.id() != audio.id && other.end_tick() == audio.start_tick),
+            _ => false,
+        };
+        let ids: Vec<ClipId> = track
+            .clips
+            .iter()
+            .filter(|clip| loose(clip))
+            .map(Clip::id)
+            .collect();
+        if ids.is_empty() {
+            continue;
+        }
+        for clip in &mut Arc::make_mut(track).clips {
+            if let Clip::Audio(audio) = clip
+                && ids.contains(&audio.id)
+            {
+                audio.crossfade = crate::Crossfade::default();
+            }
+        }
+    }
 }
 
 /// Inserts a track at `index` (or at the end).
@@ -1236,6 +1268,21 @@ mod tests {
         assert_eq!(dropped.start_tick + dropped.length_ticks, 960);
         assert!((later.crossfade.ms - 25.0).abs() < 1e-3);
         assert!(dropped.crossfade.is_none());
+    }
+
+    #[test]
+    fn a_crossfade_goes_when_the_clip_before_moves_away() {
+        let time = crate::Timing::steady(25.0);
+        let crossed = clear_under(
+            &xf_lane(&[(10, 0, 960), (20, 912, 960)]),
+            &ids(&[20]),
+            || 99,
+            &time,
+        );
+        assert!(!audio_of(&crossed, 20).crossfade.is_none());
+        let moved = move_clips(&crossed, &ids(&[20]), 960, 0, &time);
+        let after = clear_under(&moved, &ids(&[20]), || 99, &time);
+        assert!(audio_of(&after, 20).crossfade.is_none());
     }
 
     #[test]
