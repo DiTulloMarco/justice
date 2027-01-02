@@ -113,6 +113,20 @@ pub(crate) fn overlay(
     cut_at: impl Fn(Point<Pixels>) -> Option<(f32, f32, f32)> + 'static,
     t: &Theme,
 ) -> Canvas<Option<Hitbox>> {
+    overlay_where(tool, view, area, inset, cut_at, |_| true, t)
+}
+
+/// [`overlay`] with places where the tools do nothing: where `acts_at` is false (a point
+/// from `area`'s corner) the system cursor stays.
+pub(crate) fn overlay_where(
+    tool: Tool,
+    view: EntityId,
+    area: &BoundsCell,
+    inset: (Pixels, Pixels, Pixels),
+    cut_at: impl Fn(Point<Pixels>) -> Option<(f32, f32, f32)> + 'static,
+    acts_at: impl Fn(Point<Pixels>) -> bool + 'static,
+    t: &Theme,
+) -> Canvas<Option<Hitbox>> {
     let (area, paint_area) = (area.0.clone(), area.0.clone());
     let (light, dark, cut) = (
         t.text,
@@ -138,17 +152,22 @@ pub(crate) fn overlay(
             let Some(hitbox) = hitbox else {
                 return;
             };
-            window.set_cursor_style(CursorStyle::None, &hitbox);
             let hovered = hitbox.is_hovered(window);
+            let at = window.mouse_position();
+            let acts = paint_area
+                .get()
+                .is_none_or(|area| acts_at(point(at.x - area.left(), at.y - area.top())));
+            if acts {
+                window.set_cursor_style(CursorStyle::None, &hitbox);
+            }
             window.on_mouse_event(move |_: &MouseMoveEvent, phase, _, cx| {
                 if phase == DispatchPhase::Bubble {
                     cx.notify(view);
                 }
             });
-            if !hovered {
+            if !hovered || !acts {
                 return;
             }
-            let at = window.mouse_position();
             // Over a clip the slice tool is its cut: the dashed line of its button, across
             // the clip where it will cut, and nothing else.
             if tool == Tool::Slice
@@ -210,6 +229,17 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Where the tools act in the arrangement, for [`overlay_where`]: not on its automation
+    /// lanes, which the pointer edits whatever the tool.
+    pub(crate) fn arrangement_tools_act(&self) -> impl Fn(Point<Pixels>) -> bool + 'static {
+        let (rows, master) = (self.rows(), self.project.tracks.len());
+        move |at| {
+            let y = f32::from(at.y) - rows.top;
+            rows.at(y)
+                .is_none_or(|row| row != master && rows.lane_at(row, y).is_none())
+        }
+    }
+
     /// Where the slice tool would cut over the arrangement, for [`overlay`].
     pub(crate) fn arrangement_cut(
         &self,
@@ -224,9 +254,6 @@ impl Workspace {
             let lane = rows
                 .at(f32::from(at.y) - ruler)
                 .filter(|lane| *lane < rows.tracks)?;
-            if rows.lane_at(lane, f32::from(at.y) - ruler).is_some() {
-                return None;
-            }
             let tick = timeline.x_to_tick(f32::from(at.x)).max(0.0);
             let tick = snap.as_ref().map_or(tick, |(grid, map)| {
                 crate::grid::snap(tick, *grid, &timeline, map, 12.0).max(0.0)

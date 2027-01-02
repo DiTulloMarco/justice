@@ -472,19 +472,11 @@ pub(crate) fn strips() -> impl gpui::IntoElement {
         ))
 }
 
-/// The lane's header, beside it in the track headers' column: what its two parts show.
+/// The room beside the lane in the track headers' column; its button is over it, left of the
+/// ruler.
 pub(crate) fn header(t: &Theme) -> gpui::Stateful<gpui::Div> {
     use crate::help::Help as _;
     use gpui::prelude::*;
-    let part = |height: f32, text: &'static str| {
-        gpui::div()
-            .flex()
-            .items_center()
-            .h(px(height))
-            .px(crate::theme::PADDING)
-            .text_size(crate::theme::FONT_SMALL)
-            .child(text)
-    };
     gpui::div()
         .id("tempo-lane-header")
         .flex()
@@ -497,8 +489,6 @@ pub(crate) fn header(t: &Theme) -> gpui::Stateful<gpui::Div> {
             "Tempo lane: the song's tempo and time signatures along it [Double-click] add a \
              change [Drag] move or set one [Delete] remove the selected one",
         ))
-        .child(part(TEMPO_PART, tr("Tempo")).text_color(t.accent))
-        .child(part(HEIGHT - TEMPO_PART - 1.0, tr("Signature")).text_color(t.text_muted))
 }
 
 impl Workspace {

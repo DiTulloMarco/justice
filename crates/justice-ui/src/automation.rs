@@ -1,8 +1,8 @@
 //! Automation in the arrangement: lanes in rows of their own under a track, opened by the
 //! button on its header, each drawing one parameter as a line that the pointer edits. The
 //! clips above stay in sight and in use. Alt+A, or the button in the arrangement's tools,
-//! opens the lanes of every track that has automation, or closes them all. Returns and the
-//! master have no clips: their one lane each is drawn in their row at the foot.
+//! opens the lanes of every track that has automation, or closes them all. The master's one
+//! lane is a row of its own, the last.
 //!
 //! - A press on the lane adds a point there (on the grid; Alt for anywhere) and drags it.
 //! - A press on a point drags it, between its neighbours; a double-click removes it.
@@ -25,7 +25,7 @@ use gpui::{
     App, Bounds, Context, MouseMoveEvent, Pixels, Rgba, Window, fill, point, px, quad, size,
 };
 use justice_core::{AutomationLane, Coalesce, Param, Project, Track, TrackId};
-use justice_i18n::msg;
+use justice_i18n::{msg, tr};
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -56,10 +56,8 @@ pub(crate) struct AutomationState {
     asked: HashSet<Param>,
     /// The point last pressed or dragged, whose value is written beside it.
     pub touched: Option<(Param, u64)>,
-    /// The returns and the master show their lanes.
-    pub foot: bool,
-    /// The parameter each return's lane shows, when chosen.
-    pub shown: HashMap<TrackId, Param>,
+    /// The master's lane is open.
+    pub master: bool,
     /// The parameter the master's lane shows, when chosen.
     pub master_shown: Option<Param>,
     /// A knob turned during playback: its parameter and the last tick it wrote.
@@ -211,10 +209,26 @@ pub(crate) fn unopened(track: &Track, open: &[Param]) -> Vec<Param> {
 
 /// Whether `track` has `param` to automate: not that of an effect since deleted.
 fn is_there(track: &Track, param: Param) -> bool {
-    matches!(param, Param::Plugin(id, _, _) if id == track.id)
+    plugin_is_there(track.instrument.as_ref(), &track.effects, param)
         || justice_core::automatable(track)
             .iter()
             .any(|(_, params)| params.contains(&param))
+}
+
+/// Whether `param` is a parameter of a plug-in among `instrument` and `effects`.
+fn plugin_is_there(
+    instrument: Option<&justice_core::Instrument>,
+    effects: &[justice_core::Effect],
+    param: Param,
+) -> bool {
+    use justice_core::{EffectKind, Instrument};
+    match param {
+        Param::Plugin(_, None, _) => matches!(instrument, Some(Instrument::Plugin(_))),
+        Param::Plugin(_, Some(id), _) => effects
+            .iter()
+            .any(|effect| effect.id == id && matches!(effect.kind, EffectKind::Plugin(_))),
+        _ => false,
+    }
 }
 
 /// Whether `param` has automation points.
@@ -296,8 +310,6 @@ pub(crate) struct LaneAt {
     pub param: Param,
     pub top: Pixels,
     pub height: f32,
-    /// A lane under its track, on dark ground; else a row at the foot, on its own.
-    pub under_track: bool,
 }
 
 /// Paints lanes: each one's line with a faint fill under it, its points,
@@ -324,15 +336,11 @@ pub(crate) fn paint_lanes(
         let color = project
             .tracks
             .get(at.row)
-            .map_or(t.accent, |track| t.track_color(track));
+            .map_or(t.text, |track| t.track_color(track));
         let lane = find_lane(lanes, param).filter(|lane| !lane.points.is_empty());
         window.paint_quad(fill(
             Bounds::new(point(origin_x, px(top)), size(px(width), px(row - 2.0))),
-            if at.under_track {
-                t.canvas
-            } else {
-                Rgba { a: 0.55, ..t.panel }
-            },
+            t.canvas,
         ));
         let line = if lane.is_some() {
             widgets::mix_over(color, t.text, 0.35)
@@ -421,25 +429,35 @@ pub(crate) fn paint_lanes(
 impl Workspace {
     /// Whether any automation lane shows.
     pub(crate) fn automation_shown(&self) -> bool {
-        self.automation.foot || !self.automation.open.is_empty()
+        self.automation.master || !self.automation.open.is_empty()
     }
 
-    /// Alt+A: opens the lanes of every track that has automation, with the returns' and the
-    /// master's; or closes every lane that is open.
+    /// Alt+A: opens the lanes of every track that has automation, the master's too; or
+    /// closes every lane that is open.
     pub(crate) fn toggle_automation_view(&mut self, cx: &mut Context<'_, Self>) {
         if self.automation_shown() {
             let open = std::mem::take(&mut self.automation.open);
             self.automation
                 .closed
                 .extend(open.iter().map(|(id, lanes)| (*id, lanes.clone())));
-            self.automation.foot = false;
+            self.automation.master = false;
         } else {
-            self.automation.foot = true;
-            let tracks: Vec<usize> = (0..justice_core::arrange::first_return(&self.project.tracks))
+            self.automation.master = self
+                .project
+                .master_automation
+                .iter()
+                .any(|lane| !lane.points.is_empty());
+            let tracks: Vec<usize> = (0..self.project.tracks.len())
                 .filter(|&index| has_automation(&self.project.tracks[index]))
                 .collect();
             for index in tracks {
                 self.open_track_lanes(index);
+            }
+            if !self.automation_shown() {
+                self.notify_user(
+                    tr("No track has automation yet: open a lane with the curve on a track's header."),
+                    cx,
+                );
             }
         }
         self.lanes_changed(cx);
@@ -467,6 +485,12 @@ impl Workspace {
             lanes.push(self.shown_param(track));
         }
         Arc::make_mut(&mut self.automation.open).insert(track.id, lanes);
+    }
+
+    /// × on the master's lane.
+    pub(crate) fn close_master_lane(&mut self, cx: &mut Context<'_, Self>) {
+        self.automation.master = false;
+        self.lanes_changed(cx);
     }
 
     /// × on a lane's header: closes it; its automation plays on.
@@ -536,6 +560,14 @@ impl Workspace {
 
     /// Closes the lanes of tracks and parameters that are gone (a deleted effect's).
     pub(crate) fn drop_stale_lanes(&mut self) {
+        if let Some(param) = self.automation.master_shown
+            && !plugin_is_there(None, &self.project.master.effects, param)
+            && !justice_core::automatable_on_master(&self.project)
+                .iter()
+                .any(|(_, params)| params.contains(&param))
+        {
+            self.automation.master_shown = None;
+        }
         if self.automation.open.is_empty() {
             return;
         }
@@ -552,19 +584,14 @@ impl Workspace {
         }
     }
 
-    /// Whether row `index` is at the foot, a return's or the master's: its lane is its row.
-    fn is_foot(&self, index: usize) -> bool {
-        index >= justice_core::arrange::first_return(&self.project.tracks)
-    }
-
     /// Where `param`'s lane is, while it shows: its top in the window, and its height.
     fn lane_place(&self, index: usize, param: Param) -> Option<(f32, f32)> {
         let top = f32::from(self.timeline_bounds.0.get()?.origin.y) + self.lanes_top();
         let rows = self.rows();
-        if self.is_foot(index) {
+        if index == self.project.tracks.len() {
             return self
                 .automation
-                .foot
+                .master
                 .then(|| (top + rows.top(index), rows.row_height(index)));
         }
         let open = self
@@ -577,12 +604,8 @@ impl Workspace {
 
     /// The parameter of the lane at `y` (window pixels) in row `index`; `None` on its clips.
     fn lane_param_at(&self, index: usize, y: f32) -> Option<Param> {
-        if self.is_foot(index) {
-            return self
-                .automation
-                .foot
-                .then(|| self.row_param(index))
-                .flatten();
+        if index == self.project.tracks.len() {
+            return self.automation.master.then(|| self.master_shown_param());
         }
         let y = y - f32::from(self.timeline_bounds.0.get()?.origin.y) - self.lanes_top();
         let place = self.rows().lane_at(index, y)?;
@@ -598,37 +621,19 @@ impl Workspace {
         self.lane_param_at(index, f32::from(y)).is_some()
     }
 
-    /// The parameter a return's lane shows, and a track's first one: the one chosen, else
-    /// its first automated one, else its volume.
+    /// The parameter a track's lane shows when nothing else was open: its first automated
+    /// one, else its volume.
     pub(crate) fn shown_param(&self, track: &Track) -> Param {
-        self.automation
-            .shown
-            .get(&track.id)
-            .copied()
-            .filter(|param| is_there(track, *param))
-            .or_else(|| {
-                track
-                    .automation
-                    .iter()
-                    .find(|lane| !lane.points.is_empty())
-                    .map(|lane| lane.param)
-            })
-            .unwrap_or(Param::TrackVolume(track.id))
+        track
+            .automation
+            .iter()
+            .find(|lane| !lane.points.is_empty())
+            .map_or(Param::TrackVolume(track.id), |lane| lane.param)
     }
 
-    /// The parameter of each row at the foot, by row, while their lanes show.
-    pub(crate) fn shown_lanes(&self) -> Option<Arc<Vec<Param>>> {
-        self.automation.foot.then(|| {
-            Arc::new(
-                self.project
-                    .tracks
-                    .iter()
-                    .map(|track| self.shown_param(track))
-                    // The master's lane, in the row after the last track.
-                    .chain([self.master_shown_param()])
-                    .collect(),
-            )
-        })
+    /// The parameter the master's lane shows, while it is open.
+    pub(crate) fn master_lane(&self) -> Option<Param> {
+        self.automation.master.then(|| self.master_shown_param())
     }
 
     /// The parameter the master's lane shows: the one chosen, else its first automated one,
@@ -646,16 +651,7 @@ impl Workspace {
             .unwrap_or(Param::MasterVolume)
     }
 
-    /// The parameter row `row`'s lane shows (the master's after the last track).
-    pub(crate) fn row_param(&self, row: usize) -> Option<Param> {
-        match self.project.tracks.get(row) {
-            Some(track) => Some(self.shown_param(track)),
-            None if row == self.project.tracks.len() => Some(self.master_shown_param()),
-            None => None,
-        }
-    }
-
-    /// The row of the automation view `param`'s lane is in.
+    /// The row `param`'s lane is in: its track's, or the master's after the last.
     fn row_of(&self, param: Param) -> Option<usize> {
         match param.track() {
             Some(id) => self.project.tracks.iter().position(|track| track.id == id),
@@ -666,9 +662,8 @@ impl Workspace {
     /// Shows `param`'s lane, opening one under its track unless it has one already.
     pub(crate) fn show_automation(&mut self, param: Param, cx: &mut Context<'_, Self>) {
         self.automation.asked.insert(param);
-        let index = self.row_of(param);
         match param.track() {
-            Some(id) if index.is_some_and(|index| !self.is_foot(index)) => {
+            Some(id) => {
                 let lanes = Arc::make_mut(&mut self.automation.open)
                     .entry(id)
                     .or_default();
@@ -676,13 +671,9 @@ impl Workspace {
                     lanes.push(param);
                 }
             }
-            Some(track) => {
-                self.automation.shown.insert(track, param);
-                self.automation.foot = true;
-            }
             None => {
                 self.automation.master_shown = Some(param);
-                self.automation.foot = true;
+                self.automation.master = true;
             }
         }
         self.lanes_changed(cx);

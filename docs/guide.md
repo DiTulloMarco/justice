@@ -148,16 +148,18 @@ send some of the track to the reverb.
 its card, under **Sidechain**, choose the kick's track. The kick now turns the bass down
 each time it hits. A muted track works too, as a silent trigger.
 
-**Automation.** Press **Alt+A** for the automation view. Each track shows one lane: choose
-the parameter under the track's name. Click to add a point, drag a point to move it, and
-double-click a point to remove it. Press **Alt+A** again to go back to the clips.
+**Automation.** Click the curve button on a track's header: a lane opens under the track,
+and its clips stay where they are. Choose the parameter in the lane's header. Click to add a
+point, drag a point to move it, and double-click a point to remove it. The × closes the lane;
+what you drew still plays. **Alt+A** opens the lanes of every track that has automation, or
+closes them all.
 
 ## 9. Tempo and time signature
 
 Drag the tempo in the top bar up or down (**Shift** for fine steps), or double-click it and
 type. The time signature works the same way.
 
-**Changes along the song.** Right-click the ruler and choose **Tempo lane**. A lane opens
+**Changes along the song.** Click **Tempo**, left of the ruler. A lane opens
 under the ruler:
 
 - Double-click in its upper part to add a tempo change, then type its tempo.

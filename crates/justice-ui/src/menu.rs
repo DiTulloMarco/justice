@@ -339,13 +339,7 @@ impl Workspace {
     /// `index` is the track's.
     fn automation_item(&self, index: usize) -> Option<MenuItem> {
         let track = self.project.tracks.get(index)?;
-        // A return shows its lane with the others at the foot; a track has its own.
-        let foot = track.kind == justice_core::TrackKind::Bus;
-        let shown = if foot {
-            self.automation.foot
-        } else {
-            self.automation.open.contains_key(&track.id)
-        };
+        let shown = self.automation.open.contains_key(&track.id);
         Some(MenuItem {
             swatch: None,
             label: if shown {
@@ -354,21 +348,12 @@ impl Workspace {
                 tr("Show automation")
             }
             .into(),
-            hint: foot
-                .then(|| crate::app::shortcut_for(crate::palette::Command::ToggleAutomation))
-                .flatten()
-                .map(Into::into),
+            hint: None,
             checked: false,
             separated: true,
             enabled: true,
             command: true,
-            action: if !foot {
-                MenuAction::ToggleLanes(index)
-            } else if shown {
-                MenuAction::Run(crate::palette::Command::ToggleAutomation)
-            } else {
-                MenuAction::ShowAutomation(self.shown_param(track))
-            },
+            action: MenuAction::ToggleLanes(index),
         })
     }
 

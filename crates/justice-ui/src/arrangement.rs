@@ -8,7 +8,6 @@ use crate::drag::Dragged;
 use crate::help::Help as _;
 use crate::{
     app::{Drag, Workspace},
-    format,
     grid::GridMode,
     menu::MenuKind,
     region::{ProjectRef, Props, WorkspaceHandle},
@@ -64,7 +63,7 @@ pub(crate) struct ArrangementProps {
     pub waveforms: crate::waveform::Waveforms,
     pub edge_cursor: crate::edge_cursor::EdgeCursor,
     pub lane_pictures: crate::automation::LanePictures,
-    pub moving_volumes: MovingVolumes,
+    pub moving_knobs: MovingKnobs,
     /// Where the headers' level meters are.
     pub meters: crate::meters::MeterSlots,
     pub tool: crate::tools::Tool,
@@ -73,13 +72,14 @@ pub(crate) struct ArrangementProps {
     /// The automation lanes open under the tracks, and the point of one pressed last.
     pub lanes: crate::automation::OpenLanes,
     pub touched: Option<(justice_core::Param, u64)>,
-    /// The returns' and the master's lanes show: the parameter of each, by row.
-    pub automation: Option<Arc<Vec<justice_core::Param>>>,
+    /// What the master's lane shows, while it is open.
+    pub master_lane: Option<justice_core::Param>,
+    /// The tempo at the playhead ("128.00").
+    pub tempo: SharedString,
     /// Hosted plug-ins' parameter names, for their lanes.
     pub param_names: Arc<std::collections::HashMap<justice_core::Param, String>>,
-    /// The parameter being dragged, if any: a header keeps its volume and pan shown while
-    /// one of them is, after the pointer leaves it.
-    pub held_param: Option<justice_core::Param>,
+    /// The parameter being dragged and its value: a header writes its volume's or pan's.
+    pub held_param: Option<(justice_core::Param, SharedString)>,
 }
 
 /// Bounds shared between a canvas and whoever needs them after paint. Always equal as props:
@@ -93,107 +93,93 @@ impl PartialEq for BoundsCell {
     }
 }
 
-/// Where the headers show the volumes that automation moves, and what clips them there. The
-/// number changes on every frame of playback, so it is painted over the cached headers, like
-/// the mixer's meters.
+/// Where the headers' knobs are that automation moves, and what clips them there. They turn on
+/// every frame of playback, so they are painted over the cached headers, like the mixer's
+/// meters.
 #[derive(Clone, Default)]
-pub(crate) struct MovingVolumes(Rc<std::cell::RefCell<VolumePlaces>>);
+pub(crate) struct MovingKnobs(Rc<std::cell::RefCell<KnobPlaces>>);
 
-/// Each track's number, and what clips it.
-type VolumePlaces =
-    std::collections::HashMap<justice_core::TrackId, (Bounds<Pixels>, Bounds<Pixels>)>;
+/// Each knob's place, and what clips it.
+type KnobPlaces = std::collections::HashMap<justice_core::Param, (Bounds<Pixels>, Bounds<Pixels>)>;
 
-impl PartialEq for MovingVolumes {
+impl PartialEq for MovingKnobs {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
     }
 }
 
-/// Room for a header's volume, still or moving: the widest one fits.
-const VOLUME_WIDTH: f32 = 50.0;
-/// The same on an audio track, whose fourth button leaves less: the number without its unit.
-const BARE_VOLUME_WIDTH: f32 = 30.0;
-
-impl MovingVolumes {
-    /// `volume` (the number to drag) with its text left for [`MovingVolumes::overlay`].
-    fn place(&self, track: justice_core::TrackId, volume: Div) -> Div {
+impl MovingKnobs {
+    /// The room of `param`'s knob, left for [`Workspace::moving_knobs_overlay`].
+    fn place(&self, param: justice_core::Param) -> AnyElement {
         let places = self.0.clone();
-        volume
-            .relative()
-            .text_color(gpui::transparent_black())
-            .child(
-                canvas(
-                    move |bounds, window, _| {
-                        let clip = window.content_mask().bounds;
-                        places.borrow_mut().insert(track, (bounds, clip));
-                    },
-                    |_, (), _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            )
+        canvas(
+            move |bounds, window, _| {
+                let clip = window.content_mask().bounds;
+                places.borrow_mut().insert(param, (bounds, clip));
+            },
+            |_, (), _, _| {},
+        )
+        .flex_none()
+        .size(px(widgets::PAN_KNOB_SIZE))
+        .into_any_element()
     }
+}
 
-    /// Paints `volumes` where the headers left room for them.
-    fn overlay(&self, volumes: Vec<(justice_core::TrackId, f64, gpui::Rgba)>) -> Canvas<()> {
-        let places = self.0.clone();
+impl Workspace {
+    /// The headers' automated volume and pan knobs at the playhead.
+    pub(crate) fn moving_knobs_overlay(&self, t: &Theme, position: f64) -> Canvas<()> {
+        let knobs: Vec<(justice_core::Param, widgets::SmallKnob)> = self
+            .project
+            .tracks
+            .iter()
+            .flat_map(|track| {
+                [
+                    justice_core::Param::TrackVolume(track.id),
+                    justice_core::Param::TrackPan(track.id),
+                ]
+                .into_iter()
+                .filter_map(move |param| {
+                    let lane = crate::automation::lane_of(track, param)?;
+                    let value = lane.value_at(position.max(0.0))?;
+                    Some((param, crate::controls::header_knob(t, param, value)))
+                })
+            })
+            .collect();
+        let places = self.moving_knobs.0.clone();
         canvas(
             |_, _, _| {},
             move |_, (), window, cx| {
                 let places = places.borrow();
-                // As the still ones are (`controls::value_text`).
-                let font = gpui::font(theme::mono_font());
-                for (track, volume, color) in volumes {
-                    let Some((bounds, clip)) = places.get(&track) else {
-                        continue;
-                    };
-                    let volume = if bounds.size.width < px(VOLUME_WIDTH) {
-                        format::bare_decibels(volume as f32)
-                    } else {
-                        format::decibels(volume as f32)
-                    };
-                    window.with_content_mask(Some(ContentMask { bounds: *clip }), |window| {
-                        let size = theme::FONT_SMALL;
-                        let top = bounds.center().y - size * 1.25 / 2.0;
-                        widgets::paint_text(
-                            window,
-                            cx,
-                            &volume,
-                            &font,
-                            size,
-                            color,
-                            point(bounds.left(), top),
-                            widgets::Align::Left,
-                        );
-                    });
+                for (param, knob) in &knobs {
+                    if let Some((bounds, clip)) = places.get(param) {
+                        window.with_content_mask(Some(ContentMask { bounds: *clip }), |window| {
+                            knob.paint(*bounds, window, cx);
+                        });
+                    }
                 }
             },
         )
     }
 }
 
-impl Workspace {
-    /// The automated volumes at `position`, over the track headers.
-    pub(crate) fn moving_volumes_overlay(&self, t: &Theme, position: f64) -> Canvas<()> {
-        let volumes = self
-            .project
-            .tracks
-            .iter()
-            .enumerate()
-            .filter_map(|(index, track)| {
-                let param = justice_core::Param::TrackVolume(track.id);
-                let lane = crate::automation::lane_of(track, param)?;
-                // A selected header is washed with its colour: the grey is raised for it.
-                let color = if self.selected_track == Some(index) {
-                    t.muted_on(selected_header(t, t.track_color(track)))
-                } else {
-                    t.text_muted
-                };
-                Some((track.id, lane.value_at(position.max(0.0))?, color))
-            })
-            .collect();
-        self.moving_volumes.overlay(volumes)
-    }
+/// The × of an automation lane.
+fn lane_close(t: &Theme, id: gpui::ElementId) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(20.0))
+        .rounded(theme::RADIUS_SMALL)
+        .cursor_pointer()
+        .hover(|style| style.bg(t.control))
+        .child(crate::icons::icon(
+            crate::icons::Icon::Close,
+            12.0,
+            t.text_muted,
+        ))
+        .help(tr("Close the lane: its automation still plays"))
 }
 
 /// What is automated on a track: "Volume, Cutoff", the first four and how many more.
@@ -227,26 +213,6 @@ fn automated_names(
     })
 }
 
-/// The dot by the name of a return with automation; its tooltip says of what.
-fn automation_mark(
-    t: &Theme,
-    index: usize,
-    track: &Track,
-    names: &std::collections::HashMap<justice_core::Param, String>,
-) -> Option<AnyElement> {
-    let names = automated_names(track, names)?;
-    Some(
-        div()
-            .id(("track-automated", index))
-            .flex_none()
-            .size(px(5.0))
-            .rounded_full()
-            .bg(t.record)
-            .hint(tr_format!("Automated: {names}", names = names), None)
-            .into_any_element(),
-    )
-}
-
 impl Props for ArrangementProps {
     fn render(
         &self,
@@ -261,7 +227,7 @@ impl Props for ArrangementProps {
         // measured.
         let visible = rows.visible_tracks(f32::from(window.viewport_size().height));
         // The headers built again report theirs.
-        self.moving_volumes.0.borrow_mut().clear();
+        self.moving_knobs.0.borrow_mut().clear();
         self.meters.clear();
         div()
             .flex()
@@ -278,15 +244,12 @@ impl ArrangementProps {
     fn rows(&self) -> Rows {
         let tracks = arrange::first_return(&self.project.tracks);
         let rooms = crate::rows::rooms(
-            &self.project.tracks[..tracks],
+            &self.project.tracks,
             &self.folded_takes,
             &self.lanes,
+            self.master_lane.is_some(),
         );
-        let mut rows = Rows::new(
-            rooms,
-            self.project.tracks.len() - tracks,
-            self.automation.is_some(),
-        );
+        let mut rows = Rows::new(rooms, tracks);
         rows.scroll = self.track_scroll;
         rows.height = self.bounds.0.get().map_or(0.0, |bounds| {
             f32::from(bounds.size.height) - self.lanes_top()
@@ -322,7 +285,7 @@ impl ArrangementProps {
         };
         let project = &self.project;
         let add_track = visible.end >= rows.tracks;
-        // The foot: the returns, the master's lane (automation view), and the button that
+        // The foot: the returns, the master's lane while it is open, and the button that
         // adds a return. It stays put, or follows the tracks when it is too tall for that.
         let foot = div()
             .flex()
@@ -333,11 +296,12 @@ impl ArrangementProps {
             .mt(px(-1.0))
             .children(
                 (rows.tracks..project.tracks.len())
-                    .map(|index| self.header_row(t, ws, index, rows.row_height(index))),
+                    .map(|index| self.track_column(t, ws, index, rows.room(index))),
             )
-            .when(rows.automation, |column| {
-                column.child(self.master_lane_header(t, ws))
-            })
+            .children(
+                self.master_lane
+                    .map(|param| self.master_lane_header(t, ws, param)),
+            )
             .child(add_return_row(t, ws));
         let (pinned, flowing) = if rows.pinned() {
             (Some(foot), None)
@@ -350,19 +314,7 @@ impl ArrangementProps {
             .flex_none()
             .w(theme::TRACK_HEADER_WIDTH)
             .bg(t.panel)
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_between()
-                    .h(theme::RULER_HEIGHT)
-                    .px(theme::PADDING)
-                    .border_b_1()
-                    .border_color(t.border)
-                    .text_size(crate::theme::FONT_TEXT)
-                    .text_color(t.text_muted),
-            )
+            .child(self.tempo_cell(t, ws))
             .when(self.tempo_lane.is_some(), |column| {
                 column.child(crate::tempo_lane::header(t))
             })
@@ -441,64 +393,13 @@ impl ArrangementProps {
     ) -> Div {
         let id = index * 1_000 + place;
         let kind = crate::menu::MenuKind::AutomationLane(index, place);
-        let name = self
-            .param_names
-            .get(&param)
-            .cloned()
-            .unwrap_or_else(|| crate::names::param_name(param));
-        let hover = widgets::mix_over(t.control, t.text, 0.08);
-        let chooser = div()
-            .id(("lane-chooser", id))
-            .flex()
-            .items_center()
-            .gap(px(4.0))
-            .w(px(130.0))
-            .h(px(22.0))
-            .px(px(8.0))
-            .rounded(theme::RADIUS_SMALL)
-            .bg(if self.open_menu == Some(kind) {
-                widgets::menu_open(t)
-            } else {
-                t.control
-            })
-            .hover(move |style| style.bg(hover))
-            .cursor_pointer()
-            .text_size(theme::FONT_TEXT)
-            .text_color(t.text)
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .child(widgets::line(name)),
-            )
-            .child(div().flex_none().text_color(t.text_muted).child("▾"))
-            .help(tr(
-                "Automation lane: the control of this track it shows [Click] choose another",
-            ))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(ws.listener(move |this, event: &ClickEvent, window, cx| {
-                this.open_menu_at(kind, event.position(), window, cx);
-            }));
-        let close = div()
-            .id(("lane-close", id))
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(20.0))
-            .rounded(theme::RADIUS_SMALL)
-            .cursor_pointer()
-            .hover(|style| style.bg(t.control))
-            .child(crate::icons::icon(
-                crate::icons::Icon::Close,
-                12.0,
-                t.text_muted,
-            ))
-            .help(tr("Close the lane: its automation still plays"))
-            .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+        let name = self.lane_name(param);
+        let chooser = self.lane_chooser(t, ws, ("lane-chooser", id).into(), kind, name, 130.0);
+        let close = lane_close(t, ("lane-close", id).into()).on_click(ws.listener(
+            move |this, _: &ClickEvent, _, cx| {
                 this.close_lane(index, place, cx);
-            }));
+            },
+        ));
         div()
             .flex()
             .flex_col()
@@ -609,48 +510,39 @@ impl ArrangementProps {
                 .items_center()
                 .gap(px(6.0))
                 .child(track_name(t, ws, index, track, silenced(project, track)))
-                .when(track.kind == TrackKind::Bus, |line| {
-                    line.children(automation_mark(t, index, track, &self.param_names))
-                })
                 .children(crate::take_lanes::toggle(t, ws, track, &self.folded_takes))
                 .into_any_element(),
         };
         let volume = justice_core::Param::TrackVolume(track.id);
-        let volume_text = if track.kind == justice_core::TrackKind::Audio {
-            crate::controls::value_text(ws, project, volume, |v| format::bare_decibels(v as f32))
-                .w(px(BARE_VOLUME_WIDTH))
-        } else {
-            crate::controls::value_text(ws, project, volume, |v| format::decibels(v as f32))
-                .w(px(VOLUME_WIDTH))
-        }
-        .flex_none();
-        let volume_text = if crate::automation::is_automated(project, volume) {
-            self.moving_volumes.place(track.id, volume_text)
-        } else {
-            volume_text
-        };
         let pan = justice_core::Param::TrackPan(track.id);
-        let pan_text =
-            crate::controls::value_text(ws, project, pan, |v| format::pan(v as f32)).flex_none();
-        let foot = self
-            .automation
+        let knob = |param| {
+            if crate::automation::is_automated(project, param) {
+                let room = self.moving_knobs.place(param);
+                crate::controls::small_knob(t, ws, project, param, room)
+            } else if param == pan {
+                crate::controls::pan_knob(t, ws, project, param)
+            } else {
+                crate::controls::volume_knob(t, ws, project, param)
+            }
+        };
+        // While one of them turns, its value is written in the instrument's place.
+        let turned = self
+            .held_param
             .as_ref()
-            .filter(|_| track.kind == TrackKind::Bus);
-        let subtitle = foot.and_then(|shown| {
-            let param = *shown.get(index)?;
-            Some(automation_chip(
-                t,
-                ws,
-                index,
-                self.param_names
-                    .get(&param)
-                    .cloned()
-                    .unwrap_or_else(|| crate::names::param_name(param)),
-                crate::automation::lane_of(track, param)
-                    .is_some_and(|lane| !lane.points.is_empty()),
-                self.open_menu == Some(crate::menu::MenuKind::Automation(index)),
-            ))
-        });
+            .filter(|(param, _)| *param == volume || *param == pan)
+            .map(|(_, value)| value.clone());
+        let sound = turned.unwrap_or_else(|| sound_name(track, &self.presets));
+        let bus = track.kind == TrackKind::Bus;
+        let controls = div()
+            .flex()
+            .items_center()
+            .gap(px(3.0))
+            .when(!bus, |line| {
+                line.child(knob(volume))
+                    .child(knob(pan))
+                    .child(div().flex_none().w(px(4.0)))
+            })
+            .child(self.lanes_button(t, ws, index));
         track_header(
             t,
             index,
@@ -659,25 +551,10 @@ impl ArrangementProps {
             silenced(project, track),
             height,
             name,
-            widgets::line(sound_name(track, &self.presets)).into_any_element(),
-            div()
-                .flex()
-                .flex_col()
-                .items_end()
-                .gap(px(3.0))
-                .child(crate::monitoring::header_chips(index, track, t, ws))
-                // Under the last of them, the arm button.
-                .when(track.kind != TrackKind::Bus, |chips| {
-                    chips.child(self.lanes_button(t, ws, index))
-                }),
-            subtitle,
-            [volume_text, pan_text],
+            widgets::line(sound).into_any_element(),
+            crate::monitoring::header_chips(index, track, t, ws),
+            controls,
             crate::meters::header_meter(t, &self.meters, index).into_any_element(),
-            matches!(
-                self.held_param,
-                Some(justice_core::Param::TrackVolume(id) | justice_core::Param::TrackPan(id))
-                    if id == track.id
-            ),
         )
         .on_click(ws.listener(move |this, event: &ClickEvent, _, cx| {
             // Picking a track sets clips and notes aside:
@@ -732,26 +609,25 @@ impl ArrangementProps {
         }))
     }
 
-    /// The foot's last row while it shows automation: the master's lane, its name and the chip that picks
-    /// which of its parameters it shows.
-    fn master_lane_header(&self, t: &Theme, ws: &WorkspaceHandle) -> Div {
-        let index = self.project.tracks.len();
-        let param = self
-            .automation
-            .as_ref()
-            .and_then(|shown| shown.get(index).copied())
-            .unwrap_or(justice_core::Param::MasterVolume);
+    /// The last row: the master's automation lane, with its name, what it shows and its ×.
+    fn master_lane_header(
+        &self,
+        t: &Theme,
+        ws: &WorkspaceHandle,
+        param: justice_core::Param,
+    ) -> Div {
+        let kind = crate::menu::MenuKind::Automation(self.project.tracks.len());
         div()
             .flex()
             .flex_none()
             .items_center()
+            .gap(px(8.0))
             .relative()
-            .h(theme::TRACK_ROW_HEIGHT)
+            .h(px(crate::rows::LANE))
             .pl(px(12.0))
-            .pr(theme::PADDING)
+            .pr(px(4.0))
             .border_b_1()
             .border_color(t.border)
-            .bg(t.panel)
             .child(
                 div()
                     .absolute()
@@ -759,30 +635,133 @@ impl ArrangementProps {
                     .top_0()
                     .bottom_0()
                     .w(px(4.0))
-                    .bg(t.accent),
+                    .bg(t.text),
             )
             .child(
                 div()
                     .flex()
-                    .flex_col()
                     .flex_1()
                     .min_w(px(0.0))
-                    .gap(px(3.0))
-                    .child(
-                        div()
-                            .text_size(crate::theme::FONT_TEXT)
-                            .text_color(t.text)
-                            .child(tr("Master")),
-                    )
-                    .child(automation_chip(
-                        t,
-                        ws,
-                        index,
-                        crate::names::param_name(param),
-                        crate::automation::is_automated(&self.project, param),
-                        self.open_menu == Some(crate::menu::MenuKind::Automation(index)),
-                    )),
+                    .text_size(theme::FONT_TEXT)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.text)
+                    .child(widgets::line(tr("Master"))),
             )
+            .child(self.lane_chooser(
+                t,
+                ws,
+                "master-lane-chooser".into(),
+                kind,
+                self.lane_name(param),
+                104.0,
+            ))
+            .child(
+                lane_close(t, "master-lane-close".into()).on_click(
+                    ws.listener(|this, _: &ClickEvent, _, cx| this.close_master_lane(cx)),
+                ),
+            )
+    }
+
+    /// Left of the ruler: the button of the tempo lane, and the tempo at the playhead.
+    fn tempo_cell(&self, t: &Theme, ws: &WorkspaceHandle) -> Div {
+        let open = self.tempo_lane.is_some();
+        let hover = widgets::mix_over(t.control, t.text, 0.08);
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(10.0))
+            .h(theme::RULER_HEIGHT)
+            .px(px(5.0))
+            .border_b_1()
+            .border_color(t.border)
+            .child(
+                div()
+                    .id("tempo-lane-button")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(6.0))
+                    .h(px(22.0))
+                    .px(px(10.0))
+                    .rounded(theme::RADIUS_SMALL)
+                    .bg(if open { widgets::menu_open(t) } else { t.control })
+                    .when(!open, |button| button.hover(move |style| style.bg(hover)))
+                    .cursor_pointer()
+                    .text_size(theme::FONT_TEXT)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(if open { t.accent } else { t.text_muted })
+                    .child("♩")
+                    .child(tr("Tempo"))
+                    .hint(
+                        tr("Tempo lane: the song's tempo and time signatures along it [Click] open or close it"),
+                        Some(crate::palette::Command::ToggleTempoLane),
+                    )
+                    .on_click(
+                        ws.listener(|this, _: &ClickEvent, _, cx| this.toggle_tempo_lane(cx)),
+                    ),
+            )
+            .child(
+                div()
+                    .font_family(theme::mono_font())
+                    .text_size(theme::FONT_TEXT)
+                    .text_color(t.text)
+                    .child(self.tempo.clone()),
+            )
+    }
+
+    /// What a lane of `param` is headed: a plug-in's parameter by its own name.
+    fn lane_name(&self, param: justice_core::Param) -> String {
+        self.param_names
+            .get(&param)
+            .cloned()
+            .unwrap_or_else(|| crate::names::lane_name(param))
+    }
+
+    /// What a lane shows, as a button that opens the list of what it could, `width` wide.
+    fn lane_chooser(
+        &self,
+        t: &Theme,
+        ws: &WorkspaceHandle,
+        id: gpui::ElementId,
+        kind: crate::menu::MenuKind,
+        name: String,
+        width: f32,
+    ) -> gpui::Stateful<Div> {
+        let hover = widgets::mix_over(t.control, t.text, 0.08);
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .w(px(width))
+            .h(px(22.0))
+            .px(px(8.0))
+            .rounded(theme::RADIUS_SMALL)
+            .bg(if self.open_menu == Some(kind) {
+                widgets::menu_open(t)
+            } else {
+                t.control
+            })
+            .hover(move |style| style.bg(hover))
+            .cursor_pointer()
+            .text_size(theme::FONT_TEXT)
+            .text_color(t.text)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .child(widgets::line(name)),
+            )
+            .child(div().flex_none().text_color(t.text_muted).child("▾"))
+            .help(tr(
+                "Automation lane: the control of this track it shows [Click] choose another",
+            ))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(ws.listener(move |this, event: &ClickEvent, window, cx| {
+                this.open_menu_at(kind, event.position(), window, cx);
+            }))
     }
 
     fn timeline_view(&self, t: &Theme, ws: &WorkspaceHandle) -> impl IntoElement {
@@ -799,7 +778,7 @@ impl ArrangementProps {
             waveforms: self.waveforms.clone(),
             lanes: self.lanes.clone(),
             touched: self.touched,
-            automation: self.automation.clone(),
+            master_lane: self.master_lane,
             lane_pictures: self.lane_pictures.clone(),
             take_pick: self.take_pick,
             marker_flags: self.marker_flags.clone(),
@@ -930,7 +909,7 @@ struct Scene {
     waveforms: crate::waveform::Waveforms,
     lanes: crate::automation::OpenLanes,
     touched: Option<(justice_core::Param, u64)>,
-    automation: Option<Arc<Vec<justice_core::Param>>>,
+    master_lane: Option<justice_core::Param>,
     lane_pictures: crate::automation::LanePictures,
     take_pick: Option<crate::take_lanes::TakePick>,
     marker_flags: crate::song_markers::Flags,
@@ -982,31 +961,28 @@ fn lane_hitboxes(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window) -> 
         point(bounds.origin.x, top),
         size(bounds.size.width, px(rows.tracks_view())),
     );
-    let mut places: Vec<(f32, f32)> = rows
-        .visible_tracks(rows.tracks_view())
-        .filter(|index| rows.room(*index).lanes > 0)
-        .map(|index| {
-            let height = rows.room(index).lanes as f32 * crate::rows::LANE;
-            (rows.lane_top(index, 0), height)
-        })
-        .collect();
+    let place = |index: usize| {
+        let count = rows.room(index).lanes;
+        (count > 0).then(|| (rows.lane_top(index, 0), count as f32 * crate::rows::LANE))
+    };
     let mut boxes: Vec<Hitbox> =
         window.with_content_mask(Some(ContentMask { bounds: lanes }), |window| {
-            places
-                .drain(..)
+            rows.visible_tracks(rows.tracks_view())
+                .filter_map(place)
                 .map(|(y, height)| lane_box(bounds, top + px(y), height, window))
                 .collect()
         });
-    if scene.automation.is_some() {
-        boxes.extend(rows.foot().map(|index| {
-            lane_box(
-                bounds,
-                top + px(rows.top(index)),
-                rows.row_height(index),
-                window,
-            )
-        }));
-    }
+    // The returns' at the foot, and the master's, which is its whole row.
+    let master = scene.master_lane.map(|_| {
+        let index = scene.project.tracks.len();
+        (rows.top(index), rows.row_height(index))
+    });
+    let all = Bounds::new(lanes.origin, size(bounds.size.width, px(rows.height)));
+    window.with_content_mask(Some(ContentMask { bounds: all }), |window| {
+        for (y, height) in rows.foot().filter_map(place).chain(master) {
+            boxes.push(lane_box(bounds, top + px(y), height, window));
+        }
+    });
     boxes
 }
 
@@ -1460,15 +1436,12 @@ impl Workspace {
     pub(crate) fn rows(&self) -> Rows {
         let tracks = arrange::first_return(&self.project.tracks);
         let rooms = crate::rows::rooms(
-            &self.project.tracks[..tracks],
+            &self.project.tracks,
             &self.folded_takes,
             &self.automation.open,
+            self.automation.master,
         );
-        let mut rows = Rows::new(
-            rooms,
-            self.project.tracks.len() - tracks,
-            self.automation.foot,
-        );
+        let mut rows = Rows::new(rooms, tracks);
         rows.scroll = self.track_scroll;
         rows.height = self.lanes_height();
         rows.top = self.lanes_top();
@@ -1578,7 +1551,7 @@ impl Workspace {
             .flatten();
         self.automation.touched = None;
         // The master's lane, after the last track.
-        if self.automation.foot
+        if self.automation.master
             && lane == Some(self.project.tracks.len())
             && self.press_automation(
                 self.project.tracks.len(),
@@ -2097,10 +2070,8 @@ fn track_header(
     name: AnyElement,
     sound: AnyElement,
     chips: Div,
-    subtitle: Option<AnyElement>,
-    [volume, pan]: [Div; 2],
+    controls: Div,
     meter: AnyElement,
-    held: bool,
 ) -> gpui::Stateful<Div> {
     let color = t.track_color(track);
     let full = height >= f32::from(theme::TRACK_ROW_HEIGHT);
@@ -2110,14 +2081,6 @@ fn track_header(
     } else {
         t.text_muted
     };
-    // Volume and pan rest out of sight: they show on hover and on the selected track. An
-    // automated volume always shows, since it moves while playing (`moving_volumes_overlay`
-    // paints it where this line leaves room).
-    let group: SharedString = format!("track-header-{index}").into();
-    let levels_shown = selected
-        || held
-        || crate::automation::lane_of(track, justice_core::Param::TrackVolume(track.id)).is_some();
-
     div()
         .id(("track-header", index))
         .relative()
@@ -2130,7 +2093,6 @@ fn track_header(
         .h(px(height))
         // The takes' strips stand under the header's own content.
         .pb(px((height - f32::from(theme::TRACK_ROW_HEIGHT)).max(0.0)))
-        .group(group.clone())
         .gap(px(8.0))
         .pl(px(12.0))
         .pr(px(4.0))
@@ -2182,54 +2144,29 @@ fn track_header(
                 .child(name)
                 // A half-height row has room for the name alone.
                 .when(full, |column| {
-                    // The instrument, muted and small; in its place, when shown, the
-                    // volume and pan with their gestures: "-8.0 dB · 20L".
-                    let levels = div()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(5.0))
-                        .child(volume)
-                        .child(div().flex_none().child("·"))
-                        .child(pan);
-                    let line = div()
-                        .relative()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .w_full()
-                        .h(px(15.0))
-                        .text_size(crate::theme::FONT_SMALL)
-                        .text_color(muted)
-                        // The line has no room for the instrument's name beside the values.
-                        .when(!levels_shown, |line| {
-                            line.child(div().flex().flex_1().min_w(px(0.0)).child(sound))
-                        });
-                    // Shown: in the name's place. Only pointed at: over
-                    // the instrument's name, on the header's hover ground, so at rest the
-                    // name keeps its whole width (gpui's group hover can change only
-                    // visibility, not layout).
-                    let line = if levels_shown {
-                        line.child(levels.flex())
-                    } else {
-                        line.child(
-                            levels
-                                .flex()
-                                .absolute()
-                                .inset_0()
-                                .bg(t.elevated)
-                                .invisible()
-                                .group_hover(group, |style| style.visible()),
-                        )
-                    };
-                    column.child(match subtitle {
-                        // A return whose lane shows keeps its parameter chip.
-                        Some(subtitle) => div().flex().child(subtitle),
-                        None => line,
-                    })
+                    column.gap(px(3.0)).child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .h(px(22.0))
+                            .text_size(crate::theme::FONT_SMALL)
+                            .text_color(muted)
+                            .child(div().flex().flex_1().min_w(px(0.0)).child(sound)),
+                    )
                 }),
         )
-        // M, S, arm (and the monitor) in one row, centred.
-        .child(div().flex_none().child(chips))
+        // M, S, arm (and the monitor); under them the volume and pan, and the button of the
+        // automation lanes at the right, under the arm button.
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .flex_col()
+                .items_end()
+                .gap(px(3.0))
+                .child(chips)
+                .when(full, |column| column.child(controls)),
+        )
         .child(div().flex_none().h_full().py(px(3.0)).child(meter))
 }
 
@@ -2447,43 +2384,38 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
             },
         );
 
-        // Automation: the lanes open under the tracks, then the rows at the foot.
-        let under_tracks: Vec<crate::automation::LaneAt> = visible
-            .clone()
-            .filter(|index| !rows.room(*index).is_hidden())
-            .filter_map(|index| {
-                let open = scene.lanes.get(&scene.project.tracks[index].id)?;
-                Some(
-                    open.iter()
-                        .enumerate()
-                        .map(move |(place, param)| (index, place, *param)),
-                )
-            })
-            .flatten()
-            .map(|(row, place, param)| crate::automation::LaneAt {
-                row,
-                place,
-                param,
-                top: origin.y + ruler + px(rows.lane_top(row, place)),
-                height: crate::rows::LANE,
-                under_track: true,
-            })
-            .collect();
-        let at_foot: Vec<crate::automation::LaneAt> =
-            scene.automation.as_ref().map_or_else(Vec::new, |shown| {
-                rows.foot()
-                    .filter_map(|row| {
-                        Some(crate::automation::LaneAt {
-                            row,
-                            place: 0,
-                            param: *shown.get(row)?,
-                            top: lane_top(row),
-                            height: rows.row_height(row),
-                            under_track: false,
-                        })
-                    })
-                    .collect()
-            });
+        // Automation: the lanes open under the tracks, then those at the foot.
+        let lanes_of = |rows_shown: Range<usize>| -> Vec<crate::automation::LaneAt> {
+            let mut shown = Vec::new();
+            for row in rows_shown {
+                let Some(track) = scene.project.tracks.get(row) else {
+                    shown.extend(scene.master_lane.map(|param| crate::automation::LaneAt {
+                        row,
+                        place: 0,
+                        param,
+                        top: lane_top(row),
+                        height: rows.row_height(row),
+                    }));
+                    continue;
+                };
+                if rows.room(row).lanes == 0 {
+                    continue;
+                }
+                let open = scene.lanes.get(&track.id).map_or(&[][..], Vec::as_slice);
+                for (place, param) in open.iter().enumerate() {
+                    shown.push(crate::automation::LaneAt {
+                        row,
+                        place,
+                        param: *param,
+                        top: origin.y + ruler + px(rows.lane_top(row, place)),
+                        height: crate::rows::LANE,
+                    });
+                }
+            }
+            shown
+        };
+        let under_tracks = lanes_of(visible.clone());
+        let at_foot = lanes_of(rows.foot());
         let mut paint = |lanes: &[crate::automation::LaneAt], window: &mut Window| {
             crate::automation::paint_lanes(
                 t,
@@ -2504,7 +2436,16 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
             }),
             |window| paint(&under_tracks, window),
         );
-        paint(&at_foot, window);
+        // Too tall to stay in view, the foot scrolls too: its lanes stop at the ruler.
+        window.with_content_mask(
+            Some(ContentMask {
+                bounds: Bounds::new(
+                    point(origin.x, origin.y + ruler),
+                    size(bounds.size.width, px(rows.height)),
+                ),
+            }),
+            |window| paint(&at_foot, window),
+        );
         scene.lane_pictures.sweep(window);
 
         // Ruler.
@@ -2970,58 +2911,6 @@ pub(crate) fn automation_button(t: &Theme, ws: &WorkspaceHandle, on: bool) -> im
             Some(crate::palette::Command::ToggleAutomation),
         )
         .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.toggle_automation_view(cx)))
-}
-
-/// Under the name of a return or the master while their lanes show: the parameter it shows,
-/// a chip that opens the list of the others.
-fn automation_chip(
-    t: &Theme,
-    ws: &WorkspaceHandle,
-    index: usize,
-    name: String,
-    automated: bool,
-    open: bool,
-) -> AnyElement {
-    let hover = widgets::mix_over(t.control, t.text, 0.08);
-    div()
-        .id(("automation-chip", index))
-        .flex()
-        .items_center()
-        .gap(px(4.0))
-        .max_w_full()
-        .px(px(6.0))
-        .py(px(1.0))
-        .rounded(theme::RADIUS_SMALL)
-        .bg(if open {
-            widgets::menu_open(t)
-        } else {
-            t.control
-        })
-        .hover(move |style| style.bg(hover))
-        .cursor_pointer()
-        .text_size(crate::theme::FONT_TEXT)
-        .text_color(t.text)
-        .when(automated, |chip| {
-            chip.child(div().flex_none().size(px(5.0)).rounded_full().bg(t.record))
-        })
-        .child(
-            div()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .child(name),
-        )
-        .child(div().flex_none().text_color(t.text_muted).child("▾"))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(ws.listener(move |this, event: &ClickEvent, window, cx| {
-            this.open_menu_at(
-                crate::menu::MenuKind::Automation(index),
-                event.position(),
-                window,
-                cx,
-            );
-        }))
-        .into_any_element()
 }
 
 /// The square that a fade is dragged by, centred on `x`, `y`.
