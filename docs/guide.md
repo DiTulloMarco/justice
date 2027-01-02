@@ -17,15 +17,16 @@ This puts `justice` in `~/.local/bin`, adds Justice to your app launcher, and fi
 sample library (`~/Music/Justice/Samples`) with the drum machine's sounds ("Justice Kit").
 Start Justice from the launcher, or type `justice` in a terminal.
 
-The first time, check the sound: press **Ctrl+,** for **Audio settings** and choose your
-output (speakers or headphones).
+The first time, check the sound: press **Ctrl+,** to open **Settings**, and on its
+**Audio** page choose your output (speakers or headphones).
 
 ## 2. Find your way
 
 The window has a few parts that are always there:
 
 - **The top bar.** Stop, Play, Record and Loop in the middle, then the tempo ("120 bpm"),
-  the time signature ("4/4"), the key, and the position in the song.
+  the time signature ("4/4"), the key, and the position in the song. The gear at its left
+  opens the menu: new, open, save, templates, import, export, backups and settings.
 - **The browser** on the left: instruments, effects and samples to add.
 - **The arrangement** in the middle: one row per track, with its clips on a timeline.
   The ruler above it shows the bars.
@@ -91,7 +92,8 @@ The track's sound is in **Devices** (**F6**): turn the knobs on the synth's card
 ## 6. Recording your voice
 
 1. Press **Ctrl+Shift+T** to add an audio track.
-2. Press **Ctrl+,** and choose your microphone as the input.
+2. Press **Ctrl+,** and choose your microphone as the input on the **Audio** page. Each
+   audio track can also choose its own input in the **Channel** panel.
 3. On the track's header, press the round arm button (●). The headphones button that
    then shows decides whether you hear yourself through the track: off, automatic (while
    armed) or always.
@@ -155,6 +157,10 @@ point, drag a point to move it, and double-click a point to remove it. The × cl
 what you drew still plays. **Alt+A** opens the lanes of every track that has automation, or
 closes them all.
 
+**Groups.** Select tracks and press **Ctrl+G**: they play through a group track, with its
+own effects and fader. **Freeze track**, in a track's right-click menu, plays a recording
+of it and unloads its plug-ins; **Unfreeze track** brings them back.
+
 ## 9. Tempo and time signature
 
 Drag the tempo in the top bar up or down (**Shift** for fine steps), or double-click it and
@@ -175,11 +181,13 @@ The top bar then shows the tempo and signature where the playhead is.
   folder: keep it whole when you move it.
 - **Ctrl+Shift+R** opens **Export**: choose the format (WAV, FLAC or MP3), the range (the
   whole song, or the loop), and whether to write each track as a separate file (stems).
-- **Import MIDI file…** in the settings menu adds a MIDI file to the song, each of its parts
+- **Import MIDI file…** in the menu (the gear) adds a MIDI file to the song, each of its parts
   on a track of its own; a .mid file can also be dragged in. **Export song as MIDI…** and,
   in a clip's right-click menu, **Export clip as MIDI…** write the notes for other programs.
-- Justice keeps backups as you work (see **Preferences**, **Ctrl+.**). **Backups…** in the
-  settings menu (the gear, top left) opens or restores one.
+- Justice keeps backups as you work (see **Settings**, **Files & backups**). **Backups…** in
+  the menu (the gear, top left) opens or restores one.
+- **Save as template…** in the menu keeps a song to start others from; **New from template**
+  starts one.
 
 ## 11. Finding help
 

@@ -4,19 +4,30 @@
 
 Justice is a digital audio workstation for electronic music, songwriting and recording. It works on a linear arrangement, ships built-in instruments and effects, hosts CLAP, VST3 and VST2 plug-ins, and keeps the audio engine deterministic, real-time safe and independent from the interface.
 
-> **Status: in development, no release yet.** You can write, record, mix and export a whole song in it today; it is built from source. What is done and what is missing is in the [roadmap](docs/roadmap.md).
+> **Status: in development, no release yet.** You can write, record, mix and export a whole song in it today. It is built from source. The [roadmap](docs/roadmap.md) says what is done and what is missing.
 
 ## What it does
 
-- **Arrangement.** Instrument, audio and return tracks, clips to draw, cut, duplicate and loop, song markers, and tempo and time signature changes along the song.
-- **Notes.** A piano roll (quantize, legato, rolls, scale-aware note names) and a drum editor with up to 16 pads, kits from folders, swing and Fill Steps. Play from a MIDI keyboard, with MIDI Learn for the knobs, or from the computer keyboard.
-- **Audio.** Recording with latency compensation measured on your own setup, monitoring, punch in and out, loop takes and comping; trim, fades, a volume line, slicing at hits, and loops that follow the tempo. Imports WAV, FLAC, MP3, OGG, M4A and AIFF.
-- **Built-in sound.** A subtractive synth, drum machine, sampler and piano; EQ, compressor with sidechain, delay, reverb, filter, limiter, saturation and chorus.
-- **Plug-ins.** CLAP, VST3 and VST2, each in a process of its own, so one that crashes silences its device and not Justice. Latency is compensated.
-- **Mixing.** Channel strips, sends and returns, a master limiter with LUFS and true-peak metering, and automation for the mixer, built-in devices and plug-in parameters.
+- **Tracks.** Instrument, audio, return and group tracks. Ctrl+G puts the selected tracks in a group, with its own effects, sends, volume, mute and solo; groups go into groups. Song markers, and tempo and time signature changes along the song.
+- **Master.** The master takes effects ahead of its volume and limiter. The limiter's ceiling can be set and automated. LUFS and true-peak meters.
+- **Freeze and bounce.** Freeze a track to play a recording of it with its plug-ins unloaded. Bounce a track, or selected clips, to a new audio track.
+- **Automation.** Lanes open under their track, as many as you want, for the mixer, built-in devices and plug-in parameters. Automation moves with the clips over it.
+- **Audio editing.** Trim, split, fades, a volume line, normalize, crossfades between touching clips, slicing at hits, and clips that follow the tempo. Glue (Ctrl+J) records several clips into one. Reverse plays a clip backwards without changing the file. Takes and comping. Imports WAV, FLAC, MP3, OGG, M4A and AIFF.
+- **Piano roll.** Draw, move and resize notes; quantize, strum, legato, transpose, humanize, arpeggio, chords, snap to scale and a velocity ramp, from the note menu. Paint mode (Alt+4), scale fold, and a strip for velocity, pitch bend, the mod wheel, sustain or any controller.
+- **Drums.** A drum editor with up to 16 pads, kits from folders, swing, choke groups and Fill Steps. Each step can have a chance, repeats and a nudge.
+- **Recording.** Latency compensation measured on your own setup, monitoring, punch in and out, takes on each loop pass, and a count-in in bars or seconds. Each audio track chooses its input, so several record at once.
+- **MIDI.** MIDI keyboards, each instrument track with its own keyboard and channel, MIDI Learn, and the computer keyboard as a keyboard. Import a MIDI file onto new tracks; export the song or a clip as MIDI.
+- **Built-in sound.** A subtractive synth, drum machine, sampler and piano. EQ, compressor with sidechain, delay, reverb, filter, limiter, saturation and chorus.
+- **Plug-ins.** CLAP, VST3 and VST2, each in a process of its own, so one that crashes silences its device and not Justice. Latency is compensated, and a plug-in with a sidechain input can listen to another track.
+- **Templates.** Save a song as a template and start new ones from it.
 - **Export.** The song or the loop to WAV, FLAC or MP3, with stems.
-- **MIDI files.** Import one onto new tracks; export the song or a clip.
 - **Nothing lost.** Undo history, automatic backups, crash recovery, and a repair helper for damaged projects.
+
+## Not there yet
+
+- Warp markers in audio clips: planned.
+- A clip launcher with scenes: planned.
+- LV2 plug-ins, an AppImage and a published AUR package: planned.
 
 ## Why another DAW?
 
@@ -28,51 +39,50 @@ Linux has excellent audio infrastructure (PipeWire, JACK, ALSA) but few native, 
 - **Deterministic rendering.** The same graph used for playback renders offline, faster than real time, with reproducible results.
 - **No telemetry, no account, no cloud requirement.**
 
-## Quick start
+## Install and start
 
 Requirements: Linux, Rust 1.95, and the system libraries listed in [CONTRIBUTING.md](CONTRIBUTING.md).
-
-```bash
-# Create a demo project (folder with a .jstc document)
-cargo run -- new ~/Music/JusticeDemo --demo
-
-# Render it to a 24-bit WAV
-cargo run -- render ~/Music/JusticeDemo -o ~/Music/JusticeDemo.wav
-
-# Inspect the project
-cargo run -- info ~/Music/JusticeDemo
-
-# Open it in the interface
-cargo run --release -- ui ~/Music/JusticeDemo
-```
-
-New to music software? [docs/guide.md](docs/guide.md) takes you from a first sound to an exported song.
-
-The interface follows the current Omarchy theme live. [DESIGN.md](DESIGN.md) describes the layout, theme tokens and key bindings.
-
-## Install
 
 ```sh
 make install     # ~/.local/bin/justice, a desktop entry (default app for .jstc projects) and the sample library (PREFIX=... to change)
 make uninstall   # removes them; projects, settings and samples stay
 ```
 
-The sample library is `~/Music/Justice/Samples` (your desktop's music folder, if it
-has another name): put WAV, FLAC, MP3, OGG, M4A or AIFF files there and they appear in
-the browser. The installer fills "Justice Kit" in it with the drum machine's own sounds.
-Other folders, such as your drum kits, can be linked into the browser with "Link a
-folder…" or by dropping them on it.
+Start Justice from the app launcher, or type `justice` in a terminal. `justice ui ~/Music/MySong` opens a project. The first time, press Ctrl+, and choose your output under Audio.
 
-On Hyprland with a Lua config (Omarchy included), the installer also adds
-`~/.config/hypr/justice.lua` and a `require("hypr.justice")` line to
-`hyprland.lua` (backing it up first). While a Justice window has focus it turns
-off `cursor.hide_on_key_press` and `input.touchpad.disable_while_typing`, so the
-pointer and touchpad keep working while the computer keyboard plays notes; the
-configured values come back when focus moves on. The file also has the rules for
-Justice's windows: plug-in editors float, and the logo at the start stands without a
-frame or a title bar. With a `hyprland.conf` the installer adds only those rules (`justice.conf` and a
-`source` line), takes them back if Hyprland reports an error, and says which two settings
-to turn off.
+New to music software? [docs/guide.md](docs/guide.md) takes you from a first sound to an exported song.
+
+The command line works without the window too:
+
+```sh
+justice new ~/Music/JusticeDemo --demo                     # a demo project
+justice render ~/Music/JusticeDemo -o ~/Music/JusticeDemo.wav
+justice info ~/Music/JusticeDemo
+justice repair ~/Music/JusticeDemo                         # list and fix what a damaged project lacks
+```
+
+The sample library is `~/Music/Justice/Samples` (your desktop's music folder, if it has another name). Put WAV, FLAC, MP3, OGG, M4A or AIFF files there and they appear in the browser. The installer fills "Justice Kit" in it with the drum machine's own sounds. Other folders can be linked into the browser with "Link a folder…" or by dropping them on it.
+
+On Hyprland with a Lua config (Omarchy included), the installer also adds `~/.config/hypr/justice.lua` and a `require("hypr.justice")` line to `hyprland.lua`, backing it up first. While a Justice window has focus it turns off `cursor.hide_on_key_press` and `input.touchpad.disable_while_typing`, so the pointer and touchpad keep working while the computer keyboard plays notes. The file also floats plug-in editors and shows the start logo without a frame. With a `hyprland.conf` the installer adds only those window rules, takes them back if Hyprland reports an error, and says which two settings to turn off.
+
+The interface follows the current Omarchy theme live. [DESIGN.md](DESIGN.md) describes the layout, theme tokens and key bindings.
+
+## Main shortcuts
+
+| Keys | What they do |
+| --- | --- |
+| Space, Shift+Space, Home | Play or stop, play on from where it stopped, back to the start |
+| Ctrl+R, Ctrl+L | Record, loop |
+| Ctrl+M, Ctrl+Shift+M | Play from the computer keyboard, metronome |
+| Ctrl+T, Ctrl+Shift+T, Ctrl+G | Add an instrument track, an audio track, group the selected tracks |
+| Ctrl+E, Ctrl+J, Ctrl+D | Split, glue, duplicate |
+| Alt+1 to Alt+4 | Pointer, slice and mute tools; paint in the piano roll |
+| Ctrl+U, Ctrl+Shift+L | Quantize, legato (piano roll) |
+| Alt+A, Alt+M | Automation lanes, add a song marker |
+| F6, F7, F8, F9, Alt+F8 | Devices, piano roll, drum editor, mixer, browser |
+| Ctrl+Z, Ctrl+Shift+Z | Undo, redo |
+| Ctrl+S, Ctrl+Shift+R | Save, export |
+| Ctrl+P, Ctrl+K, Ctrl+, | Command palette, every shortcut, settings |
 
 ## Project format
 
@@ -137,17 +147,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, and [docs
 
 ## Roadmap
 
-The milestone plan lives in [docs/roadmap.md](docs/roadmap.md). The short version:
-
-1. Foundations and offline rendering (done)
-2. Interface with transport and timeline (done)
-3. Live audio (done)
-4. MIDI editing and built-in instruments (done)
-5. Audio recording and editing (done)
-6. Mixer, effects and automation (done but for some metering)
-7. Clip launcher (planned; song markers and tempo changes are done)
-8. Plug-in hosting (CLAP, VST3 and VST2 work; LV2 planned)
-9. Packaging (an AUR package is written, not yet published; AppImage planned)
+The milestones are in [docs/roadmap.md](docs/roadmap.md). Foundations, the interface, live audio, MIDI editing, recording and editing, and the mixer are done. Plug-in hosting works for CLAP, VST3 and VST2. The clip launcher, LV2 and packaging are still to do.
 
 ## License
 
