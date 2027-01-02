@@ -1274,38 +1274,80 @@ pub enum Drag {
     },
 }
 
-/// A count-in: its beats, those of a bar, and how long each takes.
+/// A count-in: clicks alone, and before a punch the song with clicks over it.
 #[derive(Clone, Copy, Debug)]
 struct CountIn {
+    /// Beats of clicks alone, before the song starts.
     beats: u32,
+    /// Beats of the song after them, before the recording starts.
+    song: f64,
     per_bar: u32,
     beat_seconds: f64,
+    beat_ticks: f64,
+    /// Where the recording starts, ticks.
+    start: f64,
+}
+
+/// What the clock shows of a count-in: the bars to go and the beat of the bar, both from 1, and
+/// where the recording starts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Counting {
+    pub bars: u32,
+    pub beat: u32,
+    pub start: f64,
 }
 
 impl CountIn {
-    /// `bars` bars at the tempo and the time signature at `tick`, as the engine counts them.
+    /// `bars` bars of clicks at the tempo and the time signature at `tick`, as the engine
+    /// counts them.
     fn new(bars: u32, tick: f64, map: &justice_core::TempoMap) -> Self {
         let at = tick.max(0.0);
         let beat = map.beat_length_at(at as u64).max(1);
         let per_bar = (map.bar_length_at(at as u64) / beat).max(1) as u32;
         Self {
             beats: bars.saturating_mul(per_bar),
+            song: 0.0,
             per_bar,
             beat_seconds: map.tempo_at(at).bpm().recip() * 60.0 * beat as f64
                 / TICKS_PER_QUARTER as f64,
+            beat_ticks: beat as f64,
+            start: at,
         }
     }
 
+    /// The `bars` bars before a punch at `punch`, and the tick the song starts from: the same
+    /// as [`justice_engine::live::EngineHandle::play_to_punch`] finds.
+    fn to_punch(punch: u64, bars: u32, map: &justice_core::TempoMap) -> (u64, Self) {
+        let (mut from, mut lacking) = (punch, 0);
+        for _ in 0..bars {
+            let bar = map.bar_length_at(from.saturating_sub(1));
+            lacking += bar.saturating_sub(from);
+            from = from.saturating_sub(bar);
+        }
+        let count = Self::new(0, from as f64, map);
+        let count = Self {
+            beats: lacking.div_ceil(count.beat_ticks as u64) as u32,
+            song: (punch - from) as f64 / count.beat_ticks,
+            start: punch as f64,
+            ..count
+        };
+        (from, count)
+    }
+
+    /// How long the clicks alone take.
     fn seconds(self) -> f64 {
         f64::from(self.beats) * self.beat_seconds
     }
 
-    /// With `left` seconds to go: the bars to go, and the beat of the bar, both from 1.
-    fn at(self, left: f64) -> (u32, u32) {
-        let beats = (left / self.beat_seconds - 1e-6).ceil();
-        let beats = (beats.max(1.0) as u32).min(self.beats.max(1));
-        let to_go = (beats - 1) % self.per_bar;
-        ((beats - 1) / self.per_bar + 1, self.per_bar - to_go)
+    /// With `left` beats to go.
+    fn at(self, left: f64) -> Counting {
+        let all = (f64::from(self.beats) + self.song).ceil().max(1.0);
+        let beats = (left - 1e-6).ceil().clamp(1.0, all) as u32;
+        Counting {
+            bars: (beats - 1) / self.per_bar + 1,
+            beat: self.per_bar - (beats - 1) % self.per_bar,
+            start: self.start,
+        }
     }
 }
 
@@ -1494,9 +1536,32 @@ impl Transport {
         }
     }
 
-    /// The seconds of count-in left at `at`; `None` once the song plays.
+    /// Plays the `bars` bars before a punch at `punch` with clicks over them, and on into it.
+    /// `from` is where the song starts ([`CountIn::to_punch`]).
+    pub(crate) fn play_to_punch(&mut self, punch: u64, bars: u32) {
+        let (from, count) = CountIn::to_punch(punch, bars, &self.map);
+        let from = from as f64;
+        self.playing = true;
+        self.started = Some(Instant::now());
+        self.origin_tick = from;
+        self.anchor.set((from, Instant::now()));
+        self.count = self.audio.is_some().then_some(count);
+        if let Some(audio) = &mut self.audio {
+            audio.engine.play_to_punch(punch, bars);
+        }
+    }
+
+    /// Where the song starts to play `bars` bars before a punch at `punch`.
+    pub(crate) fn before_punch(&self, punch: u64, bars: u32) -> f64 {
+        CountIn::to_punch(punch, bars, &self.map).0 as f64
+    }
+
+    /// The seconds of clicks alone left at `at`; `None` once the song plays.
     pub(crate) fn count_left_at(&self, at: Instant) -> Option<f64> {
-        let (audio, count) = (self.audio.as_ref()?, self.count?);
+        let (audio, count) = (
+            self.audio.as_ref()?,
+            self.count.filter(|count| count.beats > 0)?,
+        );
         if audio.engine.is_caught_up() {
             audio.engine.count_left_at(at)
         } else {
@@ -1504,10 +1569,14 @@ impl Transport {
         }
     }
 
-    /// The bar and beat being counted: bars to go, and the beat of the bar from 1.
-    pub(crate) fn counting(&self) -> Option<(u32, u32)> {
-        let left = self.count_left_at(Instant::now())?;
-        Some(self.count?.at(left))
+    /// What is left to count before the recording starts.
+    pub(crate) fn counting(&self) -> Option<Counting> {
+        let count = self.count.filter(|_| self.playing)?;
+        if let Some(seconds) = self.count_left_at(Instant::now()) {
+            return Some(count.at(seconds / count.beat_seconds + count.song));
+        }
+        let left = (count.start - self.position()) / count.beat_ticks;
+        (left > 0.0).then(|| count.at(left))
     }
 
     /// How long the count-in that just began takes, seconds.
@@ -3886,8 +3955,9 @@ impl Workspace {
     /// Hands every region its props; each re-renders only if they changed.
     fn sync_regions(&mut self, position: f64, cx: &mut Context<'_, Self>) {
         self.make_room_for_eq();
-        let clock = match self.transport.counting() {
-            Some(count) => ClockProps::counted(count, position, self.transport.map()),
+        let counting = self.transport.counting().filter(|_| self.record_armed);
+        let clock = match counting {
+            Some(count) => ClockProps::counted(count, self.transport.map()),
             None => self.clock_props(position),
         };
         let arrangement = self.arrangement_props();
@@ -4748,9 +4818,10 @@ mod count_in_tests {
         let map = justice_core::TempoMap::from_changes(&[(0, tempo)], &[(0, signature)]);
         let two = CountIn::new(2, 0.0, &map);
         assert!((two.seconds() - 4.0).abs() < 1e-9);
-        let said: Vec<(u32, u32)> = [4.01, 4.0, 3.6, 3.5, 2.1, 2.0, 0.9, 0.5, 0.01]
+        let said: Vec<(u32, u32)> = [8.02, 8.0, 7.2, 7.0, 4.2, 4.0, 1.8, 1.0, 0.02]
             .into_iter()
             .map(|left| two.at(left))
+            .map(|count| (count.bars, count.beat))
             .collect();
         assert_eq!(
             said,
@@ -4771,8 +4842,27 @@ mod count_in_tests {
         let map = justice_core::TempoMap::from_changes(&[(0, tempo)], &[(0, signature)]);
         let one = CountIn::new(1, 0.0, &map);
         assert!((one.seconds() - 1.75).abs() < 1e-9);
-        assert_eq!(one.at(1.75), (1, 1));
-        assert_eq!(one.at(0.1), (1, 7));
+        assert_eq!(one.at(7.0).beat, 1);
+        assert_eq!(one.at(0.4).beat, 7);
+    }
+
+    #[test]
+    fn before_a_punch_the_song_plays_and_clicks_fill_what_it_lacks() {
+        let map = justice_core::TempoMap::from_changes(&[], &[]);
+        // Two bars before bar 4: all song.
+        let (from, count) = CountIn::to_punch(11_520, 2, &map);
+        assert_eq!((from, count.beats, count.song), (3_840, 0, 8.0));
+        let first = Counting {
+            bars: 2,
+            beat: 1,
+            start: 11_520.0,
+        };
+        assert_eq!(count.at(8.0), first);
+        // Two bars before the third beat: two beats of song, the other six counted.
+        let (from, count) = CountIn::to_punch(1_920, 2, &map);
+        assert_eq!((from, count.beats, count.song), (0, 6, 2.0));
+        assert_eq!((count.at(8.0).bars, count.at(8.0).beat), (2, 1));
+        assert_eq!((count.at(2.0).bars, count.at(2.0).beat), (1, 3));
     }
 }
 

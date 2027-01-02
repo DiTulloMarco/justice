@@ -902,12 +902,13 @@ pub(crate) struct ClockProps {
 }
 
 impl ClockProps {
-    /// The display while it counts in to `position`: "−1.3" on the third beat of the last bar,
+    /// The display while it counts in: "−1.3" on the third beat of the last bar,
     /// and beside it the place where the recording starts.
-    pub(crate) fn counted((bars, beat): (u32, u32), position: f64, map: &TempoMap) -> Self {
+    pub(crate) fn counted(count: crate::app::Counting, map: &TempoMap) -> Self {
+        let (bars, beat) = (count.bars, count.beat);
         Self {
             time: format!("\u{2212}{bars}.{beat}").into(),
-            other: format::bar_beat_sixteenth(position.max(0.0) as u64, map).into(),
+            other: format::bar_beat_sixteenth(count.start.max(0.0) as u64, map).into(),
             playing: true,
             counting: true,
         }

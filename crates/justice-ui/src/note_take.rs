@@ -41,6 +41,8 @@ pub(crate) struct NoteTake {
     /// The loop it goes round, ticks; `None` plays straight on.
     pub looped: Option<(f64, f64)>,
     pub punch: Option<(u64, u64)>,
+    /// It was counted in: a note right before the punch was meant for it.
+    counted: bool,
 }
 
 /// A key pressed during the take.
@@ -383,13 +385,15 @@ impl Workspace {
             start,
             looped,
             punch: self.project.punch,
+            counted: false,
         });
     }
 
-    /// The take that just began waits for a count-in of `seconds`.
+    /// The take that just began is counted in, with `seconds` of clicks before the song.
     pub(crate) fn note_take_counts(&mut self, seconds: f64) {
         if let Some(take) = self.note_take.as_mut() {
             take.begun += Duration::from_secs_f64(seconds.max(0.0));
+            take.counted = true;
         }
     }
 
@@ -522,14 +526,23 @@ impl Workspace {
                 .iter()
                 .filter(|note| note.track == *id)
                 .filter_map(|note| {
-                    let held = note
+                    let mut note = *note;
+                    let mut held = note
                         .held
                         .unwrap_or_else(|| now.saturating_duration_since(note.at).as_secs_f64());
+                    if let Some((from, _)) = take.punch.filter(|_| take.counted) {
+                        let from = from as f64;
+                        let early = map.tick_to_seconds(from) - map.tick_to_seconds(note.start);
+                        if early > 0.0 && early <= EARLY_COUNTED {
+                            note.start = from;
+                            held = (held - early).max(0.0);
+                        }
+                    }
                     let length = map.advance(note.start, held) - note.start;
                     let early = take
                         .looped
                         .map_or(0.0, |(_, to)| to - map.advance(to, -EARLY));
-                    recorded(note, length, early, take.looped, take.punch)
+                    recorded(&note, length, early, take.looped, take.punch)
                 })
                 .collect();
             let Some(index) = tracks.iter().position(|track| track.id == *id) else {
