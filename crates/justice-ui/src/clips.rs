@@ -250,6 +250,8 @@ pub enum ClipDrag {
 #[derive(Default)]
 pub(crate) struct ClipEdit {
     pub selection: Arc<BTreeSet<ClipId>>,
+    /// Audio clips are being glued in the background ([`crate::audio_glue`]).
+    pub gluing: bool,
     /// The tracks when the current gesture started; each pointer move recomputes from them.
     pub base: Option<Vec<Arc<Track>>>,
     /// Set once a drag duplicates (Shift): the selection then holds the copies.
@@ -534,6 +536,28 @@ impl Workspace {
     /// splits them again. Says why when they can't be glued.
     pub(crate) fn glue_selected_clips(&mut self, cx: &mut Context<'_, Self>) {
         use justice_core::arrange::glue::{GlueError, glue_midi};
+        // Audio clips of one track, two or more: recorded into one.
+        let selection = Arc::clone(&self.clips.selection);
+        let holders: Vec<usize> = (0..self.project.tracks.len())
+            .filter(|&index| {
+                self.project.tracks[index]
+                    .clips
+                    .iter()
+                    .any(|clip| selection.contains(&clip.id()))
+            })
+            .collect();
+        if let [index] = holders[..] {
+            let chosen: Vec<&Clip> = self.project.tracks[index]
+                .clips
+                .iter()
+                .filter(|clip| selection.contains(&clip.id()))
+                .collect();
+            if chosen.len() >= 2 && chosen.iter().all(|clip| matches!(clip, Clip::Audio(_))) {
+                let ids = chosen.iter().map(|clip| clip.id()).collect();
+                self.glue_audio_clips(index, ids, cx);
+                return;
+            }
+        }
         match glue_midi(&self.project.tracks, &self.clips.selection) {
             Ok((after, id)) => {
                 self.clips.selection = Arc::new(BTreeSet::from([id]));
@@ -541,9 +565,9 @@ impl Workspace {
             }
             Err(error) => {
                 let why = match error {
-                    GlueError::TooFew => tr("Select two or more MIDI clips on one track to glue."),
+                    GlueError::TooFew => tr("Select two or more clips on one track to glue."),
                     GlueError::Mixed => {
-                        tr("Glue works on MIDI clips of one track; audio clips can't be glued yet.")
+                        tr("Glue works on clips of one track, all MIDI or all audio.")
                     }
                     GlueError::SwingDiffers => {
                         tr("These clips swing differently, so one clip can't play them both.")

@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Glue (Ctrl+J) joins audio clips of one track too: they are recorded, as they sound with their fades, crossfades, gain and stretch, into one new clip. The track's effects, volume, pan and sends go on working on it; muted clips and gaps stay silent. Undo brings the clips back.
 - Drum steps have a chance, repeats and a nudge. Tabs beside the bars under the drum grid switch them from velocity to how likely each step of the chosen pad plays, how many even hits it plays in its step, or how early or late it plays; draw across the bars to set them. A step shows what it has: its percent, its hits, or its place off the grid.
 - Each instrument track can choose the MIDI keyboard and the channel that play it, in the Channel panel. Such a track also plays while it is armed and not selected, so two keyboards play, and record, two tracks at once.
 - Each audio track has its own input, in the Channel panel: a pair of the audio input's channels, one of them, or none. Several tracks record at once, each its own file, and start together to the sample. A track that never chose follows the input in Settings.

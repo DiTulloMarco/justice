@@ -4,6 +4,7 @@ pub mod app;
 mod arrangement;
 pub mod audio;
 mod audio_editor;
+mod audio_glue;
 mod audio_sheet;
 mod audio_tracks;
 mod automation;
