@@ -111,6 +111,10 @@ pub enum Command {
     PluginManager,
     /// Open the Export sheet.
     Export,
+    /// Add a MIDI file to the song, chosen with the file picker.
+    ImportMidi,
+    /// Write the song's notes as a MIDI file.
+    ExportMidi,
     /// Open a project with the file picker.
     OpenProject,
     /// Start a new, empty project.

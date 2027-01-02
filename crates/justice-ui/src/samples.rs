@@ -42,6 +42,20 @@ pub(crate) fn scan(places: &[crate::places::Place]) -> Vec<SampleFile> {
     found
 }
 
+/// The browser's entry for a MIDI file: it drags and double-clicks into the song like a
+/// sample, and has no sound of its own.
+#[must_use]
+pub(crate) fn midi_entry(path: &Path) -> Option<SampleFile> {
+    if !crate::midi_files::is_midi(path) {
+        return None;
+    }
+    Some(SampleFile {
+        name: path.file_stem()?.to_string_lossy().into_owned(),
+        kind: path.extension()?.to_string_lossy().to_lowercase(),
+        path: path.to_path_buf(),
+    })
+}
+
 /// The sample a path is, if it is an audio file Justice reads.
 #[must_use]
 pub(crate) fn sample_file(path: &Path) -> Option<SampleFile> {
@@ -80,7 +94,7 @@ fn scan_dir(root: &Path) -> Vec<SampleFile> {
                 if depth < MAX_DEPTH && !hidden {
                     pending.push((path, depth + 1));
                 }
-            } else if let Some(sample) = sample_file(&path) {
+            } else if let Some(sample) = sample_file(&path).or_else(|| midi_entry(&path)) {
                 found.push(sample);
                 if found.len() >= MAX_FILES {
                     break;
@@ -105,6 +119,7 @@ mod tests {
         std::fs::write(kicks.join("Kick 01.WAV"), b"").unwrap();
         std::fs::write(root.join("pad.flac"), b"").unwrap();
         std::fs::write(root.join("notes.txt"), b"").unwrap();
+        std::fs::write(root.join("Riff.mid"), b"").unwrap();
         std::fs::write(root.join(".hidden").join("secret.wav"), b"").unwrap();
         let found = scan_dir(&root);
         std::fs::remove_dir_all(&root).ok();
@@ -112,6 +127,9 @@ mod tests {
             .iter()
             .map(|s| (s.name.as_str(), s.kind.as_str()))
             .collect();
-        assert_eq!(names, [("Kick 01", "wav"), ("pad", "flac")]);
+        assert_eq!(
+            names,
+            [("Kick 01", "wav"), ("pad", "flac"), ("Riff", "mid")]
+        );
     }
 }

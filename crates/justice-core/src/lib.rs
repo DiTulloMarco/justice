@@ -10,6 +10,7 @@ pub mod edit;
 pub mod groups;
 pub mod ids;
 pub mod markers;
+pub mod midi_file;
 pub mod model;
 pub mod notes;
 pub mod param;

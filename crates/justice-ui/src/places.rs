@@ -238,7 +238,9 @@ pub(crate) fn list(folder: &Path) -> Vec<Entry> {
         // Follows links, so a linked kit inside a linked folder opens too.
         if path.is_dir() {
             folders.push(Entry::Folder { name, path });
-        } else if let Some(sample) = crate::samples::sample_file(&path) {
+        } else if let Some(sample) =
+            crate::samples::sample_file(&path).or_else(|| crate::samples::midi_entry(&path))
+        {
             files.push(Entry::Sample(sample));
         }
     }
@@ -251,6 +253,14 @@ pub(crate) fn list(folder: &Path) -> Vec<Entry> {
     folders.extend(files);
     folders.truncate(MAX_ENTRIES);
     folders
+}
+
+/// The MIDI files among dropped paths, and the rest.
+fn midi_apart(paths: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    paths
+        .iter()
+        .cloned()
+        .partition(|path| crate::midi_files::is_midi(path) && !path.is_dir())
 }
 
 impl Workspace {
@@ -537,6 +547,10 @@ impl Workspace {
     ) {
         if clicks >= 2 {
             self.stop_preview(cx);
+            if crate::midi_files::is_midi(&sample.path) {
+                self.add_sample_track(sample, cx);
+                return;
+            }
             // Beside the drum editor a sample is for its chosen pad.
             if self.panels.is_visible(crate::panels::PanelId::Sequencer)
                 && let Some((index, _, _)) = self.step_clip()
@@ -566,6 +580,10 @@ impl Workspace {
     /// background; the last one stays decoded, so playing it again starts at once.
     pub(crate) fn preview_sample(&mut self, sample: &SampleFile, cx: &mut Context<'_, Self>) {
         self.stop_preview(cx);
+        // Notes only: there is nothing to hear before an instrument plays them.
+        if crate::midi_files::is_midi(&sample.path) {
+            return;
+        }
         let generation = self.preview_generation;
         let Some(rate) = self
             .transport
@@ -660,6 +678,7 @@ impl Workspace {
                 Entry::Folder { .. } => None,
             })
             .filter(|path| !self.thumbnails_asked.contains(path))
+            .filter(|path| !crate::midi_files::is_midi(path))
             .collect();
         if wanted.is_empty() {
             return;
@@ -768,7 +787,11 @@ impl Workspace {
         x: Pixels,
         cx: &mut Context<'_, Self>,
     ) {
-        let samples = self.dropped_samples(paths, cx);
+        let (midi, paths) = midi_apart(paths);
+        if !midi.is_empty() {
+            self.drop_midi_on_timeline(&midi, x, cx);
+        }
+        let samples = self.dropped_samples(&paths, cx);
         if !samples.is_empty() {
             self.drop_samples_on_timeline(&samples, lane, x, cx);
         }
@@ -782,7 +805,11 @@ impl Workspace {
         track: Option<usize>,
         cx: &mut Context<'_, Self>,
     ) {
-        let samples = self.dropped_samples(paths, cx);
+        let (midi, paths) = midi_apart(paths);
+        if !midi.is_empty() {
+            self.import_midi(&midi, None, cx);
+        }
+        let samples = self.dropped_samples(&paths, cx);
         match track {
             Some(index) if self.is_drum_track(index) => {
                 for sample in &samples {
@@ -805,7 +832,14 @@ mod tests {
         for folder in ["Snares", "kicks", ".hidden"] {
             std::fs::create_dir(dir.path().join(folder)).unwrap();
         }
-        for file in ["b.wav", "A.flac", "notes.txt", ".c.wav", "song.mp3"] {
+        for file in [
+            "b.wav",
+            "A.flac",
+            "notes.txt",
+            ".c.wav",
+            "song.mp3",
+            "riff.mid",
+        ] {
             std::fs::write(dir.path().join(file), b"").unwrap();
         }
         let names: Vec<String> = list(dir.path())
@@ -815,7 +849,12 @@ mod tests {
                 Entry::Sample(sample) => format!("{}.{}", sample.name, sample.kind),
             })
             .collect();
-        assert_eq!(names, ["kicks/", "Snares/", "A.flac", "b.wav", "song.mp3"]);
+        assert_eq!(
+            names,
+            [
+                "kicks/", "Snares/", "A.flac", "b.wav", "riff.mid", "song.mp3"
+            ]
+        );
     }
 
     #[test]

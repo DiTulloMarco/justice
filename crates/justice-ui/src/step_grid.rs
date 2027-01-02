@@ -752,7 +752,7 @@ impl Editor<'_> {
             .pr(px(RIGHT))
             .drag_over::<Dragged>(move |style, dragged, _, _| match dragged {
                 Dragged::Sample(_) => style.bg(Rgba { a: 0.25, ..accent }),
-                Dragged::Plugin(_) | Dragged::Hosted(_) => style,
+                Dragged::Plugin(_) | Dragged::Hosted(_) | Dragged::Midi(_) => style,
             })
             .on_drop(ws.listener(move |this, dragged: &Dragged, _, cx| {
                 if let Dragged::Sample(sample) = dragged {
@@ -990,7 +990,7 @@ impl Editor<'_> {
             .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.add_pad(cx)))
             .drag_over::<Dragged>(move |style, dragged, _, _| match dragged {
                 Dragged::Sample(_) => style.bg(Rgba { a: 0.25, ..accent }),
-                Dragged::Plugin(_) | Dragged::Hosted(_) => style,
+                Dragged::Plugin(_) | Dragged::Hosted(_) | Dragged::Midi(_) => style,
             })
             .on_drop(ws.listener(move |this, dragged: &Dragged, _, cx| {
                 if let Dragged::Sample(sample) = dragged {

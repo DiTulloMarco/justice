@@ -2777,6 +2777,8 @@ impl Workspace {
                 self.open_settings(crate::settings::SettingsPage::Look, window, cx);
             }
             Command::Export => self.open_export(window, cx),
+            Command::ImportMidi => self.prompt_import_midi(cx),
+            Command::ExportMidi => self.export_song_midi(cx),
             Command::OpenProject => self.prompt_open_project(cx),
             Command::NewProject => self.request_new_project(cx),
             Command::Backups => self.open_backups(cx),
@@ -3103,6 +3105,18 @@ impl Workspace {
                 "Project",
                 tr("Open Project…").into(),
                 Command::OpenProject,
+                true,
+            ),
+            entry(
+                "Project",
+                tr("Import MIDI file…").into(),
+                Command::ImportMidi,
+                true,
+            ),
+            entry(
+                "Project",
+                tr("Export song as MIDI…").into(),
+                Command::ExportMidi,
                 true,
             ),
             entry("Project", tr("Export…").into(), Command::Export, true),

@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- MIDI files: "Import MIDI file…" in the app menu adds a file's parts to the song at the playhead, each on an instrument track of its own (drums on the drum machine), with their names, velocities and lengths, as one undo step. A .mid file also drags in from the browser or the file manager. Its tempo and time signatures come along into a song that has no clips yet. "Export song as MIDI…", and "Export clip as MIDI…" in a MIDI clip's right-click menu, write the notes as they sound, with swing, repeats and nudges.
 - Group tracks: Ctrl+G, or a track's right-click menu, puts the selected tracks into a group they play through on their way to the master, with its own effects, sends, volume, mute and solo. Groups go into groups. In the arrangement a group stands above its members, which are set in under it; its arrow folds them away, and its lane sums up their clips. In the mixer a group's strip follows its members, and a chip at every strip's foot says where it plays and changes it; a track dragged onto a group joins it, dragged out it leaves.
 - The master takes effects: a click on its strip selects it, and the Devices panel shows its chain, ahead of its volume and the limiter. The limiter's ceiling can be set (-12 to 0 dB) and automated.
 - A "+" under the effects on every mixer strip adds one there.

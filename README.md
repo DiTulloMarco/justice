@@ -15,6 +15,7 @@ Justice is a digital audio workstation for electronic music, songwriting and rec
 - **Plug-ins.** CLAP, VST3 and VST2, each in a process of its own, so one that crashes silences its device and not Justice. Latency is compensated.
 - **Mixing.** Channel strips, sends and returns, a master limiter with LUFS and true-peak metering, and automation for the mixer, built-in devices and plug-in parameters.
 - **Export.** The song or the loop to WAV, FLAC or MP3, with stems.
+- **MIDI files.** Import one onto new tracks; export the song or a clip.
 - **Nothing lost.** Undo history, automatic backups, crash recovery, and a repair helper for damaged projects.
 
 ## Why another DAW?
