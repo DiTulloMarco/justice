@@ -42,7 +42,6 @@ Justice is a native, open-source DAW for Linux with:
 - Video editing, scoring to picture, or post-production workflows.
 - Cloud collaboration, accounts, marketplaces or subscription features.
 - AI generation. Justice is a tool for making your own music.
-- VST3 hosting under the current permissive license. This is a legal constraint, not a technical preference.
 - A full modular patching environment. Routing is flexible, but the product is a DAW, not a modular synth.
 
 ## Product principles
@@ -73,6 +72,6 @@ These are targets, not guarantees, and will be refined as the engine matures:
 - How far should the clip launcher and arrangement share editing semantics?
 - Which time-stretch algorithm gives the best quality/CPU trade-off for v1? (Offline first, real-time later.)
 - Should the mixer support arbitrary bus routing in v1 or a fixed master + group hierarchy?
-- Which plugin format order after CLAP: LV2, then VST3 only with a licensing decision?
+- ~~Which plugin format order after CLAP?~~ VST3 and VST2 are hosted (the VST3 SDK is MIT-licensed since 3.8); LV2 is next.
 - ~~Should the UI follow the desktop's Omarchy/GTK palette?~~ Yes, on Omarchy.
 - FL-style pattern reuse is linked clips on per-track clips (accepted): Ctrl+D links, Alt+D copies.

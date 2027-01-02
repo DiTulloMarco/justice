@@ -166,11 +166,11 @@ See [project-format.md](project-format.md). In short:
 ## Plugin strategy
 
 1. Built-in devices first. They are part of the product and the test suite.
-2. CLAP next, using `clack-host`. CLAP is permissive, modern and designed for hosts.
-3. LV2 after CLAP, using the LV2 C API or a maintained Rust binding.
-4. VST3 only after an explicit licensing decision. The SDK is GPLv3 or commercial; it is incompatible with an MIT/Apache host without a Steinberg license.
+2. CLAP, using `clack-host`. CLAP is permissive, modern and designed for hosts.
+3. VST3, using the `vst3` bindings (the SDK is MIT-licensed since 3.8), and VST2, using the clean-room `vst` crate.
+4. LV2 later, using the LV2 C API or a maintained Rust binding.
 
-Plugin scanning, sandboxing and crash isolation are separate design problems, documented when that milestone starts.
+Each plug-in runs in a helper process of its own and exchanges audio through shared memory, so a crash silences its device and not Justice.
 
 ## Error handling
 
