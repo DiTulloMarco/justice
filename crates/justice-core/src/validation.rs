@@ -958,6 +958,14 @@ fn validate_audio_clip(clip: &AudioClip) -> Result<(), ValidationError> {
             semitones: clip.pitch_semitones,
         });
     }
+    let crossfade = clip.crossfade.ms;
+    // Any length: playback limits it by the clips and the file.
+    if !crossfade.is_finite() || crossfade < 0.0 {
+        return Err(ValidationError::AudioFadeOutOfRange {
+            clip: clip.id,
+            fade_ms: crossfade,
+        });
+    }
     for fade in [clip.fade_in_ms, clip.fade_out_ms] {
         if !fade.is_finite() || fade < 0.0 {
             return Err(ValidationError::AudioFadeOutOfRange {
@@ -1329,6 +1337,7 @@ mod tests {
             muted: false,
             takes: Vec::new(),
             comp: Vec::new(),
+            crossfade: Default::default(),
         }));
         project.tracks.push(track.into());
         project.next_id = 3;
@@ -1356,6 +1365,7 @@ mod tests {
             muted: false,
             takes: Vec::new(),
             comp: Vec::new(),
+            crossfade: Default::default(),
         }));
         project.tracks.push(track.into());
         project.next_id = 3;
@@ -1386,6 +1396,7 @@ mod tests {
             muted: false,
             takes: Vec::new(),
             comp: Vec::new(),
+            crossfade: Default::default(),
         }));
         project.tracks.push(track.into());
         project.next_id = 3;

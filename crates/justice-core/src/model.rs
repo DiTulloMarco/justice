@@ -1182,6 +1182,50 @@ pub struct AudioClip {
     /// Empty without takes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub comp: Vec<CompSegment>,
+    /// How it crosses from the clip that ends where it starts: that clip's file plays on under
+    /// this one's start, fading out as this one fades in. None by default.
+    #[serde(default, skip_serializing_if = "Crossfade::is_none")]
+    pub crossfade: Crossfade,
+}
+
+/// The crossfade from the clip before into an audio clip.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Crossfade {
+    /// Its length in milliseconds; 0 is none (the clip before stops where this one starts).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ms: f32,
+    /// Its shape.
+    #[serde(default, skip_serializing_if = "FadeCurve::is_default")]
+    pub curve: FadeCurve,
+}
+
+impl Crossfade {
+    /// Whether there is none: what a song saved without crossfades reads as.
+    #[must_use]
+    pub fn is_none(&self) -> bool {
+        self.ms == 0.0 && self.curve == FadeCurve::EqualPower
+    }
+}
+
+/// The shape of a crossfade.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FadeCurve {
+    /// Sine in, cosine out: the loudness stays even between different material (the
+    /// default); the same material on both sides gets up to 3 dB louder in the middle.
+    #[default]
+    EqualPower,
+    /// Straight lines: the level stays even when both sides are the same material; between
+    /// different material it dips in the middle.
+    Linear,
+}
+
+impl FadeCurve {
+    #[allow(clippy::trivially_copy_pass_by_ref)]
+    fn is_default(&self) -> bool {
+        *self == Self::EqualPower
+    }
 }
 
 /// One take of a clip: where its recording lines up with the clip's start.
@@ -1637,6 +1681,7 @@ impl AudioClip {
             muted: false,
             takes: Vec::new(),
             comp: Vec::new(),
+            crossfade: Default::default(),
         }
     }
 
@@ -2445,6 +2490,22 @@ pub struct DeviceSlot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_crossfade_is_saved_only_when_there_is_one() {
+        let mut clip = AudioClip::new(ClipId::new(2), "A", 0, 480, "a.wav");
+        let plain = serde_json::to_string(&clip).expect("save");
+        assert!(!plain.contains("crossfade"));
+        clip.crossfade = Crossfade {
+            ms: 12.5,
+            curve: FadeCurve::Linear,
+        };
+        let saved = serde_json::to_string(&clip).expect("save");
+        let back: AudioClip = serde_json::from_str(&saved).expect("load");
+        assert_eq!(back.crossfade, clip.crossfade);
+        let old: AudioClip = serde_json::from_str(&plain).expect("load");
+        assert!(old.crossfade.is_none());
+    }
 
     fn take_clip() -> AudioClip {
         let mut clip = AudioClip::new(ClipId::new(1), "Voice", 0, 4_000, "samples/a.wav");
