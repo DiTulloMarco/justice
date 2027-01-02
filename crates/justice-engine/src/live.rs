@@ -689,6 +689,10 @@ pub struct Recorder {
     /// Whether playback keeps looping while it records (each pass a take): the file
     /// stays one unbroken recording, cut into passes where the loop wrapped.
     loops: bool,
+    /// Frames of silence left out where the input came late.
+    left_out: u64,
+    /// How late the input was before that.
+    usual: u64,
 }
 
 /// What one file of a take gets: a track's input, or the feed's own (`None`), `width` samples
@@ -720,6 +724,8 @@ impl Recorder {
             lanes: lanes.collect(),
             started: false,
             loops: false,
+            left_out: 0,
+            usual: 0,
         })
     }
 
@@ -734,11 +740,30 @@ impl Recorder {
 
     /// Records one block of input at playhead `position`, `lag` frames after it arrived.
     /// A full ring drops the block whole and counts it. Real-time safe.
+    ///
+    /// A burst that came late is heard late, after a silence, but recorded without it: the
+    /// sound goes on unbroken, as it was played. When the input really lost frames, which the
+    /// feed knows once it has learned anew how far ahead the input runs, their time is put in
+    /// as silence then.
     fn record(&mut self, input: &InputFeed, position: u64, lag: u64, telemetry: &Telemetry) {
         if !self.started {
             self.started = true;
             telemetry.record_start.store(position, Ordering::Release);
         }
+        if input.dry {
+            self.left_out += INTERNAL_BLOCK_FRAMES as u64;
+            return;
+        }
+        if self.left_out == 0 {
+            self.usual = lag;
+        }
+        let late = lag.saturating_sub(self.usual);
+        let lost = self.left_out.saturating_sub(late);
+        // Less is the feed's rounding.
+        if lost >= LOST_FRAMES && self.silence(lost) {
+            self.left_out -= lost;
+        }
+        let lag = lag.saturating_sub(self.left_out);
         if telemetry.record_lag[1].load(Ordering::Relaxed) < RECORD_LAG_BLOCKS {
             telemetry.record_lag[0].fetch_add(lag, Ordering::Relaxed);
             telemetry.record_lag[1].fetch_add(1, Ordering::Relaxed);
@@ -765,6 +790,26 @@ impl Recorder {
     }
 }
 
+impl Recorder {
+    /// Puts `frames` of silence into every file, if all have room. Real-time safe.
+    fn silence(&mut self, frames: u64) -> bool {
+        let frames = frames as usize;
+        let room = |lane: &Lane| lane.ring.slots() >= (frames + INTERNAL_BLOCK_FRAMES) * lane.width;
+        if !self.lanes.iter().all(room) {
+            return false;
+        }
+        for lane in &mut self.lanes {
+            for _ in 0..frames * lane.width {
+                let _ = lane.ring.push(0.0);
+            }
+        }
+        true
+    }
+}
+
+/// Fewer frames than this missing from the input are its timing's play, not a loss.
+const LOST_FRAMES: u64 = INTERNAL_BLOCK_FRAMES as u64 / 2;
+
 /// The audio input as monitored tracks hear it: the ring the input device fills, read a
 /// block at a time. Built on the UI thread with everything it needs, so the audio thread
 /// never allocates for it.
@@ -783,6 +828,8 @@ pub struct InputFeed {
     primed: bool,
     /// The current block of input, per channel.
     block: Box<[[f32; INTERNAL_BLOCK_FRAMES]]>,
+    /// Whether `block` is silence because the input, which did play, ran dry.
+    dry: bool,
     /// Frames of `block` already played.
     read: usize,
     /// How long the current block waited, frames: when, on average, its frames arrived,
@@ -864,9 +911,12 @@ impl OnTime {
 
     /// Learns the mark anew from the next whole window. Real-time safe.
     fn restart(&mut self, rendered: u64) {
-        if !self.relearn {
+        // What was seen before says nothing of now, also when it was still learning.
+        self.top = [f64::NEG_INFINITY; CONFIRM];
+        if self.relearn {
+            self.until = self.until.max(rendered + ON_TIME_WINDOW / 4);
+        } else {
             self.relearn = true;
-            self.top = [f64::NEG_INFINITY; CONFIRM];
             self.until = rendered + ON_TIME_WINDOW;
         }
     }
@@ -916,6 +966,7 @@ impl InputFeed {
             high_water: 2 * target + INTERNAL_BLOCK_FRAMES,
             primed: false,
             block: vec![[0.0; INTERNAL_BLOCK_FRAMES]; width].into_boxed_slice(),
+            dry: false,
             read: 0,
             lag: 0,
             consumed: 0,
@@ -991,8 +1042,10 @@ impl InputFeed {
                 channel.fill(0.0);
             }
             self.lag = self.target as u64;
+            self.dry = self.consumed > 0;
             return;
         }
+        self.dry = false;
         let taken_at = self.consumed;
         let Ok(chunk) = self.ring.read_chunk(INTERNAL_BLOCK_FRAMES * width) else {
             return;
@@ -5719,6 +5772,68 @@ mod tests {
                 (click - expected).abs() <= 1.0,
                 "pass {pass}: {click} vs {expected}"
             );
+        }
+    }
+
+    /// What a take holds of a counting input whose burst at callback `gap` comes one callback
+    /// later, or never with `lost`.
+    fn take_with_a_gap(gap: usize, lost: bool) -> Vec<f32> {
+        let project = monitoring_project(justice_core::Monitor::Off);
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        let (mut device, ring) = rtrb::RingBuffer::new(48_000);
+        handle.set_input(Some(InputFeed::new(ring, 1, INTERNAL_BLOCK_FRAMES)));
+        let (file, mut take) = rtrb::RingBuffer::new(1 << 20);
+        handle.record(Some(Recorder::new(file, 1)));
+        handle.play(0.0);
+        let mut out = vec![0.0; 2 * INTERNAL_BLOCK_FRAMES];
+        let mut next = 0.0_f32;
+        let mut owed = false;
+        for callback in 0..8_000 {
+            let bursts = match callback {
+                _ if callback == gap => 0,
+                _ => 1 + usize::from(std::mem::take(&mut owed)),
+            };
+            for _ in 0..bursts * INTERNAL_BLOCK_FRAMES {
+                next += 1.0;
+                let _ = device.push(next);
+            }
+            if callback == gap {
+                if lost {
+                    next += INTERNAL_BLOCK_FRAMES as f32;
+                } else {
+                    owed = true;
+                }
+            }
+            player.process(&mut out, 2);
+        }
+        std::iter::from_fn(|| take.pop().ok()).collect()
+    }
+
+    #[test]
+    fn a_late_burst_leaves_no_silence_in_a_take() {
+        for gap in [1_000, 4_000] {
+            let take = take_with_a_gap(gap, false);
+            let sound: Vec<f32> = take.into_iter().skip_while(|s| *s == 0.0).collect();
+            assert!(sound.len() > 7_900 * INTERNAL_BLOCK_FRAMES);
+            for pair in sound.windows(2) {
+                assert!((pair[1] - pair[0] - 1.0).abs() < 1e-3, "{gap}: {pair:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn frames_the_input_lost_keep_their_time_in_a_take() {
+        // While the feed first learns how far ahead the input runs, and after.
+        for gap in [1_000, 4_000] {
+            let take = take_with_a_gap(gap, true);
+            let first = take.iter().position(|s| *s != 0.0).expect("sound");
+            // At the end each sample is where it was played: silence stands for the lost.
+            let passed = (take.len() - 1 - first) as f32;
+            let played = take[take.len() - 1] - take[first];
+            assert!((passed - played).abs() < 1.0, "{gap}: {passed} {played}");
+            let silent = take[first..].iter().filter(|s| **s == 0.0).count();
+            assert_eq!(silent, INTERNAL_BLOCK_FRAMES, "{gap}");
         }
     }
 
