@@ -167,14 +167,14 @@ pub(crate) fn paint(
         if let Some(peaks) = waveforms.get(&take.source) {
             // A take that begins later is silent before.
             window.with_content_mask(Some(ContentMask { bounds: strip }), |window| {
-                crate::waveform::paint_timed(
+                crate::waveform::paint_played(
                     window,
                     strip,
                     peaks,
                     take.frame_at_start() as f64,
                     (ticks_per_px, audio.take_stretch(take)),
                     time,
-                    WaveColors::on(t, color),
+                    (WaveColors::on(t, color), audio.reversed),
                     &|_| 1.0,
                 );
             });

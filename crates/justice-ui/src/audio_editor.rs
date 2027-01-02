@@ -525,6 +525,7 @@ fn controls(
         tr_format!(
             "Plays {length} s from {from} s, of {whole} s",
             length = format!("{:.2}", seconds(length, rate)),
+            // The file's moment it starts on (backwards: reading on towards the file's start).
             from = format!("{:.2}", seconds(audio.offset_frames as f64, rate)),
             whole = format!("{:.2}", peaks.seconds()),
         )
@@ -664,7 +665,7 @@ fn wave_canvas(
             window.with_content_mask(Some(gpui::ContentMask { bounds: column }), |window| {
                 paint_wave(window, &t, &g, wave, peaks, &audio, &fpt, color);
                 // The part the clip plays, lit; the rest shaded.
-                let start = audio.offset_frames as f64;
+                let start = view_start(&audio, g.frames);
                 let end = (start + fpt.frames(audio.length_ticks as f64)).min(g.frames);
                 let (x0, x1) = (g.x_of(start), g.x_of(end));
                 let shade = Rgba { a: 0.6, ..t.canvas };
@@ -763,6 +764,16 @@ fn wave_canvas(
     .size_full()
 }
 
+/// Where the clip starts in the editor's frames: the file's, or for a reversed clip the
+/// file's back to front (the editor shows it so, its time running left to right).
+fn view_start(audio: &AudioClip, frames: f64) -> f64 {
+    if audio.reversed {
+        (frames - 1.0 - audio.offset_frames as f64).max(0.0)
+    } else {
+        audio.offset_frames as f64
+    }
+}
+
 /// The file's wave in `wave`: a stereo file's channels apart, left above right, each with
 /// its zero line, as a filled shape or, zoomed in to a few samples a pixel, a smooth line.
 #[allow(clippy::too_many_arguments)]
@@ -780,10 +791,19 @@ fn paint_wave(
     let frames_per_px = g.frames_per_px();
     let first = g.start;
     let gain = |x: f32| {
-        let frame = first + f64::from(x) * frames_per_px - audio.offset_frames as f64;
+        let frame = first + f64::from(x) * frames_per_px - view_start(audio, g.frames);
         audio.level_at(fpt.ticks(frame).max(0.0))
     };
-    let colors = WaveColors::on(t, color);
+    // Reversed, the file is shown back to front: the clip's time runs left to right.
+    let colors = WaveColors {
+        flip: audio.reversed,
+        ..WaveColors::on(t, color)
+    };
+    let file_first = if audio.reversed {
+        g.frames - 1.0 - first - (f64::from(wave.size.width).ceil() - 1.0) * frames_per_px
+    } else {
+        first
+    };
     let zero = Rgba {
         a: 0.35,
         ..colors.ink
@@ -807,8 +827,8 @@ fn paint_wave(
             ),
             zero,
         ));
-        let at = (first, frames_per_px);
-        if frames_per_px < crate::waveform::LINE_BELOW {
+        let at = (file_first, frames_per_px);
+        if frames_per_px < crate::waveform::LINE_BELOW && !audio.reversed {
             crate::waveform::paint_trace(window, half, peaks, at, channel, colors, &gain);
         } else {
             crate::waveform::paint_channel(window, half, peaks, at, channel, colors, &gain);
@@ -918,14 +938,14 @@ pub(crate) fn paint_comp(
         let segment = Bounds::from_corners(point(px(x0), body.top()), point(px(x1), body.bottom()));
         // Where the take's audio begins: a later take is silent before.
         window.with_content_mask(Some(gpui::ContentMask { bounds: segment }), |window| {
-            crate::waveform::paint_timed(
+            crate::waveform::paint_played(
                 window,
                 body,
                 &peaks,
                 take_at.frame_at_start() as f64,
                 (ticks_per_px, audio.take_stretch(take_at)),
                 time,
-                colors,
+                (colors, audio.reversed),
                 &|x| audio.level_at(f64::from(x) * ticks_per_px),
             );
         });
@@ -1164,7 +1184,7 @@ fn comp_lanes(
                         // Where the take's audio begins (a later take is silent before), at
                         // the take's own stretch on top of the clip's.
                         if let Some(peaks) = &peaks[index] {
-                            crate::waveform::paint_timed(
+                            crate::waveform::paint_played(
                                 window,
                                 lane,
                                 peaks,
@@ -1174,7 +1194,7 @@ fn comp_lanes(
                                     audio.take_stretch(take),
                                 ),
                                 &time,
-                                WaveColors::on(&t, color),
+                                (WaveColors::on(&t, color), audio.reversed),
                                 &|_| 1.0,
                             );
                         }
@@ -1310,7 +1330,11 @@ impl Workspace {
         }
         match self.audio_editor_clip() {
             Some((audio, peaks)) => (
-                Some((audio.start_tick, audio.length_ticks, audio.offset_frames)),
+                Some((
+                    audio.start_tick,
+                    audio.length_ticks,
+                    view_start(&audio, peaks.frames as f64) as u64,
+                )),
                 Some(peaks.frames),
                 FileTime::of(&self.project, &audio),
             ),
@@ -1425,7 +1449,7 @@ impl Workspace {
         if x < g.left - PAD || x > g.left + g.width + PAD {
             return;
         }
-        let start = audio.offset_frames as f64;
+        let start = view_start(&audio, g.frames);
         let end = (start + fpt.frames(audio.length_ticks as f64)).min(g.frames);
         let (x0, x1) = (g.x_of(start), g.x_of(end));
         let begin = |this: &mut Self, what: AudioDrag| {
@@ -1575,7 +1599,7 @@ impl Workspace {
                     cx.notify();
                     return;
                 }
-                let start = audio.offset_frames as f64;
+                let start = view_start(&audio, g.frames);
                 let end = (start + fpt.frames(audio.length_ticks as f64)).min(g.frames);
                 let frame = g.frame_at(x);
                 match what {
@@ -1588,7 +1612,8 @@ impl Workspace {
                             // Its takes and comp move with it.
                             a.shift_start_by(
                                 moved_ticks.round() as i64,
-                                (new_start - a.offset_frames as f64).round() as i64,
+                                // In the editor's frames; backwards, shift_start_by turns it.
+                                (new_start - start).round() as i64,
                             );
                             // Points stay on the same moments of the file.
                             for p in &mut a.gain_points {

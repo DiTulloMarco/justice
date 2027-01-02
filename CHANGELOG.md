@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Reverse an audio clip from its right-click menu: it plays backwards in the same place and as long, its fades and volume line where they were. With several selected, each turns around where it is; choosing it again turns them back. The file is not changed; a reversed clip shows ◂ before its name. A reversed clip that follows the tempo keeps the speed it starts with through tempo changes inside it.
 - Follow, in the top bar: while it is on, the cursor stays in the middle of the arrangement during playback and the song slides under it. Off, the view stays where you put it. Scrolling by hand stops it until you play again.
 - The count-in can count seconds (3, 5 or 10) instead of bars: right-click Record.
 - Templates: keep a song with Save as template… and start others from it with New from template, in the app menu.

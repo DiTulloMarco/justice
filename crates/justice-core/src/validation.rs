@@ -1396,6 +1396,7 @@ mod tests {
             takes: Vec::new(),
             comp: Vec::new(),
             crossfade: Default::default(),
+            reversed: false,
         }));
         project.tracks.push(track.into());
         project.next_id = 3;
@@ -1424,6 +1425,7 @@ mod tests {
             takes: Vec::new(),
             comp: Vec::new(),
             crossfade: Default::default(),
+            reversed: false,
         }));
         project.tracks.push(track.into());
         project.next_id = 3;
@@ -1455,6 +1457,7 @@ mod tests {
             takes: Vec::new(),
             comp: Vec::new(),
             crossfade: Default::default(),
+            reversed: false,
         }));
         project.tracks.push(track.into());
         project.next_id = 3;

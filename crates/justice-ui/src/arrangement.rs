@@ -3001,10 +3001,16 @@ fn paint_clip(
     }
     let ink = if muted { t.text_muted } else { t.ink_on(color) };
     window.with_content_mask(Some(ContentMask { bounds: title }), |window| {
-        let name = if muted {
-            tr_format!("{name} · muted", name = clip.name())
+        // Reversed: it says so before its name.
+        let shown = if matches!(clip, Clip::Audio(audio) if audio.reversed) {
+            format!("\u{25c2} {}", clip.name())
         } else {
             clip.name().to_owned()
+        };
+        let name = if muted {
+            tr_format!("{name} · muted", name = shown)
+        } else {
+            shown
         };
         paint_text(
             window,
@@ -3059,14 +3065,14 @@ fn paint_clip(
         window.with_content_mask(Some(ContentMask { bounds: body }), |window| {
             // The waveform shrinks and grows with the clip's gain and volume line (both set
             // in the audio clip editor).
-            crate::waveform::paint_timed(
+            crate::waveform::paint_played(
                 window,
                 body,
                 peaks,
                 audio.offset_frames as f64,
                 (ticks_per_px, audio.stretch),
                 &time,
-                wave,
+                (wave, audio.reversed),
                 &|x| audio.level_at(f64::from(x) * ticks_per_px),
             );
         });

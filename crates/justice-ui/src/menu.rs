@@ -196,6 +196,8 @@ pub(crate) enum MenuAction {
     Submenu(MenuKind),
     /// What the piano roll's strip shows.
     PianoLane(Option<justice_core::controls::Control>),
+    /// Reverse the selected audio clips, or turn them back.
+    ReverseClips,
     /// A crossfade's curve.
     CrossfadeCurve(justice_core::ClipId, justice_core::FadeCurve),
 }
@@ -995,6 +997,20 @@ impl Workspace {
                         action: MenuAction::Run(crate::palette::Command::GlueClips),
                     },
                     {
+                        // Checked when every selected audio clip plays backwards.
+                        let (any, all) = self.selected_audio_reversed();
+                        MenuItem {
+                            swatch: None,
+                            label: tr("Reverse").into(),
+                            hint: None,
+                            checked: any && all,
+                            separated: false,
+                            enabled: any || audio_shaped.is_some(),
+                            command: false,
+                            action: MenuAction::ReverseClips,
+                        }
+                    },
+                    {
                         // Mute when any selected clip plays; unmute when all are muted.
                         let mute = self.project.tracks.iter().any(|track| {
                             track.clips.iter().any(|clip| {
@@ -1707,6 +1723,7 @@ impl Workspace {
             }
             MenuAction::Submenu(_) => {}
             MenuAction::PianoLane(shown) => self.show_piano_lane(shown, cx),
+            MenuAction::ReverseClips => self.reverse_selected_clips(cx),
             MenuAction::CrossfadeCurve(clip, curve) => self.set_crossfade_curve(clip, curve, cx),
             MenuAction::SetScale(scale) => {
                 let before = self.project.scale;
