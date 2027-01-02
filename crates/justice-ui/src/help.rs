@@ -347,7 +347,8 @@ fn text_of(param: Param, moves: &str) -> String {
         Param::TrackPan(_) => tr("where the track sits between left and right"),
         Param::Send(..) => tr("how much of the track goes to this return"),
         Param::MasterVolume => tr("how loud the whole song is"),
-        Param::MasterLimiter => tr("keeps the song's peaks under -1 dB"),
+        Param::MasterLimiter => tr("keeps the song's peaks under its ceiling"),
+        Param::MasterCeiling => tr("the loudest the song's peaks get while the limiter is on"),
         Param::Piano(_, param) => match param {
             PianoParam::Tone => tr("softer, mellow strings to the left, bright ones to the right"),
             PianoParam::Decay => tr("how long a held note rings"),

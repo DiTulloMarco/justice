@@ -132,6 +132,10 @@ pub fn latency_at(sample_rate: f32) -> usize {
 #[derive(Clone, Debug)]
 pub struct Limiter {
     ceiling: f32,
+    ceiling_db: f32,
+    /// After the ceiling came down: the one before, and for how many frames more the sound
+    /// on its way out was turned down for it.
+    before: (f32, usize),
     /// What it turns peaks down to: the ceiling less the estimate's error.
     aim: f32,
     window: usize,
@@ -171,6 +175,8 @@ impl Limiter {
         let per_second = |seconds: f32| 1.0 - (-1.0 / (seconds * sample_rate)).exp();
         Self {
             ceiling: db_to_linear(ceiling_db.min(0.0)),
+            ceiling_db,
+            before: (0.0, 0),
             aim: db_to_linear(ceiling_db.min(0.0) - ESTIMATE_ERROR_DB),
             window,
             delay: vec![[0.0; 2]; latency],
@@ -199,6 +205,23 @@ impl Limiter {
     #[must_use]
     pub fn latency(&self) -> usize {
         self.delay.len()
+    }
+
+    /// Moves the ceiling. The gain glides to it over the look-ahead, and the sound already on
+    /// its way out keeps the old one, so a lower ceiling does not clip it.
+    pub fn set_ceiling(&mut self, ceiling_db: f32) {
+        if ceiling_db == self.ceiling_db {
+            return;
+        }
+        let old = self.ceiling.max(if self.before.1 > 0 {
+            self.before.0
+        } else {
+            0.0
+        });
+        self.ceiling_db = ceiling_db;
+        self.ceiling = db_to_linear(ceiling_db.min(0.0));
+        self.aim = db_to_linear(ceiling_db.min(0.0) - ESTIMATE_ERROR_DB);
+        self.before = (old, self.latency());
     }
 
     /// The ceiling, linear.
@@ -251,6 +274,11 @@ impl Limiter {
             self.engaged = (self.engaged - self.engage_step).max(0.0);
         }
 
+        let mut most = self.ceiling;
+        if self.before.1 > 0 {
+            self.before.1 -= 1;
+            most = most.max(self.before.0);
+        }
         let [out_l, out_r] = self.delay[self.delay_at];
         // The detector reads `DELAY` frames back: store the input that far behind as well.
         self.delay[self.delay_at] = [left, right];
@@ -259,8 +287,8 @@ impl Limiter {
         let (mut out_l, mut out_r) = (out_l * gain, out_r * gain);
         if enabled && self.engaged >= 1.0 {
             // The estimate is close but not exact; samples never pass the ceiling.
-            out_l = out_l.clamp(-self.ceiling, self.ceiling);
-            out_r = out_r.clamp(-self.ceiling, self.ceiling);
+            out_l = out_l.clamp(-most, most);
+            out_r = out_r.clamp(-most, most);
         }
         (out_l, out_r)
     }
@@ -312,6 +340,7 @@ impl Limiter {
         self.gain = 1.0;
         self.sustain = 0.0;
         self.last_reading = 0.0;
+        self.before.1 = 0;
         for detector in &mut self.detectors {
             detector.reset();
         }
@@ -321,6 +350,29 @@ impl Limiter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moved_ceiling_is_kept_once_its_sound_arrives() {
+        let mut limiter = Limiter::new(48_000.0, -1.0);
+        let input = sine(220.0, 1.5, 24_000, 0.0);
+        let mut out = Vec::new();
+        for (index, sample) in input.iter().enumerate() {
+            if index == 12_000 {
+                limiter.set_ceiling(-6.0);
+            }
+            out.push(limiter.process(*sample, *sample, true).0);
+        }
+        let peak = |part: &[f32]| part.iter().fold(0.0_f32, |most, s| most.max(s.abs()));
+        let settled = 12_000 + limiter.latency() + 1;
+        assert!(peak(&out[6_000..12_000]) > db_to_linear(-1.5));
+        assert!(peak(&out[settled..]) <= db_to_linear(-6.0) + 1.0e-6);
+        // On the way it glides: no step bigger than the sine at its loudest makes, twice over.
+        let step = std::f32::consts::TAU * 220.0 / 48_000.0;
+        let jump = out
+            .windows(2)
+            .fold(0.0_f32, |most, w| most.max((w[1] - w[0]).abs()));
+        assert!(jump < 2.0 * step, "{jump}");
+    }
 
     fn sine(hz: f32, amplitude: f32, frames: usize, phase: f32) -> Vec<f32> {
         (0..frames)

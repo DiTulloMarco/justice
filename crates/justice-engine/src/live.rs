@@ -473,6 +473,7 @@ struct State {
     rate: SampleRate,
     master_gain: f32,
     limiter_enabled: bool,
+    limiter_ceiling_db: f32,
     /// The master's automation, which moves `master_gain` and `limiter_enabled`.
     master_automation: crate::automation::MasterAutomated,
     /// The master's effects, before its volume and limiter (`None` without any), and their
@@ -1028,6 +1029,7 @@ impl EngineHandle {
             rate: SampleRate::default(),
             master_gain: 1.0,
             limiter_enabled: false,
+            limiter_ceiling_db: DEFAULT_CEILING_DB,
             master_automation: crate::automation::MasterAutomated::default(),
             master_chain: None,
             master_effects: Vec::new(),
@@ -1501,6 +1503,7 @@ impl EngineHandle {
             rate,
             master_gain: db_to_linear(project.master.volume_db),
             limiter_enabled: project.master.limiter_enabled,
+            limiter_ceiling_db: project.master.limiter_ceiling_db,
             master_automation: crate::automation::MasterAutomated::new(project),
             master_chain,
             master_effects,
@@ -2059,6 +2062,7 @@ impl LivePlayer {
             nyquist,
             master_gain,
             limiter_enabled,
+            limiter_ceiling_db,
             master_automation,
             master_chain,
             master_effects,
@@ -2068,7 +2072,7 @@ impl LivePlayer {
         let changed = master_automation.apply(
             tick,
             master_gain,
-            limiter_enabled,
+            (limiter_enabled, limiter_ceiling_db),
             master_effects,
             &mut |effect, id, value| {
                 if let Some(chain) = master_chain.as_mut() {
@@ -2249,6 +2253,9 @@ impl LivePlayer {
             }
             chain.process(&mut left, &mut right);
         }
+        self.limiter.set_ceiling(self.state.limiter_ceiling_db);
+        self.preview_limiter
+            .set_ceiling(self.state.limiter_ceiling_db);
         let target = self.state.master_gain;
         for index in 0..INTERNAL_BLOCK_FRAMES {
             let gain = justice_dsp::smooth::step(&mut self.master_current, target, self.glide);
@@ -3121,6 +3128,42 @@ mod tests {
         for buffer in [37, 64, 256, 1_000] {
             let live = play(&project, frames, buffer);
             assert_eq!(live, offline, "buffer {buffer}");
+        }
+    }
+
+    #[test]
+    fn the_limiters_ceiling_holds_live_as_in_an_export_and_can_be_automated() {
+        use justice_core::Param;
+        let mut project = demo();
+        project.master.volume_db = 18.0;
+        let frames = 48_000;
+        let export = |project: &Project| {
+            project.validate().expect("valid");
+            Renderer::new(project, frames as u64)
+                .expect("renderer")
+                .render()
+                .expect("render")
+                .samples
+        };
+        let peak = |part: &[f32]| part.iter().fold(0.0_f32, |most, s| most.max(s.abs()));
+        let usual = peak(&export(&project));
+        assert!(
+            usual <= db_to_linear(-1.0) && usual > db_to_linear(-3.0),
+            "{usual}"
+        );
+        project.master.limiter_ceiling_db = -9.0;
+        let low = export(&project);
+        assert!(peak(&low) <= db_to_linear(-9.0) + 1.0e-6);
+        assert_eq!(play(&project, frames, 256), low);
+        // From the first quarter on, lower still.
+        let mut lane = justice_core::AutomationLane::new(Param::MasterCeiling);
+        lane.put(0, -2.0);
+        lane.put(justice_core::TICKS_PER_QUARTER / 2, -12.0);
+        project.master_automation = vec![lane];
+        let moved = export(&project);
+        assert!(peak(&moved[frames..]) <= db_to_linear(-12.0) + 1.0e-6);
+        for buffer in [37, 256] {
+            assert_eq!(play(&project, frames, buffer), moved, "buffer {buffer}");
         }
     }
 

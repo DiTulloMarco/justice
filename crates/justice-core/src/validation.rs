@@ -69,6 +69,9 @@ pub enum ValidationError {
     /// The master volume is not finite or outside the supported range.
     #[error("master volume {0} dB is outside the supported range -96..=24")]
     MasterVolumeOutOfRange(f32),
+    /// The limiter's ceiling is not finite or outside the supported range.
+    #[error("limiter ceiling {0} dB is outside the supported range -12..=0")]
+    LimiterCeilingOutOfRange(f32),
     /// The ID allocator would collide with existing IDs.
     #[error("next_id {next_id} must be greater than the largest allocated id {max_id}")]
     NextIdTooSmall {
@@ -389,6 +392,10 @@ fn validate_master(project: &Project) -> Result<(), ValidationError> {
     let volume = project.master.volume_db;
     if !volume.is_finite() || !(-96.0..=24.0).contains(&volume) {
         return Err(ValidationError::MasterVolumeOutOfRange(volume));
+    }
+    let ceiling = project.master.limiter_ceiling_db;
+    if !ceiling.is_finite() || !(-12.0..=0.0).contains(&ceiling) {
+        return Err(ValidationError::LimiterCeilingOutOfRange(ceiling));
     }
     Ok(())
 }

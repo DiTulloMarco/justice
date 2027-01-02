@@ -132,7 +132,7 @@ impl AutomationLane {
 /// own parameters are not here.
 #[must_use]
 pub fn automatable(track: &crate::Track) -> Vec<(String, Vec<Param>)> {
-    use crate::{DrumParam, EffectParam, Instrument, PianoParam, SamplerParam, SynthParam};
+    use crate::{DrumParam, Instrument, PianoParam, SamplerParam, SynthParam};
     let id = track.id;
     let mut groups = vec![(
         "Mixer".to_owned(),
@@ -199,10 +199,31 @@ pub fn automatable(track: &crate::Track) -> Vec<(String, Vec<Param>)> {
     if let Some((name, params)) = instrument {
         groups.push((name.to_owned(), params));
     }
-    for effect in &track.effects {
+    groups.extend(of_effects(id, &track.effects));
+    groups
+}
+
+/// The master's automatable parameters, grouped as [`automatable`] does a track's.
+#[must_use]
+pub fn automatable_on_master(project: &crate::Project) -> Vec<(String, Vec<Param>)> {
+    let master = vec![
+        Param::MasterVolume,
+        Param::MasterLimiter,
+        Param::MasterCeiling,
+    ];
+    std::iter::once(("Master".to_owned(), master))
+        .chain(of_effects(crate::TrackId::MASTER, &project.master.effects))
+        .collect()
+}
+
+/// The parameters of the built-in ones among `owner`'s effects, grouped by effect.
+fn of_effects(owner: crate::TrackId, effects: &[crate::Effect]) -> Vec<(String, Vec<Param>)> {
+    use crate::EffectParam;
+    let mut groups = Vec::new();
+    for effect in effects {
         let params: Vec<Param> = std::iter::once(EffectParam::Enabled)
             .chain(EffectParam::of(&effect.kind).iter().copied())
-            .map(|param| Param::Effect(id, effect.id, param))
+            .map(|param| Param::Effect(owner, effect.id, param))
             .collect();
         if params.len() > 1 {
             groups.push((effect.kind.name().to_owned(), params));
@@ -222,6 +243,37 @@ mod tests {
             lane.put(tick, value);
         }
         lane
+    }
+
+    #[test]
+    fn the_masters_own_and_its_effects_controls_are_listed() {
+        use crate::{Effect, EffectId, EffectKind, SaturationSettings, TrackId};
+        let mut project = crate::demo::demo_project(
+            "Master",
+            crate::SampleRate::new(48_000).expect("rate"),
+            crate::Tempo::new(120.0).expect("tempo"),
+        );
+        let id = EffectId::new(project.alloc_id());
+        let kind = EffectKind::Saturation(SaturationSettings::default());
+        project.master.effects.push(Effect::new(id, kind));
+        let groups = automatable_on_master(&project);
+        assert_eq!(groups.len(), 2);
+        for param in groups.iter().flat_map(|(_, params)| params) {
+            assert_eq!(param.track(), None, "{param:?}");
+            assert!(param.get(&project).is_ok(), "{param:?}");
+        }
+        assert!(
+            groups[1]
+                .1
+                .iter()
+                .all(|param| matches!(param, Param::Effect(TrackId::MASTER, of, _) if *of == id))
+        );
+        // The usual ceiling is not written: such songs stay as they were.
+        let text = |project: &crate::Project| serde_json::to_string(project).expect("json");
+        assert!(!text(&project).contains("ceiling"));
+        project.master.limiter_ceiling_db = -3.0;
+        let back: crate::Project = serde_json::from_str(&text(&project)).expect("read");
+        assert_eq!(back, project);
     }
 
     #[test]

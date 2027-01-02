@@ -26,6 +26,8 @@ pub enum Param {
     MasterVolume,
     /// The master limiter, on (1) or off (0).
     MasterLimiter,
+    /// The true peak the master limiter keeps the mix under, in decibels.
+    MasterCeiling,
     /// A parameter of a track's subtractive synth.
     Synth(TrackId, SynthParam),
     /// A parameter of one pad (by index) of a track's drum machine.
@@ -543,6 +545,7 @@ impl Param {
                 f64::from(crate::SEND_OFF_DB),
             ),
             Self::MasterLimiter => Spec::linear(0.0, 1.0, 1.0).stepped(1.0),
+            Self::MasterCeiling => Spec::linear(-12.0, 0.0, f64::from(crate::LIMITER_CEILING_DB)),
             Self::Plugin(..) => Spec::linear(0.0, 1.0, 0.0),
             Self::Synth(_, param) => match param {
                 SynthParam::Waveform => Spec::linear(0.0, 3.0, 1.0).stepped(1.0),
@@ -618,6 +621,7 @@ impl Param {
             Self::Plugin(..) => control("Set Plug-in Parameter"),
             Self::MasterVolume => control("Set Master Volume"),
             Self::MasterLimiter => control("Toggle Master Limiter"),
+            Self::MasterCeiling => control("Set Limiter Ceiling"),
             Self::Synth(_, param) => match param {
                 SynthParam::Waveform => control("Set Waveform"),
                 SynthParam::Octave => control("Set Octave"),
@@ -686,6 +690,7 @@ impl Param {
             }
             Self::MasterVolume => f64::from(project.master.volume_db),
             Self::MasterLimiter => f64::from(u8::from(project.master.limiter_enabled)),
+            Self::MasterCeiling => f64::from(project.master.limiter_ceiling_db),
             Self::Synth(track, param) => {
                 let Some(Instrument::Subtractive(s)) =
                     project.track(track).and_then(|t| t.instrument.as_ref())
@@ -786,7 +791,7 @@ impl Param {
             | Self::Piano(track, _)
             | Self::Effect(track, _, _)
             | Self::Plugin(track, _, _) => Some(track),
-            Self::MasterVolume | Self::MasterLimiter => None,
+            Self::MasterVolume | Self::MasterLimiter | Self::MasterCeiling => None,
         }
     }
 
@@ -804,7 +809,7 @@ impl Param {
             Self::Piano(_, param) => Self::Piano(to, param),
             Self::Effect(_, id, param) => Self::Effect(to, effect(id), param),
             Self::Plugin(_, device, id) => Self::Plugin(to, device.map(effect), id),
-            Self::MasterVolume | Self::MasterLimiter => *self,
+            Self::MasterVolume | Self::MasterLimiter | Self::MasterCeiling => *self,
         }
     }
 
@@ -832,6 +837,7 @@ impl Param {
                 .set_send_level(to, value as f32),
             Self::MasterVolume => project.master.volume_db = value as f32,
             Self::MasterLimiter => project.master.limiter_enabled = value >= 0.5,
+            Self::MasterCeiling => project.master.limiter_ceiling_db = value as f32,
             Self::Synth(track, _)
             | Self::Sampler(track, _)
             | Self::Piano(track, _)
@@ -1058,6 +1064,7 @@ mod tests {
             Param::TrackPan(track),
             Param::MasterVolume,
             Param::MasterLimiter,
+            Param::MasterCeiling,
         ];
         params.extend(ALL_SYNTH.iter().map(|p| Param::Synth(track, *p)));
         params

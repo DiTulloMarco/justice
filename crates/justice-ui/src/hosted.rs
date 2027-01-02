@@ -17,7 +17,7 @@ use gpui::{
     ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, Pixels, SharedString, div,
     prelude::*, px,
 };
-use justice_core::{Coalesce, Effect, EffectId, EffectKind, Instrument, PluginDevice, TrackKind};
+use justice_core::{Coalesce, EffectKind, Instrument, PluginDevice, TrackKind};
 use justice_i18n::{msg, tr, tr_format, tr_plural};
 use justice_plugins::{ParamView, PluginHost, PluginInfo, PluginKind};
 use std::collections::HashMap;
@@ -470,14 +470,15 @@ impl Workspace {
         self.hosted.stale = false;
         self.hosted.refreshed = Some(Instant::now());
         let mut views = HashMap::new();
-        if let Some(track) = self.selected_track.and_then(|i| self.project.tracks.get(i)) {
+        if let Some(owner) = self.effects_owner() {
             let mut devices: Vec<(DeviceKey, &PluginDevice)> = Vec::new();
-            if let Some(Instrument::Plugin(device)) = &track.instrument {
-                devices.push(((track.id, None), device));
+            let track = self.project.track(owner);
+            if let Some(Instrument::Plugin(device)) = track.and_then(|t| t.instrument.as_ref()) {
+                devices.push(((owner, None), device));
             }
-            for effect in &track.effects {
+            for effect in self.project.effects(owner).unwrap_or_default() {
                 if let EffectKind::Plugin(device) = &effect.kind {
-                    devices.push(((track.id, Some(effect.id)), device));
+                    devices.push(((owner, Some(effect.id)), device));
                 }
             }
             for (key, device) in devices {
@@ -580,23 +581,13 @@ impl Workspace {
         if was_showing || showing {
             self.hosted.host.close_editor(key);
         } else {
-            let track = self.project.track(key.0);
-            let device = track.and_then(|track| match key.1 {
-                None => track.instrument.as_ref().and_then(Instrument::plugin),
-                Some(effect) => {
-                    track
-                        .effects
-                        .iter()
-                        .find(|e| e.id == effect)
-                        .and_then(|e| match &e.kind {
-                            EffectKind::Plugin(device) => Some(device),
-                            _ => None,
-                        })
-                }
-            });
-            let title = match (device, track) {
-                (Some(device), Some(track)) => format!("{} — {}", device.name, track.name),
-                _ => tr("Plug-in").to_owned(),
+            let owner = match self.project.track(key.0) {
+                Some(track) => track.name.clone(),
+                None => tr("Master").to_owned(),
+            };
+            let title = match self.plugin_device(key) {
+                Some(device) => format!("{} — {owner}", device.name),
+                None => tr("Plug-in").to_owned(),
             };
             if let Err(error) = self.hosted.host.open_editor(key, &title) {
                 self.notify_user(
@@ -654,28 +645,16 @@ impl Workspace {
                 }
             }
             PluginKind::Effect => {
-                let Some(index) = index.or(self.selected_track) else {
+                let owner = index
+                    .and_then(|index| self.project.tracks.get(index))
+                    .map(|track| track.id)
+                    .or_else(|| self.effects_owner());
+                let Some(owner) = owner else {
                     self.notify_user(tr("Select a track to add the effect to."), cx);
                     return;
                 };
-                if index >= self.project.tracks.len() {
-                    return;
-                }
-                let id = EffectId::new(self.alloc_id());
-                let mut after = self.project.tracks.clone();
-                Arc::make_mut(&mut after[index])
-                    .effects
-                    .push(Effect::new(id, EffectKind::Plugin(device)));
                 self.recent_effects.remember(info.id.clone());
-                if self.set_tracks(after, msg("Add Effect"), Coalesce::No, cx) {
-                    self.select_track(index, cx);
-                    self.show_new_device(id, cx);
-                    // As for a built-in one: the Channel panel shows it folded where it was
-                    // added, so its knobs do not push the fader away.
-                    if !self.channel_visible() {
-                        self.panels.show(crate::panels::PanelId::Devices);
-                    }
-                }
+                self.push_effect(owner, EffectKind::Plugin(device), cx);
             }
         }
     }

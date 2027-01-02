@@ -177,9 +177,6 @@ pub(crate) fn row_lanes(project: &Project, row: usize) -> Option<&[AutomationLan
     }
 }
 
-/// The master's parameters that automation can change.
-pub(crate) const MASTER_PARAMS: [Param; 2] = [Param::MasterVolume, Param::MasterLimiter];
-
 /// Whether `param` has automation points.
 pub(crate) fn is_automated(project: &Project, param: Param) -> bool {
     project_lane(project, param).is_some_and(|lane| !lane.points.is_empty())
@@ -825,6 +822,37 @@ impl Workspace {
             (Some((written, last)), Coalesce::WithPrevious) if written == first => Some(last),
             _ => None,
         };
+        // The master's: its effects are no track's.
+        if first.track().is_none() {
+            let automated = |&(param, _): &(Param, f64)| {
+                self.begins_automation(param) || is_automated(&self.project, param)
+            };
+            if values.iter().any(automated) {
+                for &(param, value) in values {
+                    self.set_param(param, value, coalesce, cx);
+                }
+                return true;
+            }
+            let changes: Option<Vec<(Param, f64, f64)>> = values
+                .iter()
+                .map(|&(param, value)| {
+                    let before = param.get(&self.project).ok()?;
+                    Some((param, before, param.spec().quantize(value)))
+                })
+                .collect();
+            let Some(changes) = changes.filter(|all| all.iter().any(|one| one.1 != one.2)) else {
+                return false;
+            };
+            self.commit(
+                justice_core::Edit::SetParams {
+                    label,
+                    changes: changes.into(),
+                },
+                coalesce,
+                cx,
+            );
+            return true;
+        }
         let mut project = (*self.project).clone();
         for &(param, _) in values {
             if self.begins_automation(param)

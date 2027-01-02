@@ -21,7 +21,7 @@ pub fn demo_project(name: impl Into<String>, sample_rate: SampleRate, tempo: Tem
     project.master = Master {
         volume_db: -4.0,
         limiter_enabled: true,
-        effects: Vec::new(),
+        ..Master::default()
     };
 
     project.tracks.push(lead_track().into());

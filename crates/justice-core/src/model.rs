@@ -2224,6 +2224,21 @@ pub struct Master {
     /// Effects on the whole mix, in signal order, before the master's volume and limiter.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<Effect>,
+    /// The true peak the limiter keeps the mix under, in decibels, -12..=0.
+    #[serde(default = "limiter_ceiling", skip_serializing_if = "is_usual_ceiling")]
+    pub limiter_ceiling_db: f32,
+}
+
+/// The limiter's usual ceiling, dB true peak: the target for streaming and lossy files.
+pub const LIMITER_CEILING_DB: f32 = -1.0;
+
+fn limiter_ceiling() -> f32 {
+    LIMITER_CEILING_DB
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_usual_ceiling(db: &f32) -> bool {
+    *db == LIMITER_CEILING_DB
 }
 
 impl Default for Master {
@@ -2232,6 +2247,7 @@ impl Default for Master {
             volume_db: -3.0,
             limiter_enabled: true,
             effects: Vec::new(),
+            limiter_ceiling_db: LIMITER_CEILING_DB,
         }
     }
 }

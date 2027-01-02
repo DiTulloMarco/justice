@@ -506,18 +506,20 @@ impl Workspace {
         }
     }
 
-    /// The plug-in parameters of track `index` the window knows, by device name.
-    pub(crate) fn plugin_param_groups(&self, index: usize) -> Vec<(String, Vec<Param>)> {
-        let Some(track) = self.project.tracks.get(index) else {
-            return Vec::new();
-        };
+    /// The plug-in parameters of `owner` (a track, or the master) the window knows, by device
+    /// name.
+    pub(crate) fn plugin_param_groups(
+        &self,
+        owner: justice_core::TrackId,
+    ) -> Vec<(String, Vec<Param>)> {
         let mut devices: Vec<(DeviceKey, String)> = Vec::new();
-        if let Some(Instrument::Plugin(device)) = &track.instrument {
-            devices.push(((track.id, None), device.name.clone()));
+        let track = self.project.track(owner);
+        if let Some(Instrument::Plugin(device)) = track.and_then(|t| t.instrument.as_ref()) {
+            devices.push(((owner, None), device.name.clone()));
         }
-        for effect in &track.effects {
+        for effect in self.project.effects(owner).unwrap_or_default() {
             if let justice_core::EffectKind::Plugin(device) = &effect.kind {
-                devices.push(((track.id, Some(effect.id)), device.name.clone()));
+                devices.push(((owner, Some(effect.id)), device.name.clone()));
             }
         }
         devices

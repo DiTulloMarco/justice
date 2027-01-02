@@ -840,29 +840,27 @@ impl Workspace {
                         action: MenuAction::ForgetMidi(param),
                     });
                 }
-                if param.track().is_some() || crate::automation::MASTER_PARAMS.contains(&param) {
+                items.push(MenuItem {
+                    swatch: None,
+                    label: tr("Show automation").into(),
+                    hint: Some("Alt+A".into()),
+                    checked: false,
+                    separated: true,
+                    enabled: true,
+                    command: true,
+                    action: MenuAction::ShowAutomation(param),
+                });
+                if crate::automation::is_automated(&self.project, param) {
                     items.push(MenuItem {
                         swatch: None,
-                        label: tr("Show automation").into(),
-                        hint: Some("Alt+A".into()),
+                        label: tr("Clear automation").into(),
+                        hint: None,
                         checked: false,
-                        separated: true,
+                        separated: false,
                         enabled: true,
                         command: true,
-                        action: MenuAction::ShowAutomation(param),
+                        action: MenuAction::ClearAutomation(param),
                     });
-                    if crate::automation::is_automated(&self.project, param) {
-                        items.push(MenuItem {
-                            swatch: None,
-                            label: tr("Clear automation").into(),
-                            hint: None,
-                            checked: false,
-                            separated: false,
-                            enabled: true,
-                            command: true,
-                            action: MenuAction::ClearAutomation(param),
-                        });
-                    }
                 }
                 items
             }
@@ -908,44 +906,25 @@ impl Workspace {
                 ]
             }
             MenuKind::Automation(index) => {
-                let Some(track) = self.project.tracks.get(index) else {
-                    // The master's row: its volume and limiter.
-                    if index != self.project.tracks.len() {
-                        return Vec::new();
-                    }
-                    let shown = self.master_shown_param();
-                    return crate::automation::MASTER_PARAMS
-                        .into_iter()
-                        .map(|param| {
-                            let automated = crate::automation::is_automated(&self.project, param);
-                            MenuItem {
-                                swatch: None,
-                                label: self.param_name(param).into(),
-                                hint: Some(
-                                    if automated {
-                                        tr("Master · automated")
-                                    } else {
-                                        tr("Master")
-                                    }
-                                    .into(),
-                                ),
-                                checked: param == shown,
-                                separated: false,
-                                enabled: true,
-                                command: true,
-                                action: MenuAction::ShowAutomation(param),
-                            }
-                        })
-                        .collect();
+                // The row after the last track is the master's.
+                let (shown, mut groups, owner) = match self.project.tracks.get(index) {
+                    Some(track) => (
+                        self.shown_param(track),
+                        justice_core::automatable(track),
+                        track.id,
+                    ),
+                    None if index == self.project.tracks.len() => (
+                        self.master_shown_param(),
+                        justice_core::automatable_on_master(&self.project),
+                        justice_core::TrackId::MASTER,
+                    ),
+                    None => return Vec::new(),
                 };
-                let shown = self.shown_param(track);
+                groups.extend(self.plugin_param_groups(owner));
                 let mut items = Vec::new();
-                let mut groups = justice_core::automatable(track);
-                groups.extend(self.plugin_param_groups(index));
                 for (group, params) in groups {
                     for (position, param) in params.into_iter().enumerate() {
-                        let automated = crate::automation::lane_of(track, param)
-                            .is_some_and(|lane| !lane.points.is_empty());
+                        let automated = crate::automation::is_automated(&self.project, param);
                         items.push(MenuItem {
                             swatch: None,
                             label: self.param_name(param).into(),

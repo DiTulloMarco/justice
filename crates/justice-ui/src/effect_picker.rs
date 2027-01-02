@@ -678,8 +678,8 @@ impl Workspace {
         self.close_effect_picker(cx);
         match pick {
             Pick::Builtin(effect) => {
-                if let Some(index) = self.selected_track {
-                    self.add_effect(index, effect, cx);
+                if let Some(owner) = self.effects_owner() {
+                    self.add_effect_to(owner, effect, cx);
                 }
             }
             Pick::Plugin(index) => {
@@ -868,6 +868,11 @@ impl Workspace {
             .and_then(|index| self.project.tracks.get(index))
             .map(|track| track.name.clone());
         let text = match track {
+            None if self.effects_owner() == Some(justice_core::TrackId::MASTER) => tr(
+                "Enter or click: effects join the master's devices, an instrument gets a new \
+                 track.  ☆ keeps a plug-in in the browser.  Esc closes.",
+            )
+            .to_owned(),
             Some(name) => tr_format!(
                 "Enter or click: instruments load on {name}, effects join its devices.  \
                  ☆ keeps a plug-in in the browser.  Esc closes.",

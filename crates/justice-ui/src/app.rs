@@ -910,7 +910,8 @@ impl Scope {
             | Edit::SetTrackMonitor { .. } => only(true, true, false),
             Edit::SetParam { param, .. } => match param {
                 Param::TrackVolume(_) | Param::TrackPan(_) => only(true, true, false),
-                Param::MasterVolume | Param::MasterLimiter => only(false, true, false),
+                Param::MasterVolume | Param::MasterLimiter => only(false, true, true),
+                Param::MasterCeiling => only(false, false, true),
                 Param::Synth(..) | Param::Sampler(..) | Param::Piano(..) => {
                     only(false, false, true)
                 }
@@ -1549,6 +1550,9 @@ pub struct Workspace {
     pub(crate) track_scroll: f32,
     pub(crate) transport: Transport,
     pub(crate) selected_track: Option<usize>,
+    /// The master is selected; counts only while no track is
+    /// ([`Workspace::effects_owner`]).
+    pub(crate) master_selected: bool,
     /// Tracks selected besides `selected_track`, with Shift+click on their headers.
     pub(crate) also_selected: Arc<std::collections::BTreeSet<justice_core::TrackId>>,
     /// When tracks were last moved, so quick moves make one undo step.
@@ -1914,6 +1918,7 @@ impl Workspace {
             track_scroll: 0.0,
             transport: Transport::new(audio),
             selected_track,
+            master_selected: false,
             also_selected: Arc::default(),
             last_track_move: None,
             track_move_scroll: 0.0,
@@ -2214,6 +2219,7 @@ impl Workspace {
     pub(crate) fn select_track(&mut self, index: usize, cx: &mut Context<'_, Self>) {
         if index < self.project.tracks.len() {
             self.selected_track = Some(index);
+            self.master_selected = false;
             self.selected_to_play = false;
             self.leave_range();
             self.also_selected = Arc::default();
@@ -3647,6 +3653,7 @@ impl Workspace {
         let devices = DevicesProps {
             project: self.devices_project(),
             selected,
+            master: self.effects_owner() == Some(justice_core::TrackId::MASTER),
             waveforms: self.waveforms.clone(),
             folded: self.folded_devices.clone(),
             eq: self.eq_slot(self.eq_large.clone()),
@@ -3661,6 +3668,7 @@ impl Workspace {
         let mixer = MixerProps {
             project: self.controls_project(self.revisions.mixer, self.revisions.any),
             selected,
+            master_selected: self.effects_owner() == Some(justice_core::TrackId::MASTER),
             also_selected: self.also_selected.clone(),
             meters: self.meter_slots.clone(),
             scroll: self.mixer_scroll.clone(),

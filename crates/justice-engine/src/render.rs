@@ -9,7 +9,7 @@ use crate::event::{EventKind, ScheduledEvent, build_events};
 use crate::instrument::{InstrumentPlayer, InstrumentSpec};
 use crate::sample::SampleCache;
 use justice_core::{Project, TrackKind};
-use justice_dsp::limiter::{DEFAULT_CEILING_DB, Limiter};
+use justice_dsp::limiter::Limiter;
 use justice_dsp::loudness::Loudness;
 use justice_dsp::math::{db_to_linear, equal_power_pan};
 use std::path::PathBuf;
@@ -92,6 +92,7 @@ pub struct Renderer {
     /// Always in the path (its look-ahead delay is trimmed off); limits when enabled.
     limiter: Limiter,
     limiter_enabled: bool,
+    limiter_ceiling_db: f32,
     /// The master's automation, which moves `master_gain` and `limiter_enabled`.
     master_automation: crate::automation::MasterAutomated,
     /// The master's effects, before its volume and limiter, and their settings now.
@@ -222,7 +223,10 @@ impl Renderer {
         }
 
         let events = build_events(project, total_frames);
-        let limiter = Limiter::new(project.sample_rate.as_f64() as f32, DEFAULT_CEILING_DB);
+        let limiter = Limiter::new(
+            project.sample_rate.as_f64() as f32,
+            project.master.limiter_ceiling_db,
+        );
         let latency = u64::from(latency) + limiter.latency() as u64;
 
         let mut renderer = Self {
@@ -235,6 +239,7 @@ impl Renderer {
             master_current: db_to_linear(project.master.volume_db),
             limiter,
             limiter_enabled: project.master.limiter_enabled,
+            limiter_ceiling_db: project.master.limiter_ceiling_db,
             master_automation: crate::automation::MasterAutomated::new(project),
             master_chain: crate::effects::EffectChain::with_plugins(
                 project.sample_rate.as_f64() as f32,
@@ -302,7 +307,7 @@ impl Renderer {
         if self.master_automation.apply(
             tick,
             &mut self.master_gain,
-            &mut self.limiter_enabled,
+            (&mut self.limiter_enabled, &mut self.limiter_ceiling_db),
             &mut self.master_effects,
             &mut |effect, id, value| chain.plugin_param(effect, id, value),
         ) {
@@ -430,6 +435,7 @@ impl Renderer {
                     .process(&mut left[..block_len], &mut right[..block_len]);
             }
 
+            self.limiter.set_ceiling(self.limiter_ceiling_db);
             for index in 0..block_len {
                 let gain = justice_dsp::smooth::step(
                     &mut self.master_current,

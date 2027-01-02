@@ -146,7 +146,6 @@ msgid "Add EQ Band"
 msgstr ""
 
 #: crates/justice-ui/src/effects.rs
-#: crates/justice-ui/src/hosted.rs
 msgid "Add Effect"
 msgstr ""
 
@@ -248,6 +247,10 @@ msgstr ""
 
 #: crates/justice-ui/src/dock.rs
 msgid "Add effect: at the end of this track's chain"
+msgstr ""
+
+#: crates/justice-ui/src/dock.rs
+msgid "Add effect: on the whole mix, before the master's volume and limiter"
 msgstr ""
 
 #: crates/justice-ui/src/channel.rs
@@ -604,6 +607,10 @@ msgstr ""
 
 #: crates/justice-ui/src/save_panel.rs
 msgid "Cannot use that folder: {error}"
+msgstr ""
+
+#: crates/justice-ui/src/dock.rs
+msgid "Ceiling"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -1500,6 +1507,10 @@ msgid "Enter or click: an instrument on a new track; select a track for effects.
 msgstr ""
 
 #: crates/justice-ui/src/effect_picker.rs
+msgid "Enter or click: effects join the master's devices, an instrument gets a new track.  ☆ keeps a plug-in in the browser.  Esc closes."
+msgstr ""
+
+#: crates/justice-ui/src/effect_picker.rs
 msgid "Enter or click: instruments load on {name}, effects join its devices.  ☆ keeps a plug-in in the browser.  Esc closes."
 msgstr ""
 
@@ -1783,6 +1794,10 @@ msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
 msgid "Grid and snapping: the step clips and notes move by; Alt while dragging goes off it"
+msgstr ""
+
+#: crates/justice-ui/src/arrangement.rs
+msgid "Group"
 msgstr ""
 
 #: crates/justice-ui/src/drum_pads.rs
@@ -2086,7 +2101,15 @@ msgid "Lime"
 msgstr ""
 
 #: crates/justice-ui/src/dock.rs
-msgid "Limiter: keeps the song's peaks under -1 dB, so that it never distorts"
+msgid "Limiter (fixed)"
+msgstr ""
+
+#: crates/justice-core/src/param.rs
+msgid "Limiter Ceiling"
+msgstr ""
+
+#: crates/justice-ui/src/dock.rs
+msgid "Limiter: keeps the song's peaks under its ceiling, so that it never distorts"
 msgstr ""
 
 #: crates/justice-ui/src/places.rs
@@ -2304,7 +2327,7 @@ msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
 #: crates/justice-ui/src/dock.rs
-#: crates/justice-ui/src/menu.rs
+#: crates/justice-ui/src/hosted.rs
 msgid "Master"
 msgstr ""
 
@@ -2316,8 +2339,8 @@ msgstr ""
 msgid "Master Volume"
 msgstr ""
 
-#: crates/justice-ui/src/menu.rs
-msgid "Master · automated"
+#: crates/justice-ui/src/dock.rs
+msgid "Master: effects run before the master's volume and limiter"
 msgstr ""
 
 #: crates/justice-ui/src/browser.rs
@@ -4159,6 +4182,10 @@ msgid "Set Highest Key"
 msgstr ""
 
 #: crates/justice-core/src/param.rs
+msgid "Set Limiter Ceiling"
+msgstr ""
+
+#: crates/justice-core/src/param.rs
 msgid "Set Lowest Key"
 msgstr ""
 
@@ -5632,7 +5659,7 @@ msgid "kHz · project"
 msgstr ""
 
 #: crates/justice-ui/src/help.rs
-msgid "keeps the song's peaks under -1 dB"
+msgid "keeps the song's peaks under its ceiling"
 msgstr ""
 
 #: crates/justice-ui/src/export.rs
@@ -5836,6 +5863,10 @@ msgstr ""
 
 #: crates/justice-ui/src/help.rs
 msgid "the level it holds while the key is down"
+msgstr ""
+
+#: crates/justice-ui/src/help.rs
+msgid "the loudest the song's peaks get while the limiter is on"
 msgstr ""
 
 #: crates/justice-ui/src/help.rs

@@ -101,26 +101,72 @@ impl Workspace {
         effect: EffectType,
         cx: &mut Context<'_, Self>,
     ) {
-        if index >= self.project.tracks.len() {
+        if let Some(track) = self.project.tracks.get(index) {
+            self.add_effect_to(track.id, effect, cx);
+        }
+    }
+
+    /// Adds an effect at the end of `owner`'s chain: a track's, or the master's for
+    /// [`TrackId::MASTER`].
+    pub(crate) fn add_effect_to(
+        &mut self,
+        owner: TrackId,
+        effect: EffectType,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.recent_effects
+            .remember(crate::effect_picker::builtin_key(effect));
+        let kind = self
+            .project
+            .track(owner)
+            .map_or_else(|| effect.kind(), |track| effect.kind_on(track.kind));
+        self.push_effect(owner, kind, cx);
+    }
+
+    /// Puts `kind` at the end of `owner`'s chain, selects its owner and shows it.
+    pub(crate) fn push_effect(
+        &mut self,
+        owner: TrackId,
+        kind: EffectKind,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.project.effects(owner).is_none() {
             return;
         }
         let id = EffectId::new(self.alloc_id());
-        let mut after = self.project.tracks.clone();
-        self.recent_effects
-            .remember(crate::effect_picker::builtin_key(effect));
-        let kind = effect.kind_on(after[index].kind);
-        Arc::make_mut(&mut after[index])
-            .effects
-            .push(Effect::new(id, kind));
-        if self.set_tracks(after, msg("Add Effect"), Coalesce::No, cx) {
-            self.select_track(index, cx);
-            self.show_new_device(id, cx);
-            // The Channel panel shows the chain too: leave the bottom dock as it is. There the
-            // new effect stays folded (name and on/off), so the sends and fader stay in view.
-            if !self.channel_visible() {
-                self.panels.show(crate::panels::PanelId::Devices);
-            }
+        self.edit_chain(owner, msg("Add Effect"), cx, |effects| {
+            effects.push(Effect::new(id, kind));
+        });
+        match self.project.tracks.iter().position(|t| t.id == owner) {
+            Some(index) => self.select_track(index, cx),
+            None => self.select_master(cx),
         }
+        self.show_new_device(id, cx);
+        // The Channel panel shows a track's chain too: leave the bottom dock as it is. There
+        // the new effect stays folded (name and on/off), so the sends and fader stay in view.
+        if owner == TrackId::MASTER || !self.channel_visible() {
+            self.panels.show(crate::panels::PanelId::Devices);
+        }
+    }
+
+    /// Whose effects the panels show and add to: the selected track's, or the master's while
+    /// it is selected.
+    pub(crate) fn effects_owner(&self) -> Option<TrackId> {
+        match self.selected_track {
+            Some(index) => self.project.tracks.get(index).map(|track| track.id),
+            None => self.master_selected.then_some(TrackId::MASTER),
+        }
+    }
+
+    /// Selects the master: no track is, and the Devices panel shows its effects.
+    pub(crate) fn select_master(&mut self, cx: &mut Context<'_, Self>) {
+        self.master_selected = true;
+        self.selected_track = None;
+        self.selected_to_play = false;
+        self.leave_range();
+        self.also_selected = Arc::default();
+        self.hosted.invalidate();
+        cx.notify();
     }
 
     /// Removes an effect from a track.
@@ -198,6 +244,23 @@ impl Workspace {
         cx: &mut Context<'_, Self>,
         change: impl FnOnce(&mut Vec<Effect>),
     ) {
+        if track == TrackId::MASTER {
+            let before = self.project.master.effects.clone();
+            let mut after = before.clone();
+            change(&mut after);
+            if before != after {
+                self.commit(
+                    justice_core::Edit::SetMasterEffects {
+                        label,
+                        before,
+                        after,
+                    },
+                    Coalesce::No,
+                    cx,
+                );
+            }
+            return;
+        }
         let mut after = self.project.tracks.clone();
         let Some(slot) = after.iter_mut().find(|candidate| candidate.id == track) else {
             return;
@@ -237,11 +300,19 @@ pub(crate) fn effect_body(
         EffectKind::Compressor(settings) => vec![
             (
                 msg("DETECT"),
-                vec![
-                    knob(EffectParam::CompThreshold, tr("Thresh"), gain),
-                    knob(EffectParam::CompRatio, tr("Ratio"), |v| format!("{v:.1}:1")),
-                    sidechain_chooser(t, ws, project, (track, effect.id), settings.sidechain),
-                ],
+                [
+                    Some(knob(EffectParam::CompThreshold, tr("Thresh"), gain)),
+                    Some(knob(EffectParam::CompRatio, tr("Ratio"), |v| {
+                        format!("{v:.1}:1")
+                    })),
+                    // On the master there is nothing else to listen to.
+                    (track != TrackId::MASTER).then(|| {
+                        sidechain_chooser(t, ws, project, (track, effect.id), settings.sidechain)
+                    }),
+                ]
+                .into_iter()
+                .flatten()
+                .collect(),
             ),
             (
                 msg("TIME"),
