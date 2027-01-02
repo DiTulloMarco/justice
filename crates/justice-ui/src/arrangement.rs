@@ -1483,6 +1483,23 @@ impl Workspace {
         };
         let tick = self.timeline.x_to_tick(x).max(0.0) as u64;
         let on_lane = self.on_lane(lane, event.position.y);
+        // On a crossfade: its curve.
+        let timing = justice_core::Timing::of(&self.project);
+        if !on_lane
+            && let Some(id) = self
+                .project
+                .tracks
+                .get(lane)
+                .and_then(|track| crate::crossfades::span_at(track, x, &self.timeline, &timing))
+        {
+            self.open_menu_at(
+                crate::menu::MenuKind::Crossfade(id),
+                event.position,
+                window,
+                cx,
+            );
+            return;
+        }
         let Some(clip) =
             justice_core::arrange::clip_at(&self.project.tracks, lane, tick).filter(|_| !on_lane)
         else {
@@ -2351,6 +2368,19 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                         );
                         if let Clip::Audio(audio) = clip {
                             paint_fades(window, t, audio, track, &timeline, origin.x, top, &map);
+                        }
+                        // After the last clip: the crossfades over them.
+                        if std::ptr::eq(clip, track.clips.last().unwrap_or(clip)) {
+                            crate::crossfades::paint(
+                                window,
+                                t,
+                                track,
+                                &timeline,
+                                origin.x,
+                                top,
+                                &timing,
+                                &scene.waveforms,
+                            );
                         }
                         if let Clip::Audio(audio) = clip
                             && has_strips

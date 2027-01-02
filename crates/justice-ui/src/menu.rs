@@ -39,6 +39,8 @@ pub(crate) enum MenuKind {
     Recent,
     /// Right-click on notes: the note tools.
     NoteContext,
+    /// Right-click on a crossfade (its later clip): its curve.
+    Crossfade(justice_core::ClipId),
     /// The Notes menu's submenus.
     NoteTranspose,
     NoteChord,
@@ -149,6 +151,8 @@ pub(crate) enum MenuAction {
     OpenUnsaved(usize),
     /// Show a submenu beside the menu: the recent projects, a chord…
     Submenu(MenuKind),
+    /// A crossfade's curve.
+    CrossfadeCurve(justice_core::ClipId, justice_core::FadeCurve),
 }
 
 /// A command of the piano roll's Notes menu.
@@ -545,6 +549,26 @@ impl Workspace {
             | MenuKind::NoteArpeggio => self.note_context_items(kind),
             // Drawn by its own view (recent_submenu), not as items.
             MenuKind::Recent => Vec::new(),
+            MenuKind::Crossfade(clip) => {
+                use justice_core::FadeCurve;
+                let now = self.crossfade_curve(clip);
+                [
+                    (tr("Equal power"), FadeCurve::EqualPower),
+                    (tr("Linear"), FadeCurve::Linear),
+                ]
+                .into_iter()
+                .map(|(label, curve)| MenuItem {
+                    swatch: None,
+                    label: label.into(),
+                    hint: None,
+                    checked: now == curve,
+                    separated: false,
+                    enabled: true,
+                    command: false,
+                    action: MenuAction::CrossfadeCurve(clip, curve),
+                })
+                .collect()
+            }
             MenuKind::Notes => {
                 use crate::piano_roll::NoteEdit;
                 let selected = self.has_selected_notes();
@@ -1355,6 +1379,7 @@ impl Workspace {
             MenuAction::OpenRecent(index) => self.open_recent(index, cx),
             MenuAction::OpenUnsaved(index) => self.open_unsaved(index, cx),
             MenuAction::Submenu(_) => {}
+            MenuAction::CrossfadeCurve(clip, curve) => self.set_crossfade_curve(clip, curve, cx),
             MenuAction::SetScale(scale) => {
                 let before = self.project.scale;
                 self.commit(

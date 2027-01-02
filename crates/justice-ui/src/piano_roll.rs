@@ -17,7 +17,8 @@
 //! - right-click a note: the note tools' menu (the note is selected first, unless it is in the
 //!   selection); middle-click a note: delete it (the whole selection if it is selected);
 //!   Delete removes the selection; Ctrl+A selects every note
-//! - drag a stem in the velocity lane: set velocity (the selection's, if the note is in it)
+//! - drag a stem in the velocity lane: set velocity (the selection's, if the note is in it);
+//!   after the menu's Velocity ramp, a drag across the lane draws a line of velocities
 //! - Alt: no snapping; Scroll: pitches; Shift+Scroll: time; Ctrl+Scroll: zoom
 //!
 //! Every gesture is one undo step ([`Edit::SetNotes`]) and is heard at once while playing.
@@ -103,6 +104,8 @@ pub(crate) struct PianoRoll {
     pub ramp_armed: bool,
     /// Where the middle button went down: a release there (no drag) deletes the note.
     pub middle_press: Option<Point<Pixels>>,
+    /// The ramp being drawn: (tick, velocity) where it started and where the pointer is.
+    pub ramp_line: Option<((f64, u8), (f64, u8))>,
     /// A plain click on a note of a larger selection: if it is not dragged, the selection
     /// becomes that note alone when the button is let go.
     pub select_only_on_release: Option<NoteId>,
@@ -163,6 +166,7 @@ impl Default for PianoRoll {
             deselect_on_release: None,
             ramp_armed: false,
             middle_press: None,
+            ramp_line: None,
             select_only_on_release: None,
             fine: false,
             tool: crate::tools::Tool::default(),
@@ -182,6 +186,8 @@ pub enum NoteDrag {
     Draw,
     /// Setting velocity in the velocity lane.
     Velocity,
+    /// Drawing a straight line of velocities across the velocity lane (Velocity ramp).
+    Ramp,
     /// Playing the roll's keyboard: the held key sounds, sliding plays the next one.
     Audition,
     /// Dragging a box over notes to select them.
@@ -325,6 +331,7 @@ pub(crate) struct PianoProps {
     pub grid: crate::grid::GridMode,
     pub selection: Arc<BTreeSet<NoteId>>,
     pub marquee: Option<Marquee>,
+    pub ramp_line: Option<((f64, u8), (f64, u8))>,
     /// Pitches sounding from the computer keyboard or the roll's own keys, one bit each:
     /// their keys light up.
     pub pressed: u128,
@@ -345,6 +352,7 @@ struct Scene {
     grid: crate::grid::GridMode,
     selection: Arc<BTreeSet<NoteId>>,
     marquee: Option<Marquee>,
+    ramp_line: Option<((f64, u8), (f64, u8))>,
     pressed: u128,
     /// The bars the clip's ticks are counted in, and the clip's start in them
     /// ([`clip_meter`]).
@@ -404,6 +412,7 @@ impl Props for PianoProps {
             grid: self.grid,
             selection: self.selection.clone(),
             marquee: self.marquee,
+            ramp_line: self.ramp_line,
             pressed: self.pressed,
             meter,
             scale: self.project.scale,
@@ -565,6 +574,31 @@ fn edge_hitboxes(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window) -> 
             })
             .collect()
     })
+}
+
+/// Velocities along the line from `from` to `to` (tick, velocity): each chosen note (the
+/// selection, or every note) starting between the two gets the line's height at its start.
+fn ramp(notes: &[Note], selection: &BTreeSet<NoteId>, from: (f64, u8), to: (f64, u8)) -> Vec<Note> {
+    let (lo, hi) = if from.0 <= to.0 {
+        (from, to)
+    } else {
+        (to, from)
+    };
+    let span = hi.0 - lo.0;
+    notes
+        .iter()
+        .map(|note| {
+            let mut note = note.clone();
+            let at = note.start_tick as f64;
+            let chosen = selection.is_empty() || selection.contains(&note.id);
+            if chosen && (lo.0..=hi.0).contains(&at) {
+                let f = if span > 0.0 { (at - lo.0) / span } else { 0.0 };
+                let v = f64::from(lo.1) + (f64::from(hi.1) - f64::from(lo.1)) * f;
+                note.velocity = v.round().clamp(1.0, 127.0) as u8;
+            }
+            note
+        })
+        .collect()
 }
 
 fn rect(origin: Point<Pixels>, x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
@@ -766,6 +800,24 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                 }
             }
 
+            if let Some(((t0, v0), (t1, v1))) = scene.ramp_line {
+                // The ramp being drawn: a dotted line between its ends, a dot at each.
+                let (x0, y0) = (g.x_of(t0), g.height - Geometry::stem_height(v0));
+                let (x1, y1) = (g.x_of(t1), g.height - Geometry::stem_height(v1));
+                let steps = ((x1 - x0).abs().max((y1 - y0).abs()) / 4.0).ceil().max(1.0) as usize;
+                for n in 0..=steps {
+                    let f = n as f32 / steps as f32;
+                    let (x, y) = (x0 + (x1 - x0) * f, y0 + (y1 - y0) * f);
+                    window.paint_quad(fill(rect(o, x - 1.0, y - 1.0, 2.0, 2.0), t.text));
+                }
+                for (x, y) in [(x0, y0), (x1, y1)] {
+                    window.paint_quad(crate::widgets::disc(
+                        point(o.x + px(x), o.y + px(y)),
+                        3.5,
+                        t.text,
+                    ));
+                }
+            }
             if let Some(marquee) = scene.marquee {
                 let (start, end, low, high) = marquee.span();
                 let x0 = g.x_of(start);
@@ -1351,6 +1403,22 @@ impl Workspace {
                 }
                 cx.notify();
             }
+            Area::Velocity if self.piano.ramp_armed => {
+                self.piano.ramp_armed = false;
+                let at = (g.tick_at(x), g.velocity_at(y));
+                self.piano.ramp_line = Some((at, at));
+                self.piano.base = Some(notes);
+                self.drag = Some(Drag::Notes {
+                    mode: NoteDrag::Ramp,
+                    anchor_tick: at.0,
+                    anchor_pitch: at.1,
+                    grab_start: 0,
+                    grab_end: 0,
+                    label: msg("Velocity Ramp"),
+                    committed: false,
+                });
+                cx.notify();
+            }
             Area::Velocity => {
                 // The stem nearest the pointer, preferring selected notes when stems overlap.
                 let nearest = notes
@@ -1847,6 +1915,7 @@ impl Workspace {
         }
         self.piano.base = None;
         self.piano.marquee = None;
+        self.piano.ramp_line = None;
         self.piano.copies.clear();
         self.audition(None);
         // Notes dropped exactly on others: the copies go, in the drag's undo step.
@@ -2023,6 +2092,11 @@ impl Workspace {
                 notes::resize(&base, &selection, ticks, 1, NO_END)
             }
             NoteDrag::Velocity => notes::set_velocity(&base, &selection, g.velocity_at(y)),
+            NoteDrag::Ramp => {
+                let end = (g.tick_at(x), g.velocity_at(y));
+                self.piano.ramp_line = Some(((anchor_tick, anchor_pitch), end));
+                ramp(&base, &selection, (anchor_tick, anchor_pitch), end)
+            }
             NoteDrag::Audition | NoteDrag::Select => return,
         };
         let coalesce = if committed {
@@ -2099,6 +2173,7 @@ impl Workspace {
             grid: self.piano_grid,
             selection: self.piano.selection.clone(),
             marquee: self.piano.marquee,
+            ramp_line: self.piano.ramp_line,
             pressed: self.pressed_pitches(),
             bounds: self.piano.bounds.clone(),
             without_clip: self.track_without_clip(),
@@ -2434,6 +2509,24 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_ramp_sets_the_notes_between_its_ends_along_the_line() {
+        let notes: Vec<Note> = (0..5)
+            .map(|i| Note::new(NoteId::new(i + 1), 60, 100, i * 240, 240))
+            .collect();
+        let out = ramp(&notes, &BTreeSet::new(), (960.0, 100), (0.0, 20));
+        let v: Vec<u8> = out.iter().map(|n| n.velocity).collect();
+        assert_eq!(v, vec![20, 40, 60, 80, 100]);
+        let some = ramp(
+            &notes,
+            &BTreeSet::from([NoteId::new(1)]),
+            (0.0, 50),
+            (960.0, 50),
+        );
+        assert_eq!(some[0].velocity, 50);
+        assert_eq!(some[1].velocity, 100);
+    }
 
     #[test]
     fn a_drawn_note_reaches_the_step_under_the_pointer() {

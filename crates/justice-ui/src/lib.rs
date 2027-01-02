@@ -15,6 +15,7 @@ mod clipboard;
 mod clips;
 mod computer_keys;
 mod controls;
+mod crossfades;
 mod curve;
 mod dock;
 mod drag;

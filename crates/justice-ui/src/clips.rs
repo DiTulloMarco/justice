@@ -728,6 +728,32 @@ impl Workspace {
         cx: &mut Context<'_, Self>,
     ) -> bool {
         let tick = self.timeline.x_to_tick(x).max(0.0);
+        // A crossfade's edge: drag it to change the crossfade.
+        let timing = justice_core::Timing::of(&self.project);
+        if let Some((clip, edge)) = self.project.tracks.get(lane).and_then(|track| {
+            crate::crossfades::edge_at(track, x, y_in_lane, &self.timeline, &timing)
+        }) {
+            let span = crate::crossfades::spans(&self.project.tracks[lane], &timing)
+                .into_iter()
+                .find(|span| span.after.id == clip)
+                .map(|span| (span.start, span.end));
+            if let Some((start, end)) = span {
+                let fixed = match edge {
+                    crate::crossfades::CrossEdge::Start => end,
+                    crate::crossfades::CrossEdge::End => start,
+                };
+                self.clips.selection = Arc::new(BTreeSet::from([clip]));
+                self.drag = Some(Drag::Crossfade {
+                    clip,
+                    edge,
+                    fixed,
+                    committed: false,
+                });
+                self.select_track(lane, cx);
+                cx.notify();
+                return true;
+            }
+        }
         // An audio clip's fade handle: drag it to set the fade.
         if let Some((clip, fade_in)) = fade_handle_at(
             &self.project.tracks,

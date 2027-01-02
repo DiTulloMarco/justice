@@ -1142,6 +1142,13 @@ pub enum Drag {
         /// The clip, once the drag has made it.
         clip: Option<justice_core::ClipId>,
     },
+    /// A crossfade's edge: the later clip, which edge, where the other edge is.
+    Crossfade {
+        clip: justice_core::ClipId,
+        edge: crate::crossfades::CrossEdge,
+        fixed: u64,
+        committed: bool,
+    },
     /// An audio clip's fade handle.
     ClipFade {
         clip: justice_core::ClipId,
@@ -3343,6 +3350,25 @@ impl Workspace {
                 self.drag_audio_editor(what, committed, event, cx);
             }
             Drag::Slice { at, last_lane } => self.drag_slice(at, last_lane, event, cx),
+            Drag::Crossfade {
+                clip,
+                edge,
+                fixed,
+                committed,
+            } => {
+                if let Some(bounds) = self.timeline_bounds.0.get() {
+                    let x = f32::from(event.position.x - bounds.origin.x);
+                    let tick = self.timeline.x_to_tick(x).max(0.0).round() as u64;
+                    if self.drag_crossfade((clip, edge, fixed), tick, committed, cx) {
+                        self.drag = Some(Drag::Crossfade {
+                            clip,
+                            edge,
+                            fixed,
+                            committed: true,
+                        });
+                    }
+                }
+            }
             Drag::ClipFade {
                 clip,
                 fade_in,

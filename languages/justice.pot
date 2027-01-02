@@ -5352,6 +5352,10 @@ msgid "Velocity +10"
 msgstr ""
 
 #: crates/justice-ui/src/piano_roll.rs
+msgid "Velocity Ramp"
+msgstr ""
+
+#: crates/justice-ui/src/piano_roll.rs
 msgid "Velocity already at its highest"
 msgstr ""
 
