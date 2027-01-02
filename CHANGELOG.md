@@ -267,6 +267,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A recording no longer gets a short silence, and everything after it late, when the audio input delivers a moment late.
+- The sustain pedal holds only notes on the tracks its own MIDI channel plays, so a keyboard split over two tracks keeps them apart.
 - Stems add up to the mix again in songs with returns: a return's stem was silent, and what the tracks send to it was in no file. It now holds all that is sent to it.
 - The slice and mute tools' cursors no longer stay over a question, menu or floating panel that opens above the lanes.
 - Adding Drums no longer puts an empty pattern clip on the new track: the drum editor shows the track with its "New Pattern" button.

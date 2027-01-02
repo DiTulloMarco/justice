@@ -34,8 +34,9 @@ pub(crate) struct Midi {
     /// Notes held down, by source, channel and note: the tracks and pitch they sound on, and
     /// whether the key is up but the pedal holds the note.
     held: HashMap<(String, u8, u8), Held>,
-    /// Whether the sustain pedal is down, per source.
-    sustain: HashMap<String, bool>,
+    /// The sustain pedals that are down, by source and channel: the tracks each played when it
+    /// went down.
+    sustain: HashMap<(String, u8), Vec<usize>>,
     /// The wheels and knobs not at rest, by source and channel: the tracks each one moves, and
     /// where it is.
     wheels: HashMap<(String, u8, Control), (Vec<usize>, f32)>,
@@ -144,13 +145,17 @@ impl Workspace {
     fn on_midi(&mut self, message: MidiMessage, cx: &mut Context<'_, Self>) {
         match message {
             MidiMessage::Connected(name) => {
-                self.notify_user(
+                // A track that chose a keyboard or a channel may be played by another one.
+                let chosen = self.project.tracks.iter().any(|t| !t.midi_from.is_any());
+                let text = if chosen {
+                    tr_format!("MIDI: {name} connected.", name = name)
+                } else {
                     tr_format!(
                         "MIDI: {name} connected. It plays the selected track.",
                         name = name
-                    ),
-                    cx,
-                );
+                    )
+                };
+                self.notify_user(text, cx);
                 self.midi.sources.push(name);
             }
             MidiMessage::Disconnected(name) => {
@@ -206,7 +211,12 @@ impl Workspace {
             }
             MidiEventKind::NoteOff { channel, note, .. } => {
                 let key = (source.clone(), channel, note);
-                if self.midi.sustain.get(&source).copied().unwrap_or(false) {
+                let sustained = self
+                    .midi
+                    .held
+                    .get(&key)
+                    .is_some_and(|held| self.is_pedalled(&source, &held.tracks));
+                if sustained {
                     if let Some(held) = self.midi.held.get_mut(&key) {
                         held.pedalled = true;
                     }
@@ -215,18 +225,26 @@ impl Workspace {
                 }
             }
             MidiEventKind::ControlChange {
+                channel,
                 controller: SUSTAIN,
                 value,
-                ..
             } => {
-                let down = value >= 64;
-                self.midi.sustain.insert(source.clone(), down);
-                if !down {
+                let pedal = (source.clone(), channel);
+                if value >= 64 {
+                    let tracks =
+                        players(&self.project.tracks, self.selected_track, &source, channel);
+                    self.midi.sustain.entry(pedal).or_insert(tracks);
+                } else if self.midi.sustain.remove(&pedal).is_some() {
+                    // Another channel's pedal may still hold some.
                     let lifted: Vec<_> = self
                         .midi
                         .held
                         .iter()
-                        .filter(|((from, ..), held)| *from == source && held.pedalled)
+                        .filter(|((from, ..), held)| {
+                            *from == source
+                                && held.pedalled
+                                && !self.is_pedalled(&source, &held.tracks)
+                        })
                         .map(|(key, _)| key.clone())
                         .collect();
                     for key in lifted {
@@ -261,6 +279,20 @@ impl Workspace {
                 self.move_control((source, channel), Control::PitchBend, value, at);
             }
         }
+    }
+
+    /// Whether a pedal of `source` that is down holds notes on `tracks`: one on a channel that
+    /// plays any of them, now or when it went down.
+    fn is_pedalled(&self, source: &str, tracks: &[usize]) -> bool {
+        let pedals = self.midi.sustain.iter();
+        pedals
+            .filter(|((from, _), _)| from == source)
+            .any(|((_, channel), then)| {
+                let now = players(&self.project.tracks, self.selected_track, source, *channel);
+                tracks
+                    .iter()
+                    .any(|track| then.contains(track) || now.contains(track))
+            })
     }
 
     /// Lets go of a note on the tracks it sounds on.
@@ -422,7 +454,7 @@ impl Workspace {
                 self.release(&held, Instant::now());
             }
         }
-        self.midi.sustain.remove(source);
+        self.midi.sustain.retain(|(from, _), _| from != source);
         let wheels: Vec<_> = self
             .midi
             .wheels
