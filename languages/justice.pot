@@ -2003,7 +2003,7 @@ msgid "Group {n}"
 msgstr ""
 
 #: crates/justice-ui/src/arrangement.rs
-msgid "Group: [Click] show or hide the tracks inside it"
+msgid "Group: plays into {output} [Click] select [Double-click] its devices [Double-click the name] rename [Drag] move [Right-click] more"
 msgstr ""
 
 #: crates/justice-ui/src/app.rs
@@ -4816,6 +4816,10 @@ msgstr ""
 msgid "Show editor"
 msgstr ""
 
+#: crates/justice-ui/src/arrangement.rs
+msgid "Show or hide the tracks inside"
+msgstr ""
+
 #: crates/justice-ui/src/hosted.rs
 msgid "Show the first parameters"
 msgstr ""
@@ -6398,10 +6402,6 @@ msgstr ""
 msgid "your computer's language"
 msgstr ""
 
-#: crates/justice-ui/src/dock.rs
-msgid "{count} fx"
-msgstr ""
-
 #: crates/justice-ui/src/clipboard.rs
 msgid "{count} not pasted: the track is gone, or plays other clips."
 msgstr ""
@@ -6822,10 +6822,6 @@ msgstr ""
 
 #: crates/justice-ui/src/roll.rs
 msgid "{ticks} ticks each"
-msgstr ""
-
-#: crates/justice-ui/src/arrangement.rs
-msgid "{tracks} · output {output}"
 msgstr ""
 
 #: crates/justice-ui/src/plugin_manager.rs

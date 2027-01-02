@@ -591,6 +591,8 @@ enum Command {
         from: u64,
         seq: u64,
         count: Option<CountIn>,
+        /// Clicks over the song, the metronome on or off, up to this frame.
+        clicked: u64,
     },
     Stop {
         seq: u64,
@@ -665,7 +667,8 @@ impl CountIn {
         if offset >= INTERNAL_BLOCK_FRAMES as u64 {
             return None;
         }
-        let downbeat = self.next.is_multiple_of(self.per_bar);
+        // Bars end where the song starts: one cut short is the first.
+        let downbeat = (self.beats - self.next).is_multiple_of(self.per_bar);
         self.next += 1;
         Some((offset as usize, downbeat))
     }
@@ -1122,6 +1125,7 @@ impl EngineHandle {
             next_event: 0,
             loop_range: None,
             metronome: false,
+            clicked: 0,
             click: Click::default(),
             tap_click: Click::default(),
             preview: None,
@@ -1284,13 +1288,37 @@ impl EngineHandle {
     /// live sound meanwhile; nothing is recorded, and [`Telemetry::is_playing`] is false,
     /// until the song starts. Stopping, or playing again, ends the count.
     pub fn play_counted(&mut self, from_tick: f64, bars: u32) {
+        let tick = from_tick.max(0.0) as u64;
+        let beats = self.map.bar_length_at(tick) / self.map.beat_length_at(tick).max(1);
+        let beats = bars.saturating_mul(beats.max(1) as u32);
+        self.play_after(from_tick, beats, 0);
+    }
+
+    /// Plays the `bars` bars of the song before a punch at `punch` (ticks) and on into it, with
+    /// clicks over them, the metronome on or off. What the song lacks before the punch is
+    /// counted in with clicks alone. Returns the tick the song starts from.
+    pub fn play_to_punch(&mut self, punch: u64, bars: u32) -> u64 {
+        let (mut from, mut lacking) = (punch, 0);
+        for _ in 0..bars {
+            let bar = self.map.bar_length_at(from.saturating_sub(1));
+            lacking += bar.saturating_sub(from);
+            from = from.saturating_sub(bar);
+        }
+        let beats = lacking.div_ceil(self.map.beat_length_at(from).max(1)) as u32;
+        let clicked = self.tick_frame(punch as f64);
+        self.play_after(from as f64, beats, clicked);
+        from
+    }
+
+    /// Plays from `from_tick` after counting `beats` beats, clicking up to frame `clicked`.
+    fn play_after(&mut self, from_tick: f64, beats: u32, clicked: u64) {
         let from = self.tick_frame(from_tick);
         let tick = from_tick.max(0.0);
         let beat = self.map.beat_length_at(tick as u64).max(1);
         let per_bar = (self.map.bar_length_at(tick as u64) / beat).max(1) as u32;
-        let count = (bars > 0).then(|| {
+        let count = (beats > 0).then(|| {
             let beat_frames = self.map.frames_per_tick_at(tick, self.sample_rate) * beat as f64;
-            CountIn::new(bars.saturating_mul(per_bar), per_bar, beat_frames)
+            CountIn::new(beats, per_bar, beat_frames)
         });
         self.sent += 1;
         self.requested = from;
@@ -1298,6 +1326,7 @@ impl EngineHandle {
             from,
             seq: self.sent,
             count,
+            clicked,
         });
     }
 
@@ -1700,6 +1729,8 @@ pub struct LivePlayer {
     loop_range: Option<(u64, u64)>,
     /// The metronome is on, and its click now sounding.
     metronome: bool,
+    /// Before this frame it clicks even if off: the bars up to a punch.
+    clicked: u64,
     click: Click,
     /// A click asked for directly (tap tempo), heard at once.
     tap_click: Click,
@@ -1808,7 +1839,12 @@ impl LivePlayer {
                 break;
             };
             match command {
-                Command::Play { from, seq, count } => {
+                Command::Play {
+                    from,
+                    seq,
+                    count,
+                    clicked,
+                } => {
                     // A jump ends the take: it records one stretch of the song.
                     if self.playing
                         && let Some(old) = self.recorder.take()
@@ -1825,6 +1861,7 @@ impl LivePlayer {
                     self.seek(from);
                     self.playing = false;
                     self.count = count;
+                    self.clicked = clicked;
                     self.counted = count.map(|count| self.rendered + count.left());
                     if count.is_none() {
                         self.start_playing();
@@ -2378,7 +2415,7 @@ impl LivePlayer {
             if let Some((_, end)) = loop_end {
                 frames = frames.min((end - self.position) as usize);
             }
-            if self.metronome && self.playing {
+            if self.playing && (self.metronome || self.position < self.clicked) {
                 // Beats walked through the bars, each at its frame: look-ups only.
                 let (map, rate) = (&self.state.map, self.state.rate);
                 let from = self.position;
@@ -2389,7 +2426,7 @@ impl LivePlayer {
                     if frame >= from + frames as u64 || beat_count == beats.len() {
                         break;
                     }
-                    if frame >= from {
+                    if frame >= from && (self.metronome || frame < self.clicked) {
                         beats[beat_count] = (done + (frame - from) as usize, downbeat);
                         beat_count += 1;
                     }
@@ -5118,6 +5155,33 @@ mod tests {
                 let due = beat * 24_000 + master_latency();
                 assert!(start.abs_diff(due) < 8, "{starts:?}");
             }
+        }
+    }
+
+    #[test]
+    fn the_bars_before_a_punch_play_with_clicks_up_to_it() {
+        // An empty song: only clicks sound. A beat is half a second, a bar 3 840 ticks.
+        let mut project = demo();
+        project.tempo = Tempo::new(120.0).expect("tempo");
+        project.tracks.clear();
+        // By punch and song start, in beats; the last three lack song before the punch.
+        for (punch, bars, from) in [(8, 1, 4), (4, 2, 0), (2, 1, 0), (0, 1, 0)] {
+            let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+            handle.set_project(&project);
+            assert_eq!(handle.play_to_punch(punch * 960, bars), from * 960);
+            let sound = run(&mut player, 24_000 * (4 * bars as usize + 4));
+            let starts = clicks(&sound);
+            // As many bars as asked for, and none from the punch on.
+            assert_eq!(starts.len(), 4 * bars as usize, "punch {punch}: {starts:?}");
+            for (beat, start) in starts.iter().enumerate() {
+                let due = beat * 24_000 + master_latency();
+                assert!(start.abs_diff(due) < 8, "punch {punch}: {starts:?}");
+            }
+            assert!(handle.telemetry().is_playing());
+            // The next plain play does not click.
+            handle.play(0.0);
+            run(&mut player, 9_600);
+            assert!(clicks(&run(&mut player, 48_000)).is_empty());
         }
     }
 

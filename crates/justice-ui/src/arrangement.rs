@@ -551,6 +551,7 @@ impl ArrangementProps {
             t,
             index,
             track,
+            header_help(project, track),
             self.selected == Some(index) || self.also_selected.contains(&track.id),
             silenced(project, track),
             height,
@@ -2125,8 +2126,8 @@ fn indent(project: &Project, track: &Track) -> f32 {
     [0.0, 18.0, 28.0, 38.0][justice_core::groups::groups_of(project, track).len().min(3)]
 }
 
-/// Under the name, in a song with groups: what a group holds and where it plays, the group a
-/// track is in, or that it plays into the master. None without groups: the sound's name.
+/// Under the name, in a song with groups: what a group holds, the group a track is in, or
+/// that it plays into the master. None without groups: the sound's name.
 fn place_in_groups(project: &Project, track: &Track) -> Option<SharedString> {
     let is_group = |track: &Track| track.kind == TrackKind::Group;
     if track.kind == TrackKind::Bus || !project.tracks.iter().any(|track| is_group(track)) {
@@ -2139,19 +2140,29 @@ fn place_in_groups(project: &Project, track: &Track) -> Option<SharedString> {
             .iter()
             .filter(|inner| inner.output == Some(track.id))
             .count();
-        let tracks = tr_plural!("{n} track", "{n} tracks", count);
-        let output = outer.map_or_else(|| tr("Master").to_owned(), |outer| outer.name.clone());
-        tr_format!(
-            "{tracks} · output {output}",
-            tracks = tracks,
-            output = output
-        )
-        .into()
+        tr_plural!("{n} track", "{n} tracks", count).into()
     } else if let Some(outer) = outer {
         tr_format!("in {group}", group = outer.name).into()
     } else {
         format!("→ {}", tr("Master")).into()
     })
+}
+
+/// The help bar's text over a track's header; a group's tells where it plays.
+fn header_help(project: &Project, track: &Track) -> SharedString {
+    if track.kind != TrackKind::Group {
+        return tr(
+            "Track: its name, sound and level [Click] select [Double-click] its devices [Double-click the name] rename [Drag] move [Right-click] more",
+        )
+        .into();
+    }
+    let output = justice_core::groups::group_of(project, track)
+        .map_or_else(|| tr("Master").to_owned(), |outer| outer.name.clone());
+    tr_format!(
+        "Group: plays into {output} [Click] select [Double-click] its devices [Double-click the name] rename [Drag] move [Right-click] more",
+        output = output
+    )
+    .into()
 }
 
 /// The arrow before a group's name: folds its members away, or shows them.
@@ -2178,7 +2189,7 @@ fn group_fold(
             .items_center()
             .h(px(18.0))
             .cursor_pointer()
-            .hint(tr("Group: [Click] show or hide the tracks inside it"), None)
+            .hint(tr("Show or hide the tracks inside"), None)
             .child(crate::icons::icon(mark, 12.0, t.text))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
@@ -2269,6 +2280,7 @@ fn track_header(
     t: &Theme,
     index: usize,
     track: &Track,
+    help: SharedString,
     selected: bool,
     silenced: bool,
     height: f32,
@@ -2290,9 +2302,7 @@ fn track_header(
     div()
         .id(("track-header", index))
         .relative()
-        .help(tr(
-            "Track: its name, sound and level [Click] select [Double-click] its devices [Double-click the name] rename [Drag] move [Right-click] more",
-        ))
+        .help(help)
         .flex()
         .flex_none()
         .items_center()

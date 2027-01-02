@@ -7,6 +7,7 @@
 //! played. A muted clip's notes come in muted; the glued clip is muted only if all were.
 //! Clips with different swing are refused: one swing can't play both.
 
+use crate::controls::{Control, ControlLane};
 use crate::{Clip, ClipId, MidiClip, Note, Track, notes};
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -89,7 +90,9 @@ pub fn glue_midi(
     }
     glued_notes.sort_by_key(|note| (note.start_tick, note.pitch, note.id));
     let first = chosen[0];
+    let controls = glued_lanes(&chosen, start);
     let glued = MidiClip {
+        controls,
         start_tick: start,
         length_ticks: end - start,
         notes: Arc::new(notes::without_copies(glued_notes, |_| false)),
@@ -114,6 +117,48 @@ pub fn glue_midi(
     let mut tracks = base.to_vec();
     tracks[index] = Arc::new(new_track);
     Ok((tracks, id))
+}
+
+/// One lane per control over all of `chosen`, their ticks from `start`. Where a clip lacks
+/// a control its value is the control's rest; each clip's first and last value is pinned by
+/// a point, so nothing slides across a seam.
+fn glued_lanes(chosen: &[&MidiClip], start: u64) -> Vec<ControlLane> {
+    let mut controls: Vec<Control> = Vec::new();
+    for lane in chosen.iter().flat_map(|clip| clip.controls.iter()) {
+        if !controls.contains(&lane.control) {
+            controls.push(lane.control);
+        }
+    }
+    controls
+        .into_iter()
+        .map(|control| {
+            let mut out = ControlLane::new(control);
+            for clip in chosen {
+                let shift = clip.start_tick - start;
+                let last = clip.length_ticks.saturating_sub(1);
+                match clip.controls.iter().find(|lane| lane.control == control) {
+                    Some(lane) => {
+                        let part = lane.between(0, clip.length_ticks.max(1));
+                        for (tick, value) in
+                            [(0, part.value_at(0.0)), (last, part.value_at(last as f64))]
+                        {
+                            if let Some(value) = value {
+                                out.put(shift + tick, value);
+                            }
+                        }
+                        for point in &part.points {
+                            out.put(shift + point.tick, point.value);
+                        }
+                    }
+                    None => {
+                        out.put(shift, control.rest());
+                        out.put(shift + last, control.rest());
+                    }
+                }
+            }
+            out
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -202,5 +247,20 @@ mod tests {
             glue_midi(&tracks, &pick(&[1, 2])),
             Err(GlueError::SwingDiffers)
         );
+    }
+
+    #[test]
+    fn glued_lanes_keep_each_clip_s_values_and_rest_where_one_has_none() {
+        let mut a = MidiClip::new(ClipId::new(1), "a", 0, 960);
+        let mut bend = ControlLane::new(Control::PitchBend);
+        bend.put(0, 0.5);
+        a.controls = vec![bend];
+        let b = MidiClip::new(ClipId::new(2), "b", 960, 960);
+        let lanes = glued_lanes(&[&a, &b], 0);
+        assert_eq!(lanes.len(), 1);
+        assert_eq!(lanes[0].value_at(0.0), Some(0.5));
+        assert_eq!(lanes[0].value_at(959.0), Some(0.5));
+        assert_eq!(lanes[0].value_at(960.0), Some(Control::PitchBend.rest()));
+        assert_eq!(lanes[0].value_at(1919.0), Some(Control::PitchBend.rest()));
     }
 }

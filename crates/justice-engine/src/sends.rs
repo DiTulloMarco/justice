@@ -64,8 +64,11 @@ impl SendTap {
             [level; 2]
         } else {
             let gain = level * db_to_linear(volume_db);
-            let (left, right) = balance(pan);
-            [gain * left, gain * right]
+            // Not through `balance`: in another order this rounds differently, and songs made
+            // before would no longer come out bit for bit.
+            let (left, right) = equal_power_pan(pan);
+            let loudest = left.max(right).max(f32::EPSILON);
+            [gain * left / loudest, gain * right / loudest]
         }
     }
 }
