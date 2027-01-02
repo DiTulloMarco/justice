@@ -81,22 +81,6 @@ const FOLLOW_PAUSE: Duration = Duration::from_millis(1_500);
 /// How much a pad that is not heard keeps of its colours.
 const SILENT: f32 = 0.35;
 
-/// Where each pad's row was last drawn, by its place in the kit.
-#[derive(Clone, Default)]
-pub(crate) struct RowPlaces(pub Rc<std::cell::RefCell<Vec<Option<Bounds<Pixels>>>>>);
-
-impl PartialEq for RowPlaces {
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl RowPlaces {
-    pub(crate) fn of(&self, pad: usize) -> Option<Bounds<Pixels>> {
-        self.0.borrow().get(pad).copied().flatten()
-    }
-}
-
 /// The drum editor's state: the clip it shows, and its gestures.
 #[derive(Default)]
 pub(crate) struct Sequencer {
@@ -116,11 +100,6 @@ pub(crate) struct Sequencer {
     pub scroll_x: f32,
     /// When the steps were last scrolled sideways by hand.
     pub scrolled_x: Option<Instant>,
-    /// Where each pad's row was last drawn, for the Fill Steps panel to stand beside the
-    /// row it comes to.
-    pub rows: RowPlaces,
-    /// Where the Fill Steps panel was dragged to.
-    pub fill_at: Option<gpui::Point<Pixels>>,
 }
 
 /// Props of the drum editor's region.
@@ -143,7 +122,6 @@ pub(crate) struct SequencerProps {
     pub velocities: BoundsCell,
     /// How far the steps are scrolled sideways.
     pub scroll_x: f32,
-    pub rows: RowPlaces,
 }
 
 impl Props for SequencerProps {
@@ -762,35 +740,9 @@ impl Editor<'_> {
         let (t, ws, index) = (self.t, self.ws, self.index);
         let accent = t.accent;
         let heard = self.drums.audible(pad);
-        let places = self.props.rows.0.clone();
-        let ws_handle = ws.clone();
         div()
             .id(("drum-row", pad))
             .relative()
-            // Where the row is, for the Fill Steps panel: known before a click comes to it.
-            .child(
-                canvas(
-                    move |b, _, cx| {
-                        let mut places = places.borrow_mut();
-                        if places.len() <= pad {
-                            places.resize(pad + 1, None);
-                        }
-                        // Moved (a resized window, a taller dock): an open Fill Steps panel
-                        // is placed again beside its row.
-                        if places[pad].is_some_and(|was| was != b) {
-                            ws_handle.after_frame(cx, |this, cx| {
-                                if this.fill.is_some() {
-                                    cx.notify();
-                                }
-                            });
-                        }
-                        places[pad] = Some(b);
-                    },
-                    |_, (), _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            )
             .flex()
             .flex_grow()
             .flex_shrink_0()

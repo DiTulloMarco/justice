@@ -105,8 +105,6 @@ pub(crate) struct PianoRoll {
     pub fine: bool,
     /// What a press on the grid does.
     pub tool: crate::tools::Tool,
-    /// Where the Roll panel was dragged to, if it was.
-    pub roll_at: Option<Point<Pixels>>,
     /// The step grid's gesture state, when the clip is a drum clip.
     /// When Alt+Up/Down last changed velocities: steps in quick succession are one undo step.
     pub velocity_nudge: Option<std::time::Instant>,
@@ -161,7 +159,6 @@ impl Default for PianoRoll {
             select_only_on_release: None,
             fine: false,
             tool: crate::tools::Tool::default(),
-            roll_at: None,
             velocity_nudge: None,
         }
     }

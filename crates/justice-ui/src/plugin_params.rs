@@ -487,16 +487,20 @@ impl Workspace {
 
     /// Reads every plug-in parameter of track `index` (for the automation lane's menu).
     pub(crate) fn learn_track_plugin_params(&mut self, index: usize) {
-        let Some(track) = self.project.tracks.get(index).cloned() else {
-            return;
-        };
+        // The row after the last track is the master's.
+        let owner = self
+            .project
+            .tracks
+            .get(index)
+            .map_or(justice_core::TrackId::MASTER, |track| track.id);
         let mut keys: Vec<DeviceKey> = Vec::new();
-        if let Some(Instrument::Plugin(_)) = &track.instrument {
-            keys.push((track.id, None));
+        let track = self.project.track(owner);
+        if let Some(Instrument::Plugin(_)) = track.and_then(|t| t.instrument.as_ref()) {
+            keys.push((owner, None));
         }
-        for effect in &track.effects {
+        for effect in self.project.effects(owner).unwrap_or_default() {
             if let justice_core::EffectKind::Plugin(_) = &effect.kind {
-                keys.push((track.id, Some(effect.id)));
+                keys.push((owner, Some(effect.id)));
             }
         }
         for key in keys {

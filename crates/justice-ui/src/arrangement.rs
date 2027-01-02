@@ -24,7 +24,7 @@ use gpui::{
     prelude::*, px, quad, size,
 };
 use justice_core::{Clip, ClipId, Project, TICKS_PER_QUARTER, Track, TrackKind, arrange};
-use justice_i18n::{tr, tr_format};
+use justice_i18n::{tr, tr_format, tr_plural};
 use std::{cell::Cell, collections::BTreeSet, ops::Range, rc::Rc, sync::Arc};
 
 /// Props of the arrangement region. The playhead is not one of them: it moves on every frame
@@ -70,7 +70,10 @@ pub(crate) struct ArrangementProps {
     pub tool: crate::tools::Tool,
     /// The tempo lane, while it is shown.
     pub tempo_lane: Option<crate::tempo_lane::LaneProps>,
-    /// The automation view: each track's shown parameter.
+    /// The automation lanes open under the tracks, and the point of one pressed last.
+    pub lanes: crate::automation::OpenLanes,
+    pub touched: Option<(justice_core::Param, u64)>,
+    /// The returns' and the master's lanes show: the parameter of each, by row.
     pub automation: Option<Arc<Vec<justice_core::Param>>>,
     /// Hosted plug-ins' parameter names, for their lanes.
     pub param_names: Arc<std::collections::HashMap<justice_core::Param, String>>,
@@ -193,13 +196,11 @@ impl Workspace {
     }
 }
 
-/// The dot by the name of a track with automation; its tooltip says of what.
-fn automation_mark(
-    t: &Theme,
-    index: usize,
+/// What is automated on a track: "Volume, Cutoff", the first four and how many more.
+fn automated_names(
     track: &Track,
     names: &std::collections::HashMap<justice_core::Param, String>,
-) -> Option<AnyElement> {
+) -> Option<String> {
     let automated: Vec<String> = track
         .automation
         .iter()
@@ -215,15 +216,25 @@ fn automation_mark(
         return None;
     }
     let names = automated[..automated.len().min(4)].join(", ");
-    let tip = if automated.len() > 4 {
+    Some(if automated.len() > 4 {
         tr_format!(
-            "Automated: {names} and {more} more",
+            "{names} and {more} more",
             names = names,
             more = automated.len() - 4
         )
     } else {
-        tr_format!("Automated: {names}", names = names)
-    };
+        names
+    })
+}
+
+/// The dot by the name of a return with automation; its tooltip says of what.
+fn automation_mark(
+    t: &Theme,
+    index: usize,
+    track: &Track,
+    names: &std::collections::HashMap<justice_core::Param, String>,
+) -> Option<AnyElement> {
+    let names = automated_names(track, names)?;
     Some(
         div()
             .id(("track-automated", index))
@@ -231,7 +242,7 @@ fn automation_mark(
             .size(px(5.0))
             .rounded_full()
             .bg(t.record)
-            .hint(tip, None)
+            .hint(tr_format!("Automated: {names}", names = names), None)
             .into_any_element(),
     )
 }
@@ -265,22 +276,23 @@ impl Props for ArrangementProps {
 impl ArrangementProps {
     /// Where the rows are, in the lanes as last laid out.
     fn rows(&self) -> Rows {
-        let returns = self.project.tracks.len() - arrange::first_return(&self.project.tracks);
-        Rows {
-            tracks: self.project.tracks.len() - returns,
-            tops: crate::take_lanes::tops(
-                &self.project.tracks[..self.project.tracks.len() - returns],
-                &self.folded_takes,
-                self.automation.is_some(),
-            ),
-            returns,
-            automation: self.automation.is_some(),
-            scroll: self.track_scroll,
-            height: self.bounds.0.get().map_or(0.0, |bounds| {
-                f32::from(bounds.size.height) - self.lanes_top()
-            }),
-            top: self.lanes_top(),
-        }
+        let tracks = arrange::first_return(&self.project.tracks);
+        let rooms = crate::rows::rooms(
+            &self.project.tracks[..tracks],
+            &self.folded_takes,
+            &self.lanes,
+        );
+        let mut rows = Rows::new(
+            rooms,
+            self.project.tracks.len() - tracks,
+            self.automation.is_some(),
+        );
+        rows.scroll = self.track_scroll;
+        rows.height = self.bounds.0.get().map_or(0.0, |bounds| {
+            f32::from(bounds.size.height) - self.lanes_top()
+        });
+        rows.top = self.lanes_top();
+        rows
     }
 
     /// Where the lanes begin: under the ruler, and the tempo lane when it is shown.
@@ -382,15 +394,200 @@ impl ArrangementProps {
                             .flex_none()
                             .mt(px(offset))
                             .children(
-                                visible.map(|index| {
-                                    self.header_row(t, ws, index, rows.row_height(index))
-                                }),
+                                visible
+                                    .filter(|index| !rows.room(*index).is_hidden())
+                                    .map(|index| self.track_column(t, ws, index, rows.room(index))),
                             )
                             .when(add_track, |column| column.child(add_track_row(t, ws)))
                             .children(flowing),
                     ),
             )
             .children(pinned)
+    }
+
+    /// The header of track `index` and those of its open automation lanes, under it.
+    fn track_column(
+        &self,
+        t: &Theme,
+        ws: &WorkspaceHandle,
+        index: usize,
+        room: crate::rows::TrackRoom,
+    ) -> Div {
+        let track = &self.project.tracks[index];
+        let open = self.lanes.get(&track.id).map_or(&[][..], Vec::as_slice);
+        // What is automated without a lane: said on the last one.
+        let more = crate::automation::unopened(track, open).len();
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .child(self.header_row(t, ws, index, room.lanes_from()))
+            .children(open.iter().enumerate().map(|(place, param)| {
+                let more = if place + 1 == open.len() { more } else { 0 };
+                self.lane_header(t, ws, index, place, *param, more)
+            }))
+    }
+
+    /// The header of an automation lane: what it shows, to choose from a menu, and its ×;
+    /// under them how many more parameters are automated.
+    fn lane_header(
+        &self,
+        t: &Theme,
+        ws: &WorkspaceHandle,
+        index: usize,
+        place: usize,
+        param: justice_core::Param,
+        more: usize,
+    ) -> Div {
+        let id = index * 1_000 + place;
+        let kind = crate::menu::MenuKind::AutomationLane(index, place);
+        let name = self
+            .param_names
+            .get(&param)
+            .cloned()
+            .unwrap_or_else(|| crate::names::param_name(param));
+        let hover = widgets::mix_over(t.control, t.text, 0.08);
+        let chooser = div()
+            .id(("lane-chooser", id))
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .w(px(130.0))
+            .h(px(22.0))
+            .px(px(8.0))
+            .rounded(theme::RADIUS_SMALL)
+            .bg(if self.open_menu == Some(kind) {
+                widgets::menu_open(t)
+            } else {
+                t.control
+            })
+            .hover(move |style| style.bg(hover))
+            .cursor_pointer()
+            .text_size(theme::FONT_TEXT)
+            .text_color(t.text)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .child(widgets::line(name)),
+            )
+            .child(div().flex_none().text_color(t.text_muted).child("▾"))
+            .help(tr(
+                "Automation lane: the control of this track it shows [Click] choose another",
+            ))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(ws.listener(move |this, event: &ClickEvent, window, cx| {
+                this.open_menu_at(kind, event.position(), window, cx);
+            }));
+        let close = div()
+            .id(("lane-close", id))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(20.0))
+            .rounded(theme::RADIUS_SMALL)
+            .cursor_pointer()
+            .hover(|style| style.bg(t.control))
+            .child(crate::icons::icon(
+                crate::icons::Icon::Close,
+                12.0,
+                t.text_muted,
+            ))
+            .help(tr("Close the lane: its automation still plays"))
+            .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                this.close_lane(index, place, cx);
+            }));
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .justify_center()
+            .gap(px(1.0))
+            .h(px(crate::rows::LANE))
+            .pl(px(22.0))
+            .pr(px(4.0))
+            .border_b_1()
+            .border_color(t.border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(chooser)
+                    .child(close),
+            )
+            .when(more > 0, |column| {
+                column.child(
+                    div().flex().child(
+                        div()
+                            .id(("lane-show-all", id))
+                            .px(px(2.0))
+                            .text_size(theme::FONT_SMALL)
+                            .text_color(t.accent)
+                            .cursor_pointer()
+                            .child(tr_plural!("{n} more: show all", "{n} more: show all", more))
+                            .help(tr(
+                                "Show all: a lane for each control of this track that has \
+                                 automation",
+                            ))
+                            .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.open_every_lane(index, cx);
+                            })),
+                    ),
+                )
+            })
+    }
+
+    /// The button on a track's header that opens and closes its automation lanes: lit while
+    /// they are open, in the track's colour while closed ones hold automation.
+    fn lanes_button(&self, t: &Theme, ws: &WorkspaceHandle, index: usize) -> AnyElement {
+        let track = &self.project.tracks[index];
+        let open = self.lanes.contains_key(&track.id);
+        let automated = crate::automation::has_automation(track);
+        let ink = if open {
+            t.accent
+        } else if automated {
+            t.track_color(track)
+        } else {
+            t.text_muted
+        };
+        let hover = t.control;
+        let help: SharedString = match automated_names(track, &self.param_names) {
+            Some(names) => tr_format!(
+                "Automation of {names} [Click] open or close its lanes",
+                names = names
+            )
+            .into(),
+            None => tr(
+                "Automation: how a control of this track moves over time [Click] open or close \
+                 its lanes",
+            )
+            .into(),
+        };
+        div()
+            .id(("track-lanes", index))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(20.0))
+            .rounded(theme::RADIUS_SMALL)
+            .cursor_pointer()
+            .when(open, |button| button.bg(widgets::menu_open(t)))
+            .when(!open, |button| button.hover(move |style| style.bg(hover)))
+            .child(crate::icons::icon(
+                crate::icons::Icon::AutomationCurve,
+                14.0,
+                ink,
+            ))
+            .help(help)
+            .on_click(ws.listener(move |this, _: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                this.toggle_track_lanes(index, cx);
+            }))
+            .into_any_element()
     }
 
     /// The header of track `index`, `height` tall.
@@ -412,10 +609,10 @@ impl ArrangementProps {
                 .items_center()
                 .gap(px(6.0))
                 .child(track_name(t, ws, index, track, silenced(project, track)))
-                .children(automation_mark(t, index, track, &self.param_names))
-                .when(self.automation.is_none(), |line| {
-                    line.children(crate::take_lanes::toggle(t, ws, track, &self.folded_takes))
+                .when(track.kind == TrackKind::Bus, |line| {
+                    line.children(automation_mark(t, index, track, &self.param_names))
                 })
+                .children(crate::take_lanes::toggle(t, ws, track, &self.folded_takes))
                 .into_any_element(),
         };
         let volume = justice_core::Param::TrackVolume(track.id);
@@ -435,7 +632,11 @@ impl ArrangementProps {
         let pan = justice_core::Param::TrackPan(track.id);
         let pan_text =
             crate::controls::value_text(ws, project, pan, |v| format::pan(v as f32)).flex_none();
-        let subtitle = self.automation.as_ref().and_then(|shown| {
+        let foot = self
+            .automation
+            .as_ref()
+            .filter(|_| track.kind == TrackKind::Bus);
+        let subtitle = foot.and_then(|shown| {
             let param = *shown.get(index)?;
             Some(automation_chip(
                 t,
@@ -459,7 +660,16 @@ impl ArrangementProps {
             height,
             name,
             widgets::line(sound_name(track, &self.presets)).into_any_element(),
-            crate::monitoring::header_chips(index, track, t, ws),
+            div()
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap(px(3.0))
+                .child(crate::monitoring::header_chips(index, track, t, ws))
+                // Under the last of them, the arm button.
+                .when(track.kind != TrackKind::Bus, |chips| {
+                    chips.child(self.lanes_button(t, ws, index))
+                }),
             subtitle,
             [volume_text, pan_text],
             crate::meters::header_meter(t, &self.meters, index).into_any_element(),
@@ -522,7 +732,7 @@ impl ArrangementProps {
         }))
     }
 
-    /// The automation view's last row: the master's lane, its name and the chip that picks
+    /// The foot's last row while it shows automation: the master's lane, its name and the chip that picks
     /// which of its parameters it shows.
     fn master_lane_header(&self, t: &Theme, ws: &WorkspaceHandle) -> Div {
         let index = self.project.tracks.len();
@@ -587,6 +797,8 @@ impl ArrangementProps {
             tempo_lane: self.tempo_lane.clone(),
             theme: t.clone(),
             waveforms: self.waveforms.clone(),
+            lanes: self.lanes.clone(),
+            touched: self.touched,
             automation: self.automation.clone(),
             lane_pictures: self.lane_pictures.clone(),
             take_pick: self.take_pick,
@@ -611,11 +823,7 @@ impl ArrangementProps {
             .min_w(px(0.0))
             .h_full()
             .overflow_hidden()
-            .help(if self.automation.is_some() {
-                tr("Automation: how a control of each track moves over time; each lane shows the parameter chosen on its header [Click] add a point [Drag] move it [Alt+A] back to the clips")
-            } else {
-                tr("Arrangement: the song's clips on their tracks [Drag] move a clip or its ends [Double-click] open it [Drag empty space] draw or select [Shift+drag] select [Ctrl+scroll] zoom")
-            })
+            .help(tr("Arrangement: the song's clips on their tracks [Drag] move a clip or its ends [Double-click] open it [Drag empty space] draw or select [Shift+drag] select [Ctrl+scroll] zoom"))
             .child(crate::ruler::strips())
             .when(self.tempo_lane.is_some(), |timeline| {
                 timeline.child(crate::tempo_lane::strips())
@@ -677,6 +885,7 @@ impl ArrangementProps {
                             window.request_animation_frame();
                         }
                         let strips = strip_hitboxes(&hit_scene, bounds, window);
+                        let lanes = lane_hitboxes(&hit_scene, bounds, window);
                         let flags = crate::song_markers::prepaint(
                             &hit_scene.project,
                             &hit_scene.timeline,
@@ -685,10 +894,15 @@ impl ArrangementProps {
                             bounds,
                             window,
                         );
-                        (clip_edge_hitboxes(&hit_scene, bounds, window), strips, flags)
+                        (clip_edge_hitboxes(&hit_scene, bounds, window), strips, lanes, flags)
                     },
-                    move |bounds, (edges, strips, (flags, flag_boxes)), window, cx| {
+                    move |bounds, (edges, strips, lanes, (flags, flag_boxes)), window, cx| {
                         crate::help::over(strips, tr(crate::take_lanes::HELP), window);
+                        crate::help::over(
+                            lanes,
+                            tr("Automation lane: how a control moves over time [Click] add a point [Drag] move it [Double-click] remove it [Shift+drag] bend the line"),
+                            window,
+                        );
                         crate::help::over(flag_boxes, crate::song_markers::help_text(), window);
                         edge_cursor.claim("clips", &edges, window);
                         paint_timeline(&scene, bounds, window, cx);
@@ -714,6 +928,8 @@ struct Scene {
     tempo_lane: Option<crate::tempo_lane::LaneProps>,
     theme: Theme,
     waveforms: crate::waveform::Waveforms,
+    lanes: crate::automation::OpenLanes,
+    touched: Option<(justice_core::Param, u64)>,
     automation: Option<Arc<Vec<justice_core::Param>>>,
     lane_pictures: crate::automation::LanePictures,
     take_pick: Option<crate::take_lanes::TakePick>,
@@ -733,7 +949,7 @@ fn strip_hitboxes(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window) ->
     window.with_content_mask(Some(ContentMask { bounds: lanes }), |window| {
         let mut strips = Vec::new();
         for (track, index) in scene.project.tracks[visible.clone()].iter().zip(visible) {
-            let under = rows.row_height(index) - row;
+            let under = rows.room(index).takes;
             if under <= 0.0 {
                 continue;
             }
@@ -756,6 +972,52 @@ fn strip_hitboxes(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window) ->
         }
         strips
     })
+}
+
+/// The open automation lanes in view, for the bar's text.
+fn lane_hitboxes(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window) -> Vec<Hitbox> {
+    let rows = scene.rows.clone().in_lanes(bounds);
+    let top = bounds.origin.y + px(rows.top);
+    let lanes = Bounds::new(
+        point(bounds.origin.x, top),
+        size(bounds.size.width, px(rows.tracks_view())),
+    );
+    let mut places: Vec<(f32, f32)> = rows
+        .visible_tracks(rows.tracks_view())
+        .filter(|index| rows.room(*index).lanes > 0)
+        .map(|index| {
+            let height = rows.room(index).lanes as f32 * crate::rows::LANE;
+            (rows.lane_top(index, 0), height)
+        })
+        .collect();
+    let mut boxes: Vec<Hitbox> =
+        window.with_content_mask(Some(ContentMask { bounds: lanes }), |window| {
+            places
+                .drain(..)
+                .map(|(y, height)| lane_box(bounds, top + px(y), height, window))
+                .collect()
+        });
+    if scene.automation.is_some() {
+        boxes.extend(rows.foot().map(|index| {
+            lane_box(
+                bounds,
+                top + px(rows.top(index)),
+                rows.row_height(index),
+                window,
+            )
+        }));
+    }
+    boxes
+}
+
+fn lane_box(bounds: Bounds<Pixels>, top: Pixels, height: f32, window: &mut Window) -> Hitbox {
+    window.insert_hitbox(
+        Bounds::new(
+            point(bounds.origin.x, top),
+            size(bounds.size.width, px(height)),
+        ),
+        HitboxBehavior::Normal,
+    )
 }
 
 /// A thin hitbox over the right end of each visible clip: the pointer shows it can be resized.
@@ -1197,19 +1459,20 @@ impl Workspace {
     /// Where the arrangement's rows are.
     pub(crate) fn rows(&self) -> Rows {
         let tracks = arrange::first_return(&self.project.tracks);
-        Rows {
-            tracks,
-            tops: crate::take_lanes::tops(
-                &self.project.tracks[..tracks],
-                &self.folded_takes,
-                self.automation.view,
-            ),
-            returns: self.project.tracks.len() - tracks,
-            automation: self.automation.view,
-            scroll: self.track_scroll,
-            height: self.lanes_height(),
-            top: self.lanes_top(),
-        }
+        let rooms = crate::rows::rooms(
+            &self.project.tracks[..tracks],
+            &self.folded_takes,
+            &self.automation.open,
+        );
+        let mut rows = Rows::new(
+            rooms,
+            self.project.tracks.len() - tracks,
+            self.automation.foot,
+        );
+        rows.scroll = self.track_scroll;
+        rows.height = self.lanes_height();
+        rows.top = self.lanes_top();
+        rows
     }
 
     /// Where the arrangement's lanes begin under its top: the ruler, and the tempo lane when
@@ -1250,8 +1513,11 @@ impl Workspace {
             return;
         };
         let tick = self.timeline.x_to_tick(x).max(0.0) as u64;
-        let Some(clip) = justice_core::arrange::clip_at(&self.project.tracks, lane, tick) else {
-            // Beside the clips: the track's menu, as on its header.
+        let on_lane = self.on_lane(lane, event.position.y);
+        let Some(clip) =
+            justice_core::arrange::clip_at(&self.project.tracks, lane, tick).filter(|_| !on_lane)
+        else {
+            // Beside the clips, or on an automation lane: the track's menu, as on its header.
             if let Some(id) = self.project.tracks.get(lane).map(|track| track.id) {
                 if !self.also_selected.contains(&id) {
                     self.select_track(lane, cx);
@@ -1310,8 +1576,9 @@ impl Workspace {
         let lane = (y_in_lanes >= 0.0)
             .then(|| self.rows().at(y_in_lanes))
             .flatten();
-        // The master's lane, after the last track in the automation view.
-        if self.automation.view
+        self.automation.touched = None;
+        // The master's lane, after the last track.
+        if self.automation.foot
             && lane == Some(self.project.tracks.len())
             && self.press_automation(
                 self.project.tracks.len(),
@@ -1328,15 +1595,7 @@ impl Workspace {
         }
         let lane = lane.filter(|lane| *lane < self.project.tracks.len());
 
-        // The slice and mute tools act on the lanes.
-        if let Some(lane) = lane
-            && self.press_with_tool(lane, x, free, cx)
-        {
-            self.select_track(lane, cx);
-            cx.notify();
-            return;
-        }
-        // The automation view: the pointer edits the lanes, not the clips.
+        // An automation lane: the pointer edits it, whatever the tool.
         if let Some(lane) = lane
             && self.press_automation(
                 lane,
@@ -1353,6 +1612,14 @@ impl Workspace {
             return;
         }
 
+        // The slice and mute tools act on the lanes.
+        if let Some(lane) = lane
+            && self.press_with_tool(lane, x, free, cx)
+        {
+            self.select_track(lane, cx);
+            cx.notify();
+            return;
+        }
         if event.click_count == 1
             && let Some(anchor) = self.selection_edge_at(x)
         {
@@ -1951,7 +2218,7 @@ fn track_header(
                         )
                     };
                     column.child(match subtitle {
-                        // The automation view keeps its parameter chip.
+                        // A return whose lane shows keeps its parameter chip.
                         Some(subtitle) => div().flex().child(subtitle),
                         None => line,
                     })
@@ -2027,7 +2294,9 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
             }),
             |window| {
                 for index in visible.clone() {
-                    paint_lane(index, window);
+                    if !rows.room(index).is_hidden() {
+                        paint_lane(index, window);
+                    }
                 }
             },
         );
@@ -2122,8 +2391,11 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
                     .iter()
                     .zip(visible.clone())
                 {
+                    if rows.room(index).is_hidden() {
+                        continue;
+                    }
                     let top = lane_top(index);
-                    let has_strips = rows.row_height(index) > f32::from(theme::TRACK_ROW_HEIGHT);
+                    let has_strips = rows.room(index).takes > 0.0;
                     for clip in &track.clips {
                         let x0 = timeline.tick_to_x(clip.start_tick() as f64);
                         let x1 = timeline.tick_to_x(clip.end_tick() as f64);
@@ -2171,31 +2443,64 @@ fn paint_timeline(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx
             },
         );
 
-        // The automation view: each track's lane over its clips.
-        if let Some(shown) = &scene.automation {
-            let mut paint = |lanes: Range<usize>, window: &mut Window| {
-                crate::automation::paint_lanes(
-                    t,
-                    &scene.project,
-                    shown,
-                    &timeline,
-                    lanes,
-                    &lane_top,
-                    origin.x,
-                    width,
-                    &scene.lane_pictures,
-                    window,
-                    cx,
-                );
-            };
-            window.with_content_mask(
-                Some(ContentMask {
-                    bounds: tracks_area,
-                }),
-                |window| paint(visible.clone(), window),
+        // Automation: the lanes open under the tracks, then the rows at the foot.
+        let under_tracks: Vec<crate::automation::LaneAt> = visible
+            .clone()
+            .filter(|index| !rows.room(*index).is_hidden())
+            .filter_map(|index| {
+                let open = scene.lanes.get(&scene.project.tracks[index].id)?;
+                Some(
+                    open.iter()
+                        .enumerate()
+                        .map(move |(place, param)| (index, place, *param)),
+                )
+            })
+            .flatten()
+            .map(|(row, place, param)| crate::automation::LaneAt {
+                row,
+                place,
+                param,
+                top: origin.y + ruler + px(rows.lane_top(row, place)),
+                height: crate::rows::LANE,
+                under_track: true,
+            })
+            .collect();
+        let at_foot: Vec<crate::automation::LaneAt> =
+            scene.automation.as_ref().map_or_else(Vec::new, |shown| {
+                rows.foot()
+                    .filter_map(|row| {
+                        Some(crate::automation::LaneAt {
+                            row,
+                            place: 0,
+                            param: *shown.get(row)?,
+                            top: lane_top(row),
+                            height: rows.row_height(row),
+                            under_track: false,
+                        })
+                    })
+                    .collect()
+            });
+        let mut paint = |lanes: &[crate::automation::LaneAt], window: &mut Window| {
+            crate::automation::paint_lanes(
+                t,
+                &scene.project,
+                lanes,
+                scene.touched,
+                &timeline,
+                origin.x,
+                width,
+                &scene.lane_pictures,
+                window,
+                cx,
             );
-            paint(rows.foot(), window);
-        }
+        };
+        window.with_content_mask(
+            Some(ContentMask {
+                bounds: tracks_area,
+            }),
+            |window| paint(&under_tracks, window),
+        );
+        paint(&at_foot, window);
         scene.lane_pictures.sweep(window);
 
         // Ruler.
@@ -2634,7 +2939,7 @@ fn with_alpha(color: Rgba, alpha: f32) -> Rgba {
     }
 }
 
-/// The automation view's button in the arrangement header, lit while the view is on.
+/// The automation button in the arrangement's tools, lit while any lane shows.
 pub(crate) fn automation_button(t: &Theme, ws: &WorkspaceHandle, on: bool) -> impl IntoElement {
     let hover = t.control;
     div()
@@ -2654,17 +2959,17 @@ pub(crate) fn automation_button(t: &Theme, ws: &WorkspaceHandle, on: bool) -> im
         ))
         .hint(
             if on {
-                tr("Automation: the lanes are shown [Click] hide them and edit clips again")
+                tr("Automation: lanes are open [Click] close them all")
             } else {
-                tr("Automation: a lane on every track, where you draw how its volume or another control moves over time [Click] show the lanes")
+                tr("Automation: how controls move over time [Click] open the lanes of every track that has some")
             },
             Some(crate::palette::Command::ToggleAutomation),
         )
         .on_click(ws.listener(|this, _: &ClickEvent, _, cx| this.toggle_automation_view(cx)))
 }
 
-/// Under a track's name in the automation view: the parameter its lane shows, a chip that
-/// opens the list of the others.
+/// Under the name of a return or the master while their lanes show: the parameter it shows,
+/// a chip that opens the list of the others.
 fn automation_chip(
     t: &Theme,
     ws: &WorkspaceHandle,

@@ -5,27 +5,81 @@
 //! view they are full height, to have room for their lanes, and the master's lane follows
 //! them. When these would take more than half of the height, they scroll with the tracks.
 //!
-//! A track whose clips have takes is taller: its clips stay at the top of the row, with the
-//! takes under them, one strip each (`take_lanes.rs`).
+//! A track's row is as tall as its parts ([`TrackRoom`]): its clips at the top, the takes'
+//! strips under them (`take_lanes.rs`), then its open automation lanes (`automation.rs`).
+//! [`rooms`] is the one place that says how tall they are.
 //!
 //! Heights are measured from the top of the lanes (under the ruler). Rows are numbered as
 //! the project's tracks, the master's lane last.
 
-use crate::theme;
+use crate::{automation::OpenLanes, take_lanes::FoldedTakes, theme};
+use justice_core::Track;
 use std::{ops::Range, sync::Arc};
 
 /// Height of the "Add track" row under the tracks, and of "Add return" under the returns.
 pub(crate) const ADD_TRACK: f32 = 36.0;
 pub(crate) const ADD_RETURN: f32 = 24.0;
 
+/// Height of an open automation lane under its track.
+pub(crate) const LANE: f32 = 50.0;
+
+/// The parts of a track's row, from its top.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct TrackRoom {
+    /// Height of its clips, and of its header.
+    pub clips: f32,
+    /// Height of the takes' strips.
+    pub takes: f32,
+    /// How many automation lanes are open, each [`LANE`] tall.
+    pub lanes: usize,
+}
+
+impl TrackRoom {
+    pub fn height(self) -> f32 {
+        self.clips + self.takes + self.lanes as f32 * LANE
+    }
+
+    /// Where its first automation lane starts.
+    pub fn lanes_from(self) -> f32 {
+        self.clips + self.takes
+    }
+
+    /// Whether it takes no room: nothing of it is drawn.
+    pub fn is_hidden(self) -> bool {
+        self.height() <= 0.0
+    }
+}
+
+/// The room each of `tracks` (not the returns) needs.
+pub(crate) fn rooms(
+    tracks: &[Arc<Track>],
+    folded: &FoldedTakes,
+    open: &OpenLanes,
+) -> Vec<TrackRoom> {
+    tracks
+        .iter()
+        .map(|track| TrackRoom {
+            clips: Rows::full(),
+            takes: if folded.contains(&track.id) {
+                0.0
+            } else {
+                crate::take_lanes::most_takes(track) as f32 * crate::take_lanes::STRIP
+            },
+            lanes: open.get(&track.id).map_or(0, Vec::len),
+        })
+        .collect()
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Rows {
     /// Tracks that are not returns; the returns follow them.
     pub tracks: usize,
+    /// The parts of each track's row.
+    pub rooms: Arc<Vec<TrackRoom>>,
     /// The top of each track's row from the first one's, and the end of the last.
-    pub tops: Arc<Vec<f32>>,
+    tops: Arc<Vec<f32>>,
     pub returns: usize,
-    /// The automation view: returns full height, and the master's lane after them.
+    /// The foot shows automation: returns full height, and the master's lane after them.
     pub automation: bool,
     pub scroll: f32,
     /// Height of the lanes in view; 0 before they are laid out.
@@ -40,14 +94,24 @@ impl Rows {
         f32::from(theme::TRACK_ROW_HEIGHT)
     }
 
-    /// [`Rows::tops`] for tracks that need `extra` room each under their clips.
-    pub fn tops(extra: impl Iterator<Item = f32>) -> Arc<Vec<f32>> {
+    /// The rows of `rooms`, the tracks', unscrolled and not laid out yet.
+    pub fn new(rooms: Vec<TrackRoom>, returns: usize, automation: bool) -> Self {
         let mut top = 0.0;
-        let ends = extra.map(|extra| {
-            top += Self::full() + extra;
+        let ends = rooms.iter().map(|room| {
+            top += room.height();
             top
         });
-        Arc::new(std::iter::once(0.0).chain(ends).collect())
+        let tops = Arc::new(std::iter::once(0.0).chain(ends).collect());
+        Self {
+            tracks: rooms.len(),
+            rooms: Arc::new(rooms),
+            tops,
+            returns,
+            automation,
+            scroll: 0.0,
+            height: 0.0,
+            top: 0.0,
+        }
     }
 
     /// These rows in a timeline laid out over `bounds`, ruler included.
@@ -71,6 +135,28 @@ impl Rows {
         } else {
             Self::full()
         }
+    }
+
+    /// The parts of row `index`; one at the foot is all clips.
+    pub fn room(&self, index: usize) -> TrackRoom {
+        self.rooms.get(index).copied().unwrap_or_else(|| TrackRoom {
+            clips: self.row_height(index),
+            ..TrackRoom::default()
+        })
+    }
+
+    /// The top of automation lane `lane` of track `index`.
+    pub fn lane_top(&self, index: usize, lane: usize) -> f32 {
+        self.top(index) + self.room(index).lanes_from() + lane as f32 * LANE
+    }
+
+    /// The automation lane of track `index` under `y`.
+    pub fn lane_at(&self, index: usize, y: f32) -> Option<usize> {
+        let room = self.room(index);
+        let into = y - self.top(index) - room.lanes_from();
+        (into >= 0.0)
+            .then_some((into / LANE) as usize)
+            .filter(|lane| *lane < room.lanes)
     }
 
     /// The rows kept at the foot: the returns and the master's lane.
@@ -177,14 +263,20 @@ mod tests {
     use super::*;
 
     fn rows(tracks: usize, returns: usize, height: f32) -> Rows {
+        placed(vec![ROOM; tracks], returns, height)
+    }
+
+    const ROOM: TrackRoom = TrackRoom {
+        clips: 56.0,
+        takes: 0.0,
+        lanes: 0,
+    };
+
+    fn placed(rooms: Vec<TrackRoom>, returns: usize, height: f32) -> Rows {
         Rows {
-            tracks,
-            tops: Rows::tops((0..tracks).map(|_| 0.0)),
-            returns,
-            automation: false,
-            scroll: 0.0,
             height,
             top: f32::from(theme::RULER_HEIGHT),
+            ..Rows::new(rooms, returns, false)
         }
     }
 
@@ -243,13 +335,40 @@ mod tests {
 
     #[test]
     fn a_track_with_takes_is_taller() {
-        let rows = Rows {
-            tops: Rows::tops([0.0, 52.0, 0.0].into_iter()),
-            ..rows(3, 0, 560.0)
+        let takes = TrackRoom {
+            takes: 52.0,
+            ..ROOM
         };
+        let rows = placed(vec![ROOM, takes, ROOM], 0, 560.0);
         assert_eq!((rows.row_height(1), rows.top(2)), (108.0, 164.0));
         assert_eq!((rows.at(163.0), rows.at(164.0)), (Some(1), Some(2)));
         assert_eq!(rows.visible_tracks(100.0), 0..2);
+    }
+
+    #[test]
+    fn open_automation_lanes_stand_under_the_takes() {
+        let both = TrackRoom {
+            takes: 52.0,
+            lanes: 2,
+            ..ROOM
+        };
+        let mut rows = placed(vec![ROOM, both, ROOM], 0, 560.0);
+        assert_eq!((rows.row_height(1), rows.top(2)), (208.0, 264.0));
+        assert_eq!((rows.lane_top(1, 0), rows.lane_top(1, 1)), (164.0, 214.0));
+        assert_eq!(rows.lane_at(1, 163.0), None, "on a take");
+        assert_eq!(rows.lane_at(1, 164.0), Some(0));
+        assert_eq!(rows.lane_at(1, 263.0), Some(1));
+        assert_eq!(rows.lane_at(0, 40.0), None);
+        rows.scroll = 50.0;
+        assert_eq!(rows.lane_top(1, 0), 114.0);
+    }
+
+    #[test]
+    fn a_hidden_track_takes_no_room_and_no_presses() {
+        let rows = placed(vec![ROOM, TrackRoom::default(), ROOM], 0, 560.0);
+        assert!(rows.room(1).is_hidden());
+        assert_eq!((rows.top(1), rows.top(2)), (56.0, 56.0));
+        assert_eq!((rows.at(55.0), rows.at(56.0)), (Some(0), Some(2)));
     }
 
     #[test]

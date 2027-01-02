@@ -41,6 +41,8 @@ pub(crate) enum MenuKind {
     ScaleMode,
     /// The parameters a track's automation lane can show (the chip under its name).
     Automation(usize),
+    /// What an open automation lane shows: its track and its place under it.
+    AutomationLane(usize, usize),
     /// A song marker's menu (right-click on its flag).
     Marker(justice_core::MarkerId),
     /// The drum editor's: the kit, the step size, a pad (right-click on it), its choke group.
@@ -92,6 +94,10 @@ pub(crate) enum MenuAction {
     LearnMidi(justice_core::Param),
     /// Show a parameter's automation lane.
     ShowAutomation(justice_core::Param),
+    /// Show a parameter in an open lane: the track, the lane's place, the parameter.
+    ChooseLane(usize, usize, justice_core::Param),
+    /// Open or close a track's automation lanes.
+    ToggleLanes(usize),
     /// Remove a parameter's automation.
     ClearAutomation(justice_core::Param),
     ForgetMidi(justice_core::Param),
@@ -115,6 +121,8 @@ pub(crate) enum MenuAction {
     ResetClipGain(justice_core::ClipId),
     /// Split the selected clips at a tick.
     SplitAt(u64),
+    /// Loop from the first selected clip's start to the last one's end.
+    LoopSelectedClips,
     /// Mute (true) or unmute the selected clips.
     MuteSelected(bool),
     /// Split the selected audio clips at every hit.
@@ -218,7 +226,7 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<'_, Self>,
     ) {
-        if let MenuKind::Automation(index) = kind {
+        if let MenuKind::Automation(index) | MenuKind::AutomationLane(index, _) = kind {
             // The plug-ins' parameters, read now, join the list.
             self.learn_track_plugin_params(index);
         }
@@ -259,7 +267,13 @@ impl Workspace {
     /// `index` is the track's.
     fn automation_item(&self, index: usize) -> Option<MenuItem> {
         let track = self.project.tracks.get(index)?;
-        let shown = self.automation.view;
+        // A return shows its lane with the others at the foot; a track has its own.
+        let foot = track.kind == justice_core::TrackKind::Bus;
+        let shown = if foot {
+            self.automation.foot
+        } else {
+            self.automation.open.contains_key(&track.id)
+        };
         Some(MenuItem {
             swatch: None,
             label: if shown {
@@ -268,13 +282,17 @@ impl Workspace {
                 tr("Show automation")
             }
             .into(),
-            hint: crate::app::shortcut_for(crate::palette::Command::ToggleAutomation)
+            hint: foot
+                .then(|| crate::app::shortcut_for(crate::palette::Command::ToggleAutomation))
+                .flatten()
                 .map(Into::into),
             checked: false,
             separated: true,
             enabled: true,
             command: true,
-            action: if shown {
+            action: if !foot {
+                MenuAction::ToggleLanes(index)
+            } else if shown {
                 MenuAction::Run(crate::palette::Command::ToggleAutomation)
             } else {
                 MenuAction::ShowAutomation(self.shown_param(track))
@@ -441,6 +459,32 @@ impl Workspace {
                 };
                 let named = !items.is_empty();
                 items.extend([
+                    {
+                        // Already the loop: the same command stops it, as Ctrl+L does.
+                        let looped = self.looping && self.selection == self.selected_clips_range();
+                        MenuItem {
+                            swatch: None,
+                            label: if looped {
+                                tr("Stop looping")
+                            } else if several {
+                                tr("Loop selected clips")
+                            } else {
+                                tr("Loop this clip")
+                            }
+                            .into(),
+                            hint: (looped || (!self.looping && self.selection.is_none()))
+                                .then(|| "Ctrl+L".into()),
+                            checked: false,
+                            separated: named,
+                            enabled: true,
+                            command: true,
+                            action: if looped {
+                                MenuAction::Run(crate::palette::Command::ToggleLoop)
+                            } else {
+                                MenuAction::LoopSelectedClips
+                            },
+                        }
+                    },
                     MenuItem {
                         swatch: None,
                         label: if several {
@@ -453,7 +497,7 @@ impl Workspace {
                         .into(),
                         hint: Some("Ctrl+D".into()),
                         checked: false,
-                        separated: named,
+                        separated: true,
                         enabled: true,
                         command: true,
                         action: MenuAction::Run(crate::palette::Command::Duplicate),
@@ -735,14 +779,10 @@ impl Workspace {
                         Command::InsertBar,
                     ),
                     item(
-                        if self.looping {
-                            tr("Stop looping")
-                        } else {
-                            tr("Loop")
-                        },
+                        self.loop_label(),
                         "Ctrl+L",
                         true,
-                        self.looping || selected,
+                        self.can_toggle_loop(),
                         Command::ToggleLoop,
                     ),
                     MenuItem {
@@ -885,15 +925,7 @@ impl Workspace {
                 vec![
                     MenuItem {
                         hint: Some("Ctrl+L".into()),
-                        ..item(
-                            if self.looping {
-                                tr("Stop looping")
-                            } else {
-                                tr("Loop")
-                            },
-                            false,
-                            Command::ToggleLoop,
-                        )
+                        ..item(self.loop_label(), false, Command::ToggleLoop)
                     },
                     MenuItem {
                         separated: true,
@@ -905,7 +937,7 @@ impl Workspace {
                     },
                 ]
             }
-            MenuKind::Automation(index) => {
+            MenuKind::Automation(index) | MenuKind::AutomationLane(index, _) => {
                 // The row after the last track is the master's.
                 let (shown, mut groups, owner) = match self.project.tracks.get(index) {
                     Some(track) => (
@@ -920,6 +952,14 @@ impl Workspace {
                     ),
                     None => return Vec::new(),
                 };
+                // A lane under its track chooses what that lane shows.
+                let lane = match kind {
+                    MenuKind::AutomationLane(_, place) => Some(place),
+                    _ => None,
+                };
+                let shown = lane
+                    .and_then(|place| self.automation.open.get(&owner)?.get(place).copied())
+                    .unwrap_or(shown);
                 groups.extend(self.plugin_param_groups(owner));
                 let mut items = Vec::new();
                 for (group, params) in groups {
@@ -940,7 +980,10 @@ impl Workspace {
                             separated: position == 0 && !items.is_empty(),
                             enabled: true,
                             command: true,
-                            action: MenuAction::ShowAutomation(param),
+                            action: match lane {
+                                Some(place) => MenuAction::ChooseLane(index, place, param),
+                                None => MenuAction::ShowAutomation(param),
+                            },
                         });
                     }
                 }
@@ -1100,6 +1143,7 @@ impl Workspace {
                 let selection = (*self.clips.selection).clone();
                 self.mute_clips(&selection, muted, false, cx);
             }
+            MenuAction::LoopSelectedClips => self.loop_selected_clips(cx),
             MenuAction::SliceAtHits => self.slice_clips_at_hits(cx),
             MenuAction::SliceToSampler(id) => self.slice_to_sampler(id, cx),
             MenuAction::SplitAt(tick) => {
@@ -1129,6 +1173,10 @@ impl Workspace {
             }
             MenuAction::ForgetMidi(param) => self.forget_midi(param, cx),
             MenuAction::ShowAutomation(param) => self.show_automation(param, cx),
+            MenuAction::ChooseLane(index, place, param) => {
+                self.choose_lane(index, place, param, cx);
+            }
+            MenuAction::ToggleLanes(index) => self.toggle_track_lanes(index, cx),
             MenuAction::ClearAutomation(param) => self.clear_automation(param, cx),
             MenuAction::Notes(command) => match command {
                 NoteCommand::SelectAll => self.select_all_notes(cx),
