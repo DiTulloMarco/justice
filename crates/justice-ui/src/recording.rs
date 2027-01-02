@@ -431,7 +431,7 @@ impl Workspace {
         };
         let Some(input) = audio.input.as_ref() else {
             self.notify_user(
-                tr("Choose an input in Audio settings (Ctrl+,) to record."),
+                tr("Choose an input in Settings → Audio (Ctrl+,) to record."),
                 cx,
             );
             return false;
@@ -911,7 +911,7 @@ impl Workspace {
             self.notify_user(
                 tr(
                     "The take was placed using an estimated latency. For accuracy, connect the \
-                 output to the input and use Measure latency in Audio settings (Ctrl+,).",
+                 output to the input and use Measure latency in Settings → Audio (Ctrl+,).",
                 ),
                 cx,
             );

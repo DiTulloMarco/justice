@@ -162,7 +162,7 @@ impl Workspace {
         cx.notify();
         if !done {
             self.notify_user_for(
-                tr("No input arrived while measuring: check the input in Audio settings."),
+                tr("No input arrived while measuring: check the input in Settings → Audio."),
                 Duration::from_secs(6),
                 cx,
             );
