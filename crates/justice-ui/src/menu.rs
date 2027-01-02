@@ -1006,7 +1006,7 @@ impl Workspace {
                             checked: any && all,
                             separated: false,
                             enabled: any || audio_shaped.is_some(),
-                            command: false,
+                            command: true,
                             action: MenuAction::ReverseClips,
                         }
                     },
