@@ -462,7 +462,7 @@ struct State {
     events: Vec<ScheduledEvent>,
     /// Every note as one span, by start frame: what sounds at a given position.
     spans: Vec<NoteSpan>,
-    /// The most any event is moved by swing, in frames: 0 without swing.
+    /// The most any event is moved late by swing or its offset, in frames.
     swing_reach: u64,
     /// The song's time: automation's tick, the metronome's beats, the plug-ins' tempo.
     map: Arc<justice_core::TempoMap>,
@@ -509,6 +509,8 @@ struct NoteSpan {
     note_id: NoteId,
     pitch: u8,
     velocity: u8,
+    /// Its note-on, for its chance.
+    event: ScheduledEvent,
 }
 
 /// Pairs each note-on with its note-off. Runs on the UI thread with each new program.
@@ -530,6 +532,7 @@ fn note_spans(events: &[ScheduledEvent]) -> Vec<NoteSpan> {
                     note_id,
                     pitch,
                     velocity,
+                    event: *event,
                 });
             }
             EventKind::NoteOff { note_id, .. } => {
@@ -1040,6 +1043,7 @@ impl EngineHandle {
             state: empty,
             playing: false,
             position: 0,
+            pass: 0,
             next_event: 0,
             loop_range: None,
             metronome: false,
@@ -1472,7 +1476,7 @@ impl EngineHandle {
         let spans = note_spans(&events);
         let swing_reach = events
             .iter()
-            .map(|event| event.frame - event.grid)
+            .map(|event| event.frame.saturating_sub(event.grid))
             .max()
             .unwrap_or(0);
 
@@ -1555,6 +1559,9 @@ pub struct LivePlayer {
     state: Box<State>,
     playing: bool,
     position: u64,
+    /// How many times the loop went round since playback started (see
+    /// [`ScheduledEvent::sounds`]).
+    pass: u64,
     next_event: usize,
     /// Frames playback loops between, if looping.
     loop_range: Option<(u64, u64)>,
@@ -1674,6 +1681,7 @@ impl LivePlayer {
                         // A new run: the integrated loudness and the peak start over.
                         self.loudness.reset();
                     }
+                    self.pass = 0;
                     self.release_all();
                     self.fade_audio_out();
                     self.seek(from);
@@ -1972,6 +1980,7 @@ impl LivePlayer {
     /// playback had run through them. Allocation-free: one pass over the spans that start
     /// before `position`.
     fn chase(&mut self, position: u64, which: Chase) {
+        let pass = self.pass;
         let State {
             spans,
             synths,
@@ -1980,7 +1989,7 @@ impl LivePlayer {
         } = &mut *self.state;
         let started = spans.partition_point(|span| span.on < position);
         for span in &spans[..started] {
-            if span.off <= position {
+            if span.off <= position || !span.event.sounds(pass) {
                 continue;
             }
             if which == Chase::Restarted
@@ -2208,6 +2217,7 @@ impl LivePlayer {
             self.render_span(
                 &mut left[done..done + frames],
                 &mut right[done..done + frames],
+                loop_end.map(|(_, end)| end),
             );
             done += frames;
             if let Some((start, end)) = loop_end
@@ -2216,6 +2226,8 @@ impl LivePlayer {
                 self.play_swung_past(end);
                 self.release_all();
                 self.fade_audio_out();
+                // Each time round decides afresh which notes with a chance sound.
+                self.pass = self.pass.wrapping_add(1);
                 self.seek(start);
                 self.fade_audio_in(start);
                 self.chase(start, Chase::All);
@@ -2321,7 +2333,9 @@ impl LivePlayer {
 
     /// Renders `left.len()` frames from the current position, applying the events in them, and
     /// advances the position while playing.
-    fn render_span(&mut self, left: &mut [f32], right: &mut [f32]) {
+    /// Renders up to the next stop. In a loop ending at `loop_end`, a hit nudged to before it
+    /// from after it is left out: it belongs to what the loop does not play.
+    fn render_span(&mut self, left: &mut [f32], right: &mut [f32], loop_end: Option<u64>) {
         let block_start = self.position;
         let block_end = block_start + left.len() as u64;
         let mut cursor = block_start;
@@ -2341,7 +2355,11 @@ impl LivePlayer {
                         Some(cursor),
                     );
                 }
-                self.apply_event(event);
+                let beyond = matches!(event.kind, EventKind::NoteOn { .. })
+                    && loop_end.is_some_and(|end| event.grid >= end);
+                if !beyond {
+                    self.apply_event(event);
+                }
                 cursor = event_frame;
                 self.next_event += 1;
             }
@@ -2604,6 +2622,9 @@ impl LivePlayer {
     }
 
     fn apply_event(&mut self, event: ScheduledEvent) {
+        if !event.sounds(self.pass) {
+            return;
+        }
         let Some(Some(synth)) = self.state.synths.get_mut(event.track_index) else {
             return;
         };
@@ -4169,6 +4190,53 @@ mod tests {
             );
             assert!(!loud(wrap + 12_000, wrap + pass - 2_400), "once only");
         }
+    }
+
+    #[test]
+    fn a_step_with_a_chance_differs_by_pass_and_exports_as_the_first() {
+        use justice_core::{
+            Clip, ClipId, DrumSettings, DrumSound, Instrument, MidiClip, Note, NoteId, Track,
+            TrackId, notes::steps::sounds,
+        };
+        let mut project = Project::new("Chance", demo().sample_rate, Tempo::new(120.0).unwrap());
+        let mut track = Track::instrument(
+            TrackId::new(1),
+            "Drums",
+            Instrument::Drums(DrumSettings::default()),
+        );
+        let mut clip = MidiClip::new(ClipId::new(2), "Beat", 0, 3_840);
+        let mut note = Note::new(NoteId::new(3), DrumSound::Rim.pitch(), 127, 960, 240);
+        note.chance = 50;
+        // Belongs to the bar after the loop, nudged to before its end: never heard in it.
+        let mut next = Note::new(NoteId::new(4), DrumSound::Rim.pitch(), 127, 2_880, 240);
+        next.offset = -240;
+        Arc::make_mut(&mut clip.notes).extend([note, next]);
+        track.clips.push(Clip::Midi(clip));
+        project.tracks.push(Arc::new(track));
+        project.next_id = 5;
+        project.validate().expect("valid");
+        let (mut handle, mut player) = EngineHandle::new(project.sample_rate);
+        handle.set_project(&project);
+        handle.set_loop(Some((0.0, 2_880.0)));
+        let pass = 72_000;
+        let out = play_from(&mut handle, &mut player, 16 * pass, 256);
+        let loud = |from: usize, to: usize| out[from * 2..to * 2].iter().any(|s| s.abs() > 1e-3);
+        let expected: Vec<bool> = (0..16).map(|n| sounds(2, 3, 50, n)).collect();
+        let heard: Vec<bool> = (0..16)
+            .map(|n| loud(n * pass + 24_000, n * pass + 30_000))
+            .collect();
+        assert_eq!(heard, expected);
+        assert!(expected.contains(&true) && expected.contains(&false));
+        assert!((0..16).all(|n| !loud(n * pass + 65_000, (n + 1) * pass)));
+        let export = Renderer::new(&project, pass as u64)
+            .expect("renderer")
+            .render()
+            .expect("render")
+            .samples;
+        let first = export[24_000 * 2..30_000 * 2]
+            .iter()
+            .any(|s| s.abs() > 1e-3);
+        assert_eq!(first, expected[0]);
     }
 
     #[test]

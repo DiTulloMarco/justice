@@ -641,6 +641,10 @@ impl Renderer {
             return;
         };
 
+        // An export plays once through: the first pass.
+        if !event.sounds(0) {
+            return;
+        }
         match event.kind {
             EventKind::NoteOn {
                 note_id,
