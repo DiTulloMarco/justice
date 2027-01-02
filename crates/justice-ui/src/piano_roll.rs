@@ -18,7 +18,8 @@
 //!   selection); middle-click a note: delete it (the whole selection if it is selected);
 //!   Delete removes the selection; Ctrl+A selects every note
 //! - drag a stem in the velocity lane: set velocity (the selection's, if the note is in it);
-//!   after the menu's Velocity ramp, a drag across the lane draws a line of velocities
+//!   after the menu's Velocity ramp, a drag across the lane draws a line of velocities;
+//!   the chooser at its left shows a controller lane instead ([`crate::control_strip`])
 //! - Alt: no snapping; Scroll: pitches; Shift+Scroll: time; Ctrl+Scroll: zoom
 //!
 //! Every gesture is one undo step ([`Edit::SetNotes`]) and is heard at once while playing.
@@ -61,7 +62,7 @@ const ROW_HEIGHT_RANGE: (f32, f32) = (7.0, 32.0);
 /// How close to a velocity stem the pointer must be to grab it.
 const STEM_GRAB: f32 = 6.0;
 /// Room above the tallest velocity stem.
-const VELOCITY_PAD: f32 = 8.0;
+pub(crate) const VELOCITY_PAD: f32 = 8.0;
 /// Initial zoom: pixels per quarter note.
 const DEFAULT_PX_PER_QUARTER: f32 = 64.0;
 
@@ -106,6 +107,8 @@ pub(crate) struct PianoRoll {
     pub middle_press: Option<Point<Pixels>>,
     /// The ramp being drawn: (tick, velocity) where it started and where the pointer is.
     pub ramp_line: Option<((f64, u8), (f64, u8))>,
+    /// What the strip under the notes shows: a controller lane, or the velocities (none).
+    pub shown: Option<justice_core::controls::Control>,
     /// A plain click on a note of a larger selection: if it is not dragged, the selection
     /// becomes that note alone when the button is let go.
     pub select_only_on_release: Option<NoteId>,
@@ -167,6 +170,7 @@ impl Default for PianoRoll {
             ramp_armed: false,
             middle_press: None,
             ramp_line: None,
+            shown: None,
             select_only_on_release: None,
             fine: false,
             tool: crate::tools::Tool::default(),
@@ -332,6 +336,7 @@ pub(crate) struct PianoProps {
     pub selection: Arc<BTreeSet<NoteId>>,
     pub marquee: Option<Marquee>,
     pub ramp_line: Option<((f64, u8), (f64, u8))>,
+    pub shown: Option<justice_core::controls::Control>,
     /// Pitches sounding from the computer keyboard or the roll's own keys, one bit each:
     /// their keys light up.
     pub pressed: u128,
@@ -353,6 +358,7 @@ struct Scene {
     selection: Arc<BTreeSet<NoteId>>,
     marquee: Option<Marquee>,
     ramp_line: Option<((f64, u8), (f64, u8))>,
+    shown: Option<justice_core::controls::Control>,
     pressed: u128,
     /// The bars the clip's ticks are counted in, and the clip's start in them
     /// ([`clip_meter`]).
@@ -413,6 +419,7 @@ impl Props for PianoProps {
             selection: self.selection.clone(),
             marquee: self.marquee,
             ramp_line: self.ramp_line,
+            shown: self.shown,
             pressed: self.pressed,
             meter,
             scale: self.project.scale,
@@ -897,15 +904,34 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
             t.panel,
         ));
         window.paint_quad(fill(rect(o, 0.0, g.grid_bottom(), g.width, 1.0), t.border));
+        // The chooser: what the strip shows, and a press opens the list.
+        window.paint_quad(quad(
+            rect(o, 4.0, g.grid_bottom() + 4.0, KEYS_WIDTH - 8.0, 16.0),
+            px(3.0),
+            Rgba { a: 0.07, ..t.text },
+            px(0.0),
+            gpui::transparent_black(),
+            gpui::BorderStyle::default(),
+        ));
         paint_text(
             window,
             cx,
-            tr("Velocity"),
+            &crate::control_strip::lane_name(scene.shown),
             &ui_font,
             crate::theme::FONT_SMALL,
             t.text_muted,
-            point(o.x + px(6.0), o.y + px(g.grid_bottom() + 4.0)),
+            point(o.x + px(8.0), o.y + px(g.grid_bottom() + 6.0)),
             Align::Left,
+        );
+        paint_text(
+            window,
+            cx,
+            "\u{25be}",
+            &ui_font,
+            crate::theme::FONT_SMALL,
+            t.text_muted,
+            point(o.x + px(KEYS_WIDTH - 11.0), o.y + px(g.grid_bottom() + 6.0)),
+            Align::Center,
         );
         window.with_content_mask(Some(ContentMask { bounds: lane_area }), |window| {
             // The time grid carries on under the stems, so a stem lines up with its note.
@@ -919,15 +945,28 @@ fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Ap
                     color,
                 ));
             }
+            if let Some(control) = scene.shown {
+                crate::control_strip::paint(
+                    window,
+                    cx,
+                    t,
+                    &ui_font,
+                    &g,
+                    o,
+                    &scene.clip,
+                    control,
+                    scene.color,
+                );
+            }
             // Guides at velocity 64 and 127, so a bar's height can be read.
-            for velocity in [64, 127] {
+            for velocity in [64, 127].into_iter().filter(|_| scene.shown.is_none()) {
                 let y = g.height - Geometry::stem_height(velocity);
                 window.paint_quad(fill(
                     rect(o, KEYS_WIDTH, y.floor(), g.width - KEYS_WIDTH, 1.0),
                     Rgba { a: 0.14, ..t.text },
                 ));
             }
-            for note in scene.clip.notes.iter() {
+            for note in scene.clip.notes.iter().filter(|_| scene.shown.is_none()) {
                 let x = g.x_of(note.start_tick as f64).floor();
                 if x < KEYS_WIDTH - STEM_GRAB || x > g.width {
                     continue;
@@ -1286,7 +1325,7 @@ impl Workspace {
     pub(crate) fn on_piano_down(
         &mut self,
         event: &MouseDownEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
         // Ctrl+D and Delete now act on notes, not on clips picked in the arrangement.
@@ -1400,6 +1439,15 @@ impl Workspace {
                     });
                 } else {
                     self.draw_note(tick, pitch, free, cx);
+                }
+                cx.notify();
+            }
+            Area::Velocity if x < KEYS_WIDTH => {
+                self.open_menu_at(crate::menu::MenuKind::PianoLane, event.position, window, cx);
+            }
+            Area::Velocity if self.piano.shown.is_some() => {
+                if let Some(control) = self.piano.shown {
+                    self.press_control(control, (x, y), event.click_count == 2, free, cx);
                 }
                 cx.notify();
             }
@@ -2174,6 +2222,7 @@ impl Workspace {
             selection: self.piano.selection.clone(),
             marquee: self.piano.marquee,
             ramp_line: self.piano.ramp_line,
+            shown: self.piano.shown,
             pressed: self.pressed_pitches(),
             bounds: self.piano.bounds.clone(),
             without_clip: self.track_without_clip(),
