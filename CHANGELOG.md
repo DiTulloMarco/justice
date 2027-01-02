@@ -274,6 +274,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - LSP's VST3 plug-ins crashed when a saved song was opened or exported.
+- On an audio device at another sample rate than the song's, trimmed and cut audio clips started at the wrong place in their file. Exports were right.
 - An audio clip that follows the tempo played at the wrong pitch after a tempo change inside it (exports were right).
 - VST2 plug-ins that come in a folder named .vst, as LSP's do on Arch, are found.
 - Stretched and pitched audio clips were silent after opening a song, or after changing the audio device, until the first edit. They play now as soon as they are ready.
